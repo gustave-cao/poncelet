@@ -1,0 +1,31 @@
+[package]
+name = "poncelet-core"
+description = "Poncelet, the Gustave parametric 3D modeller: part features (extrude, revolve, booleans) on the Gustave document, materials, mass properties, exports and design.* operations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+gustave-math = { workspace = true }
+gustave-units = { workspace = true }
+gustave-geom = { workspace = true }
+gustave-sketch = { workspace = true }
+gustave-document = { workspace = true }
+gustave-api = { workspace = true }
+gustave-features = { workspace = true }
+kernel-api = { workspace = true }
+kernel-mesh = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+
+[dev-dependencies]
+gustave-vcs = { workspace = true }
+gustave-storage = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

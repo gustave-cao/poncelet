@@ -1,0 +1,24 @@
+[package]
+name = "poncelet-cli"
+description = "`poncelet-cli` — command-line front-end of Poncelet, the Gustave parametric 3D modeller."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "poncelet-cli"
+path = "src/main.rs"
+
+[dependencies]
+poncelet-core = { workspace = true }
+gustave-cli = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

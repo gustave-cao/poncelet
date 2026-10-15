@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/gustave-cad/poncelet"
+authors = ["Gustave contributors"]
+
+[workspace.dependencies]
+gustave-math = { path = "../gustave-core/crates/gustave-math", version = "0.1" }
+gustave-units = { path = "../gustave-core/crates/gustave-units", version = "0.1" }
+gustave-geom = { path = "../gustave-core/crates/gustave-geom", version = "0.1" }
+gustave-sketch = { path = "../gustave-core/crates/gustave-sketch", version = "0.1" }
+gustave-document = { path = "../gustave-core/crates/gustave-document", version = "0.1" }
+gustave-api = { path = "../gustave-core/crates/gustave-api", version = "0.1" }
+gustave-features = { path = "../gustave-core/crates/gustave-features", version = "0.1" }
+gustave-vcs = { path = "../gustave-core/crates/gustave-vcs", version = "0.1" }
+gustave-storage = { path = "../gustave-core/crates/gustave-storage", version = "0.1" }
+gustave-cli = { path = "../gustave-core/crates/gustave-cli", version = "0.1" }
+kernel-api = { path = "../gustave-kernel/crates/kernel-api", version = "0.1" }
+kernel-mesh = { path = "../gustave-kernel/crates/kernel-mesh", version = "0.1" }
+poncelet-core = { path = "crates/poncelet-core", version = "0.1" }
+serde = { version = "1", features = ["derive"] }
+# `float_roundtrip`: exact f64 parsing, so documents (sketch JSON) reload bit-identically.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+schemars = "0.8"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+
+# The polyhedral kernel (booleans, triangulation) is compute-heavy: optimise it even in
+# debug/test builds so that tests and interactive debug sessions stay fast.
+[profile.dev.package.kernel-mesh]
+opt-level = 2
+
+[profile.dev.package.kernel-api]
+opt-level = 2

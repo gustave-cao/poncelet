@@ -1,0 +1,1696 @@
+//! `design.*` operations.
+
+use crate::body::{bodies, feature_shape, find_body, last_body_tip, parse_topo_id};
+use crate::cache::{BuiltShape, ShapeCache};
+use crate::feature::{
+    EXTRUDE_KIND, Operation, REVOLVE_KIND, SKETCH_KIND, is_design_kind, operation_of,
+};
+use crate::material::{
+    DEFAULT_MATERIAL, MATERIALS, Material, base_to_g_cm3, g_cm3_to_base, material, unknown_material,
+};
+use crate::profile::{ProfileSummary, SketchPlane, diagnose};
+use gustave_api::{OpError, Registry, Risk, Session, TypedOp};
+use gustave_document::{DocError, Document, EvalContext, Object, ObjectId, ObjectState, Value};
+use gustave_math::Point2;
+use gustave_sketch::{CircularId, Constraint, PointId, Sketch};
+use gustave_units::{Dimension, Quantity};
+use kernel_api::io::{
+    GlbOptions, write_3mf, write_glb, write_obj, write_stl_ascii, write_stl_binary,
+};
+use kernel_api::{FaceDescriptor, FaceRef, MatchTolerance, Mesh, Resolution, resolve};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::Arc;
+
+fn fail(e: impl std::fmt::Display) -> OpError {
+    OpError::Failed(e.to_string())
+}
+
+/// Converts a caller value into a document value: numbers get `unit`; strings are
+/// expressions (a leading `=` is optional), e.g. `"12 mm"`, `"thickness * 2"`.
+fn expr_value(v: &serde_json::Value, what: &str, unit: &str) -> Result<Value, OpError> {
+    match v {
+        serde_json::Value::Number(n) => {
+            let x = n
+                .as_f64()
+                .ok_or_else(|| fail(format!("`{what}`: invalid number")))?;
+            Ok(Value::Quantity(Quantity::new(x, unit).map_err(fail)?))
+        }
+        serde_json::Value::String(s) => {
+            let e = s.trim().strip_prefix('=').unwrap_or(s.trim()).trim();
+            if e.is_empty() {
+                return Err(fail(format!("`{what}` is empty")));
+            }
+            Ok(Value::Expr(e.to_string()))
+        }
+        _ => Err(fail(format!(
+            "`{what}` must be a number ({unit}) or an expression such as \"12 {unit}\""
+        ))),
+    }
+}
+
+/// Source text of an expression value (for parameters).
+fn expr_source(v: &serde_json::Value, what: &str, unit: &str) -> Result<String, OpError> {
+    Ok(match expr_value(v, what, unit)? {
+        Value::Quantity(_) => format!("{} {unit}", v),
+        Value::Expr(e) => e,
+        other => other.to_string(),
+    })
+}
+
+fn recompute(s: &mut Session) {
+    s.doc.recompute(&s.features);
+}
+
+fn sketch_id(s: &Session, name: &str) -> Result<ObjectId, OpError> {
+    let o = s.doc.resolve(name)?;
+    if o.kind != SKETCH_KIND {
+        return Err(fail(format!(
+            "`{name}` is a {}, not a sketch (create one with sketch.create)",
+            o.kind
+        )));
+    }
+    Ok(o.id)
+}
+
+fn new_name(s: &Session, given: Option<String>, prefix: &str) -> Result<String, OpError> {
+    match given {
+        Some(n) => {
+            if s.doc.by_name(&n).is_some() {
+                return Err(fail(format!("an object named `{n}` already exists")));
+            }
+            if !Object::is_valid_name(&n) {
+                return Err(fail(format!(
+                    "`{n}` is not a valid name (letters, digits and `_`, starting with a letter)"
+                )));
+            }
+            Ok(n)
+        }
+        None => Ok(s.doc.unique_name(prefix)),
+    }
+}
+
+fn parse_op(text: Option<&str>) -> Result<Operation, OpError> {
+    text.map_or(Ok(Operation::New), |t| t.parse::<Operation>().map_err(fail))
+}
+
+/// Resolves the target of a join/cut/intersect: a body or one of its features (its tip
+/// is used), or the most recent body.
+fn resolve_target(
+    doc: &Document,
+    op: Operation,
+    target: Option<&str>,
+    exclude: Option<ObjectId>,
+) -> Result<Option<ObjectId>, OpError> {
+    if op == Operation::New {
+        return Ok(None);
+    }
+    let tip = match target {
+        Some(name) => find_body(doc, name).map_err(fail)?.tip_id(),
+        None => match exclude {
+            None => last_body_tip(doc),
+            Some(x) => bodies(doc)
+                .iter()
+                .rev()
+                .find(|b| b.tip_id() != Some(x))
+                .and_then(|b| b.tip_id()),
+        },
+    };
+    let tip = tip.ok_or_else(|| {
+        fail(format!(
+            "operation `{op}` needs a target body, but the part has none: create one with \
+             operation `new` first"
+        ))
+    })?;
+    if let Some(x) = exclude {
+        // Walking the chain from the target must not reach the feature itself.
+        let mut cur = Some(tip);
+        let mut steps = 0;
+        while let Some(id) = cur {
+            if id == x {
+                return Err(fail(
+                    "the target is the feature itself or comes after it in its body (cycle)",
+                ));
+            }
+            steps += 1;
+            if steps > 10_000 {
+                break;
+            }
+            cur = doc.get(id).and_then(|o| match o.props.get("target") {
+                Some(Value::Ref(t)) if operation_of(o).is_ok_and(|op| op != Operation::New) => {
+                    Some(*t)
+                }
+                _ => None,
+            });
+        }
+    }
+    Ok(Some(tip))
+}
+
+fn check_material(m: &Option<String>) -> Result<(), OpError> {
+    if let Some(m) = m {
+        material(m).ok_or_else(|| fail(unknown_material(m)))?;
+    }
+    Ok(())
+}
+
+fn check_plane(p: &Option<String>) -> Result<(), OpError> {
+    if let Some(p) = p {
+        p.parse::<SketchPlane>().map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// Common placement / combination properties of a new feature.
+#[allow(clippy::too_many_arguments)]
+fn common_props(
+    s: &Session,
+    mut o: Object,
+    profile: &str,
+    operation: Option<&str>,
+    target: Option<&str>,
+    plane: &Option<String>,
+    plane_offset: &Option<serde_json::Value>,
+    material_name: &Option<String>,
+) -> Result<Object, OpError> {
+    let op = parse_op(operation)?;
+    check_plane(plane)?;
+    check_material(material_name)?;
+    o = o.with("profile", Value::Ref(sketch_id(s, profile)?));
+    if let Some(p) = plane {
+        o = o.with("plane", Value::Text(p.trim().to_ascii_uppercase()));
+    }
+    if let Some(off) = plane_offset {
+        o = o.with("plane_offset", expr_value(off, "plane_offset", "mm")?);
+    }
+    o = o.with("operation", Value::Text(op.as_str().into()));
+    if let Some(t) = resolve_target(&s.doc, op, target, None)? {
+        o = o.with("target", Value::Ref(t));
+    }
+    if let Some(m) = material_name {
+        o = o.with("material", Value::Text(m.clone()));
+    }
+    Ok(o)
+}
+
+fn add_object(s: &mut Session, o: Object, label: String) -> Result<Created, OpError> {
+    let name = o.name.clone();
+    let origin = s.origin.clone();
+    s.doc.transact(label, origin, |t| t.add(o))?;
+    let body = find_body(&s.doc, &name).map(|b| b.name).unwrap_or_default();
+    let operation = s
+        .doc
+        .by_name(&name)
+        .and_then(|o| operation_of(o).ok())
+        .unwrap_or_default()
+        .as_str()
+        .to_string();
+    Ok(Created {
+        name,
+        body,
+        operation,
+    })
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ExtrudeOpParams {
+    /// Feature name (generated when omitted: `Extrude1`, `Extrude2`…).
+    #[serde(default)]
+    name: Option<String>,
+    /// Name of the sketch to extrude (its closed loops; circles inside become holes).
+    profile: String,
+    /// Distance: a number (mm) or an expression such as `"12 mm"`, `"thickness"` or
+    /// `"thickness + 2 mm"`.
+    distance: serde_json::Value,
+    /// Extrude half the distance on each side of the sketch plane.
+    #[serde(default)]
+    symmetric: bool,
+    /// `normal` (default, along the sketch normal) or `reverse`.
+    #[serde(default)]
+    direction: Option<String>,
+    /// `new` (default), `join`, `cut` or `intersect`.
+    #[serde(default)]
+    operation: Option<String>,
+    /// Body (or one of its features) to join/cut/intersect; default: the latest body.
+    #[serde(default)]
+    target: Option<String>,
+    /// Sketch plane: `XY` (default), `XZ` or `YZ`.
+    #[serde(default)]
+    plane: Option<String>,
+    /// Offset of the sketch plane along its normal: number (mm) or expression.
+    #[serde(default)]
+    plane_offset: Option<serde_json::Value>,
+    /// Material of a new body (see design.material.list); inherited otherwise.
+    #[serde(default)]
+    material: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Created {
+    /// Name of the new feature.
+    name: String,
+    /// Body it belongs to.
+    body: String,
+    /// Operation (`new`, `join`, `cut`, `intersect`).
+    operation: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RevolveOpParams {
+    /// Feature name (generated when omitted: `Revolve1`…).
+    #[serde(default)]
+    name: Option<String>,
+    /// Name of the sketch to revolve (must lie on one side of the axis).
+    profile: String,
+    /// `X`, `Y` (default: the sketch axes through its origin) or the id of a sketch line
+    /// (e.g. `5` or `"E5"`; construction lines are allowed).
+    #[serde(default)]
+    axis: Option<serde_json::Value>,
+    /// Angle: a number (degrees) or an expression such as `"180 deg"`; default 360 deg.
+    #[serde(default)]
+    angle: Option<serde_json::Value>,
+    /// `new` (default), `join`, `cut` or `intersect`.
+    #[serde(default)]
+    operation: Option<String>,
+    /// Body (or one of its features) to combine with; default: the latest body.
+    #[serde(default)]
+    target: Option<String>,
+    /// Sketch plane: `XY` (default), `XZ` or `YZ`.
+    #[serde(default)]
+    plane: Option<String>,
+    /// Offset of the sketch plane along its normal.
+    #[serde(default)]
+    plane_offset: Option<serde_json::Value>,
+    /// Material of a new body.
+    #[serde(default)]
+    material: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SetOperationParams {
+    /// Feature to change.
+    feature: String,
+    /// `new`, `join`, `cut` or `intersect`.
+    operation: String,
+    /// Body to combine with (default: the latest other body).
+    #[serde(default)]
+    target: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ShapeSelector {
+    /// Body name (its current version is used).
+    #[serde(default)]
+    body: Option<String>,
+    /// Feature name (that exact version of the body).
+    #[serde(default)]
+    feature: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FaceInfo {
+    /// Persistent face name, e.g. `Extrude1/side[2:2]`.
+    id: String,
+    /// Area (mm²).
+    area: f64,
+    /// Area-weighted mean unit normal (shorter than 1 on curved faces).
+    normal: [f64; 3],
+    /// Area centroid (mm).
+    centroid: [f64; 3],
+}
+
+impl From<&FaceDescriptor> for FaceInfo {
+    fn from(f: &FaceDescriptor) -> Self {
+        FaceInfo {
+            id: f.id.to_string(),
+            area: f.area,
+            normal: [f.normal.x, f.normal.y, f.normal.z],
+            centroid: [f.centroid.x, f.centroid.y, f.centroid.z],
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FaceList {
+    /// Feature whose shape was listed.
+    feature: String,
+    /// Faces.
+    faces: Vec<FaceInfo>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ResolveParams {
+    /// Body name (current version) — or use `feature`.
+    #[serde(default)]
+    body: Option<String>,
+    /// Feature name.
+    #[serde(default)]
+    feature: Option<String>,
+    /// Stored face name, e.g. `Extrude1/side[2:2]`.
+    face: String,
+    /// Normal captured with the reference (enables the geometric fallback).
+    #[serde(default)]
+    normal: Option<[f64; 3]>,
+    /// Centroid captured with the reference (enables the geometric fallback).
+    #[serde(default)]
+    centroid: Option<[f64; 3]>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Resolved {
+    /// `exact`, `descendants`, `geometric` or `failed`.
+    resolution: String,
+    /// Matching faces of the current shape.
+    faces: Vec<FaceInfo>,
+    /// Explanation when the resolution failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MassParams {
+    /// Body name (default: every body).
+    #[serde(default)]
+    body: Option<String>,
+    /// Material override for this computation (see design.material.list).
+    #[serde(default)]
+    material: Option<String>,
+    /// Density override: a number (g/cm³) or a quantity such as `"2.7 g/cm^3"`.
+    #[serde(default)]
+    density: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct BodyMass {
+    /// Body name.
+    body: String,
+    /// Feature holding the current version.
+    feature: String,
+    /// Material id (or `custom`).
+    material: String,
+    /// Density (g/cm³).
+    density_g_cm3: f64,
+    /// Volume (mm³).
+    volume_mm3: f64,
+    /// Surface area (mm²).
+    area_mm2: f64,
+    /// Mass (kg).
+    mass_kg: f64,
+    /// Mass (g).
+    mass_g: f64,
+    /// Centre of mass (mm).
+    centroid: [f64; 3],
+    /// Inertia tensor about the centre of mass, world axes (kg·mm²).
+    inertia_kg_mm2: [[f64; 3]; 3],
+    /// Bounding box `[[xmin, ymin, zmin], [xmax, ymax, zmax]]` (mm).
+    bbox: [[f64; 3]; 2],
+}
+
+#[derive(Serialize, JsonSchema)]
+struct MassResult {
+    /// Per body.
+    bodies: Vec<BodyMass>,
+    /// Sum of the masses (kg).
+    total_mass_kg: f64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ExportParams {
+    /// Output path.
+    path: String,
+    /// `stl` (binary), `stl-ascii`, `obj`, `glb` or `3mf`; inferred from the extension
+    /// when omitted.
+    #[serde(default)]
+    format: Option<String>,
+    /// Body to export (default: every body, in one file).
+    #[serde(default)]
+    body: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ExportResult {
+    /// Written file.
+    path: String,
+    /// Format used.
+    format: String,
+    /// File size.
+    bytes: usize,
+    /// Triangles written.
+    triangles: usize,
+    /// Bodies written.
+    bodies: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct BodyParam {
+    /// Body name (default: every body).
+    #[serde(default)]
+    body: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct BodyCheck {
+    /// Body name.
+    body: String,
+    /// Feature holding the current version.
+    feature: String,
+    /// Watertight boundary.
+    closed: bool,
+    /// 2-manifold boundary.
+    manifold: bool,
+    /// Consistent outward orientation.
+    oriented: bool,
+    /// All of the above.
+    valid: bool,
+    /// Problems found.
+    issues: Vec<String>,
+    /// Triangle count.
+    triangles: usize,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CheckResult {
+    /// No body problem and no feature or sketch in error.
+    ok: bool,
+    /// Per body.
+    bodies: Vec<BodyCheck>,
+    /// Objects in error: `[name, message]`.
+    errors: Vec<(String, String)>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ProfileCheckParams {
+    /// Sketch name.
+    sketch: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ProfileCheck {
+    /// The sketch makes at least one valid profile and has no problem.
+    ok: bool,
+    /// Solver status (`fully constrained`, `under-constrained (n DOF)`…).
+    status: String,
+    /// Profiles found (entity ids of their loops, area).
+    profiles: Vec<ProfileSummary>,
+    /// Problems, in words.
+    issues: Vec<String>,
+    /// What to do next.
+    advice: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MaterialSetParams {
+    /// Body (or one of its features).
+    body: String,
+    /// Material id or alias (see design.material.list).
+    #[serde(default)]
+    material: Option<String>,
+    /// Custom density instead: number (g/cm³) or quantity such as `"7.9 g/cm^3"`.
+    #[serde(default)]
+    density: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct MaterialSet {
+    /// Feature that holds the material (the first feature of the body).
+    feature: String,
+    /// Material id (or `custom`).
+    material: String,
+    /// Density (g/cm³).
+    density_g_cm3: f64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Empty {}
+
+#[derive(Serialize, JsonSchema)]
+struct BodyInfo {
+    /// Body name.
+    name: String,
+    /// Feature holding the current version.
+    tip: String,
+    /// Features, first to last.
+    features: Vec<String>,
+    /// State of the tip (`ok`, or the error).
+    state: String,
+    /// Volume (mm³), when evaluated.
+    volume_mm3: Option<f64>,
+    /// Mass (kg), when evaluated.
+    mass_kg: Option<f64>,
+    /// Material.
+    material: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RebuildParams {
+    /// Clear the shape cache and recompute everything (default `true`); `false` only
+    /// recomputes what is dirty (cached shapes are reused).
+    #[serde(default = "yes")]
+    cold: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FeatureTime {
+    /// Object name.
+    name: String,
+    /// Object kind.
+    kind: String,
+    /// Evaluation time (ms).
+    ms: f64,
+    /// Share of the summed evaluation times (0–1).
+    share: f64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct RebuildProfile {
+    /// Wall-clock time of the recompute (ms; independent objects run in parallel).
+    total_ms: f64,
+    /// Objects by decreasing evaluation time.
+    features: Vec<FeatureTime>,
+    /// Advice.
+    hints: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PlateParams {
+    /// Base name (default `Plate`, then `Plate2`…): the body; parameters are
+    /// `<name>_width`, `<name>_height`, `<name>_thickness`, `<name>_hole_d`,
+    /// `<name>_hole_margin` and the sketch `<name>_sketch`.
+    #[serde(default)]
+    name: Option<String>,
+    /// Width along X: number (mm) or expression.
+    width: serde_json::Value,
+    /// Height along Y: number (mm) or expression.
+    height: serde_json::Value,
+    /// Thickness: number (mm) or expression.
+    thickness: serde_json::Value,
+    /// Diameter of the four corner holes (omit or 0 for no hole).
+    #[serde(default)]
+    hole_diameter: Option<serde_json::Value>,
+    /// Distance from the hole centres to the plate edges (default: 1.5 × the hole
+    /// diameter).
+    #[serde(default)]
+    hole_margin: Option<serde_json::Value>,
+    /// Material (default steel).
+    #[serde(default)]
+    material: Option<String>,
+    /// Sketch plane: `XY` (default), `XZ` or `YZ`.
+    #[serde(default)]
+    plane: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PlateResult {
+    /// Body (extrusion) name.
+    body: String,
+    /// Sketch name.
+    sketch: String,
+    /// Parameters created (edit them with core.parameter.set).
+    parameters: Vec<String>,
+    /// Number of holes.
+    holes: usize,
+}
+
+/// Picks the feature whose shape is wanted: `feature`, else the tip of `body`.
+fn select_feature(s: &Session, sel: &ShapeSelector) -> Result<ObjectId, OpError> {
+    if let Some(f) = &sel.feature {
+        let o = s.doc.resolve(f)?;
+        if !is_design_kind(&o.kind) {
+            return Err(fail(format!("`{f}` is a {}, not a body feature", o.kind)));
+        }
+        return Ok(o.id);
+    }
+    match &sel.body {
+        Some(b) => find_body(&s.doc, b)
+            .map_err(fail)?
+            .tip_id()
+            .ok_or_else(|| fail("body without tip")),
+        None => {
+            let all = bodies(&s.doc);
+            match all.as_slice() {
+                [one] => one.tip_id().ok_or_else(|| fail("body without tip")),
+                [] => Err(fail("the part has no body yet")),
+                _ => Err(fail(format!(
+                    "several bodies exist ({}): pass `body` or `feature`",
+                    all.iter()
+                        .map(|b| b.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))),
+            }
+        }
+    }
+}
+
+fn shape(s: &mut Session, id: ObjectId) -> Result<Arc<BuiltShape>, OpError> {
+    feature_shape(&mut s.doc, &s.features, id).map_err(fail)
+}
+
+/// Bodies selected by an optional name, with their tip shapes.
+fn selected_bodies(
+    s: &mut Session,
+    body: Option<&str>,
+) -> Result<Vec<(String, ObjectId, Arc<BuiltShape>)>, OpError> {
+    recompute(s);
+    let list = match body {
+        Some(b) => vec![find_body(&s.doc, b).map_err(fail)?],
+        None => bodies(&s.doc),
+    };
+    if list.is_empty() {
+        return Err(fail("the part has no body yet"));
+    }
+    let mut out = Vec::new();
+    for b in list {
+        let id = b.tip_id().ok_or_else(|| fail("body without tip"))?;
+        out.push((b.name.clone(), id, shape(s, id)?));
+    }
+    Ok(out)
+}
+
+fn density_value(v: &serde_json::Value) -> Result<f64, OpError> {
+    let d = match v {
+        serde_json::Value::Number(n) => {
+            g_cm3_to_base(n.as_f64().ok_or_else(|| fail("invalid density"))?)
+        }
+        serde_json::Value::String(t) => {
+            let q: Quantity = t
+                .trim()
+                .parse()
+                .map_err(|e: gustave_units::UnitError| fail(format!("density: {e}")))?;
+            if q.dimension().is_none() {
+                g_cm3_to_base(q.base_value())
+            } else if q.dimension() == Dimension::DENSITY {
+                q.base_value()
+            } else {
+                return Err(fail(format!(
+                    "density must be a density such as \"7.85 g/cm^3\", got `{t}`"
+                )));
+            }
+        }
+        _ => return Err(fail("density must be a number (g/cm³) or a quantity")),
+    };
+    if !(d.is_finite() && d > 0.0) {
+        return Err(fail("density must be positive"));
+    }
+    Ok(d)
+}
+
+fn output_text(doc: &Document, id: ObjectId, key: &str) -> Option<String> {
+    match doc.outputs(id)?.get(key)? {
+        Value::Text(t) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+fn output_base(doc: &Document, id: ObjectId, key: &str) -> Option<f64> {
+    doc.outputs(id)?
+        .get(key)?
+        .as_quantity()
+        .map(|q| q.base_value())
+}
+
+fn state_text(doc: &Document, id: ObjectId) -> String {
+    match doc.state(id) {
+        ObjectState::Ok => "ok".into(),
+        ObjectState::Dirty => "dirty".into(),
+        ObjectState::Error(m) => format!("error: {m}"),
+        ObjectState::Blocked(m) => format!("blocked: {m}"),
+    }
+}
+
+/// Merged mesh of several shapes.
+fn merged_mesh(shapes: &[(String, ObjectId, Arc<BuiltShape>)]) -> Mesh {
+    let mut mesh = Mesh::default();
+    for (_, _, sh) in shapes {
+        mesh.append(sh.solid.mesh());
+    }
+    mesh
+}
+
+fn export_format(p: &ExportParams) -> Result<&'static str, OpError> {
+    let f = match &p.format {
+        Some(f) => f.trim().to_ascii_lowercase(),
+        None => std::path::Path::new(&p.path)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default(),
+    };
+    Ok(match f.as_str() {
+        "stl" | "stl-binary" => "stl",
+        "stl-ascii" => "stl-ascii",
+        "obj" => "obj",
+        "glb" | "gltf" => "glb",
+        "3mf" => "3mf",
+        other => {
+            return Err(fail(format!(
+                "unknown export format `{other}` (expected stl, stl-ascii, obj, glb or 3mf)"
+            )));
+        }
+    })
+}
+
+fn write_mesh(mesh: &Mesh, name: &str, format: &str) -> Result<Vec<u8>, OpError> {
+    let mut buf: Vec<u8> = Vec::new();
+    match format {
+        "stl" => write_stl_binary(mesh, &mut buf),
+        "stl-ascii" => write_stl_ascii(mesh, name, &mut buf),
+        "obj" => write_obj(mesh, name, &mut buf),
+        "glb" => write_glb(mesh, name, &GlbOptions::default(), &mut buf),
+        _ => {
+            let mut cur = std::io::Cursor::new(Vec::new());
+            write_3mf(mesh, name, &mut cur).map_err(fail)?;
+            buf = cur.into_inner();
+            Ok(())
+        }
+    }
+    .map_err(fail)?;
+    Ok(buf)
+}
+
+/// Plate sketch, its `dim_<n>` properties and the hole count.
+type PlateSketch = (Sketch, Vec<(String, Value)>, usize);
+
+/// Builds the plate sketch; returns the sketch, its dimension properties and the hole
+/// count.
+#[allow(clippy::too_many_arguments)]
+fn plate_sketch(
+    w: f64,
+    h: f64,
+    hole: Option<(f64, f64)>,
+    width: &str,
+    height: &str,
+    hole_d: &str,
+    margin: &str,
+) -> Result<PlateSketch, OpError> {
+    let sk = |e: gustave_sketch::SketchError| fail(e);
+    let mut s = Sketch::new();
+    let mut dims = Vec::new();
+    let corners = [
+        Point2::new(0.0, 0.0),
+        Point2::new(w, 0.0),
+        Point2::new(w, h),
+        Point2::new(0.0, h),
+    ];
+    let mut lines = Vec::new();
+    let mut ends: Vec<(PointId, PointId)> = Vec::new();
+    for i in 0..4 {
+        let l = s.add_line_xy(corners[i], corners[(i + 1) % 4]);
+        ends.push(s.line_points(l).map_err(sk)?);
+        lines.push(l);
+    }
+    for i in 0..4 {
+        s.add_constraint(Constraint::Coincident {
+            a: ends[i].1,
+            b: ends[(i + 1) % 4].0,
+        })
+        .map_err(sk)?;
+    }
+    s.add_constraint(Constraint::Horizontal { line: lines[0] })
+        .map_err(sk)?;
+    s.add_constraint(Constraint::Horizontal { line: lines[2] })
+        .map_err(sk)?;
+    s.add_constraint(Constraint::Vertical { line: lines[1] })
+        .map_err(sk)?;
+    s.add_constraint(Constraint::Vertical { line: lines[3] })
+        .map_err(sk)?;
+    let c = [ends[0].0, ends[1].0, ends[2].0, ends[3].0];
+    let mut dim = |s: &mut Sketch, c: Constraint, expr: &str| -> Result<(), OpError> {
+        let id = s.add_constraint(c).map_err(sk)?;
+        dims.push((format!("dim_{}", id.0), Value::Expr(expr.to_string())));
+        Ok(())
+    };
+    dim(
+        &mut s,
+        Constraint::HorizontalDistance {
+            a: c[0],
+            b: c[1],
+            value: w,
+        },
+        width,
+    )?;
+    dim(
+        &mut s,
+        Constraint::VerticalDistance {
+            a: c[1],
+            b: c[2],
+            value: h,
+        },
+        height,
+    )?;
+    s.add_constraint(Constraint::Fixed {
+        point: c[0],
+        at: Point2::ORIGIN,
+    })
+    .map_err(sk)?;
+    let mut holes = 0;
+    if let Some((d, m)) = hole {
+        // (corner, sign of x offset, sign of y offset)
+        let spec = [
+            (0, 1.0, 1.0),
+            (1, -1.0, 1.0),
+            (2, -1.0, -1.0),
+            (3, 1.0, -1.0),
+        ];
+        for (k, sx, sy) in spec {
+            let at = Point2::new(corners[k].x + sx * m, corners[k].y + sy * m);
+            let p = s.add_point(at);
+            let circle = s.add_circle(p, d / 2.0).map_err(sk)?;
+            // Signed distances `b - a`, positive towards the inside of the plate.
+            let (hx, hy) = if sx > 0.0 { (c[k], p) } else { (p, c[k]) };
+            let (vx, vy) = if sy > 0.0 { (c[k], p) } else { (p, c[k]) };
+            dim(
+                &mut s,
+                Constraint::HorizontalDistance {
+                    a: hx,
+                    b: hy,
+                    value: m,
+                },
+                margin,
+            )?;
+            dim(
+                &mut s,
+                Constraint::VerticalDistance {
+                    a: vx,
+                    b: vy,
+                    value: m,
+                },
+                margin,
+            )?;
+            dim(
+                &mut s,
+                Constraint::Diameter {
+                    circle: CircularId::Circle(circle),
+                    value: d,
+                },
+                hole_d,
+            )?;
+            holes += 1;
+        }
+    }
+    let _ = s.solve();
+    Ok((s, dims, holes))
+}
+
+/// Registers the `design.*` operations.
+pub fn register_design_ops(r: &mut Registry) {
+    r.register(TypedOp::new(
+        "design.extrude",
+        "Extrude a sketch",
+        "Creates a `design.extrude` feature: the closed loops of a sketch (circles inside \
+         a contour become holes) are swept along the sketch normal. `operation` = `new` \
+         starts a body; `join`, `cut` and `intersect` combine with a `target` body \
+         (default: the latest body). The distance can be a parameter expression, so the \
+         solid follows parameter changes. Face names (`design.face.list`) are derived \
+         from sketch entity ids and stay stable when dimensions change.",
+        Risk::Write,
+        vec![
+            (
+                "Plate from a sketch",
+                json!({"profile": "Sketch1", "distance": "thickness"}),
+            ),
+            (
+                "Through-cut 2 mm beyond both faces",
+                json!({"profile": "Slot", "distance": "thickness + 4 mm", "plane_offset": "-2 mm", "operation": "cut", "target": "Extrude1"}),
+            ),
+            (
+                "Wall on the XZ plane, extruded towards +Y",
+                json!({"profile": "Wall", "distance": 8, "plane": "XZ", "direction": "reverse", "operation": "join"}),
+            ),
+        ],
+        |s, p: ExtrudeOpParams| {
+            let name = new_name(s, p.name.clone(), "Extrude")?;
+            let mut o = Object::new(EXTRUDE_KIND, name.clone())
+                .with("distance", expr_value(&p.distance, "distance", "mm")?);
+            if p.symmetric {
+                o = o.with("symmetric", Value::Bool(true));
+            }
+            if let Some(d) = &p.direction {
+                match d.trim() {
+                    "normal" | "reverse" => {
+                        o = o.with("direction", Value::Text(d.trim().into()));
+                    }
+                    other => {
+                        return Err(fail(format!(
+                            "unknown direction `{other}` (expected `normal` or `reverse`)"
+                        )));
+                    }
+                }
+            }
+            let o = common_props(
+                s,
+                o,
+                &p.profile,
+                p.operation.as_deref(),
+                p.target.as_deref(),
+                &p.plane,
+                &p.plane_offset,
+                &p.material,
+            )?;
+            add_object(s, o, format!("Extrude {}", p.profile))
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.revolve",
+        "Revolve a sketch",
+        "Creates a `design.revolve` feature: the sketch's closed loops are swept about an \
+         axis lying in the sketch plane — `X`, `Y` or a sketch line given by its entity \
+         id. The profile must stay on one side of the axis (touching it is fine). Angle \
+         as a number of degrees or an expression (default 360 deg).",
+        Risk::Write,
+        vec![
+            (
+                "Cylinder from a rectangle touching the Y axis",
+                json!({"profile": "Section", "axis": "Y"}),
+            ),
+            (
+                "Half revolution about a sketch line",
+                json!({"profile": "Section", "axis": "E5", "angle": "180 deg"}),
+            ),
+        ],
+        |s, p: RevolveOpParams| {
+            let name = new_name(s, p.name.clone(), "Revolve")?;
+            let mut o = Object::new(REVOLVE_KIND, name.clone());
+            match &p.axis {
+                None => {}
+                Some(serde_json::Value::String(a)) => {
+                    o = o.with("axis", Value::Text(a.trim().to_string()));
+                }
+                Some(serde_json::Value::Number(n)) => {
+                    let i = n
+                        .as_i64()
+                        .ok_or_else(|| fail("`axis` must be an entity id"))?;
+                    o = o.with("axis", Value::Int(i));
+                }
+                Some(_) => {
+                    return Err(fail("`axis` must be `X`, `Y` or a sketch line id"));
+                }
+            }
+            if let Some(a) = &p.angle {
+                o = o.with("angle", expr_value(a, "angle", "deg")?);
+            }
+            let o = common_props(
+                s,
+                o,
+                &p.profile,
+                p.operation.as_deref(),
+                p.target.as_deref(),
+                &p.plane,
+                &p.plane_offset,
+                &p.material,
+            )?;
+            add_object(s, o, format!("Revolve {}", p.profile))
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.set_operation",
+        "Change what a feature does",
+        "Sets the operation of an extrude/revolve feature (`new`, `join`, `cut`, \
+         `intersect`) and the body it combines with (default: the latest other body). \
+         Switching to `new` makes the feature start its own body.",
+        Risk::Write,
+        vec![(
+            "Turn a boss into a pocket",
+            json!({"feature": "Extrude2", "operation": "cut", "target": "Extrude1"}),
+        )],
+        |s, p: SetOperationParams| {
+            let o = s.doc.resolve(&p.feature)?;
+            if !is_design_kind(&o.kind) {
+                return Err(fail(format!(
+                    "`{}` is a {}, not a body feature",
+                    p.feature, o.kind
+                )));
+            }
+            let id = o.id;
+            let op = parse_op(Some(&p.operation))?;
+            let target = resolve_target(&s.doc, op, p.target.as_deref(), Some(id))?;
+            let origin = s.origin.clone();
+            s.doc
+                .transact(format!("Set operation of {}", p.feature), origin, |t| {
+                    t.set(id, "operation", Some(Value::Text(op.as_str().into())))?;
+                    t.set(id, "target", target.map(Value::Ref))
+                })?;
+            Ok(Created {
+                name: p.feature.clone(),
+                body: find_body(&s.doc, &p.feature)
+                    .map(|b| b.name)
+                    .unwrap_or_default(),
+                operation: op.as_str().into(),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.face.list",
+        "List the faces of a body",
+        "Lists the faces of a body (current version) or of a given feature, with their \
+         persistent names, area, mean normal and centroid. Names are derived from the \
+         creating feature and sketch entity ids (`Extrude1/side[2:5]`, `Extrude1/end`, \
+         `Cut1/in0(Extrude1/side[2:5])`), so they survive dimension changes: store them \
+         to reference faces.",
+        Risk::Read,
+        vec![
+            ("Faces of the only body", json!({})),
+            ("Faces of a body", json!({"body": "Extrude1"})),
+        ],
+        |s, p: ShapeSelector| {
+            recompute(s);
+            let id = select_feature(s, &p)?;
+            let sh = shape(s, id)?;
+            Ok(FaceList {
+                feature: s.doc.get(id).map(|o| o.name.clone()).unwrap_or_default(),
+                faces: sh.faces.iter().map(FaceInfo::from).collect(),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.face.resolve",
+        "Find a stored face reference",
+        "Resolves a stored face name against the current shape of a body: exact name, \
+         then descendants (the face was carried through join/cut/intersect), then a \
+         geometric match (needs `normal` and `centroid`), else an explicit failure.",
+        Risk::Read,
+        vec![(
+            "Bottom face of the plate",
+            json!({"body": "Extrude1", "face": "Extrude1/side[2:2]"}),
+        )],
+        |s, p: ResolveParams| {
+            recompute(s);
+            let id = select_feature(
+                s,
+                &ShapeSelector {
+                    body: p.body.clone(),
+                    feature: p.feature.clone(),
+                },
+            )?;
+            let sh = shape(s, id)?;
+            let tid = parse_topo_id(&p.face).map_err(fail)?;
+            let v3 = |a: [f64; 3]| kernel_api::gustave_math::Vec3::new(a[0], a[1], a[2]);
+            let reference = FaceRef {
+                id: tid,
+                normal: p.normal.map(v3),
+                centroid: p
+                    .centroid
+                    .map(|c| kernel_api::gustave_math::Point3::new(c[0], c[1], c[2])),
+            };
+            let tol = MatchTolerance {
+                angle: 1e-2,
+                distance: 0.5,
+            };
+            let r = resolve(&reference, &sh.faces, &[&sh.history], &tol);
+            let faces = r
+                .faces()
+                .iter()
+                .filter_map(|f| sh.faces.iter().find(|d| &d.id == f))
+                .map(FaceInfo::from)
+                .collect();
+            let (kind, message) = match &r {
+                Resolution::Exact(_) => ("exact", None),
+                Resolution::Descendants(_) => ("descendants", None),
+                Resolution::Geometric(_) => ("geometric", None),
+                Resolution::Failed(m) => ("failed", Some(m.clone())),
+            };
+            Ok(Resolved {
+                resolution: kind.into(),
+                faces,
+                message,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.mass_properties",
+        "Mass properties",
+        "Volume, area, mass, centre of mass, inertia tensor and bounding box of each body \
+         (or one), from its material (default steel 7.85 g/cm³). `material` or `density` \
+         override the body materials for this computation only. The polyhedral kernel \
+         is exact for its facets; curved faces are approximated within 0.01 mm.",
+        Risk::Read,
+        vec![
+            ("All bodies", json!({})),
+            (
+                "As aluminium",
+                json!({"body": "Extrude1", "material": "aluminium-6061"}),
+            ),
+            ("Custom density", json!({"density": "7.9 g/cm^3"})),
+        ],
+        |s, p: MassParams| {
+            let override_density = match (&p.material, &p.density) {
+                (_, Some(d)) => Some((
+                    p.material.clone().unwrap_or_else(|| "custom".into()),
+                    density_value(d)?,
+                )),
+                (Some(m), None) => {
+                    let mat = material(m).ok_or_else(|| fail(unknown_material(m)))?;
+                    Some((mat.id.to_string(), mat.density()))
+                }
+                (None, None) => None,
+            };
+            let shapes = selected_bodies(s, p.body.as_deref())?;
+            let mut out = Vec::new();
+            for (body, id, sh) in &shapes {
+                let (mat, density) = match &override_density {
+                    Some(o) => o.clone(),
+                    None => (
+                        output_text(&s.doc, *id, "material")
+                            .unwrap_or_else(|| DEFAULT_MATERIAL.into()),
+                        output_base(&s.doc, *id, "density").unwrap_or_else(|| g_cm3_to_base(7.85)),
+                    ),
+                };
+                let m = &sh.unit_mass;
+                let mut inertia = m.inertia;
+                for row in &mut inertia {
+                    for v in row.iter_mut() {
+                        *v *= density;
+                    }
+                }
+                out.push(BodyMass {
+                    body: body.clone(),
+                    feature: s.doc.get(*id).map(|o| o.name.clone()).unwrap_or_default(),
+                    material: mat,
+                    density_g_cm3: base_to_g_cm3(density),
+                    volume_mm3: m.volume,
+                    area_mm2: m.area,
+                    mass_kg: m.volume * density,
+                    mass_g: m.volume * density * 1e3,
+                    centroid: [m.centroid.x, m.centroid.y, m.centroid.z],
+                    inertia_kg_mm2: inertia,
+                    bbox: [
+                        [m.bbox.min.x, m.bbox.min.y, m.bbox.min.z],
+                        [m.bbox.max.x, m.bbox.max.y, m.bbox.max.z],
+                    ],
+                });
+            }
+            let total_mass_kg = out.iter().map(|b| b.mass_kg).sum();
+            Ok(MassResult {
+                bodies: out,
+                total_mass_kg,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.export",
+        "Export bodies to a mesh file",
+        "Writes one body or every body (merged in one file) as binary STL, ASCII STL, \
+         OBJ (one group per named face), binary glTF (.glb, scaled to metres) or 3MF. The \
+         format is inferred from the extension when `format` is omitted. Units: mm.",
+        Risk::Write,
+        vec![
+            ("Everything to 3MF", json!({"path": "part.3mf"})),
+            (
+                "One body as ASCII STL",
+                json!({"path": "bracket.stl", "format": "stl-ascii", "body": "Base"}),
+            ),
+        ],
+        |s, p: ExportParams| {
+            let format = export_format(&p)?;
+            let shapes = selected_bodies(s, p.body.as_deref())?;
+            let mesh = merged_mesh(&shapes);
+            let name = match &p.body {
+                Some(b) => b.clone(),
+                None => s.doc.meta.title.clone(),
+            };
+            let name = if name.trim().is_empty() {
+                "part".to_string()
+            } else {
+                name
+            };
+            let bytes = write_mesh(&mesh, &name, format)?;
+            std::fs::write(&p.path, &bytes).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            Ok(ExportResult {
+                path: p.path.clone(),
+                format: format.into(),
+                bytes: bytes.len(),
+                triangles: mesh.triangle_count(),
+                bodies: shapes.iter().map(|(b, _, _)| b.clone()).collect(),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.check",
+        "Check the part",
+        "Recomputes and checks every body (or one): closed, 2-manifold and consistently \
+         oriented boundary; also lists design features and sketches in error with their \
+         messages. `ok` is false if anything is wrong.",
+        Risk::Read,
+        vec![("Whole part", json!({}))],
+        |s, p: BodyParam| {
+            recompute(s);
+            let errors: Vec<(String, String)> = s
+                .doc
+                .objects()
+                .filter_map(|o| match s.doc.state(o.id) {
+                    ObjectState::Error(m) | ObjectState::Blocked(m) => Some((o.name.clone(), m)),
+                    _ => None,
+                })
+                .collect();
+            let list = match &p.body {
+                Some(b) => vec![find_body(&s.doc, b).map_err(fail)?],
+                None => bodies(&s.doc),
+            };
+            let mut out = Vec::new();
+            for b in list {
+                let Some(id) = b.tip_id() else { continue };
+                if !matches!(s.doc.state(id), ObjectState::Ok) {
+                    continue; // reported in `errors`
+                }
+                let sh = shape(s, id)?;
+                let v = &sh.validity;
+                out.push(BodyCheck {
+                    body: b.name.clone(),
+                    feature: b.tip.clone(),
+                    closed: v.closed,
+                    manifold: v.manifold,
+                    oriented: v.oriented,
+                    valid: v.is_valid(),
+                    issues: v.issues.clone(),
+                    triangles: sh.solid.mesh().triangle_count(),
+                });
+            }
+            Ok(CheckResult {
+                ok: errors.is_empty() && out.iter().all(|b| b.valid),
+                bodies: out,
+                errors,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.profile.check",
+        "Can this sketch be extruded?",
+        "Explains whether a sketch makes valid profiles and why not: solver failure or \
+         over-constraint, open loops (with the location of the loose end), branching \
+         points, self-intersections, holes crossing the contour. Lists the profiles \
+         found with their loops (sketch entity ids) and areas.",
+        Risk::Read,
+        vec![("Check a sketch", json!({"sketch": "Sketch1"}))],
+        |s, p: ProfileCheckParams| {
+            recompute(s);
+            let id = sketch_id(s, &p.sketch)?;
+            let mut issues = Vec::new();
+            let status = output_text(&s.doc, id, "status").unwrap_or_default();
+            if let ObjectState::Error(m) = s.doc.state(id) {
+                issues.push(format!("the sketch cannot be solved: {m}"));
+                return Ok(ProfileCheck {
+                    ok: false,
+                    status: "error".into(),
+                    profiles: Vec::new(),
+                    issues,
+                    advice: "remove or change the conflicting constraints (sketch.status \
+                             lists them), then check again"
+                        .into(),
+                });
+            }
+            if status.starts_with("over-constrained") {
+                issues.push(format!("the sketch is {status}"));
+            }
+            let solved: Sketch = match s.doc.outputs(id).and_then(|o| o.get("solved")) {
+                Some(Value::Json(j)) => serde_json::from_value(j.clone()).map_err(fail)?,
+                _ => return Err(fail("the sketch has no solution (suppressed?)")),
+            };
+            let d = diagnose(&solved, SketchPlane::XY.frame(0.0));
+            issues.extend(d.issues.iter().cloned());
+            let ok = issues.is_empty() && !d.profiles.is_empty();
+            let advice = if ok {
+                "the sketch can be extruded or revolved".to_string()
+            } else if d.issues.iter().any(|i| i.starts_with("open loop")) {
+                "close the loop: add the missing segment or a Coincident constraint between \
+                 the loose ends"
+                    .to_string()
+            } else if d.issues.iter().any(|i| i.starts_with("branching")) {
+                "split the sketch so that each point joins exactly two curves, or mark the \
+                 extra lines as construction"
+                    .to_string()
+            } else if status.starts_with("over-constrained") {
+                "remove the redundant constraints listed in the status".to_string()
+            } else {
+                "fix the problems listed in `issues`".to_string()
+            };
+            Ok(ProfileCheck {
+                ok,
+                status,
+                profiles: d.summaries(),
+                issues,
+                advice,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.material.set",
+        "Set the material of a body",
+        "Sets the material (see design.material.list) or a custom density of a whole \
+         body: stored on its first feature, overrides on later features are removed so \
+         that every version inherits it. Affects mass properties.",
+        Risk::Write,
+        vec![
+            (
+                "Aluminium",
+                json!({"body": "Extrude1", "material": "aluminium-6061"}),
+            ),
+            (
+                "Custom density",
+                json!({"body": "Extrude1", "density": "7.9 g/cm^3"}),
+            ),
+        ],
+        |s, p: MaterialSetParams| {
+            let b = find_body(&s.doc, &p.body).map_err(fail)?;
+            let root = s
+                .doc
+                .by_name(&b.features[0])
+                .map(|o| o.id)
+                .ok_or_else(|| fail("body feature not found"))?;
+            let later: Vec<ObjectId> = b.features[1..]
+                .iter()
+                .filter_map(|n| s.doc.by_name(n).map(|o| o.id))
+                .collect();
+            let (mat_value, density_value_opt, mat_id, density) = match (&p.material, &p.density) {
+                (_, Some(d)) => {
+                    let dv = density_value(d)?;
+                    (
+                        p.material.clone(),
+                        Some(Value::Quantity(Quantity::from_base(dv, Dimension::DENSITY))),
+                        p.material.clone().unwrap_or_else(|| "custom".into()),
+                        dv,
+                    )
+                }
+                (Some(m), None) => {
+                    let mat = material(m).ok_or_else(|| fail(unknown_material(m)))?;
+                    (
+                        Some(mat.id.to_string()),
+                        None,
+                        mat.id.to_string(),
+                        mat.density(),
+                    )
+                }
+                (None, None) => return Err(fail("pass `material` or `density`")),
+            };
+            let origin = s.origin.clone();
+            s.doc
+                .transact(format!("Set material of {}", b.name), origin, |t| {
+                    t.set(root, "material", mat_value.clone().map(Value::Text))?;
+                    t.set(root, "density", density_value_opt.clone())?;
+                    for id in &later {
+                        t.set(*id, "material", None)?;
+                        t.set(*id, "density", None)?;
+                    }
+                    Ok::<_, DocError>(())
+                })?;
+            Ok(MaterialSet {
+                feature: b.features[0].clone(),
+                material: mat_id,
+                density_g_cm3: base_to_g_cm3(density),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.material.list",
+        "List built-in materials",
+        "Materials of the built-in table with their densities (g/cm³) and accepted \
+         aliases. Use their id with design.material.set or the `material` option.",
+        Risk::Read,
+        vec![("List", json!({}))],
+        |_s, _p: Empty| -> Result<Vec<Material>, OpError> { Ok(MATERIALS.to_vec()) },
+    ));
+
+    r.register(TypedOp::new(
+        "design.body.list",
+        "List bodies",
+        "Bodies of the part: name, current feature (tip), features in order, state, \
+         volume, mass and material.",
+        Risk::Read,
+        vec![("List", json!({}))],
+        |s, _p: Empty| {
+            recompute(s);
+            let out: Vec<BodyInfo> = bodies(&s.doc)
+                .into_iter()
+                .map(|b| {
+                    let id = b.tip_id();
+                    BodyInfo {
+                        volume_mm3: id.and_then(|i| output_base(&s.doc, i, "volume")),
+                        mass_kg: id.and_then(|i| output_base(&s.doc, i, "mass")),
+                        material: id.and_then(|i| output_text(&s.doc, i, "material")),
+                        state: id.map_or_else(String::new, |i| state_text(&s.doc, i)),
+                        name: b.name,
+                        tip: b.tip,
+                        features: b.features,
+                    }
+                })
+                .collect();
+            Ok(out)
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.profile_rebuild",
+        "Rebuild profiler",
+        "Recomputes the document (cold by default: shape cache cleared, everything \
+         re-evaluated) and lists objects by evaluation time with their share, plus \
+         advice on the costly ones. Independent features are evaluated in parallel, so \
+         `total_ms` can be smaller than the sum.",
+        Risk::Read,
+        vec![
+            ("Cold rebuild", json!({})),
+            ("Only what changed", json!({"cold": false})),
+        ],
+        |s, p: RebuildParams| {
+            if p.cold {
+                ShapeCache::global().clear();
+                s.doc.mark_all_dirty();
+            }
+            let report = s.doc.recompute(&s.features);
+            let sum: f64 = report
+                .timings_us
+                .iter()
+                .map(|(_, us)| *us as f64 / 1e3)
+                .sum();
+            let mut features: Vec<FeatureTime> = report
+                .timings_us
+                .iter()
+                .map(|(name, us)| {
+                    let ms = *us as f64 / 1e3;
+                    FeatureTime {
+                        name: name.clone(),
+                        kind: s
+                            .doc
+                            .by_name(name)
+                            .map(|o| o.kind.clone())
+                            .unwrap_or_default(),
+                        ms,
+                        share: if sum > 0.0 { ms / sum } else { 0.0 },
+                    }
+                })
+                .collect();
+            features.sort_by(|a, b| b.ms.total_cmp(&a.ms).then(a.name.cmp(&b.name)));
+            let mut hints = Vec::new();
+            if let Some(top) = features.first() {
+                if top.share > 0.5 && top.ms > 5.0 {
+                    hints.push(format!(
+                        "`{}` takes {:.0}% of the rebuild ({:.1} ms)",
+                        top.name,
+                        top.share * 100.0,
+                        top.ms
+                    ));
+                }
+            }
+            let booleans = s
+                .doc
+                .objects()
+                .filter(|o| {
+                    is_design_kind(&o.kind) && operation_of(o).is_ok_and(|op| op != Operation::New)
+                })
+                .count();
+            if booleans >= 3 {
+                hints.push(format!(
+                    "{booleans} join/cut/intersect features each recompute a boolean on the \
+                     whole body: draw several holes in one sketch to cut them in one feature"
+                ));
+            }
+            if !report.errors.is_empty() {
+                hints.push(format!(
+                    "{} object(s) in error or blocked: see design.check",
+                    report.errors.len()
+                ));
+            }
+            Ok(RebuildProfile {
+                total_ms: report.total_us as f64 / 1e3,
+                features,
+                hints,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.plate",
+        "Parametric plate in one call",
+        "Creates parameters (`<name>_width`, `<name>_height`, `<name>_thickness`, \
+         `<name>_hole_d`, `<name>_hole_margin`), a fully constrained sketch (rectangle \
+         with its corner at the origin and four corner holes driven by the parameters) \
+         and its extrusion. Change a parameter with core.parameter.set and the plate \
+         follows. Handy for demos and as a starting point.",
+        Risk::Write,
+        vec![
+            (
+                "100 × 50 × 10 plate with Ø8 holes",
+                json!({"width": 100, "height": 50, "thickness": 10, "hole_diameter": 8}),
+            ),
+            (
+                "Aluminium plate from existing parameters",
+                json!({"name": "Base", "width": "= length", "height": "40 mm", "thickness": "6 mm", "material": "aluminium-6061"}),
+            ),
+        ],
+        |s, p: PlateParams| {
+            check_material(&p.material)?;
+            check_plane(&p.plane)?;
+            let base = match &p.name {
+                Some(n) => n.clone(),
+                None => {
+                    let free = |n: &String| {
+                        ["", "_width", "_height", "_thickness", "_sketch"]
+                            .iter()
+                            .all(|suffix| s.doc.by_name(&format!("{n}{suffix}")).is_none())
+                    };
+                    std::iter::once("Plate".to_string())
+                        .chain((2..).map(|i| format!("Plate{i}")))
+                        .find(free)
+                        .unwrap_or_else(|| "Plate".into())
+                }
+            };
+            let pw = format!("{base}_width");
+            let ph = format!("{base}_height");
+            let pt = format!("{base}_thickness");
+            let pd = format!("{base}_hole_d");
+            let pm = format!("{base}_hole_margin");
+            let sketch_name = format!("{base}_sketch");
+            let with_holes = match &p.hole_diameter {
+                None => false,
+                Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(0.0) > 0.0,
+                Some(_) => true,
+            };
+            let mut params: Vec<(String, String)> = vec![
+                (pw.clone(), expr_source(&p.width, "width", "mm")?),
+                (ph.clone(), expr_source(&p.height, "height", "mm")?),
+                (pt.clone(), expr_source(&p.thickness, "thickness", "mm")?),
+            ];
+            if with_holes {
+                let d = p
+                    .hole_diameter
+                    .as_ref()
+                    .ok_or_else(|| fail("hole_diameter"))?;
+                params.push((pd.clone(), expr_source(d, "hole_diameter", "mm")?));
+                params.push((
+                    pm.clone(),
+                    match &p.hole_margin {
+                        Some(m) => expr_source(m, "hole_margin", "mm")?,
+                        None => format!("1.5 * {pd}"),
+                    },
+                ));
+            }
+            for n in params
+                .iter()
+                .map(|(n, _)| n)
+                .chain([&sketch_name, &base])
+            {
+                if s.doc.by_name(n).is_some() {
+                    return Err(fail(format!("an object named `{n}` already exists")));
+                }
+                if !Object::is_valid_name(n) {
+                    return Err(fail(format!("`{n}` is not a valid name")));
+                }
+            }
+            let param_objects: Vec<Object> = params
+                .iter()
+                .map(|(n, v)| {
+                    Object::new("core.parameter", n.clone())
+                        .with("value", Value::Expr(v.clone()))
+                        .with("unit", Value::Text("mm".into()))
+                })
+                .collect();
+            // Evaluate the parameters on a scratch copy to place the geometry.
+            let mut scratch = s.doc.clone();
+            scratch
+                .transact("scratch", "plate", |t| {
+                    for o in &param_objects {
+                        t.add(o.clone())?;
+                    }
+                    Ok::<_, DocError>(())
+                })
+                .map_err(fail)?;
+            scratch.recompute(&s.features);
+            let val = |n: &str| -> Result<f64, OpError> {
+                if let ObjectState::Error(m) =
+                    scratch.state(scratch.by_name(n).map(|o| o.id).unwrap_or_else(ObjectId::new))
+                {
+                    return Err(fail(format!("{n}: {m}")));
+                }
+                let q = EvalContext::evaluate_in(&scratch, n).map_err(|e| fail(format!("{n}: {e}")))?;
+                Ok(q.base_value())
+            };
+            let (w, h, t) = (val(&pw)?, val(&ph)?, val(&pt)?);
+            for (n, v) in [(&pw, w), (&ph, h), (&pt, t)] {
+                if !(v.is_finite() && v > 0.0) {
+                    return Err(fail(format!("{n} must be positive, got {v} mm")));
+                }
+            }
+            let hole = if with_holes {
+                let (d, m) = (val(&pd)?, val(&pm)?);
+                if !(d.is_finite() && d > 0.0) {
+                    return Err(fail(format!("{pd} must be positive")));
+                }
+                if m - d / 2.0 <= 0.0 || w - 2.0 * m <= d || h - 2.0 * m <= d {
+                    return Err(fail(format!(
+                        "the holes (Ø{d} mm at {m} mm from the edges) do not fit in a \
+                         {w} × {h} mm plate"
+                    )));
+                }
+                Some((d, m))
+            } else {
+                None
+            };
+            let (sketch, dims, holes) = plate_sketch(w, h, hole, &pw, &ph, &pd, &pm)?;
+            let mut sk = Object::new(SKETCH_KIND, sketch_name.clone()).with(
+                "sketch",
+                Value::Json(serde_json::to_value(&sketch).map_err(fail)?),
+            );
+            for (k, v) in dims {
+                sk = sk.with(k, v);
+            }
+            let sketch_id = sk.id;
+            let mut ex = Object::new(EXTRUDE_KIND, base.clone())
+                .with("profile", Value::Ref(sketch_id))
+                .with("distance", Value::Expr(pt.clone()))
+                .with("operation", Value::Text("new".into()));
+            if let Some(pl) = &p.plane {
+                ex = ex.with("plane", Value::Text(pl.trim().to_ascii_uppercase()));
+            }
+            if let Some(m) = &p.material {
+                ex = ex.with("material", Value::Text(m.clone()));
+            }
+            let origin = s.origin.clone();
+            s.doc.transact(format!("Plate {base}"), origin, |t| {
+                for o in param_objects {
+                    t.add(o)?;
+                }
+                t.add(sk)?;
+                t.add(ex)?;
+                Ok::<_, DocError>(())
+            })?;
+            Ok(PlateResult {
+                body: base,
+                sketch: sketch_name,
+                parameters: params.into_iter().map(|(n, _)| n).collect(),
+                holes,
+            })
+        },
+    ));
+}
