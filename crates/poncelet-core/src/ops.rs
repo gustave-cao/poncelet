@@ -1224,7 +1224,9 @@ pub fn register_design_ops(r: &mut Registry) {
                 name
             };
             let bytes = write_mesh(&mesh, &name, format)?;
-            std::fs::write(&p.path, &bytes).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            if !s.dry_run {
+                std::fs::write(&p.path, &bytes).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            }
             Ok(ExportResult {
                 path: p.path.clone(),
                 format: format.into(),
