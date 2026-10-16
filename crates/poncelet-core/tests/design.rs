@@ -77,6 +77,8 @@ fn plate(s: &mut Session) -> Vec<u64> {
     );
     assert_eq!(ex["name"], "Extrude1");
     assert_eq!(ex["body"], "Extrude1");
+    assert_eq!(ex["created"][0]["kind"], "design.extrude");
+    assert_eq!(ex["created"][0]["name"], "Extrude1");
     rect["lines"]
         .as_array()
         .expect("lines")
@@ -713,4 +715,20 @@ fn plate_operation_and_rebuild_profiler() {
 
     let mats = run(&mut s, "design.material.list", json!({}));
     assert_eq!(mats.as_array().expect("materials").len(), 6);
+}
+
+#[test]
+fn plate_reports_every_created_object() {
+    let mut s = session();
+    let res = exec(
+        &mut s,
+        "design.plate",
+        json!({"width": 60, "height": 40, "thickness": 5}),
+    );
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    let listed = res.result["created"].as_array().expect("created").len();
+    assert_eq!(listed, s.doc.len(), "every object of the plate is listed");
+    assert_eq!(res.created.len(), listed, "registry adds nothing missing");
+    assert!(res.created.iter().any(|c| c.kind == "design.extrude"));
+    assert!(res.created.iter().any(|c| c.kind == "sketch.sketch"));
 }

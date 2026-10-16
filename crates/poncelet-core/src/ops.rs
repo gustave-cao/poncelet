@@ -9,7 +9,7 @@ use crate::material::{
     DEFAULT_MATERIAL, MATERIALS, Material, base_to_g_cm3, g_cm3_to_base, material, unknown_material,
 };
 use crate::profile::{ProfileSummary, SketchPlane, diagnose};
-use gustave_api::{OpError, Registry, Risk, Session, TypedOp};
+use gustave_api::{Created, OpError, Registry, Risk, Session, TypedOp};
 use gustave_document::{DocError, Document, EvalContext, Object, ObjectId, ObjectState, Value};
 use gustave_math::Point2;
 use gustave_sketch::{CircularId, Constraint, PointId, Sketch};
@@ -194,8 +194,9 @@ fn common_props(
     Ok(o)
 }
 
-fn add_object(s: &mut Session, o: Object, label: String) -> Result<Created, OpError> {
+fn add_object(s: &mut Session, o: Object, label: String) -> Result<FeatureCreated, OpError> {
     let name = o.name.clone();
+    let created = vec![Created::object(&o)];
     let origin = s.origin.clone();
     s.doc.transact(label, origin, |t| t.add(o))?;
     let body = find_body(&s.doc, &name).map(|b| b.name).unwrap_or_default();
@@ -206,10 +207,11 @@ fn add_object(s: &mut Session, o: Object, label: String) -> Result<Created, OpEr
         .unwrap_or_default()
         .as_str()
         .to_string();
-    Ok(Created {
+    Ok(FeatureCreated {
         name,
         body,
         operation,
+        created,
     })
 }
 
@@ -247,13 +249,16 @@ struct ExtrudeOpParams {
 }
 
 #[derive(Serialize, JsonSchema)]
-struct Created {
+struct FeatureCreated {
     /// Name of the new feature.
     name: String,
     /// Body it belongs to.
     body: String,
     /// Operation (`new`, `join`, `cut`, `intersect`).
     operation: String,
+    /// Objects created by the call (uniform form; empty when an existing feature was
+    /// changed).
+    created: Vec<Created>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -614,6 +619,8 @@ struct PlateResult {
     parameters: Vec<String>,
     /// Number of holes.
     holes: usize,
+    /// Objects created: parameters, sketch and extrusion (uniform form).
+    created: Vec<Created>,
 }
 
 /// Picks the feature whose shape is wanted: `feature`, else the tip of `body`.
@@ -1036,12 +1043,13 @@ pub fn register_design_ops(r: &mut Registry) {
                     t.set(id, "operation", Some(Value::Text(op.as_str().into())))?;
                     t.set(id, "target", target.map(Value::Ref))
                 })?;
-            Ok(Created {
+            Ok(FeatureCreated {
                 name: p.feature.clone(),
                 body: find_body(&s.doc, &p.feature)
                     .map(|b| b.name)
                     .unwrap_or_default(),
                 operation: op.as_str().into(),
+                created: Vec::new(),
             })
         },
     ));
@@ -1678,6 +1686,11 @@ pub fn register_design_ops(r: &mut Registry) {
             if let Some(m) = &p.material {
                 ex = ex.with("material", Value::Text(m.clone()));
             }
+            let created: Vec<Created> = param_objects
+                .iter()
+                .chain([&sk, &ex])
+                .map(Created::object)
+                .collect();
             let origin = s.origin.clone();
             s.doc.transact(format!("Plate {base}"), origin, |t| {
                 for o in param_objects {
@@ -1692,6 +1705,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 sketch: sketch_name,
                 parameters: params.into_iter().map(|(n, _)| n).collect(),
                 holes,
+                created,
             })
         },
     ));

@@ -83,6 +83,12 @@ le bruit d'arrondi du solveur ne change ni les solides ni leur `shape_key`
 | `design.body.list`, `design.material.list` | read | Corps et matériaux |
 | `design.profile_rebuild` | read | Profileur de reconstruction : temps par objet, part, conseils |
 
+Les opérations qui créent (`design.extrude`, `design.revolve`, `design.plate`) renvoient
+la liste uniforme `created` (`{kind, id, name}` pour chaque objet : paramètres, esquisse,
+fonction). Une esquisse se trace aussi en une seule opération (`sketch.draw`, une entité et
+ses contraintes inférées en un pas d'annulation), et plusieurs opérations se regroupent en
+une transaction annulable d'un coup avec `core.batch`.
+
 Les erreurs sont attachées aux objets et formulées pour l'utilisateur, par exemple :
 `profile `Sketch2` is not a valid region: open loop near (12.0, 4.5) mm: the end of line
 E5 is not connected to anything`, `profile `S` is over-constrained (…)`,
@@ -126,4 +132,3 @@ poncelet-cli run design.profile_rebuild -d plaque.gustaveproj
   (pas encore de « passage » de la forme précédente, ni de barre de reprise).
 - Les opérations lisent le cache global : une session doit utiliser
   `poncelet_core::features()` (c'est le cas de `poncelet-cli`).
-- `design.export` écrit son fichier même en aperçu à blanc (`--dry-run`).
