@@ -173,3 +173,122 @@ fn step_export_and_import_from_the_command_line() {
     assert!((v0 - v1).abs() < 1e-6 * v0, "{v0} vs {v1}");
     poncelet(&["check", "-d", d2]);
 }
+
+#[test]
+fn fillet_chamfer_and_repair_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("rounded.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    poncelet(&["new", d]);
+    let ops = poncelet(&["ops", "list"]);
+    for op in [
+        "design.edge.list",
+        "design.fillet",
+        "design.chamfer",
+        "design.repair.list",
+        "design.repair",
+    ] {
+        assert!(ops.contains(op), "{op} missing");
+    }
+    let describe = json(&["ops", "describe", "design.fillet"]);
+    assert!(describe.to_string().contains("radius"), "{describe}");
+    poncelet(&[
+        "run",
+        "design.plate",
+        "-d",
+        d,
+        "-p",
+        r#"{"width":80,"height":50,"thickness":10,"hole_diameter":8}"#,
+    ]);
+    // Edges of the top face: 4 straight outer edges and 4 closed hole rims.
+    let top = json(&[
+        "run",
+        "design.edge.list",
+        "-d",
+        d,
+        "-p",
+        r#"{"face":"Plate/end"}"#,
+    ]);
+    let edges = top["result"]["edges"].as_array().expect("edges");
+    assert_eq!(edges.len(), 8, "{top}");
+    assert_eq!(edges.iter().filter(|e| e["closed"] == true).count(), 4);
+    // Preview, then round every edge of the top face (the document is saved between
+    // calls: the references go through the file).
+    let p = r#"{"faces":["Plate/end"],"radius":"1.5 mm"}"#;
+    let dry = json(&["run", "design.fillet", "-d", d, "-p", p, "--dry-run"]);
+    assert_eq!(dry["dry_run"], true);
+    let bodies = json(&["run", "design.body.list", "-d", d]);
+    assert_eq!(bodies["result"][0]["tip"], "Plate", "dry run kept nothing");
+    let r = json(&["run", "design.fillet", "-d", d, "-p", p]);
+    assert_eq!(r["result"]["name"], "Fillet1");
+    assert_eq!(r["result"]["edges"].as_array().expect("edges").len(), 8);
+    let mass = |d: &str| {
+        json(&["run", "design.mass_properties", "-d", d])["result"]["bodies"][0]["volume_mm3"]
+            .as_f64()
+            .expect("volume")
+    };
+    let v1 = mass(d);
+    // A parameter change rebuilds the fillet from the stored references.
+    poncelet(&[
+        "run",
+        "core.parameter.set",
+        "-d",
+        d,
+        "-p",
+        r#"{"name":"Plate_thickness","value":"12 mm","unit":"mm"}"#,
+    ]);
+    let v2 = mass(d);
+    let hole = std::f64::consts::PI * 16.0;
+    assert!(
+        (v2 - v1 - 2.0 * (80.0 * 50.0 - 4.0 * hole)).abs() < 5.0,
+        "{v1} → {v2}"
+    );
+    // Chamfer one bottom edge, 2 mm on the bottom face at 30°.
+    let bottom = json(&[
+        "run",
+        "design.edge.list",
+        "-d",
+        d,
+        "-p",
+        r#"{"face":"Plate/start"}"#,
+    ]);
+    let straight = bottom["result"]["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .find(|e| e["closed"] == false)
+        .and_then(|e| e["id"].as_str())
+        .expect("straight edge")
+        .to_string();
+    let p = serde_json::json!({
+        "edges": [straight],
+        "distance": 2,
+        "angle": 30,
+        "reference_face": "Plate/start",
+    })
+    .to_string();
+    let r = json(&["run", "design.chamfer", "-d", d, "-p", &p]);
+    assert_eq!(r["result"]["operation"], "chamfer");
+    let list = json(&["run", "design.repair.list", "-d", d]);
+    assert_eq!(list["result"]["needs_repair"], 0, "{list}");
+    poncelet(&["check", "-d", d]);
+    let step = dir.path().join("rounded.step");
+    let params = format!(r#"{{"path":{:?}}}"#, step);
+    json(&["run", "design.export", "-d", d, "-p", &params]);
+    let text = std::fs::read_to_string(&step).expect("STEP written");
+    assert!(text.contains("MANIFOLD_SOLID_BREP"));
+    // A repair of a reference that does not exist fails with the reason.
+    let out = Command::new(env!("CARGO_BIN_EXE_poncelet-cli"))
+        .args([
+            "run",
+            "design.repair",
+            "-d",
+            d,
+            "-p",
+            r#"{"feature":"Fillet1","reference":5}"#,
+        ])
+        .output()
+        .expect("run");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not exist"));
+}

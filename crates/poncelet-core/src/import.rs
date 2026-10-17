@@ -112,6 +112,7 @@ impl Engine {
                 operation,
                 material,
                 cached: true,
+                extra: Vec::new(),
             });
         }
         let mesh = mesh_from_json(json, &o.name)?;
@@ -129,6 +130,7 @@ impl Engine {
             operation,
             material,
             cached: false,
+            extra: Vec::new(),
         })
     }
 }

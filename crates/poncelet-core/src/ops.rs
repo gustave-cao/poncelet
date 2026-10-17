@@ -27,13 +27,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-fn fail(e: impl std::fmt::Display) -> OpError {
+pub(crate) fn fail(e: impl std::fmt::Display) -> OpError {
     OpError::Failed(e.to_string())
 }
 
 /// Converts a caller value into a document value: numbers get `unit`; strings are
 /// expressions (a leading `=` is optional), e.g. `"12 mm"`, `"thickness * 2"`.
-fn expr_value(v: &serde_json::Value, what: &str, unit: &str) -> Result<Value, OpError> {
+pub(crate) fn expr_value(v: &serde_json::Value, what: &str, unit: &str) -> Result<Value, OpError> {
     match v {
         serde_json::Value::Number(n) => {
             let x = n
@@ -63,7 +63,7 @@ fn expr_source(v: &serde_json::Value, what: &str, unit: &str) -> Result<String, 
     })
 }
 
-fn recompute(s: &mut Session) {
+pub(crate) fn recompute(s: &mut Session) {
     s.doc.recompute(&s.features);
 }
 
@@ -78,7 +78,11 @@ fn sketch_id(s: &Session, name: &str) -> Result<ObjectId, OpError> {
     Ok(o.id)
 }
 
-fn new_name(s: &Session, given: Option<String>, prefix: &str) -> Result<String, OpError> {
+pub(crate) fn new_name(
+    s: &Session,
+    given: Option<String>,
+    prefix: &str,
+) -> Result<String, OpError> {
     match given {
         Some(n) => {
             if s.doc.by_name(&n).is_some() {
@@ -141,12 +145,7 @@ fn resolve_target(
             if steps > 10_000 {
                 break;
             }
-            cur = doc.get(id).and_then(|o| match o.props.get("target") {
-                Some(Value::Ref(t)) if operation_of(o).is_ok_and(|op| op != Operation::New) => {
-                    Some(*t)
-                }
-                _ => None,
-            });
+            cur = doc.get(id).and_then(crate::feature::chain_target);
         }
     }
     Ok(Some(tip))
@@ -721,7 +720,22 @@ fn select_feature(s: &Session, sel: &ShapeSelector) -> Result<ObjectId, OpError>
     }
 }
 
-fn shape(s: &mut Session, id: ObjectId) -> Result<Arc<BuiltShape>, OpError> {
+/// Feature whose shape is wanted: `feature`, else the tip of `body` (or of the only body).
+pub(crate) fn select_feature_by(
+    s: &Session,
+    body: Option<&str>,
+    feature: Option<&str>,
+) -> Result<ObjectId, OpError> {
+    select_feature(
+        s,
+        &ShapeSelector {
+            body: body.map(str::to_string),
+            feature: feature.map(str::to_string),
+        },
+    )
+}
+
+pub(crate) fn shape(s: &mut Session, id: ObjectId) -> Result<Arc<BuiltShape>, OpError> {
     feature_shape(&mut s.doc, &s.features, id).map_err(fail)
 }
 
@@ -975,6 +989,7 @@ fn plate_sketch(
 
 /// Registers the `design.*` operations.
 pub fn register_design_ops(r: &mut Registry) {
+    crate::dressup_ops::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",
@@ -1098,6 +1113,12 @@ pub fn register_design_ops(r: &mut Registry) {
         )],
         |s, p: SetOperationParams| {
             let o = s.doc.resolve(&p.feature)?;
+            if crate::dressup::is_dressup_kind(&o.kind) {
+                return Err(fail(format!(
+                    "`{}` is a {}: it always modifies its target body (no operation to set)",
+                    p.feature, o.kind
+                )));
+            }
             if !is_design_kind(&o.kind) {
                 return Err(fail(format!(
                     "`{}` is a {}, not a body feature",

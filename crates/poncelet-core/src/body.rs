@@ -6,9 +6,9 @@
 //! after its first feature.
 
 use crate::cache::{BuiltShape, ShapeCache, key_from_text};
-use crate::feature::{Operation, is_design_kind, operation_of};
+use crate::feature::is_design_kind;
 use gustave_document::{Document, FeatureRegistry, Object, ObjectId, ObjectState, Value};
-use kernel_api::{FaceRole, TopoId};
+use kernel_api::TopoId;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -35,10 +35,7 @@ impl Body {
 }
 
 fn target_of(o: &Object) -> Option<ObjectId> {
-    match (operation_of(o), o.props.get("target")) {
-        (Ok(op), Some(Value::Ref(id))) if op != Operation::New => Some(*id),
-        _ => None,
-    }
+    crate::feature::chain_target(o)
 }
 
 /// Bodies of a document, in the order of their tips.
@@ -145,58 +142,18 @@ pub fn feature_shape(
 }
 
 /// Parses the text form of a [`TopoId`] (as printed by its `Display`): `F/start`,
-/// `F/end`, `F/side[l:s]`, `F/rev[l:s]`, `F/in<k>(<name>)`, `F/imported[i]`.
+/// `F/end`, `F/side[l:s]`, `F/rev[l:s]`, `F/in<k>(<name>)`, `F/imported[i]`,
+/// `F/fillet[<edge>]`, `F/chamfer[<edge>]`, `F/corner[<vertex>]`.
 pub fn parse_topo_id(text: &str) -> Result<TopoId, String> {
-    let bad = || format!("`{text}` is not a face name (e.g. `Extrude1/side[2:5]`)");
-    let t = text.trim();
-    let (feature, role) = t.split_once('/').ok_or_else(bad)?;
-    if feature.is_empty() {
-        return Err(bad());
-    }
-    let pair = |inner: &str| -> Option<(u32, u32)> {
-        let (a, b) = inner.split_once(':')?;
-        Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
-    };
-    let role = if role == "start" {
-        FaceRole::StartCap
-    } else if role == "end" {
-        FaceRole::EndCap
-    } else if let Some(inner) = role.strip_prefix("side[").and_then(|r| r.strip_suffix(']')) {
-        let (l, s) = pair(inner).ok_or_else(bad)?;
-        FaceRole::Side {
-            loop_index: l,
-            segment_index: s,
-        }
-    } else if let Some(inner) = role.strip_prefix("rev[").and_then(|r| r.strip_suffix(']')) {
-        let (l, s) = pair(inner).ok_or_else(bad)?;
-        FaceRole::Revolved {
-            loop_index: l,
-            segment_index: s,
-        }
-    } else if let Some(inner) = role
-        .strip_prefix("imported[")
-        .and_then(|r| r.strip_suffix(']'))
-    {
-        FaceRole::Imported {
-            index: inner.trim().parse().map_err(|_| bad())?,
-        }
-    } else if let Some(rest) = role.strip_prefix("in") {
-        let open = rest.find('(').ok_or_else(bad)?;
-        let input: u32 = rest[..open].parse().map_err(|_| bad())?;
-        let inner = rest[open + 1..].strip_suffix(')').ok_or_else(bad)?;
-        FaceRole::FromInput {
-            input,
-            original: Box::new(parse_topo_id(inner)?),
-        }
-    } else {
-        return Err(bad());
-    };
-    Ok(TopoId::new(feature, role))
+    text.trim()
+        .parse::<TopoId>()
+        .map_err(|_| format!("`{text}` is not a face name (e.g. `Extrude1/side[2:5]`)"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kernel_api::FaceRole;
 
     #[test]
     fn topo_ids_roundtrip_through_text() {

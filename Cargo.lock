@@ -486,6 +486,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gustave-topo-naming"
+version = "0.1.0"
+dependencies = [
+ "gustave-math",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "gustave-units"
 version = "0.1.0"
 dependencies = [
@@ -600,6 +609,7 @@ version = "0.1.0"
 dependencies = [
  "gustave-geom",
  "gustave-math",
+ "gustave-topo-naming",
  "serde",
  "serde_json",
  "thiserror",

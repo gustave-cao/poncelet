@@ -47,7 +47,21 @@ const MAX_CHAIN: usize = 256;
 
 /// Returns `true` for object kinds that produce a solid.
 pub fn is_design_kind(kind: &str) -> bool {
-    kind == EXTRUDE_KIND || kind == REVOLVE_KIND || kind == crate::import::IMPORT_KIND
+    kind == EXTRUDE_KIND
+        || kind == REVOLVE_KIND
+        || kind == crate::import::IMPORT_KIND
+        || crate::dressup::is_dressup_kind(kind)
+}
+
+/// The previous version of the body that a design feature modifies (`target` of a
+/// join/cut/intersect, always for a fillet or chamfer).
+pub(crate) fn chain_target(o: &Object) -> Option<ObjectId> {
+    let modifies = crate::dressup::is_dressup_kind(&o.kind)
+        || operation_of(o).is_ok_and(|op| op != Operation::New);
+    match o.props.get("target") {
+        Some(Value::Ref(id)) if modifies => Some(*id),
+        _ => None,
+    }
 }
 
 /// What a feature does with its tool solid.
@@ -158,7 +172,7 @@ fn source_text(v: &Value) -> String {
 
 /// Evaluates a quantity property and checks its dimension. Plain numbers are accepted
 /// in base units when `plain_ok` (mm for lengths).
-fn quantity_prop(
+pub(crate) fn quantity_prop(
     ctx: &EvalContext<'_>,
     o: &Object,
     key: &str,
@@ -257,15 +271,15 @@ fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchInput, String
 
 /// The previous version of the body a feature modifies.
 pub(crate) struct TargetInput {
-    id: ObjectId,
-    name: String,
-    key: u64,
-    body: String,
-    material: Option<String>,
-    density: Option<f64>,
+    pub(crate) id: ObjectId,
+    pub(crate) name: String,
+    pub(crate) key: u64,
+    pub(crate) body: String,
+    pub(crate) material: Option<String>,
+    pub(crate) density: Option<f64>,
 }
 
-fn target_input(
+pub(crate) fn target_input(
     ctx: &EvalContext<'_>,
     o: &Object,
     op: Operation,
@@ -455,6 +469,8 @@ pub(crate) struct Evaluated {
     pub(crate) operation: Operation,
     pub(crate) material: (String, f64),
     pub(crate) cached: bool,
+    /// Additional outputs (resolved edge references of a fillet / chamfer).
+    pub(crate) extra: Vec<(String, Value)>,
 }
 
 pub(crate) fn kernel_error(e: KernelError) -> String {
@@ -561,6 +577,9 @@ impl Engine {
         if o.kind == crate::import::IMPORT_KIND {
             return self.evaluate_import(ctx, o);
         }
+        if crate::dressup::is_dressup_kind(&o.kind) {
+            return self.evaluate_dressup(ctx, o, depth);
+        }
         let operation = operation_of(o)?;
         let (plane, offset) = placement(ctx, o)?;
         let sketch = sketch_input(ctx, o)?;
@@ -615,6 +634,7 @@ impl Engine {
                 operation,
                 material,
                 cached: true,
+                extra: Vec::new(),
             });
         }
 
@@ -677,6 +697,7 @@ impl Engine {
             operation,
             material,
             cached: false,
+            extra: Vec::new(),
         })
     }
 
@@ -690,10 +711,11 @@ impl Engine {
         let mut out = Outputs::new();
         out.insert("shape_key".into(), Value::Text(key_to_text(ev.key)));
         out.insert("body".into(), Value::Text(ev.body));
-        out.insert(
-            "operation".into(),
-            Value::Text(ev.operation.as_str().into()),
-        );
+        let operation = crate::dressup::operation_label(&o.kind).unwrap_or(ev.operation.as_str());
+        out.insert("operation".into(), Value::Text(operation.into()));
+        for (k, v) in ev.extra.clone() {
+            out.insert(k, v);
+        }
         out.insert(
             "volume".into(),
             Value::Quantity(Quantity::from_base(m.volume, Dimension::VOLUME)),

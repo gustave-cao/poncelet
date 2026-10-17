@@ -6,7 +6,10 @@
 //!   starting a new body (`operation = new`) or producing the next version of a target
 //!   body (`join`, `cut`, `intersect`) — see [`feature`] for the properties;
 //! - `design.import` objects hold a non-parametric body read from a STEP file (closed
-//!   mesh stored in the document, faces named `<object>/imported[i]`).
+//!   mesh stored in the document, faces named `<object>/imported[i]`);
+//! - `design.fillet` and `design.chamfer` objects round or bevel edges of a target body,
+//!   referenced by persistent names resolved at every recompute (see [`dressup`]); a
+//!   lost reference puts the feature in the "needs repair" state.
 //!
 //! Recompute converts the solved sketch geometry into kernel profiles whose segment tags
 //! are the sketch entity ids, so persistent face names such as `Extrude1/side[2:5]` do
@@ -20,6 +23,8 @@
 
 mod body;
 mod cache;
+pub mod dressup;
+mod dressup_ops;
 pub mod feature;
 mod import;
 mod material;
@@ -28,6 +33,10 @@ mod profile;
 
 pub use body::{Body, bodies, feature_shape, find_body, last_body_tip, parse_topo_id};
 pub use cache::{BuiltShape, CacheStats, ShapeCache, key_from_text, key_to_text};
+pub use dressup::{
+    CHAMFER_KIND, ChamferFeature, EdgeSelection, FILLET_KIND, FilletFeature, SelectKind,
+    is_dressup_kind,
+};
 pub use feature::{
     EXTRUDE_KIND, ExtrudeFeature, Operation, REVOLVE_KIND, RevolveFeature, SKETCH_KIND,
     is_design_kind,
@@ -57,6 +66,8 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(ExtrudeFeature::default());
     f.register(RevolveFeature::default());
     f.register(ImportFeature::default());
+    f.register(FilletFeature::default());
+    f.register(ChamferFeature::default());
     f
 }
 
