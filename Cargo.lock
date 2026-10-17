@@ -408,6 +408,7 @@ dependencies = [
  "gustave-units",
  "indexmap 2.14.2",
  "rayon",
+ "schemars",
  "serde",
  "serde_json",
  "thiserror",
@@ -498,6 +499,7 @@ version = "0.1.0"
 dependencies = [
  "gustave-document",
  "indexmap 2.14.2",
+ "schemars",
  "serde",
  "serde_json",
  "thiserror",
@@ -614,6 +616,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel-step"
+version = "0.1.0"
+dependencies = [
+ "gustave-math",
+ "kernel-api",
+ "kernel-mesh",
+ "thiserror",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.190"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -707,6 +719,7 @@ dependencies = [
  "gustave-vcs",
  "kernel-api",
  "kernel-mesh",
+ "kernel-step",
  "schemars",
  "serde",
  "serde_json",

@@ -47,7 +47,7 @@ const MAX_CHAIN: usize = 256;
 
 /// Returns `true` for object kinds that produce a solid.
 pub fn is_design_kind(kind: &str) -> bool {
-    kind == EXTRUDE_KIND || kind == REVOLVE_KIND
+    kind == EXTRUDE_KIND || kind == REVOLVE_KIND || kind == crate::import::IMPORT_KIND
 }
 
 /// What a feature does with its tool solid.
@@ -256,7 +256,7 @@ fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchInput, String
 }
 
 /// The previous version of the body a feature modifies.
-struct TargetInput {
+pub(crate) struct TargetInput {
     id: ObjectId,
     name: String,
     key: u64,
@@ -422,7 +422,7 @@ fn placement(ctx: &EvalContext<'_>, o: &Object) -> Result<(SketchPlane, f64), St
 }
 
 /// Material id (or `custom`) and density (kg/mm³) of a feature.
-fn material_of(
+pub(crate) fn material_of(
     ctx: &EvalContext<'_>,
     o: &Object,
     target: Option<&TargetInput>,
@@ -457,7 +457,7 @@ pub(crate) struct Evaluated {
     pub(crate) cached: bool,
 }
 
-fn kernel_error(e: KernelError) -> String {
+pub(crate) fn kernel_error(e: KernelError) -> String {
     match e {
         KernelError::InvalidProfile(m) => {
             format!("invalid profile: {m} (loop and segment numbers are sketch entity ids)")
@@ -474,6 +474,14 @@ pub(crate) struct Engine {
 }
 
 impl Engine {
+    /// Engine on a shape cache with the default polyhedral kernel.
+    pub(crate) fn with_cache(cache: ShapeCache) -> Self {
+        Self {
+            cache,
+            kernel: MeshKernel::new(),
+        }
+    }
+
     fn tool_solid(
         &self,
         o: &Object,
@@ -549,6 +557,9 @@ impl Engine {
     ) -> Result<Evaluated, String> {
         if depth > MAX_CHAIN {
             return Err("body history is too deep to rebuild".into());
+        }
+        if o.kind == crate::import::IMPORT_KIND {
+            return self.evaluate_import(ctx, o);
         }
         let operation = operation_of(o)?;
         let (plane, offset) = placement(ctx, o)?;

@@ -18,6 +18,10 @@ use kernel_api::io::{
     GlbOptions, write_3mf, write_glb, write_obj, write_stl_ascii, write_stl_binary,
 };
 use kernel_api::{FaceDescriptor, FaceRef, MatchTolerance, Mesh, Resolution, resolve};
+use kernel_step::{
+    BrepKind, ExportOptions as StepOptions, ExportSolid, ImportOptions, Schema, read_step,
+    write_step,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -431,6 +435,10 @@ struct ExportParams {
     /// Body to export (default: every body, in one file).
     #[serde(default)]
     body: Option<String>,
+    /// STEP only: write `FACETED_BREP` (poly loops) instead of `MANIFOLD_SOLID_BREP`
+    /// with planar advanced faces.
+    #[serde(default)]
+    faceted: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -445,6 +453,65 @@ struct ExportResult {
     triangles: usize,
     /// Bodies written.
     bodies: Vec<String>,
+    /// STEP only: B-rep faces written (coplanar triangles of a face are merged).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    brep_faces: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ImportParams {
+    /// STEP file to read (`.step` / `.stp`, AP203/AP214/AP242).
+    path: String,
+    /// Format (`step`); inferred from the extension when omitted.
+    #[serde(default)]
+    format: Option<String>,
+    /// Name of the created body (with several solids: base name, numbered); default:
+    /// the product names of the file.
+    #[serde(default)]
+    name: Option<String>,
+    /// Maximum distance between the imported mesh and curved surfaces, in mm (default
+    /// 0.01).
+    #[serde(default)]
+    tolerance: Option<f64>,
+    /// Material of the imported bodies (see design.material.list; default steel).
+    #[serde(default)]
+    material: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ImportedBody {
+    /// Body (object) name in the document.
+    name: String,
+    /// Product name in the file.
+    product: String,
+    /// Assembly occurrence path in the file (empty for a single part).
+    occurrence: String,
+    /// STEP faces.
+    faces: usize,
+    /// Triangles of the imported mesh.
+    triangles: usize,
+    /// Volume (mm³).
+    volume_mm3: f64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ImportResult {
+    /// File read.
+    path: String,
+    /// Schemas declared by the file.
+    schemas: Vec<String>,
+    /// Length unit of the file, in mm.
+    length_unit_mm: f64,
+    /// Bodies created (non-parametric `design.import` objects).
+    bodies: Vec<ImportedBody>,
+    /// Solids that could not be imported as closed bodies, with the reason.
+    skipped: Vec<String>,
+    /// Entities met in the file and not supported, with their count.
+    unsupported: std::collections::BTreeMap<String, usize>,
+    /// Approximations and problems met while reading.
+    issues: Vec<String>,
+    /// Objects created (uniform form).
+    created: Vec<Created>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -753,9 +820,12 @@ fn export_format(p: &ExportParams) -> Result<&'static str, OpError> {
         "obj" => "obj",
         "glb" | "gltf" => "glb",
         "3mf" => "3mf",
+        "step" | "stp" | "step-ap214" | "p21" => "step",
+        "step-ap242" => "step-ap242",
         other => {
             return Err(fail(format!(
-                "unknown export format `{other}` (expected stl, stl-ascii, obj, glb or 3mf)"
+                "unknown export format `{other}` (expected stl, stl-ascii, obj, glb, 3mf, \
+                 step or step-ap242)"
             )));
         }
     })
@@ -1206,16 +1276,24 @@ pub fn register_design_ops(r: &mut Registry) {
 
     r.register(TypedOp::new(
         "design.export",
-        "Export bodies to a mesh file",
+        "Export bodies to a mesh or STEP file",
         "Writes one body or every body (merged in one file) as binary STL, ASCII STL, \
-         OBJ (one group per named face), binary glTF (.glb, scaled to metres) or 3MF. The \
-         format is inferred from the extension when `format` is omitted. Units: mm.",
+         OBJ (one group per named face), binary glTF (.glb, scaled to metres), 3MF or STEP \
+         (.step/.stp: AP214 by default, `step-ap242` for AP242; one B-rep solid per body, \
+         planar faces rebuilt from the named faces, several bodies as an assembly; \
+         `faceted` writes FACETED_BREP). The format is inferred from the extension when \
+         `format` is omitted. Units: mm. Nothing is written during a dry run.",
         Risk::Write,
         vec![
             ("Everything to 3MF", json!({"path": "part.3mf"})),
             (
                 "One body as ASCII STL",
                 json!({"path": "bracket.stl", "format": "stl-ascii", "body": "Base"}),
+            ),
+            ("Everything to STEP AP214", json!({"path": "part.step"})),
+            (
+                "AP242, faceted B-rep",
+                json!({"path": "part.stp", "format": "step-ap242", "faceted": true}),
             ),
         ],
         |s, p: ExportParams| {
@@ -1231,7 +1309,39 @@ pub fn register_design_ops(r: &mut Registry) {
             } else {
                 name
             };
-            let bytes = write_mesh(&mesh, &name, format)?;
+            let (bytes, brep_faces) = if format.starts_with("step") {
+                let solids: Vec<ExportSolid<'_>> = shapes
+                    .iter()
+                    .map(|(b, _, sh)| ExportSolid {
+                        name: b,
+                        mesh: sh.solid.mesh(),
+                        colour: None,
+                    })
+                    .collect();
+                let file_name = std::path::Path::new(&p.path)
+                    .file_name()
+                    .map_or_else(|| p.path.clone(), |f| f.to_string_lossy().to_string());
+                let opts = StepOptions {
+                    schema: if format == "step-ap242" {
+                        Schema::Ap242
+                    } else {
+                        Schema::Ap214
+                    },
+                    brep: if p.faceted {
+                        BrepKind::Faceted
+                    } else {
+                        BrepKind::Advanced
+                    },
+                    file_name,
+                    product_name: name.clone(),
+                    originating_system: "Gustave Poncelet".into(),
+                    ..StepOptions::default()
+                };
+                let (text, stats) = write_step(&solids, &opts).map_err(fail)?;
+                (text.into_bytes(), Some(stats.faces))
+            } else {
+                (write_mesh(&mesh, &name, format)?, None)
+            };
             if !s.dry_run {
                 std::fs::write(&p.path, &bytes).map_err(|e| fail(format!("{}: {e}", p.path)))?;
             }
@@ -1241,6 +1351,136 @@ pub fn register_design_ops(r: &mut Registry) {
                 bytes: bytes.len(),
                 triangles: mesh.triangle_count(),
                 bodies: shapes.iter().map(|(b, _, _)| b.clone()).collect(),
+                brep_faces,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.import",
+        "Import a STEP file as bodies",
+        "Reads a STEP file (.step/.stp, AP203/AP214/AP242) and creates one non-parametric \
+         body (`design.import` object) per placed solid: planar faces are kept exactly, \
+         cylindrical, conical, spherical, toroidal and B-spline faces are tessellated within \
+         `tolerance` (mm, default 0.01); units are converted to mm and assembly instances \
+         are placed. The geometry is stored in the document (the file is no longer needed). \
+         Solids that cannot be closed and unsupported entities are reported. Imported bodies \
+         can be cut, joined or intersected by later features.",
+        Risk::Write,
+        vec![
+            ("Import a part", json!({"path": "bracket.step"})),
+            (
+                "Import as aluminium, finer tessellation",
+                json!({"path": "housing.stp", "name": "Housing", "tolerance": 0.002, "material": "aluminium-6061"}),
+            ),
+        ],
+        |s, p: ImportParams| {
+            let format = match &p.format {
+                Some(f) => f.trim().to_ascii_lowercase(),
+                None => std::path::Path::new(&p.path)
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default(),
+            };
+            if !matches!(format.as_str(), "step" | "stp" | "p21") {
+                return Err(fail(format!(
+                    "unknown import format `{format}` (expected step: .step or .stp)"
+                )));
+            }
+            check_material(&p.material)?;
+            let tolerance = p.tolerance.unwrap_or(0.01);
+            if !(tolerance.is_finite() && tolerance > 0.0) {
+                return Err(fail("`tolerance` must be a positive length in mm"));
+            }
+            let bytes = std::fs::read(&p.path).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            let rep = read_step(
+                &bytes,
+                &ImportOptions {
+                    chordal_tolerance: tolerance,
+                    ..ImportOptions::default()
+                },
+            )
+            .map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            let mut skipped = Vec::new();
+            let mut objects = Vec::new();
+            let mut bodies_out = Vec::new();
+            let mut taken: Vec<String> = Vec::new();
+            let closed: Vec<_> = rep.solids.iter().filter(|x| x.closed).collect();
+            for sol in &rep.solids {
+                if !sol.closed {
+                    skipped.push(format!(
+                        "{} (#{}): not a closed solid after tessellation ({} of {} faces failed)",
+                        sol.name, sol.step_id, sol.failed_faces, sol.faces
+                    ));
+                }
+            }
+            if closed.is_empty() {
+                return Err(fail(format!(
+                    "{}: no closed solid could be imported ({})",
+                    p.path,
+                    skipped
+                        .iter()
+                        .chain(rep.issues.iter())
+                        .take(5)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )));
+            }
+            for sol in closed {
+                let wanted = match (&p.name, rep.solids.len()) {
+                    (Some(n), 1) => n.clone(),
+                    (Some(n), _) => format!("{n}1"),
+                    (None, _) => sol.name.clone(),
+                };
+                if let Some(n) = &p.name {
+                    if rep.solids.len() == 1 && s.doc.by_name(n).is_some() {
+                        return Err(fail(format!("an object named `{n}` already exists")));
+                    }
+                }
+                let name = crate::import::object_name(&s.doc, &wanted, &taken);
+                taken.push(name.clone());
+                let mut o = Object::new(crate::import::IMPORT_KIND, name.clone())
+                    .with("mesh", Value::Json(crate::import::mesh_to_json(&sol.mesh)))
+                    .with("source", Value::Text(p.path.clone()))
+                    .with("source_format", Value::Text("step".into()))
+                    .with("product", Value::Text(sol.name.clone()))
+                    .with("operation", Value::Text(Operation::New.as_str().into()));
+                if !sol.occurrence.is_empty() {
+                    o = o.with("occurrence", Value::Text(sol.occurrence.clone()));
+                }
+                if let Some(m) = &p.material {
+                    o = o.with("material", Value::Text(m.clone()));
+                }
+                bodies_out.push(ImportedBody {
+                    name,
+                    product: sol.name.clone(),
+                    occurrence: sol.occurrence.clone(),
+                    faces: sol.faces,
+                    triangles: sol.mesh.triangle_count(),
+                    volume_mm3: sol.mesh.volume(),
+                });
+                objects.push(o);
+            }
+            let created: Vec<Created> = objects.iter().map(Created::object).collect();
+            let origin = s.origin.clone();
+            let label = format!("Import {}", p.path);
+            s.doc.transact(label, origin, |t| {
+                for o in objects {
+                    t.add(o)?;
+                }
+                Ok::<(), DocError>(())
+            })?;
+            recompute(s);
+            Ok(ImportResult {
+                path: p.path.clone(),
+                schemas: rep.schemas,
+                length_unit_mm: rep.length_unit_mm,
+                bodies: bodies_out,
+                skipped,
+                unsupported: rep.unsupported,
+                issues: rep.issues,
+                created,
             })
         },
     ));

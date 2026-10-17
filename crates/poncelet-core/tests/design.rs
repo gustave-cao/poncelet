@@ -416,7 +416,7 @@ fn export_every_format_and_reread_stl() {
     let bad = poncelet_core::registry().execute(
         &mut s,
         "design.export",
-        json!({"path": dir.path().join("p.step")}),
+        json!({"path": dir.path().join("p.xyz")}),
         ExecOptions::default(),
     );
     assert!(bad.is_err());

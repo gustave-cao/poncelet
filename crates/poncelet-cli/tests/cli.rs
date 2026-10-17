@@ -118,3 +118,58 @@ fn errors_exit_with_a_message() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("open loop near"), "{err}");
 }
+
+#[test]
+fn step_export_and_import_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("plate.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    poncelet(&["new", d]);
+    let ops = poncelet(&["ops", "list"]);
+    assert!(ops.contains("design.import"));
+    poncelet(&[
+        "run",
+        "design.plate",
+        "-d",
+        d,
+        "-p",
+        r#"{"width":60,"height":40,"thickness":5,"hole_diameter":5}"#,
+    ]);
+    let step = dir.path().join("plate.step");
+    let params = format!(r#"{{"path":{:?}}}"#, step);
+    // Dry run: the result is computed, nothing is written.
+    let dry = json(&["run", "design.export", "-d", d, "-p", &params, "--dry-run"]);
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["result"]["format"], "step");
+    assert!(!step.exists());
+    let res = json(&["run", "design.export", "-d", d, "-p", &params]);
+    assert!(res["result"]["brep_faces"].as_u64().expect("faces") > 6);
+    let text = std::fs::read_to_string(&step).expect("STEP written");
+    assert!(text.starts_with("ISO-10303-21;"));
+    assert!(text.contains("MANIFOLD_SOLID_BREP('Plate'"));
+
+    // Import into a new document.
+    let doc2 = dir.path().join("imported.gustaveproj");
+    let d2 = doc2.to_str().expect("utf8");
+    poncelet(&["new", d2]);
+    let imp = format!(r#"{{"path":{:?},"name":"Copy"}}"#, step);
+    let dry = json(&["run", "design.import", "-d", d2, "-p", &imp, "--dry-run"]);
+    assert_eq!(dry["result"]["bodies"][0]["name"], "Copy");
+    let bodies = json(&["run", "design.body.list", "-d", d2]);
+    assert_eq!(
+        bodies["result"],
+        serde_json::json!([]),
+        "dry run kept nothing"
+    );
+    json(&["run", "design.import", "-d", d2, "-p", &imp]);
+    let mass = json(&["run", "design.mass_properties", "-d", d2]);
+    let b = &mass["result"]["bodies"][0];
+    assert_eq!(b["body"], "Copy");
+    let orig = json(&["run", "design.mass_properties", "-d", d]);
+    let v0 = orig["result"]["bodies"][0]["volume_mm3"]
+        .as_f64()
+        .expect("v0");
+    let v1 = b["volume_mm3"].as_f64().expect("v1");
+    assert!((v0 - v1).abs() < 1e-6 * v0, "{v0} vs {v1}");
+    poncelet(&["check", "-d", d2]);
+}

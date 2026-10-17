@@ -9,17 +9,17 @@ dans `gustave-ui`.
 - Spécification : `docs/04-APPLICATIONS.md` (Poncelet), `docs/01-ARCHITECTURE.md` §2–§4,
   `docs/12-IA.md`, `docs/13-FONCTIONNALITES-DIFFERENCIANTES.md` §1.2 du dépôt méta.
 - Statut : premières fonctions de pièce (extrusion, révolution, booléens, matériaux,
-  propriétés de masse, exports maillés, profileur de reconstruction).
+  propriétés de masse, exports maillés et STEP, import STEP, profileur de reconstruction).
 
 ## Crates
 
 | Crate | Rôle |
 |---|---|
-| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
+| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, corps importés `design.import`, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
 | `poncelet-cli` | Binaire `poncelet-cli` : la CLI Gustave (`gustave_cli::main_with`, nom affiché `poncelet`) avec les opérations `design.*`. |
 
 Dépendances : `gustave-core` (document, API, esquisses, CLI) et `gustave-kernel`
-(`kernel-api`, `kernel-mesh`) par chemin + version ; `serde`, `serde_json`, `schemars` —
+(`kernel-api`, `kernel-mesh`, `kernel-step`) par chemin + version ; `serde`, `serde_json`, `schemars` —
 licences MIT/Apache-2.0, voir `deny.toml`.
 
 ## Modèle de document
@@ -32,6 +32,7 @@ Une pièce vit dans un document Gustave ordinaire, à côté de ses paramètres
 | `design.extrude` | `profile` (référence à une esquisse), `distance` (expression de longueur), `symmetric`, `direction` (`normal`/`reverse`) |
 | `design.revolve` | `profile`, `axis` (`X`, `Y` ou identifiant d'une ligne de l'esquisse, ex. `E5`), `angle` (expression d'angle, 360 deg par défaut) |
 | communes | `plane` (`XY` par défaut, `XZ`, `YZ`), `plane_offset`, `operation` (`new`, `join`, `cut`, `intersect`), `target` (référence au corps visé), `material` ou `density` |
+| `design.import` | Corps **non paramétrique** importé d'un STEP : `mesh` (maillage fermé en JSON compact, stocké dans le document : le fichier source n'est plus nécessaire), `source`, `source_format`, `product`, `occurrence` (chemin d'assemblage), `material` ou `density` ; toujours `operation = new` |
 
 **Corps** : une fonction `new` crée un corps (qui porte son nom) ; chaque `join`, `cut`
 ou `intersect` produit la version suivante de son corps cible. La version courante d'un
@@ -74,7 +75,8 @@ le bruit d'arrondi du solveur ne change ni les solides ni leur `shape_key`
 | `design.set_operation` | write | Changer `operation` / `target` d'une fonction |
 | `design.material.set` | write | Matériau ou densité d'un corps |
 | `design.plate` | write | Paramètres + esquisse rectangulaire entièrement contrainte + 4 trous + extrusion, en un appel |
-| `design.export` | write | STL binaire/ASCII, OBJ, GLB, 3MF (un corps ou tous) |
+| `design.export` | write | STL binaire/ASCII, OBJ, GLB, 3MF, STEP (`.step`/`.stp` AP214, `step-ap242`, option `faceted`) — un corps ou tous ; rien n'est écrit en aperçu à blanc |
+| `design.import` | write | STEP → un corps `design.import` par solide placé (unités converties, occurrences d'assemblage, surfaces courbes maillées à `tolerance`), entités non prises en charge et solides non fermés signalés |
 | `design.face.list` | read | Faces avec nom persistant, aire, normale, centre |
 | `design.face.resolve` | read | Retrouver une face mémorisée |
 | `design.mass_properties` | read | Volume, aire, masse, centre de gravité, inerties, boîte englobante (surcharge de matériau/densité possible) |
@@ -88,6 +90,14 @@ la liste uniforme `created` (`{kind, id, name}` pour chaque objet : paramètres,
 fonction). Une esquisse se trace aussi en une seule opération (`sketch.draw`, une entité et
 ses contraintes inférées en un pas d'annulation), et plusieurs opérations se regroupent en
 une transaction annulable d'un coup avec `core.batch`.
+
+**STEP.** `design.export` écrit chaque corps comme un solide B-rep (`MANIFOLD_SOLID_BREP`
+à faces planes `ADVANCED_FACE` : les facettes coplanaires d'une même face nommée sont
+fusionnées, une face latérale d'extrusion reste une seule face ; plusieurs corps forment un
+assemblage), via `kernel-step`. `design.import` relit un STEP (AP203/AP214/AP242) : les faces
+planes sont reprises exactement, les surfaces courbes maillées à la tolérance demandée ; les
+faces du corps importé s'appellent `<corps>/imported[i]` et le corps peut ensuite être
+percé, assemblé ou intersecté par des fonctions ordinaires (`target`).
 
 Les erreurs sont attachées aux objets et formulées pour l'utilisateur, par exemple :
 `profile `Sketch2` is not a valid region: open loop near (12.0, 4.5) mm: the end of line
@@ -109,6 +119,8 @@ poncelet-cli run core.parameter.set -d plaque.gustaveproj \
   -p '{"name": "Plate_width", "value": "150 mm", "unit": "mm"}'
 poncelet-cli --json run design.mass_properties -d plaque.gustaveproj
 poncelet-cli run design.export -d plaque.gustaveproj -p '{"path": "plaque.3mf"}'
+poncelet-cli run design.export -d plaque.gustaveproj -p '{"path": "plaque.step"}'
+poncelet-cli run design.import -d autre.gustaveproj -p '{"path": "plaque.step", "name": "Copie"}' --dry-run
 poncelet-cli run design.profile_rebuild -d plaque.gustaveproj
 ```
 
@@ -123,7 +135,10 @@ poncelet-cli run design.profile_rebuild -d plaque.gustaveproj
 ## Limites connues
 
 - Noyau polyédrique : géométrie facettée (écart ≤ 0,01 mm), pas de congés, chanfreins,
-  coques ni dépouille ; pas d'import/export STEP.
+  coques ni dépouille. Le STEP exporté est donc à faces planes (un cylindre devient un
+  prisme de facettes) ; un corps importé est maillé (surfaces courbes approchées à la
+  tolérance) et n'a pas d'arbre de construction : seuls matériau/densité se modifient,
+  et réimporter le fichier crée un nouveau corps.
 - Les plans d'esquisse sont `XY`, `XZ`, `YZ` (avec décalage) ; pas encore de plan sur une
   face ni de répétitions.
 - Les noms de faces contiennent le nom de la fonction : renommer une fonction renomme ses

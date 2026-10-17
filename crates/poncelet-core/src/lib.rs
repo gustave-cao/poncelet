@@ -4,7 +4,9 @@
 //! - `sketch.sketch` objects (from `gustave-features`) hold constrained 2D profiles;
 //! - `design.extrude` and `design.revolve` objects turn a sketch into a solid, either
 //!   starting a new body (`operation = new`) or producing the next version of a target
-//!   body (`join`, `cut`, `intersect`) — see [`feature`] for the properties.
+//!   body (`join`, `cut`, `intersect`) — see [`feature`] for the properties;
+//! - `design.import` objects hold a non-parametric body read from a STEP file (closed
+//!   mesh stored in the document, faces named `<object>/imported[i]`).
 //!
 //! Recompute converts the solved sketch geometry into kernel profiles whose segment tags
 //! are the sketch entity ids, so persistent face names such as `Extrude1/side[2:5]` do
@@ -19,6 +21,7 @@
 mod body;
 mod cache;
 pub mod feature;
+mod import;
 mod material;
 mod ops;
 mod profile;
@@ -29,6 +32,7 @@ pub use feature::{
     EXTRUDE_KIND, ExtrudeFeature, Operation, REVOLVE_KIND, RevolveFeature, SKETCH_KIND,
     is_design_kind,
 };
+pub use import::{IMPORT_KIND, ImportFeature, mesh_from_json, mesh_to_json};
 pub use material::{DEFAULT_MATERIAL, MATERIALS, Material, base_to_g_cm3, g_cm3_to_base, material};
 pub use ops::register_design_ops;
 pub use profile::{
@@ -52,6 +56,7 @@ pub fn features() -> gustave_document::FeatureRegistry {
     let mut f = gustave_features::full_features();
     f.register(ExtrudeFeature::default());
     f.register(RevolveFeature::default());
+    f.register(ImportFeature::default());
     f
 }
 

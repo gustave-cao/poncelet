@@ -23,6 +23,7 @@ gustave-storage = { path = "../gustave-core/crates/gustave-storage", version = "
 gustave-cli = { path = "../gustave-core/crates/gustave-cli", version = "0.1" }
 kernel-api = { path = "../gustave-kernel/crates/kernel-api", version = "0.1" }
 kernel-mesh = { path = "../gustave-kernel/crates/kernel-mesh", version = "0.1" }
+kernel-step = { path = "../gustave-kernel/crates/kernel-step", version = "0.1" }
 poncelet-core = { path = "crates/poncelet-core", version = "0.1" }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: exact f64 parsing, so documents (sketch JSON) reload bit-identically.
@@ -43,4 +44,7 @@ unwrap_used = "warn"
 opt-level = 2
 
 [profile.dev.package.kernel-api]
+opt-level = 2
+
+[profile.dev.package.kernel-step]
 opt-level = 2
