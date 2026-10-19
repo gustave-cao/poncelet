@@ -266,6 +266,9 @@ fn capture(
 }
 
 fn state_of(s: &Session, id: ObjectId) -> (String, Option<String>) {
+    if s.doc.is_rolled_back(id) {
+        return ("rolled back".into(), None);
+    }
     match s.doc.state(id) {
         ObjectState::Ok => ("ok".into(), None),
         ObjectState::Error(m) if is_repair_message(&m) => ("needs repair".into(), Some(m)),
@@ -465,6 +468,7 @@ pub(crate) fn register(r: &mut Registry) {
                 .doc
                 .objects()
                 .filter(|o| is_dressup_kind(&o.kind) && !o.suppressed)
+                .filter(|o| p.feature.is_some() || !s.doc.is_rolled_back(o.id))
                 .filter(|o| p.feature.as_ref().is_none_or(|f| &o.name == f))
                 .cloned()
                 .collect();

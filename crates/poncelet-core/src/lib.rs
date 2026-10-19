@@ -31,7 +31,9 @@ mod material;
 mod ops;
 mod profile;
 
-pub use body::{Body, bodies, feature_shape, find_body, last_body_tip, parse_topo_id};
+pub use body::{
+    Body, bodies, feature_shape, find_body, last_body_tip, parse_topo_id, splice_into_chain,
+};
 pub use cache::{BuiltShape, CacheStats, ShapeCache, key_from_text, key_to_text};
 pub use dressup::{
     CHAMFER_KIND, ChamferFeature, EdgeSelection, FILLET_KIND, FilletFeature, SelectKind,
@@ -60,7 +62,9 @@ pub fn registry() -> gustave_api::Registry {
 }
 
 /// Feature registry: built-in features + Poncelet design features (using the global
-/// [`ShapeCache`], which the `design.*` operations read).
+/// [`ShapeCache`], which the `design.*` operations read), and the insertion hook that
+/// splices a feature inserted above the rollback bar into its body chain
+/// ([`splice_into_chain`]).
 pub fn features() -> gustave_document::FeatureRegistry {
     let mut f = gustave_features::full_features();
     f.register(ExtrudeFeature::default());
@@ -68,6 +72,7 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(ImportFeature::default());
     f.register(FilletFeature::default());
     f.register(ChamferFeature::default());
+    f.add_insert_hook("poncelet.chain", splice_into_chain);
     f
 }
 

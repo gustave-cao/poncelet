@@ -292,3 +292,72 @@ fn fillet_chamfer_and_repair_from_the_command_line() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("does not exist"));
 }
+
+/// Rollback bar from the command line: plate → fillet; roll back before the fillet,
+/// insert a pocket, roll forward: the fillet rebuilds on the pocketed plate.
+#[test]
+fn insert_a_pocket_before_a_fillet_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    for name in ["part.gustave", "part.gustaveproj"] {
+        let doc = dir.path().join(name);
+        let d = doc.to_str().expect("utf8");
+        let run = |op: &str, p: &str| json(&["run", op, "-d", d, "-p", p]);
+        poncelet(&["new", d]);
+        run(
+            "design.plate",
+            r#"{"width":100,"height":60,"thickness":"10 mm"}"#,
+        );
+        run(
+            "design.fillet",
+            r#"{"faces":["Plate/end"],"radius":"2 mm"}"#,
+        );
+        let full = run("design.mass_properties", "{}")["result"]["bodies"][0]["volume_mm3"]
+            .as_f64()
+            .expect("volume");
+        let bar = run("core.rollback.set", r#"{"position":"Fillet1"}"#);
+        assert_eq!(bar["result"]["rolled_back"], serde_json::json!(["Fillet1"]));
+        // Each command is a new process: the bar was saved with the document.
+        run("sketch.create", r#"{"name":"Pocket"}"#);
+        run(
+            "sketch.rectangle",
+            r#"{"sketch":"Pocket","width":"30 mm","height":"20 mm","corner":[35,20]}"#,
+        );
+        let cut = run(
+            "design.extrude",
+            r#"{"profile":"Pocket","distance":"4 mm","plane_offset":"10 mm","direction":"reverse","operation":"cut"}"#,
+        );
+        let cut_name = cut["result"]["name"].as_str().expect("name").to_string();
+        let list = run("core.object.list", "{}");
+        let order: Vec<&str> = list["result"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .filter_map(|o| o["name"].as_str())
+            .collect();
+        assert_eq!(order.last(), Some(&"Fillet1"), "{order:?}");
+        assert_eq!(order[order.len() - 2], cut_name, "{order:?}");
+        let summary = poncelet(&["summary", "-d", d, "--markdown"]);
+        assert!(
+            summary.contains("Rollback bar before **Fillet1**"),
+            "{summary}"
+        );
+
+        run("core.rollback.set", r#"{"position":"end"}"#);
+        let bodies = run("design.body.list", "{}");
+        assert_eq!(
+            bodies["result"][0]["features"],
+            serde_json::json!(["Plate", cut_name, "Fillet1"]),
+            "{bodies}"
+        );
+        let v = run("design.mass_properties", "{}")["result"]["bodies"][0]["volume_mm3"]
+            .as_f64()
+            .expect("volume");
+        // The pocket removes 30 × 20 × 4 mm³, and its rim is rounded too: the fillet takes
+        // every edge of the top face, re-resolved on the new solid (convex rim of 100 mm:
+        // (1 − π/4)·r² per mm; facets within the kernel tolerance).
+        let rim = (1.0 - std::f64::consts::PI / 4.0) * 4.0 * 100.0;
+        let removed = full - v;
+        assert!((removed - 2400.0 - rim).abs() < 10.0, "{removed}");
+        poncelet(&["check", "-d", d]);
+    }
+}

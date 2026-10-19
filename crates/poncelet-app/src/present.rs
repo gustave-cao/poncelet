@@ -2,9 +2,8 @@
 //! editable expressions (`distance`, `radius`, `angle`… — edits become
 //! `core.property.set`), references show the name of the referenced object, edge
 //! selections are listed by persistent name, the stored mesh of an imported body is
-//! summarised, and the rollback marker is hidden.
+//! summarised.
 
-use crate::model::ROLLBACK_PROP;
 use gustave_document::{Document, Object, Value};
 use gustave_shell::ObjectPresenter;
 use gustave_widgets::property_grid::{PropRow, PropValue};
@@ -22,7 +21,6 @@ impl ObjectPresenter for PonceletPresenter {
         value: &Value,
     ) -> Option<Vec<PropRow>> {
         match (key, value) {
-            (ROLLBACK_PROP, _) => Some(Vec::new()),
             (_, Value::Ref(id)) => {
                 let name = doc
                     .get(*id)
@@ -102,6 +100,5 @@ mod tests {
             rows.iter().filter(|r| r.key.starts_with("edges.")).count(),
             4
         );
-        assert!(rows.iter().all(|r| r.key != ROLLBACK_PROP));
     }
 }

@@ -94,6 +94,31 @@ Les coordonnées de l'esquisse sont recalées sur une grille de 1 nm avant la co
 le bruit d'arrondi du solveur ne change ni les solides ni leur `shape_key`
 (recalcul déterministe, y compris après enregistrement et rechargement).
 
+### Barre de reprise et insertion au milieu de l'arbre (cœur)
+L'arbre de construction est l'ordre des objets du document ; la barre de reprise est
+celle du cœur (`core.rollback.set`, ADR-0015) : les fonctions sous la barre sont mises de
+côté (non recalculées), le corps affiché est celui de la barre (`design.body.list`,
+`design.mass_properties`, `design.face.list` ignorent les fonctions mises de côté).
+Barre remontée, une fonction créée (`design.extrude`, `design.fillet`, esquisses,
+`design.plate`…) est **insérée** juste au-dessus de la barre et vise la pointe du corps à
+la barre ; la fonction mise de côté qui visait la même version du corps est
+**raccordée** à elle (crochet d'insertion `poncelet.chain`, même pas d'annulation). En
+redescendant la barre, les fonctions suivantes se reconstruisent sur la fonction
+insérée : un congé retrouve ses arêtes par le nommage persistant (nom exact → lignée →
+géométrie) ou passe « à réparer ». Exemple : plaque → congé ; barre avant le congé ;
+poche ; barre en fin : le congé arrondit aussi le bord de la poche s'il portait sur
+« toutes les arêtes de la face supérieure ».
+
+```sh
+poncelet-cli run core.rollback.set -d piece.gustave -p '{"position": "Fillet1"}'
+poncelet-cli run design.extrude -d piece.gustave -p '{"profile": "Poche", "distance": "4 mm", "plane_offset": "10 mm", "direction": "reverse", "operation": "cut"}'
+poncelet-cli run core.rollback.set -d piece.gustave -p '{"position": "end"}'
+```
+
+`core.object.move` réordonne une fonction si ses dépendances le permettent ; deux
+fonctions d'un même corps ne s'échangent pas (la seconde vise la première : erreur
+nommant la dépendance).
+
 ## Opérations (`design.*`)
 
 | Opération | Risque | Rôle |
@@ -207,12 +232,14 @@ reste : utile pour capturer un aperçu fantôme),
   désactivée) ; une fonction « à réparer » propose ses candidats (`design.repair.list`) et se
   reconnecte par `design.repair` depuis le panneau de propriétés, où les paramètres de la
   fonction s'éditent (expressions acceptées).
-- **Barre de reprise** : se glisse entre deux lignes de l'arbre. Le cœur n'ayant pas encore
-  de « position de reprise », elle s'appuie sur la désactivation existante : un seul
-  `core.batch` (une étape d'annulation) désactive les fonctions sous la barre et les marque
-  `rolled_back` ; « Tout recalculer » ou la barre en fin d'arbre ne réactive que celles-là.
-  Créer une fonction est refusé tant que la barre est remontée (le cœur ne sait pas encore
-  insérer à une position).
+- **Barre de reprise** : se glisse entre deux lignes de l'arbre et exécute
+  `core.rollback.set` (une étape d'annulation). Les fonctions sous la barre sont « mises de
+  côté » (ni recalculées ni affichées ; état distinct de la désactivation) ; « Tout
+  recalculer » ramène la barre en fin d'arbre. **Toute fonction créée pendant que la barre
+  est remontée s'insère juste au-dessus d'elle** ; le dialogue en montre l'aperçu, y compris
+  le rebranchement de la fonction suivante du même corps (`poncelet.chain`). En
+  redescendant la barre, les fonctions suivantes se recalculent par-dessus (ou passent « à
+  réparer » si leurs références ont disparu).
 
 ### Esquisse à la souris
 
@@ -278,7 +305,8 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-3d-light.png` / `poncelet-3d-dark.png` (`--demo --size 1280x800`),
 `poncelet-3d-selection.png` (`--show '3d:pick=Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5]'`),
 `poncelet-3d-fantome.png` (`--theme dark --show '3d:pick=Plaque/end & Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5];op=design.chamfer{"distance": "3 mm"}'`),
-`poncelet-3d-reprise.png` (`--show '3d:rollback=Plaque'`).
+`poncelet-3d-reprise.png` (`--show '3d:rollback=Plaque'`),
+`poncelet-3d-insertion.png` (`--show '3d:rollback=Plaque;op=design.chamfer{"faces": ["Plaque/end"], "distance": "2 mm"}'`).
 
 Dépendances système sous Linux/X11 : `libxkbcommon-x11-0` et `libxcb-xkb1` (winit),
 `libGL` (glow) et, pour wgpu sans GPU, `libegl1` + `libegl-mesa0` ; `xvfb` pour les tests
@@ -324,10 +352,12 @@ GUSTAVE_SKIP_GUI_TESTS=1 cargo test          # sans les tests sous Xvfb
 - Les noms de faces contiennent le nom de la fonction : renommer une fonction renomme ses
   faces (les références stockées passent alors par la correspondance géométrique).
 - Une fonction supprimée (`suppressed`) qui est la cible d'une autre bloque celle-ci
-  (pas encore de « passage » de la forme précédente, ni de barre de reprise).
+  (pas encore de « passage » de la forme précédente). Réordonner ne raccorde pas les
+  chaînes de corps (seule l'insertion à la barre le fait).
 - Application de bureau : picking par lancer de rayons CPU et non par tampon d'identifiants GPU
-  (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; barre de reprise fondée sur
-  la désactivation (pas d'insertion de fonction au milieu de l'arbre) ; pas encore de
+  (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; réordonner une fonction se fait
+  par l'opération `core.object.move` (palette, CLI), pas encore par glisser-déposer dans
+  l'arbre ; l'aperçu des modifications affiche les références en identifiants bruts ; pas encore de
   coque, perçage, répétitions, plans de construction ni matériaux ; pas d'assistant
   graphique de reconnexion (liste de candidats + bouton) ; les libellés d'historique
   (« Add circle… », « Rollback after… ») et les descriptions d'opérations restent en

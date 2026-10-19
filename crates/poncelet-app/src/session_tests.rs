@@ -262,21 +262,36 @@ fn plate_orbit_pick_fillet_and_rollback_through_the_interface() {
     app.drag(bar.center(), target);
     let rows = feature_rows(app.shell.host().doc());
     assert_eq!(bar_index(&rows), 2, "{:?}", toast_texts(&app));
-    assert_eq!(rows[2].state, RowState::Suppressed);
+    assert_eq!(rows[2].state, RowState::RolledBack);
     assert_eq!(app.wb().bodies()[0].tip_name, "Plate");
     assert_eq!(
         app.shell.host().doc().undo_labels().len(),
         undo_before + 2,
         "one undo step for the rollback"
     );
-    // Creating a feature while rolled back is refused (no dialog, a warning).
+    // A feature created while rolled back is inserted right above the bar, then the
+    // fillet is recomputed on top of it when rolling forward.
     app.shell.run_entry(&app.ctx.clone(), "design.chamfer");
-    assert!(app.shell.dialog().is_none());
-    assert!(
-        toast_texts(&app)
-            .iter()
-            .any(|t| t.contains(gustave_widgets::Msg::RollbackBlocked.text()))
+    app.frame(Vec::new());
+    assert_eq!(
+        app.shell.dialog().expect("chamfer dialog").op_id(),
+        "design.chamfer"
     );
+    app.shell.update_dialog(
+        &json!({"name": "Chamfer1", "target": "Plate", "faces": ["Plate/end"], "distance": "1 mm"}),
+        false,
+    );
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    let names: Vec<String> = feature_rows(app.shell.host().doc())
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(names, ["Plate_sketch", "Plate", "Chamfer1", "Fillet1"]);
+    assert_eq!(app.wb().bodies()[0].tip_name, "Chamfer1");
+    app.shell.run_entry(&app.ctx.clone(), "core.history.undo");
+    app.frame(Vec::new());
     // Undo restores the fillet.
     app.shell.run_entry(&app.ctx.clone(), "core.history.undo");
     app.frame(Vec::new());

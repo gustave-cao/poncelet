@@ -71,7 +71,7 @@ fn icon_of(kind: &str) -> Icon {
 fn state_icon(state: &RowState, theme: &Theme) -> Option<(Icon, Color32, String)> {
     let p = theme.palette;
     match state {
-        RowState::Ok => None,
+        RowState::Ok | RowState::RolledBack => None,
         RowState::Dirty => Some((
             Icon::StateDirty,
             p.text_muted.to_egui(),
@@ -198,9 +198,7 @@ impl FeatureTree {
                         ink,
                     );
                     let mut right = r.right() - 8.0;
-                    if let Some((icon, color, tip)) = state_icon(&row.state, theme)
-                        && !(row.rolled_back && row.state == RowState::Suppressed)
-                    {
+                    if let Some((icon, color, tip)) = state_icon(&row.state, theme) {
                         let ir = Rect::from_center_size(
                             pos2(right - 7.0, r.center().y),
                             vec2(14.0, 14.0),

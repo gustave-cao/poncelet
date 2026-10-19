@@ -803,6 +803,9 @@ fn output_base(doc: &Document, id: ObjectId, key: &str) -> Option<f64> {
 }
 
 fn state_text(doc: &Document, id: ObjectId) -> String {
+    if doc.is_rolled_back(id) {
+        return "rolled back".into();
+    }
     match doc.state(id) {
         ObjectState::Ok => "ok".into(),
         ObjectState::Dirty => "dirty".into(),

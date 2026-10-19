@@ -3,18 +3,11 @@
 //! operations of the rollback bar. Pure functions on the document, tested without a
 //! window.
 //!
-//! Barre de reprise (choix de conception) : le cœur n'a pas encore de « position de
-//! reprise ». La barre s'appuie donc sur la **désactivation** existante
-//! (`core.object.suppress`) : la descendre ou la remonter exécute **un** `core.batch`
-//! (une étape d'annulation, auditée comme toute opération) qui désactive les objets
-//! situés sous la barre et les marque `rolled_back = true` ; la remonter en fin d'arbre
-//! ne réactive que les objets marqués (une fonction désactivée à la main le reste). Les
-//! paramètres ne sont jamais mis de côté (ils sont globaux). La position est enregistrée
-//! avec le document (la propriété est un champ ordinaire). Les fonctions sous la barre ne
-//! sont pas recalculées : le modèle affiché est exactement l'état à la barre.
-//! Limite : créer une fonction pendant que la barre est remontée l'ajouterait en fin de
-//! document ; l'interface le refuse tant que le cœur ne sait pas insérer à une position
-//! (voir le README).
+//! Barre de reprise : c'est celle du cœur (ADR-0015, `Document::rollback`). La déplacer
+//! exécute `core.rollback.set` (une étape d'annulation) ; les fonctions sous la barre sont
+//! « mises de côté » (ni recalculées ni affichées, état distinct de la désactivation) et
+//! toute fonction créée pendant que la barre est remontée s'insère juste au-dessus d'elle.
+//! Les paramètres ne sont jamais mis de côté (ils sont globaux).
 
 use gustave_document::{Document, EvalContext, Object, ObjectId, ObjectState, Value};
 use gustave_viewport::{SceneLine, Vec3, ViewEdge, ViewMesh};
@@ -22,9 +15,6 @@ use poncelet_core::{BuiltShape, ShapeCache, SketchPlane, bodies, is_design_kind,
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-
-/// Property marking an object set aside by the rollback bar.
-pub const ROLLBACK_PROP: &str = "rolled_back";
 
 /// Kind of parameters (never rolled back, listed apart).
 const PARAMETER_KIND: &str = "core.parameter";
@@ -42,8 +32,10 @@ pub enum RowState {
     NeedsRepair(String),
     /// An input is in error.
     Blocked(String),
-    /// Suppressed (by hand or by the rollback bar).
+    /// Suppressed by hand.
     Suppressed,
+    /// Below the rollback bar (not evaluated).
+    RolledBack,
 }
 
 /// A row of the construction tree.
@@ -61,13 +53,11 @@ pub struct FeatureRow {
     pub rolled_back: bool,
 }
 
-/// `true` when the rollback bar has set the object aside.
-pub fn is_rolled_back(o: &Object) -> bool {
-    matches!(o.props.get(ROLLBACK_PROP), Some(Value::Bool(true)))
-}
-
 /// State of an object for the tree.
 pub fn row_state(doc: &Document, o: &Object) -> RowState {
+    if doc.is_rolled_back(o.id) {
+        return RowState::RolledBack;
+    }
     if o.suppressed {
         return RowState::Suppressed;
     }
@@ -91,7 +81,7 @@ pub fn feature_rows(doc: &Document) -> Vec<FeatureRow> {
             name: o.name.clone(),
             kind: o.kind.clone(),
             state: row_state(doc, o),
-            rolled_back: is_rolled_back(o),
+            rolled_back: doc.is_rolled_back(o.id),
         })
         .collect()
 }
@@ -103,42 +93,20 @@ pub fn bar_index(rows: &[FeatureRow]) -> usize {
         .unwrap_or(rows.len())
 }
 
-/// `core.batch` parameters moving the rollback bar so that `k` rows stay above it, or
-/// `None` when nothing changes.
-pub fn rollback_batch(doc: &Document, k: usize) -> Option<Json> {
+/// `core.rollback.set` parameters moving the rollback bar so that `k` rows of the tree
+/// stay above it, or `None` when the bar is already there. The bar is placed on the row's
+/// object id (not on a document index), so parameters interleaved in the document order
+/// never shift it.
+pub fn rollback_params(doc: &Document, k: usize) -> Option<Json> {
     let rows = feature_rows(doc);
     let k = k.min(rows.len());
-    let mut steps = Vec::new();
-    for (i, r) in rows.iter().enumerate() {
-        let suppressed = r.state == RowState::Suppressed;
-        if i >= k && !r.rolled_back && !suppressed {
-            steps.push(json!({"op": "core.property.set",
-                              "params": {"object": r.name, "key": ROLLBACK_PROP, "value": true}}));
-            steps.push(json!({"op": "core.object.suppress",
-                              "params": {"object": r.name, "suppressed": true}}));
-        } else if i < k && r.rolled_back {
-            steps.push(json!({"op": "core.object.suppress",
-                              "params": {"object": r.name, "suppressed": false}}));
-            steps.push(json!({"op": "core.property.remove",
-                              "params": {"object": r.name, "key": ROLLBACK_PROP}}));
-        }
-    }
-    if steps.is_empty() {
+    if bar_index(&rows) == k {
         return None;
     }
-    let label = if k >= rows.len() {
-        "Roll to end".to_string()
-    } else if k == 0 {
-        "Rollback to start".to_string()
-    } else {
-        format!("Rollback after {}", rows[k - 1].name)
-    };
-    Some(json!({"label": label, "steps": steps}))
-}
-
-/// `true` when some object is set aside by the rollback bar.
-pub fn is_rolled_back_doc(doc: &Document) -> bool {
-    doc.objects().any(is_rolled_back)
+    Some(match rows.get(k) {
+        Some(r) => json!({"position": r.id.to_string()}),
+        None => json!({"position": "end"}),
+    })
 }
 
 // ---------------------------------------------------------------------- meshes
@@ -459,16 +427,17 @@ mod tests {
     }
 
     #[test]
-    fn rollback_suppresses_later_features_in_one_step_and_rolls_forward() {
+    fn rollback_bar_sets_later_features_aside_and_inserts_at_the_bar() {
         let mut h = plate_with_fillet();
         let rows = feature_rows(h.doc());
         let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["Plate_sketch", "Plate", "Fillet1"]);
         assert_eq!(bar_index(&rows), 3);
+        assert!(rollback_params(h.doc(), 3).is_none(), "already at the end");
         let undo_before = h.doc().undo_labels().len();
-        // Bar after the plate: the fillet is set aside.
-        let batch = rollback_batch(h.doc(), 2).expect("batch");
-        h.execute("core.batch", batch, ExecOptions::default())
+        // Bar after the plate: the fillet is set aside (not suppressed).
+        let p = rollback_params(h.doc(), 2).expect("params");
+        h.execute("core.rollback.set", p, ExecOptions::default())
             .expect("rollback");
         assert_eq!(
             h.doc().undo_labels().len(),
@@ -477,37 +446,30 @@ mod tests {
         );
         let rows = feature_rows(h.doc());
         assert_eq!(bar_index(&rows), 2);
-        assert_eq!(rows[2].state, RowState::Suppressed);
+        assert_eq!(rows[2].state, RowState::RolledBack);
+        assert!(!h.doc().by_name("Fillet1").expect("fillet").suppressed);
         let mut cache = MeshCache::default();
-        let bodies = body_views(h.doc(), &mut cache);
-        assert_eq!(bodies[0].tip_name, "Plate");
-        assert!(is_rolled_back_doc(h.doc()));
-        assert!(rollback_batch(h.doc(), 2).is_none(), "already there");
-        // Roll to the end.
-        let batch = rollback_batch(h.doc(), 99).expect("batch");
-        h.execute("core.batch", batch, ExecOptions::default())
-            .expect("forward");
-        let rows = feature_rows(h.doc());
-        assert_eq!(bar_index(&rows), 3);
-        assert_eq!(rows[2].state, RowState::Ok);
-        assert!(!is_rolled_back_doc(h.doc()));
-        assert_eq!(body_views(h.doc(), &mut cache)[0].tip_name, "Fillet1");
-        // A feature suppressed by hand stays suppressed when rolling forward.
+        assert_eq!(body_views(h.doc(), &mut cache)[0].tip_name, "Plate");
+        assert!(h.doc().rollback().is_some());
+        assert!(rollback_params(h.doc(), 2).is_none(), "already there");
+        // A feature created now goes right above the bar.
         h.execute(
-            "core.object.suppress",
-            json!({"object": "Fillet1", "suppressed": true}),
+            "design.chamfer",
+            json!({"name": "Chamfer1", "target": "Plate", "faces": ["Plate/end"], "distance": "1 mm"}),
             ExecOptions::default(),
         )
-        .expect("suppress");
-        let b = rollback_batch(h.doc(), 1).expect("batch");
-        h.execute("core.batch", b, ExecOptions::default())
-            .expect("rollback");
-        let b = rollback_batch(h.doc(), 99).expect("batch");
-        h.execute("core.batch", b, ExecOptions::default())
+        .expect("chamfer at the bar");
+        let names: Vec<String> = feature_rows(h.doc()).into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["Plate_sketch", "Plate", "Chamfer1", "Fillet1"]);
+        assert_eq!(body_views(h.doc(), &mut cache)[0].tip_name, "Chamfer1");
+        // Roll to the end: the fillet is recomputed on top of the chamfer.
+        let p = rollback_params(h.doc(), 99).expect("params");
+        h.execute("core.rollback.set", p, ExecOptions::default())
             .expect("forward");
-        let f = h.doc().by_name("Fillet1").expect("fillet");
-        assert!(f.suppressed && !is_rolled_back(f));
-        assert!(!h.doc().by_name("Plate").expect("plate").suppressed);
+        let rows = feature_rows(h.doc());
+        assert_eq!(bar_index(&rows), 4);
+        assert!(h.doc().rollback().is_none());
+        assert_eq!(body_views(h.doc(), &mut cache)[0].tip_name, "Fillet1");
     }
 
     #[test]

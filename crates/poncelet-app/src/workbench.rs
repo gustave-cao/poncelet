@@ -14,8 +14,8 @@
 //! résultat s'affiche en fantôme.
 
 use crate::model::{
-    BodyView, FeatureRow, MeshCache, ROLLBACK_PROP, RowState, bar_index, body_of_feature,
-    body_views, feature_rows, ghost_bodies, is_rolled_back_doc, rollback_batch, sketch_lines,
+    BodyView, FeatureRow, MeshCache, RowState, bar_index, body_of_feature, body_views,
+    feature_rows, ghost_bodies, rollback_params, sketch_lines,
 };
 use crate::present::PonceletPresenter;
 use crate::sketch2d::SketchEditor;
@@ -98,18 +98,6 @@ fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
         })
         .collect()
 }
-
-/// Operations that create an object at the end of the document (refused while the
-/// rollback bar is raised).
-const CREATES: [&str; 7] = [
-    "design.extrude",
-    "design.revolve",
-    "design.fillet",
-    "design.chamfer",
-    "design.import",
-    "design.plate",
-    "sketch.create",
-];
 
 /// Poncelet's workbench.
 #[derive(Default)]
@@ -209,11 +197,19 @@ impl PonceletWorkbench {
 
     /// Moves the rollback bar so that `k` rows of the tree stay above it.
     fn move_bar(&mut self, cx: &mut ViewportContext<'_>, k: usize) {
-        let Some(batch) = rollback_batch(cx.host.doc(), k) else {
+        let Some(params) = rollback_params(cx.host.doc(), k) else {
             return;
         };
-        let label = batch["label"].as_str().unwrap_or_default().to_string();
-        match cx.host.execute("core.batch", batch, ExecOptions::default()) {
+        let rows = feature_rows(cx.host.doc());
+        let label = match k.min(rows.len()) {
+            k if k == rows.len() => Msg::RollForward.text().to_string(),
+            0 => Msg::RollbackStart.text().to_string(),
+            k => rows[k - 1].name.clone(),
+        };
+        match cx
+            .host
+            .execute("core.rollback.set", params, ExecOptions::default())
+        {
             Ok(_) => cx
                 .toasts
                 .push(ToastKind::Info, Msg::RollbackApplied.fmt(&[&label])),
@@ -804,9 +800,6 @@ impl Workbench for PonceletWorkbench {
     }
 
     fn prefill(&self, op: &str, params: &mut Json, doc: &Document) -> Result<(), String> {
-        if CREATES.contains(&op) && is_rolled_back_doc(doc) {
-            return Err(Msg::RollbackBlocked.text().to_string());
-        }
         let selected = gustave_shell::doc_view::selected_object(doc, &self.selection);
         match op {
             "design.extrude" | "design.revolve" if params.get("profile").is_none() => {
@@ -850,10 +843,6 @@ impl Workbench for PonceletWorkbench {
                 }
             }
             _ => {}
-        }
-        // Never pre-fill the rollback marker into generic dialogs.
-        if let Some(m) = params.as_object_mut() {
-            m.remove(ROLLBACK_PROP);
         }
         Ok(())
     }

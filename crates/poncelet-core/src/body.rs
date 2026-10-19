@@ -3,7 +3,16 @@
 //! A *body* starts with a feature whose operation is `new`; each `join`, `cut` or
 //! `intersect` feature targeting it produces its next version. The current version of a
 //! body is its *tip*: a design feature that no other feature targets. A body is named
-//! after its first feature.
+//! after its first feature. Features below the rollback bar are not part of the bodies
+//! (the part is shown as it is at the bar).
+//!
+//! Insertion au milieu de l'arbre ([`splice_into_chain`], crochet d'insertion installé
+//! par [`crate::features`]) : une fonction créée pendant que la barre est remontée vise la
+//! pointe du corps **à la barre** ; la fonction mise de côté qui visait la même version du
+//! corps est raccordée à la nouvelle (sa `target` change, dans le même pas d'annulation),
+//! pour que la chaîne reste linéaire quand la barre redescend. Ses sélections d'arêtes
+//! sont alors résolues sur le nouveau solide par le nommage persistant (nom exact →
+//! lignée → géométrie), ou elle passe « à réparer ».
 
 use crate::cache::{BuiltShape, ShapeCache, key_from_text};
 use crate::feature::is_design_kind;
@@ -42,7 +51,7 @@ fn target_of(o: &Object) -> Option<ObjectId> {
 pub fn bodies(doc: &Document) -> Vec<Body> {
     let design: Vec<&Object> = doc
         .objects()
-        .filter(|o| is_design_kind(&o.kind) && !o.suppressed)
+        .filter(|o| is_design_kind(&o.kind) && !o.suppressed && !doc.is_rolled_back(o.id))
         .collect();
     let targeted: HashSet<ObjectId> = design.iter().filter_map(|o| target_of(o)).collect();
     let mut out: Vec<Body> = Vec::new();
@@ -72,6 +81,30 @@ pub fn bodies(doc: &Document) -> Vec<Body> {
         });
     }
     out
+}
+
+/// Insertion hook (see [`gustave_document::FeatureRegistry::add_insert_hook`]): when a
+/// feature that modifies a body (join/cut/intersect, fillet, chamfer) is inserted in the
+/// middle of the tree, the later feature that modified the same body version now builds
+/// on the inserted one (`target` re-pointed). Returns the property edit, if any.
+pub fn splice_into_chain(
+    doc: &Document,
+    inserted: &Object,
+) -> Vec<(ObjectId, String, Option<Value>)> {
+    if !is_design_kind(&inserted.kind) {
+        return Vec::new();
+    }
+    let Some(base) = target_of(inserted) else {
+        return Vec::new();
+    };
+    let Some(pos) = doc.position(inserted.id) else {
+        return Vec::new();
+    };
+    doc.objects()
+        .skip(pos + 1)
+        .find(|o| is_design_kind(&o.kind) && target_of(o) == Some(base))
+        .map(|next| vec![(next.id, "target".to_string(), Some(Value::Ref(inserted.id)))])
+        .unwrap_or_default()
 }
 
 /// Finds the body named `name`, or the body containing the feature named `name`.
@@ -113,6 +146,9 @@ pub fn feature_shape(
         }
         if o.suppressed {
             return Err(format!("`{name}` is suppressed"));
+        }
+        if doc.is_rolled_back(id) {
+            return Err(format!("`{name}` is below the rollback bar"));
         }
         match doc.state(id) {
             ObjectState::Error(m) | ObjectState::Blocked(m) => {
