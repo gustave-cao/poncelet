@@ -1,0 +1,140 @@
+//! End-to-end test: runs `poncelet --screenshot` under a virtual X server (`xvfb-run`) and
+//! checks the PNG. Skipped when `xvfb-run` is not installed or `GUSTAVE_SKIP_GUI_TESTS` is
+//! set.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+fn which(cmd: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(cmd))
+        .find(|p| p.is_file())
+}
+
+fn skip() -> bool {
+    if std::env::var_os("GUSTAVE_SKIP_GUI_TESTS").is_some() {
+        eprintln!("GUSTAVE_SKIP_GUI_TESTS set: GUI test skipped");
+        return true;
+    }
+    if which("xvfb-run").is_none() {
+        eprintln!("xvfb-run not found: GUI test skipped");
+        return true;
+    }
+    false
+}
+
+/// Runs poncelet in screenshot mode and returns the decoded image.
+fn screenshot(out: &Path, extra: &[&str]) -> image::RgbaImage {
+    let _ = std::fs::remove_file(out);
+    let mut cmd = Command::new("xvfb-run");
+    cmd.args(["-a", "-s", "-screen 0 1280x800x24"])
+        .arg(env!("CARGO_BIN_EXE_poncelet"))
+        .args(["--demo", "--size", "1024x700", "--screenshot"])
+        .arg(out)
+        .args(extra)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn xvfb-run");
+    let start = Instant::now();
+    loop {
+        if child.try_wait().expect("wait").is_some() {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(240) {
+            let _ = child.kill();
+            panic!("poncelet --screenshot timed out");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let output = child.wait_with_output().expect("output");
+    assert!(
+        output.status.success(),
+        "poncelet failed: {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(out.is_file(), "no PNG written at {}", out.display());
+    image::open(out).expect("decode PNG").to_rgba8()
+}
+
+fn mean_luma(img: &image::RgbaImage) -> f64 {
+    let sum: f64 = img
+        .pixels()
+        .map(|p| 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64)
+        .sum();
+    sum / (img.width() as f64 * img.height() as f64)
+}
+
+#[test]
+fn screenshot_mode_renders_the_demo() {
+    if skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("poncelet-shot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+
+    let light = screenshot(&dir.join("light.png"), &["--theme", "light"]);
+    assert!(
+        light.width() >= 1000 && light.height() >= 680,
+        "{:?}",
+        light.dimensions()
+    );
+    let first = *light.get_pixel(0, 0);
+    let differing = light.pixels().filter(|p| **p != first).count();
+    assert!(differing > 10_000, "image is (almost) uniform");
+    let mut colours: Vec<[u8; 4]> = light.pixels().map(|p| p.0).collect();
+    colours.sort_unstable();
+    colours.dedup();
+    assert!(colours.len() > 64, "only {} colours", colours.len());
+
+    // Dark theme with the OpenGL renderer: works too, and is darker.
+    let dark = screenshot(
+        &dir.join("dark.png"),
+        &["--theme", "dark", "--renderer", "glow"],
+    );
+    assert!(
+        mean_luma(&dark) + 60.0 < mean_luma(&light),
+        "dark {} vs light {}",
+        mean_luma(&dark),
+        mean_luma(&light)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pixels close to `rgb` (anti-aliasing tolerance).
+fn count_near(img: &image::RgbaImage, rgb: [u8; 3], tol: i32) -> usize {
+    img.pixels()
+        .filter(|p| (0..3).all(|i| (p[i] as i32 - rgb[i] as i32).abs() <= tol))
+        .count()
+}
+
+#[test]
+fn ghost_preview_is_rendered() {
+    if skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("poncelet-ghost-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let theme = gustave_design_tokens::Theme::light().viewport;
+    let ghost = [theme.ghost.r, theme.ghost.g, theme.ghost.b];
+    let plain = screenshot(&dir.join("plain.png"), &["--theme", "light"]);
+    // A committed vertical segment, then the ghost of a horizontal one (dry run only).
+    let drawing = screenshot(
+        &dir.join("ghost.png"),
+        &[
+            "--theme",
+            "light",
+            "--show",
+            "draw:line:80,40;80.3,62;55,62.2",
+        ],
+    );
+    let before = count_near(&plain, ghost, 24);
+    let after = count_near(&drawing, ghost, 24);
+    assert!(
+        after > before + 150,
+        "ghost colour pixels: {before} without, {after} with the tool"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

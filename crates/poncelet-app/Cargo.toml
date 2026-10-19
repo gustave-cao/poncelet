@@ -1,0 +1,39 @@
+[package]
+name = "poncelet-app"
+description = "Poncelet: parametric 3D modeller of the Gustave CAD suite (3D view, construction tree with rollback bar, sketches, design features)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "poncelet"
+path = "src/main.rs"
+
+[dependencies]
+gustave-design-tokens = { workspace = true }
+gustave-widgets = { workspace = true }
+gustave-canvas2d = { workspace = true }
+gustave-shell = { workspace = true }
+gustave-api = { workspace = true }
+gustave-document = { workspace = true }
+gustave-features = { workspace = true }
+gustave-sketch = { workspace = true }
+gustave-sketch-tools = { workspace = true }
+gustave-math = { workspace = true }
+gustave-viewport = { workspace = true }
+poncelet-core = { workspace = true }
+egui = { workspace = true }
+serde_json = { workspace = true }
+pollster = { workspace = true }
+
+# System clipboard (arboard; its Windows backend clipboard-win is BSL-1.0, allowed).
+eframe = { workspace = true, features = ["clipboard"] }
+
+[dev-dependencies]
+image = { workspace = true }
+
+[lints]
+workspace = true

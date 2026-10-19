@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88" # zip 9 (RUSTSEC-2026-0367..0369) exige Rust 1.88
+rust-version = "1.95" # poncelet-app : egui/eframe 0.37 (via gustave-ui) ; zip 9 exigeait déjà 1.88
 license = "Apache-2.0"
 repository = "https://github.com/gustave-cad/poncelet"
 authors = ["Gustave contributors"]
@@ -25,6 +25,20 @@ kernel-api = { path = "../gustave-kernel/crates/kernel-api", version = "0.1" }
 kernel-mesh = { path = "../gustave-kernel/crates/kernel-mesh", version = "0.1" }
 kernel-step = { path = "../gustave-kernel/crates/kernel-step", version = "0.1" }
 poncelet-core = { path = "crates/poncelet-core", version = "0.1" }
+# Crates d'interface partagées de gustave-ui (sens autorisé application → gustave-ui,
+# doc 09 §4 ; chemin + version, deviennent des dépendances Git à la séparation, voir
+# scripts/split-repos.sh).
+gustave-design-tokens = { path = "../gustave-ui/crates/gustave-design-tokens", version = "0.1" }
+gustave-widgets = { path = "../gustave-ui/crates/gustave-widgets", version = "0.1" }
+gustave-canvas2d = { path = "../gustave-ui/crates/gustave-canvas2d", version = "0.1" }
+gustave-shell = { path = "../gustave-ui/crates/gustave-shell", version = "0.1" }
+gustave-sketch-tools = { path = "../gustave-ui/crates/gustave-sketch-tools", version = "0.1" }
+gustave-viewport = { path = "../gustave-ui/crates/gustave-viewport", version = "0.1" }
+# Tierces de l'application de bureau (mêmes versions et fonctionnalités que gustave-ui).
+egui = { version = "0.37", default-features = false }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "x11", "wayland", "glow", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+pollster = "1"
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: exact f64 parsing, so documents (sketch JSON) reload bit-identically.
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -48,3 +62,10 @@ opt-level = 2
 
 [profile.dev.package.kernel-step]
 opt-level = 2
+
+[profile.dev.package.gustave-topo-naming]
+opt-level = 2
+
+# Rasteriseur CPU du viewport 3D (gustave-ui) : même réglage que dans gustave-ui.
+[profile.dev.package.gustave-viewport]
+opt-level = 3

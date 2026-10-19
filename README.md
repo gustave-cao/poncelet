@@ -2,8 +2,9 @@
 
 Poncelet, l'application de modélisation 3D paramétrique de la suite Gustave : pièces
 (aujourd'hui), assemblages et mises en plan (plus tard). Ce dépôt contient le **cœur sans
-interface** et la **ligne de commande** ; l'application graphique `poncelet` est construite
-dans `gustave-ui`.
+interface**, la **ligne de commande** et l'**application de bureau** `poncelet` (crate
+`poncelet-app`, construite sur le shell commun et le viewport 3D de `gustave-ui`, voir
+« Lancer Poncelet »).
 
 - Licence : Apache-2.0
 - Spécification : `docs/04-APPLICATIONS.md` (Poncelet), `docs/01-ARCHITECTURE.md` §2–§4,
@@ -18,10 +19,15 @@ dans `gustave-ui`.
 |---|---|
 | `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, congés / chanfreins `design.fillet` / `design.chamfer` (sélections d'arêtes persistantes, état « à réparer »), corps importés `design.import`, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
 | `poncelet-cli` | Binaire `poncelet-cli` : la CLI Gustave (`gustave_cli::main_with`, nom affiché `poncelet`) avec les opérations `design.*`. |
+| `poncelet-app` | Binaire `poncelet` : application de bureau — vue 3D des corps, arbre de construction avec barre de reprise, fonctions `design.*`, éditeur d'esquisses 2D. |
 
 Dépendances : `gustave-core` (document, API, esquisses, CLI) et `gustave-kernel`
 (`kernel-api`, `kernel-mesh`, `kernel-step`) par chemin + version ; `serde`, `serde_json`, `schemars` —
-licences MIT/Apache-2.0, voir `deny.toml`.
+licences MIT/Apache-2.0, voir `deny.toml`. L'application dépend en plus des crates
+d'interface de `gustave-ui` (`gustave-shell`, `gustave-widgets`, `gustave-canvas2d`,
+`gustave-sketch-tools`, `gustave-viewport`, `gustave-design-tokens`) dans le sens autorisé
+application → `gustave-ui` (doc 09 §4, ADR-0013 « Séparation »), et d'egui/eframe 0.37 :
+Rust ≥ 1.95.
 
 ## Modèle de document
 
@@ -160,6 +166,141 @@ poncelet-cli run design.repair.list -d plaque.gustaveproj
 poncelet-cli run design.repair -d plaque.gustaveproj -p '{"feature": "Fillet1", "reference": 0, "face": "Plate/end"}'
 ```
 
+## Lancer Poncelet
+
+![Poncelet, thème clair](../../docs/captures/poncelet-demo-light.png)
+
+![Tracé à la souris : segment validé (bleu, sous-contraint) et fantôme du suivant](../../docs/captures/poncelet-trace-fantome.png)
+
+```sh
+cargo run -p poncelet-app -- --demo                      # document de démonstration en mémoire
+cargo run -p poncelet-app -- piece.gustave               # ouvrir un fichier
+cargo run -p poncelet-app -- projet.gustaveproj          # ouvrir un projet texte (Git)
+cargo run -p poncelet-app -- --help
+```
+
+Options : `--theme light|dark|high-contrast`, `--lang fr|en`, `--size 1280x800`,
+`--renderer wgpu|glow`,
+`--show palette|palette:<requête>|preferences|<op>[{json}][!preview]|draw:<outil>:x,y;x,y;…`
+(`draw:` rejoue des clics aux positions données en mm, sauf la dernière où le curseur
+reste : utile pour capturer un aperçu fantôme),
+`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<esquisse>;op=<op>{json}`
+(session 3D scriptée : vue standard, sélection d'une face ou d'une arête par son
+`TopoId`, barre de reprise sous une fonction, dialogue d'opération ouvert avec aperçu).
+
+### Vue 3D, arbre et barre de reprise
+
+- **Deux modes** (boutons en haut du viewport) : *Vue 3D* (corps de `poncelet-core`, maillages
+  du cache de formes) et *Esquisse 2D* (l'éditeur d'esquisses ci-dessous). En vue 3D, les
+  esquisses sont dessinées sur leur plan ; double-cliquer une esquisse dans l'arbre passe en
+  mode 2D sur celle-ci.
+- **Caméra** : glisser = orbite, Maj/milieu = panoramique, molette = zoom au curseur ; `1` `3`
+  `7` `0` = vues avant / droite / dessus / iso, `5` = perspective ↔ orthographique, `F` = tout
+  voir ; cube de vue cliquable ; affichage des arêtes activable.
+- **Sélection** : clic sur une face ou une arête (Maj : ajouter). Les arêtes sélectionnées
+  alimentent directement les dialogues *Congé* et *Chanfrein* (champ `edges`, par `TopoId`),
+  les faces le mode « toutes les arêtes de la face ».
+- **Barre d'outils** : Extruder, Révolution, Congé, Chanfrein, Importer STEP, Exporter — chaque
+  commande ouvre le dialogue d'opération ; *Aperçu (à blanc)* affiche le **fantôme** du corps
+  résultant (translucide, le corps remplacé passe en arêtes seules).
+- **Arbre** : paramètres puis fonctions, icône d'état par fonction (à jour, erreur, à réparer,
+  désactivée) ; une fonction « à réparer » propose ses candidats (`design.repair.list`) et se
+  reconnecte par `design.repair` depuis le panneau de propriétés, où les paramètres de la
+  fonction s'éditent (expressions acceptées).
+- **Barre de reprise** : se glisse entre deux lignes de l'arbre. Le cœur n'ayant pas encore
+  de « position de reprise », elle s'appuie sur la désactivation existante : un seul
+  `core.batch` (une étape d'annulation) désactive les fonctions sous la barre et les marque
+  `rolled_back` ; « Tout recalculer » ou la barre en fin d'arbre ne réactive que celles-là.
+  Créer une fonction est refusé tant que la barre est remontée (le cœur ne sait pas encore
+  insérer à une position).
+
+### Esquisse à la souris
+
+Le comportement ci-dessous vient de `gustave-sketch-tools` (accrochage, inférence, outils)
+et de `gustave-canvas2d` (dessin), crates partagées de `gustave-ui`.
+
+Les outils de la barre d'outils (et de la palette, identifiants `ui.tool.*`) tracent dans
+l'esquisse **sélectionnée** (à défaut la première ; s'il n'y en a aucune, le premier clic en
+crée une par `sketch.create`).
+
+| Outil | Touche | Gestes |
+|---|---|---|
+| Sélection | S | glisser un point : l'esquisse est résolue en direct, une seule transaction au relâchement ; Échap annule le glisser |
+| Point | P | un clic |
+| Ligne | L | clic de départ puis un clic par sommet (polyligne : chaque segment est une entité, coïncidente avec le précédent) ; clic droit ou Échap termine la polyligne, un second Échap quitte l'outil |
+| Rectangle | R | deux coins opposés (4 lignes, coins coïncidents, côtés horizontaux/verticaux, sans cote) |
+| Cercle | C | centre puis un point du cercle |
+| Arc | A | centre, départ (fixe le rayon), arrivée — sens trigonométrique |
+
+Appuyer-glisser-relâcher fonctionne aussi (l'appui et le relâchement comptent comme deux
+clics). Les touches simples sont ignorées pendant la saisie dans un champ.
+
+- **Accrochage**, par priorité : point existant de l'esquisse (extrémité ▢, centre ⊕, point
+  isolé ◇) à moins de ~10 px → contrainte `Coincident` ; sinon nœud de la grille mineure
+  (si la grille est affichée, croix) ; puis, pour une ligne, **inférence** horizontale ou
+  verticale par rapport au début du segment (guide pointillé, pastille « H » / « V ») →
+  contrainte `Horizontal` / `Vertical`. Pas d'inférence quand l'extrémité est accrochée à
+  un point existant (évite les contraintes redondantes).
+- **Aperçu fantôme** : à chaque changement de la requête, la vue appelle
+  `Registry::preview_interactive("sketch.draw", …)` (aperçu à blanc : rien n'est appliqué
+  ni écrit, `Session::dry_run` vrai ; les aperçus consécutifs de l'interface ne font qu'une
+  entrée d'audit, avec un compteur `repeat`) et dessine en tirets violets les entités et les contraintes que
+  l'opération créerait, telles que le solveur les placerait. Le clic exécute **la même
+  requête** : ce qui est montré est exactement ce qui est appliqué, en **une transaction
+  par entité** (une étape d'annulation). Une requête refusée (géométrie dégénérée,
+  contraintes conflictuelles) affiche son erreur près du curseur.
+- **Glisser** : `sketch.drag_point` (cible souple au sens des moindres carrés,
+  `Sketch::solve_with_drag`) est prévisualisé à chaque mouvement (une seule entrée d'audit
+  pour tout le glisser) et appliqué une fois au relâchement (sa propre entrée). Les points totalement contraints ne bougent pas.
+- **Couleurs** : chaque entité est colorée selon ses propres degrés de liberté (sortie
+  `freedom` du solveur) : contrainte (noir / blanc), sous-contrainte (bleu) ; toute
+  l'esquisse passe en orange si elle est sur-contrainte.
+- **Sans souris** : tout passe par les opérations du registre (`sketch.draw`,
+  `sketch.drag_point`, et les opérations élémentaires `sketch.add_*`), utilisables depuis
+  la palette, un script ou tout client du registre ; par exemple, paramètres de
+  `sketch.draw` pour le premier segment de la capture ci-dessus (le point 6 est le coin
+  supérieur droit du rectangle de démonstration) :
+
+```json
+{"sketch": "Profil",
+ "shape": {"line": {"start": [80, 40], "end": [80, 62]}},
+ "coincident": [{"handle": "start", "point": 6}], "vertical": true}
+```
+
+Raccourcis et préférences : communs à toute la suite, voir le README de `gustave-ui`.
+
+### Captures
+
+Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-demo-light.png`,
+`poncelet-demo-dark.png`, `poncelet-apercu-operation.png`, `poncelet-palette-dark.png`,
+`poncelet-trace-fantome.png` (`--show 'draw:line:80,40;80.3,62;55,62.2'`),
+`poncelet-trace-fantome-dark.png` (`--show 'draw:rectangle:-30,50;-5.2,64.6'`),
+`poncelet-3d-light.png` / `poncelet-3d-dark.png` (`--demo --size 1280x800`),
+`poncelet-3d-selection.png` (`--show '3d:pick=Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5]'`),
+`poncelet-3d-fantome.png` (`--theme dark --show '3d:pick=Plaque/end & Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5];op=design.chamfer{"distance": "3 mm"}'`),
+`poncelet-3d-reprise.png` (`--show '3d:rollback=Plaque'`).
+
+Dépendances système sous Linux/X11 : `libxkbcommon-x11-0` et `libxcb-xkb1` (winit),
+`libGL` (glow) et, pour wgpu sans GPU, `libegl1` + `libegl-mesa0` ; `xvfb` pour les tests
+de captures (voir « Rendu » dans le README de `gustave-ui`).
+
+### Tests de l'application
+
+```sh
+# depuis la racine du dépôt (dépendances par chemin vers ../gustave-ui tant que le
+# dépôt méta incube les dépôts)
+cargo test --workspace                       # cœur, CLI et application de bureau
+GUSTAVE_SKIP_GUI_TESTS=1 cargo test          # sans les tests sous Xvfb
+```
+
+- `poncelet` (tests du binaire) : l'atelier dans un contexte egui sans fenêtre, piloté par
+  des événements souris/clavier synthétiques (clics, clic droit, Échap, glisser d'un point)
+  sur un vrai hôte de document.
+- `poncelet-app/tests/screenshot.rs` : lance `poncelet --screenshot` sous `xvfb-run`
+  (ignoré si absent), en wgpu puis en glow, et vérifie que le PNG existe, n'est pas uniforme
+  et que le thème sombre est plus sombre que le clair ; un second test rend un tracé scripté
+  (`--show draw:…`) et vérifie la présence des pixels de la couleur « fantôme ».
+
 ## Performances mesurées (release)
 
 | Cas | Temps |
@@ -184,5 +325,12 @@ poncelet-cli run design.repair -d plaque.gustaveproj -p '{"feature": "Fillet1", 
   faces (les références stockées passent alors par la correspondance géométrique).
 - Une fonction supprimée (`suppressed`) qui est la cible d'une autre bloque celle-ci
   (pas encore de « passage » de la forme précédente, ni de barre de reprise).
+- Application de bureau : picking par lancer de rayons CPU et non par tampon d'identifiants GPU
+  (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; barre de reprise fondée sur
+  la désactivation (pas d'insertion de fonction au milieu de l'arbre) ; pas encore de
+  coque, perçage, répétitions, plans de construction ni matériaux ; pas d'assistant
+  graphique de reconnexion (liste de candidats + bouton) ; les libellés d'historique
+  (« Add circle… », « Rollback after… ») et les descriptions d'opérations restent en
+  anglais.
 - Les opérations lisent le cache global : une session doit utiliser
   `poncelet_core::features()` (c'est le cas de `poncelet-cli`).
