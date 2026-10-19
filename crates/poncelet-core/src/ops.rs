@@ -1454,11 +1454,10 @@ pub fn register_design_ops(r: &mut Registry) {
                     (Some(n), _) => format!("{n}1"),
                     (None, _) => sol.name.clone(),
                 };
-                if let Some(n) = &p.name {
-                    if rep.solids.len() == 1 && s.doc.by_name(n).is_some() {
+                if let Some(n) = &p.name
+                    && rep.solids.len() == 1 && s.doc.by_name(n).is_some() {
                         return Err(fail(format!("an object named `{n}` already exists")));
                     }
-                }
                 let name = crate::import::object_name(&s.doc, &wanted, &taken);
                 taken.push(name.clone());
                 let mut o = Object::new(crate::import::IMPORT_KIND, name.clone())
@@ -1764,15 +1763,16 @@ pub fn register_design_ops(r: &mut Registry) {
                 .collect();
             features.sort_by(|a, b| b.ms.total_cmp(&a.ms).then(a.name.cmp(&b.name)));
             let mut hints = Vec::new();
-            if let Some(top) = features.first() {
-                if top.share > 0.5 && top.ms > 5.0 {
-                    hints.push(format!(
-                        "`{}` takes {:.0}% of the rebuild ({:.1} ms)",
-                        top.name,
-                        top.share * 100.0,
-                        top.ms
-                    ));
-                }
+            if let Some(top) = features.first()
+                && top.share > 0.5
+                && top.ms > 5.0
+            {
+                hints.push(format!(
+                    "`{}` takes {:.0}% of the rebuild ({:.1} ms)",
+                    top.name,
+                    top.share * 100.0,
+                    top.ms
+                ));
             }
             let booleans = s
                 .doc

@@ -288,7 +288,7 @@ pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
         depth[i] = best.map_or(0, |b| depth[b] + 1);
     }
     for &i in &order {
-        if depth[i] % 2 != 0 {
+        if !depth[i].is_multiple_of(2) {
             continue;
         }
         let holes: Vec<ProfileLoop> = order

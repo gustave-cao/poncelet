@@ -468,10 +468,10 @@ pub(crate) fn register(r: &mut Registry) {
                 .filter(|o| p.feature.as_ref().is_none_or(|f| &o.name == f))
                 .cloned()
                 .collect();
-            if let Some(f) = &p.feature {
-                if list.is_empty() {
-                    return Err(fail(format!("`{f}` is not a fillet or chamfer")));
-                }
+            if let Some(f) = &p.feature
+                && list.is_empty()
+            {
+                return Err(fail(format!("`{f}` is not a fillet or chamfer")));
             }
             let mut out = Vec::new();
             for o in list {

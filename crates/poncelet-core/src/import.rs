@@ -63,14 +63,21 @@ pub fn mesh_from_json(v: &serde_json::Value, feature: &str) -> Result<Mesh, Stri
         .get("faces")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| bad("faces"))? as usize;
-    if pos.len() % 3 != 0 || tris.len() % 3 != 0 || nfaces > 10_000_000 {
+    if !pos.len().is_multiple_of(3) || tris.len() % 3 != 0 || nfaces > 10_000_000 {
         return Err(bad("sizes"));
     }
     let positions = pos
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Point3::new(c[0], c[1], c[2]))
         .collect();
-    let triangles = tris.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+    let triangles = tris
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|c| [c[0], c[1], c[2]])
+        .collect();
     let faces = (0..nfaces as u32)
         .map(|index| TopoId::new(feature, FaceRole::Imported { index }))
         .collect();

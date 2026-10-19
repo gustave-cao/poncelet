@@ -241,13 +241,13 @@ fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchInput, String
             sk.name, sk.kind
         ));
     }
-    if let Some(Value::Text(status)) = ctx.output(id, "status") {
-        if status.starts_with("over-constrained") {
-            return Err(format!(
-                "profile `{}` is {status}; remove the redundant constraints",
-                sk.name
-            ));
-        }
+    if let Some(Value::Text(status)) = ctx.output(id, "status")
+        && status.starts_with("over-constrained")
+    {
+        return Err(format!(
+            "profile `{}` is {status}; remove the redundant constraints",
+            sk.name
+        ));
     }
     let json = match ctx.output(id, "solved") {
         Some(Value::Json(j)) => j,
@@ -452,10 +452,10 @@ pub(crate) fn material_of(
         let mat = material(&m).ok_or_else(|| unknown_material(&m))?;
         return Ok((mat.id.to_string(), mat.density()));
     }
-    if let Some(t) = target {
-        if let (Some(m), Some(d)) = (&t.material, t.density) {
-            return Ok((m.clone(), d));
-        }
+    if let Some(t) = target
+        && let (Some(m), Some(d)) = (&t.material, t.density)
+    {
+        return Ok((m.clone(), d));
     }
     let steel = material(DEFAULT_MATERIAL).ok_or("default material missing")?;
     Ok((steel.id.to_string(), steel.density()))

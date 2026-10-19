@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88" # zip 9 (RUSTSEC-2026-0367..0369) exige Rust 1.88
 license = "Apache-2.0"
 repository = "https://github.com/gustave-cad/poncelet"
 authors = ["Gustave contributors"]
