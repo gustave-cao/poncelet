@@ -4,17 +4,18 @@
 use crate::body::{find_body, last_body_tip};
 use crate::cache::BuiltShape;
 use crate::dressup::{
-    CHAMFER_KIND, EdgeSelection, FILLET_KIND, LostReference, SelectKind, SelectionStatus,
-    is_dressup_kind, is_repair_message, lost_references, selections_of, shape_edges,
+    CHAMFER_KIND, EdgeSelection, FILLET_KIND, LostReference, SelectKind, SelectionError,
+    SelectionStatus, is_dressup_kind, is_repair_message, lost_references, selections_of,
+    shape_edges,
 };
 use crate::ops::{expr_value, fail, new_name, recompute, shape};
+use crate::placement::selections_at;
 use gustave_api::{Created, OpError, Registry, Risk, Session, TypedOp};
 use gustave_document::{Object, ObjectId, ObjectState, Value};
 use kernel_api::{EdgeDescriptor, EdgeId, TopoId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::Arc;
 
 #[derive(Deserialize, JsonSchema)]
 struct EdgeListParams {
@@ -144,7 +145,7 @@ struct DressupCreated {
 
 #[derive(Deserialize, JsonSchema)]
 struct RepairListParams {
-    /// Only this feature (default: every fillet and chamfer).
+    /// Only this feature (default: every feature holding references).
     #[serde(default)]
     feature: Option<String>,
 }
@@ -176,8 +177,12 @@ struct RepairList {
 
 #[derive(Deserialize, JsonSchema)]
 struct RepairParams {
-    /// Fillet or chamfer to repair.
+    /// Feature to repair.
     feature: String,
+    /// Property holding the reference: `edges` (fillet / chamfer, default), `faces`
+    /// (shell, default), `face`, `up_to_face`, `edge`, `vertex` (see design.repair.list).
+    #[serde(default)]
+    key: Option<String>,
     /// Index of the stored reference (see design.repair.list).
     reference: usize,
     /// New edge (persistent name of an edge of the target body).
@@ -186,6 +191,9 @@ struct RepairParams {
     /// New face (every edge of this face) instead of an edge.
     #[serde(default)]
     face: Option<String>,
+    /// New vertex (persistent name), for a `vertex` reference.
+    #[serde(default)]
+    vertex: Option<String>,
     /// Remove the reference instead of replacing it.
     #[serde(default)]
     remove: bool,
@@ -309,13 +317,6 @@ fn add_dressup(
         edges,
         created,
     })
-}
-
-/// Target feature and current shape of a dress-up feature.
-fn dressup_target(s: &mut Session, o: &Object) -> Result<(ObjectId, Arc<BuiltShape>), OpError> {
-    let t = crate::feature::chain_target(o)
-        .ok_or_else(|| fail(format!("`{}` has no target body", o.name)))?;
-    Ok((t, shape(s, t)?))
 }
 
 pub(crate) fn register(r: &mut Registry) {
@@ -451,15 +452,17 @@ pub(crate) fn register(r: &mut Registry) {
 
     r.register(TypedOp::new(
         "design.repair.list",
-        "Which fillets / chamfers need repair?",
-        "Recomputes and, for every fillet and chamfer (or one), reports how each stored \
-         edge reference resolves on the current target body (exact, lineage, geometric) \
-         and which ones are lost, with ranked replacement candidates (closest first, \
-         those sharing a face with the lost edge first). Reconnect a lost reference with \
-         design.repair.",
+        "Which features need repair?",
+        "Recomputes and, for every feature holding persistent references (fillets and \
+         chamfers: edges; shells: open faces; holes, sketches on a face, `up_to_face` \
+         extrusions, mirrors and construction geometry: faces, edges, vertices) — or one \
+         feature — reports how each stored reference resolves on its body (exact, \
+         lineage, geometric) and which ones are lost, with ranked replacement candidates \
+         (closest first, those sharing a face with the lost entity first). Reconnect a \
+         lost reference with design.repair (`key` names the property).",
         Risk::Read,
         vec![
-            ("Every fillet and chamfer", json!({})),
+            ("Every feature", json!({})),
             ("One feature", json!({"feature": "Fillet1"})),
         ],
         |s, p: RepairListParams| {
@@ -467,7 +470,7 @@ pub(crate) fn register(r: &mut Registry) {
             let list: Vec<Object> = s
                 .doc
                 .objects()
-                .filter(|o| is_dressup_kind(&o.kind) && !o.suppressed)
+                .filter(|o| !reference_keys(o).is_empty() && !o.suppressed)
                 .filter(|o| p.feature.is_some() || !s.doc.is_rolled_back(o.id))
                 .filter(|o| p.feature.as_ref().is_none_or(|f| &o.name == f))
                 .cloned()
@@ -475,18 +478,22 @@ pub(crate) fn register(r: &mut Registry) {
             if let Some(f) = &p.feature
                 && list.is_empty()
             {
-                return Err(fail(format!("`{f}` is not a fillet or chamfer")));
+                return Err(fail(format!(
+                    "`{f}` holds no persistent reference to repair"
+                )));
             }
             let mut out = Vec::new();
             for o in list {
                 let (state, message) = state_of(s, o.id);
-                let sels = selections_of(&o).map_err(fail)?;
                 let (mut resolved, mut lost) = (Vec::new(), Vec::new());
-                if let Ok((_, target)) = dressup_target(s, &o) {
-                    match crate::dressup::resolve_selections(&target, &sels) {
-                        Ok((_, st)) => resolved = st,
-                        Err(_) => lost = lost_references(&target, &sels).map_err(fail)?,
-                    }
+                for (key, support) in reference_keys(&o) {
+                    let Some(support) = support else { continue };
+                    let Ok(target) = shape(s, support) else {
+                        continue;
+                    };
+                    let (r, l) = check_key(&o, key, &target).map_err(fail)?;
+                    resolved.extend(r);
+                    lost.extend(l);
                 }
                 out.push(FeatureRepair {
                     feature: o.name.clone(),
@@ -506,11 +513,12 @@ pub(crate) fn register(r: &mut Registry) {
 
     r.register(TypedOp::new(
         "design.repair",
-        "Reconnect a lost edge reference",
-        "Replaces (or removes) one stored edge reference of a fillet or chamfer — the \
-         reconnection step of the \"needs repair\" state. The new edge or face is taken \
-         from the current target body, its geometric signature captured. Returns the \
-         feature's state after recompute.",
+        "Reconnect a lost reference",
+        "Replaces (or removes) one stored reference of a feature — the reconnection step \
+         of the \"needs repair\" state. `key` is the property holding it (default: \
+         `edges` for fillets / chamfers, `faces` for shells, else `face`); the new edge or \
+         face is taken from the current body, its geometric signature captured. Returns \
+         the feature's state after recompute.",
         Risk::Write,
         vec![
             (
@@ -521,48 +529,88 @@ pub(crate) fn register(r: &mut Registry) {
                 "Drop a reference",
                 json!({"feature": "Fillet1", "reference": 1, "remove": true}),
             ),
+            (
+                "Move a hole to another face",
+                json!({"feature": "Hole1", "key": "face", "reference": 0, "face": "Extrude1/start"}),
+            ),
         ],
         |s, p: RepairParams| {
             recompute(s);
             let o = s.doc.resolve(&p.feature)?.clone();
-            if !is_dressup_kind(&o.kind) {
+            let keys = reference_keys(&o);
+            if keys.is_empty() {
                 return Err(fail(format!(
-                    "`{}` is a {}, not a fillet or chamfer",
+                    "`{}` is a {}: it holds no persistent reference to repair",
                     p.feature, o.kind
                 )));
             }
-            let mut sels = selections_of(&o).map_err(fail)?;
+            let (key, support) = match &p.key {
+                Some(k) => *keys.iter().find(|(x, _)| x == k).ok_or_else(|| {
+                    fail(format!(
+                        "`{}` has no reference property `{k}` (it has: {})",
+                        p.feature,
+                        keys.iter().map(|(x, _)| *x).collect::<Vec<_>>().join(", ")
+                    ))
+                })?,
+                None => keys[0],
+            };
+            let mut sels = selections_at(&o, key).map_err(fail)?;
             if p.reference >= sels.len() {
                 return Err(fail(format!(
-                    "`{}` has {} reference(s): index {} does not exist",
+                    "`{}` has {} reference(s) in `{key}`: index {} does not exist",
                     p.feature,
                     sels.len(),
                     p.reference
                 )));
             }
             if p.remove {
-                if sels.len() == 1 {
+                if sels.len() == 1 && key != "faces" {
                     return Err(fail(
                         "cannot remove the only reference: delete the feature instead",
                     ));
                 }
                 sels.remove(p.reference);
             } else {
-                let (_, target) = dressup_target(s, &o)?;
+                let support =
+                    support.ok_or_else(|| fail(format!("`{}` has no body", p.feature)))?;
+                let target = shape(s, support)?;
+                if key == "vertex" || p.vertex.is_some() {
+                    let v = match (&p.vertex, key) {
+                        (Some(v), "vertex") if p.edge.is_none() && p.face.is_none() => v,
+                        (_, "vertex") => return Err(fail("`vertex` holds a vertex: give `vertex`")),
+                        _ => return Err(fail(format!("`{key}` does not hold a vertex"))),
+                    };
+                    let id: kernel_api::VertexId = v.trim().parse().map_err(fail)?;
+                    let d = target
+                        .solid
+                        .topology()
+                        .vertex_descriptors()
+                        .into_iter()
+                        .find(|d| d.id == id)
+                        .ok_or_else(|| fail(format!("the body has no vertex `{id}`")))?;
+                    sels[p.reference] = crate::datum::vertex_selection(&d);
+                } else {
                 let edges: Vec<String> = p.edge.iter().cloned().collect();
                 let faces: Vec<String> = p.face.iter().cloned().collect();
                 if edges.len() + faces.len() != 1 {
                     return Err(fail("give exactly one of `edge`, `face` or `remove`"));
                 }
+                if key != "edges" && key != "edge" && !edges.is_empty() {
+                    return Err(fail(format!("`{key}` holds faces: give `face`")));
+                }
+                if key == "edge" && !faces.is_empty() {
+                    return Err(fail("`edge` holds an edge: give `edge`"));
+                }
                 let mut new = capture(&target, &p.feature, &edges, &faces)?;
                 sels[p.reference] = new.remove(0);
+                }
             }
             let id = o.id;
             let origin = s.origin.clone();
             let json = serde_json::to_value(&sels).map_err(fail)?;
             s.doc
                 .transact(format!("Repair {}", p.feature), origin, |t| {
-                    t.set(id, "edges", Some(Value::Json(json)))
+                    t.set(id, key, Some(Value::Json(json)))
                 })?;
             recompute(s);
             let (state, message) = state_of(s, id);
@@ -574,4 +622,95 @@ pub(crate) fn register(r: &mut Registry) {
             })
         },
     ));
+}
+
+/// Properties of a feature holding persistent references, with the body feature they
+/// refer to.
+pub(crate) fn reference_keys(o: &Object) -> Vec<(&'static str, Option<ObjectId>)> {
+    let target = match o.props.get("target") {
+        Some(Value::Ref(id)) => Some(*id),
+        _ => None,
+    };
+    if is_dressup_kind(&o.kind) {
+        return vec![("edges", crate::feature::chain_target(o))];
+    }
+    let mut out = Vec::new();
+    if o.kind == crate::bodyops::SHELL_KIND {
+        out.push(("faces", target));
+    }
+    let support = crate::placement::support_of(o);
+    let face_body = if crate::bodyops::is_body_op_kind(&o.kind) {
+        target
+    } else {
+        support
+    };
+    for key in ["face", "edge", "vertex"] {
+        if o.props.contains_key(key) {
+            out.push((key, face_body));
+        }
+    }
+    if o.props.contains_key("up_to_face") {
+        out.push(("up_to_face", target));
+    }
+    out
+}
+
+/// Resolution of the references stored under `key` (statuses, lost references).
+fn check_key(
+    o: &Object,
+    key: &'static str,
+    target: &BuiltShape,
+) -> Result<(Vec<SelectionStatus>, Vec<LostReference>), String> {
+    let tag = |mut l: LostReference| {
+        l.key = key.to_string();
+        l
+    };
+    if key == "edges" {
+        let sels = selections_of(o)?;
+        return match crate::dressup::resolve_selections(target, &sels) {
+            Ok((_, st)) => Ok((st, Vec::new())),
+            Err(_) => Ok((Vec::new(), lost_references(target, &sels)?)),
+        };
+    }
+    let sels = selections_at(o, key)?;
+    let result = if key == "vertex" {
+        sels.first()
+            .map(|sel| crate::datum::resolve_vertex(target, sel).map(|(id, _)| vec![vec![id]]))
+            .unwrap_or(Ok(Vec::new()))
+    } else if key == "edge" {
+        sels.first()
+            .map(|sel| {
+                crate::placement::resolve_edge(target, sel)
+                    .map(|ids| vec![ids.iter().map(ToString::to_string).collect::<Vec<_>>()])
+            })
+            .unwrap_or(Ok(Vec::new()))
+    } else {
+        crate::placement::resolve_faces(target, &sels).map(|all| {
+            all.iter()
+                .map(|ids| ids.iter().map(ToString::to_string).collect())
+                .collect()
+        })
+    };
+    match result {
+        Ok(all) => Ok((
+            all.into_iter()
+                .zip(&sels)
+                .enumerate()
+                .map(|(i, (ids, sel))| SelectionStatus {
+                    key: key.to_string(),
+                    index: i,
+                    id: sel.id.clone(),
+                    step: if ids.first() == Some(&sel.id) {
+                        "exact".into()
+                    } else {
+                        "lineage or geometric".into()
+                    },
+                    edges: ids,
+                })
+                .collect(),
+            Vec::new(),
+        )),
+        Err(SelectionError::Lost(l)) => Ok((Vec::new(), l.into_iter().map(tag).collect())),
+        Err(SelectionError::Invalid(m)) => Err(m),
+    }
 }

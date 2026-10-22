@@ -17,7 +17,7 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
 
 | Crate | Rôle |
 |---|---|
-| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, congés / chanfreins `design.fillet` / `design.chamfer` (sélections d'arêtes persistantes, état « à réparer »), corps importés `design.import`, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
+| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, congés / chanfreins `design.fillet` / `design.chamfer` (sélections d'arêtes persistantes, état « à réparer »), géométrie de construction (`design.plane` / `design.axis` / `design.point`), coque `design.shell`, perçages normalisés `design.hole`, répétitions `design.pattern` / `design.mirror`, corps importés `design.import`, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
 | `poncelet-cli` | Binaire `poncelet-cli` : la CLI Gustave (`gustave_cli::main_with`, nom affiché `poncelet`) avec les opérations `design.*`. |
 | `poncelet-app` | Binaire `poncelet` : application de bureau — vue 3D des corps, arbre de construction avec barre de reprise, fonctions `design.*`, éditeur d'esquisses 2D. |
 
@@ -36,11 +36,18 @@ Une pièce vit dans un document Gustave ordinaire, à côté de ses paramètres
 
 | Type d'objet | Propriétés |
 |---|---|
-| `design.extrude` | `profile` (référence à une esquisse), `distance` (expression de longueur), `symmetric`, `direction` (`normal`/`reverse`) |
-| `design.revolve` | `profile`, `axis` (`X`, `Y` ou identifiant d'une ligne de l'esquisse, ex. `E5`), `angle` (expression d'angle, 360 deg par défaut) |
-| communes | `plane` (`XY` par défaut, `XZ`, `YZ`), `plane_offset`, `operation` (`new`, `join`, `cut`, `intersect`), `target` (référence au corps visé), `material` ou `density` |
+| `design.extrude` | `profile` (référence à une esquisse), `distance` (expression de longueur), `symmetric`, `direction` (`normal`/`reverse`), `extent` (`blind` par défaut, `through_all`, `up_to`, `up_to_next`), `up_to` (référence à un plan de construction) ou `up_to_face` (sélection de face persistante), `draft` (angle de dépouille, positif = vers l'intérieur) |
+| `design.revolve` | `profile`, `axis` (`X`, `Y`, identifiant d'une ligne de l'esquisse, ex. `E5`, ou référence à un axe de construction), `angle` (expression d'angle, 360 deg par défaut) |
+| communes | `plane` (`XY` par défaut, `XZ`, `YZ`, ou référence à un plan de construction), `face` + `support` (esquisse posée sur une face plane : sélection persistante + version du corps qui la porte), `plane_offset`, `operation` (`new`, `join`, `cut`, `intersect`), `target` (référence au corps visé), `material` ou `density` |
 | `design.fillet` | `target` (référence à la version précédente du corps), `edges` (sélections persistantes, JSON : `{"select": "edge", "id": "Extrude1/end & Extrude1/side[2:5]", "at", "dir", "size"}` ou `{"select": "face", "id": "Extrude1/end", …}` = toutes les arêtes de la face), `radius` (expression de longueur), `tolerance` (écart cordal, 0,01 mm par défaut) |
 | `design.chamfer` | `target`, `edges` (comme ci-dessus), `distance` (expression de longueur), `angle` (expression d'angle, facultatif : distance sur `reference_face` + angle depuis cette face), `reference_face` (nom de face) |
+| `design.plane` | Plan de construction : `method` = `offset` (`base` `XY`/`XZ`/`YZ` ou `face` + `support`, `distance`, `flip`), `three_points` (`points`), `angle` (`base`, `axis` = arête/axe du plan de base, `angle`). Sorties `frame`, `origin`, `normal` |
+| `design.axis` | Axe de construction : `method` = `two_points` (`points`), `edge` (arête rectiligne + `support`), `planes` (intersection de deux plans), `cylinder` (axe d'une face cylindrique facettée). Sorties `origin`, `direction` |
+| `design.point` | Point de construction : `x`, `y`, `z` (expressions) ou `vertex` (sommet persistant + `support`). Sortie `position` |
+| `design.shell` | `target`, `faces` (sélections persistantes des faces ouvertes, éventuellement aucune = coque fermée), `thickness` |
+| `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` (points isolés d'une esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24`), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle` |
+| `design.pattern` | `target`, `pattern` (`linear` par défaut ou `circular`), `seeds` (fonctions répétées ; vide = tout le corps), `direction` / `count` / `spacing`, `direction2` / `count2` / `spacing2`, `axis` / `angle` (circulaire : tour complet réparti si `angle` est omis) |
+| `design.mirror` | `target`, `plane` (`XY`/`XZ`/`YZ` ou plan de construction) ou `face` (face plane), `seeds` (vide = tout le corps) |
 | `design.import` | Corps **non paramétrique** importé d'un STEP : `mesh` (maillage fermé en JSON compact, stocké dans le document : le fichier source n'est plus nécessaire), `source`, `source_format`, `product`, `occurrence` (chemin d'assemblage), `material` ou `density` ; toujours `operation = new` |
 
 **Corps** : une fonction `new` crée un corps (qui porte son nom) ; chaque `join`, `cut`,
@@ -55,6 +62,31 @@ par (objet, empreinte des entrées) ; l'empreinte couvre la géométrie résolue
 l'esquisse, les paramètres évalués, le placement, l'opération et l'empreinte de la cible.
 Le cache n'est qu'une optimisation : une forme absente est reconstruite à l'identique.
 
+**Placement** : une esquisse n'a pas de plan propre ; c'est la fonction qui la place
+(`plane`, `face`, `plane_offset`). Sur un plan quelconque, le repère d'esquisse est
+canonique : origine = projection de l'origine du monde sur le plan, axe x = projection de
+X (de Y si le plan est presque perpendiculaire à X), y = n × x — identique aux repères de
+`XY`, `XZ`, `YZ`, si bien que les solides existants ne changent pas d'un bit. Chaque
+fonction publie son repère dans la sortie `frame` ; `poncelet_core::sketch_frame` le
+retrouve pour une esquisse. Une face d'appui suit les cotes du corps (sélection
+persistante, état « à réparer » si elle disparaît).
+
+**Étendues d'extrusion** : `through_all` traverse la boîte englobante de la cible
+(+ 1 mm) ; `up_to_next` lance des rayons depuis les sommets du profil et s'arrête à la
+première face rencontrée (la plus lointaine de ces premières faces) ; `up_to` va jusqu'à
+un plan de construction parallèle au plan d'esquisse ou jusqu'à une face plane
+parallèle ; `draft` décale chaque section vers l'intérieur (onglets aux sommets), et
+refuse un angle qui ferait disparaître un côté.
+
+**Perçages** : tables séparées et citées (`threads.rs` : ISO 261 / ISO 262 pas gros
+M2–M24, perçages avant taraudage ISO 2306 / DIN 336, classe 6H ISO 965-1 ;
+`hole_std.rs` : passages ISO 273, lamages DIN 974-1 pour vis ISO 4762, fraisures 90°
+ISO 15065 / ISO 10642 — valeurs à faire relire). Un trou taraudé est percé au diamètre de
+perçage ; le filetage est **cosmétique** : attribut structuré (norme, famille,
+désignation `M6x1-6H`, diamètre nominal, pas ou filets au pouce, classe, sens, longueur,
+conicité et plan de jauge pour les filetages coniques à venir, faces portantes) publié
+dans la sortie `threads`.
+
 **Matériaux intégrés** (g/cm³) : acier 7,85 (par défaut), aluminium 6061 2,70, ABS 1,04,
 PLA 1,24, chêne 0,75, laiton 8,50. Un corps hérite du matériau de sa première fonction.
 
@@ -65,7 +97,14 @@ Les courbes non « construction » de l'esquisse résolue deviennent des profils
 boucle, le plus petit identifiant de ses segments). Les faces s'appellent donc
 `Extrude1/side[2:5]` (face latérale balayée par la ligne E5 de la boucle E2),
 `Extrude1/start`, `Extrude1/end`, `Revolve1/rev[…]`, et après un booléen
-`Cut1/in0(Extrude1/side[2:5])`. Changer une cote ne change aucun nom ; les tests le
+`Cut1/in0(Extrude1/side[2:5])`. Les nouvelles fonctions défont leurs propres
+enveloppes de booléen pour que les faces existantes gardent leur nom : une répétition
+nomme ses copies `Pattern1/i<k>(<face d'origine>)` (`k` = 1… ligne par ligne, l'instance
+0 étant l'original), un miroir `Mirror1/i1(…)`, une coque ses parois intérieures
+`Shell1/offset(<face extérieure>)` (le bord d'une face ouverte garde le nom de la face),
+un perçage ses faces `Hole1/rev[<trou>:<segment>]` (trou = 1… dans l'ordre des
+positions ; segment 1 entrée, 2 paroi de lamage ou cône de fraisure, 3 fond de lamage,
+4 paroi du trou, 5 fond ou pointe). Changer une cote ne change aucun nom ; les tests le
 vérifient (la face du bord inférieur garde son nom et sa normale −Y quand la largeur
 change, et se retrouve par descendance après un enlèvement de matière).
 `design.face.resolve` applique la résolution du noyau : nom exact → descendance →
@@ -85,10 +124,13 @@ réordonnés → correspondance géométrique → **à réparer**).
 Si une référence est perdue (la face qui portait l'arête a disparu, un segment d'esquisse
 a été retiré…), la fonction est en erreur avec un message qui commence par
 `needs repair:` et cite les meilleurs candidats ; `design.check` la signale,
-`design.repair.list` détaille pour chaque congé / chanfrein comment chaque référence se
-résout et, pour les références perdues, les candidats classés (même lignée d'abord, puis
-distance) ; `design.repair` reconnecte une référence à une arête ou une face du corps
-courant (ou la retire). Annuler la réparation rend l'état à réparer.
+`design.repair.list` détaille pour chaque fonction à références (congé, chanfrein, coque,
+esquisse posée sur une face, axe/plan/point de construction, extrusion `up_to_face`,
+perçage) comment chaque référence se résout — avec la propriété concernée (`key` :
+`edges`, `faces`, `face`, `edge`, `vertex`, `up_to_face`) — et, pour les références
+perdues, les candidats classés (même lignée d'abord, puis distance) ; `design.repair`
+(paramètre `key` si la fonction a plusieurs propriétés de références) reconnecte une
+référence à une arête ou une face du corps courant (ou la retire). Annuler la réparation rend l'état à réparer.
 
 Les coordonnées de l'esquisse sont recalées sur une grille de 1 nm avant la construction :
 le bruit d'arrondi du solveur ne change ni les solides ni leur `shape_key`
@@ -125,6 +167,12 @@ nommant la dépendance).
 |---|---|---|
 | `design.extrude` | write | Extrusion d'une esquisse (nouveau corps ou booléen sur un corps) |
 | `design.revolve` | write | Révolution autour de X, Y ou d'une ligne de l'esquisse |
+| `design.plane`, `design.axis`, `design.point` | write | Géométrie de construction (plans décalés, par 3 points, inclinés ; axes par 2 points, arête, intersection de plans, axe de cylindre ; points) |
+| `design.shell` | write | Coque d'épaisseur uniforme avec faces ouvertes (faces planes et courbes facettées) ; refusée avec le lieu si les parois se croisent ou si un sommet est trop pointu |
+| `design.hole` | write | Perçage ISO : simple, lamé, fraisé, taraudé (M2–M24 pas gros), borgne ou débouchant, à des positions ou aux points d'une esquisse ; filetage cosmétique |
+| `design.pattern` | write | Répétition linéaire (1 ou 2 directions) ou circulaire de fonctions ou du corps entier |
+| `design.mirror` | write | Symétrie de fonctions ou du corps par rapport à un plan ou une face plane |
+| `design.delete` | destructive | Supprimer une fonction : la suivante de la chaîne du corps est raccordée à la précédente (`reconnect`, par défaut) ; refusé en nommant les dépendants sinon |
 | `design.set_operation` | write | Changer `operation` / `target` d'une fonction |
 | `design.material.set` | write | Matériau ou densité d'un corps |
 | `design.plate` | write | Paramètres + esquisse rectangulaire entièrement contrainte + 4 trous + extrusion, en un appel |
@@ -133,8 +181,8 @@ nommant la dépendance).
 | `design.fillet` | write | Congé de rayon constant sur des arêtes nommées ou toutes les arêtes de faces (chaînes tangentes, coins sphériques) ; refusé sans rien créer si le congé échoue |
 | `design.chamfer` | write | Chanfrein exact (distances égales, ou distance + angle depuis une face) ; refusé sans rien créer s'il échoue |
 | `design.edge.list` | read | Arêtes avec nom persistant, longueur, milieu, direction, convexité (filtre par face) |
-| `design.repair.list` | read | Congés / chanfreins : résolution de chaque référence, références perdues et candidats |
-| `design.repair` | write | Reconnecter (ou retirer) une référence d'arête perdue |
+| `design.repair.list` | read | Fonctions à références : résolution de chaque référence, références perdues et candidats |
+| `design.repair` | write | Reconnecter (ou retirer) une référence perdue (arête, face, sommet) |
 | `design.face.list` | read | Faces avec nom persistant, aire, normale, centre |
 | `design.face.resolve` | read | Retrouver une face mémorisée |
 | `design.mass_properties` | read | Volume, aire, masse, centre de gravité, inerties, boîte englobante (surcharge de matériau/densité possible) |
@@ -336,10 +384,21 @@ GUSTAVE_SKIP_GUI_TESTS=1 cargo test          # sans les tests sous Xvfb
 | Plaque 100 × 50 × 10 avec 4 trous (esquisse + extrusion) | < 1 ms |
 | Équerre en L (2 extrusions jointes, 2 enlèvements de 2 trous), reconstruction à froid | ≈ 12 ms |
 | Suite de tests `poncelet-core` (debug, noyau optimisé) | ≈ 0,3 s |
+| Pièce de 50 fonctions (plaque + 22 perçages paramétrés), recalcul à froid¹ | ≈ 256 ms |
+| Même pièce, changement d'un paramètre (22 perçages à refaire)¹ | ≈ 220 ms |
+
+¹ `cargo bench -p poncelet-cli --bench part` (divan, LTO « fat »), VM de 2 vCPU. Les calculs
+tournent dans le fil coordinateur de `gustave-shell` (ADR-0017) : l'interface reste fluide
+pendant ce temps, les aperçus de glissement sont « le dernier gagne » et les maillages sont
+construits hors du fil d'interface.
 
 ## Limites connues
 
-- Noyau polyédrique : géométrie facettée (écart ≤ 0,01 mm), pas de coques ni de dépouille ;
+- Noyau polyédrique : géométrie facettée (écart ≤ 0,01 mm) ; la coque déplace chaque
+  sommet (solution de norme minimale des décalages de ses faces) et refuse un sommet où
+  plus de trois plans ne se rejoignent pas (pointe de pyramide irrégulière…) ; `up_to`
+  n'accepte qu'un plan ou une face parallèle au plan d'esquisse ; un perçage part de
+  0,5 mm au-dessus de sa face ; les filetages ne sont pas modélisés (cosmétiques) ;
   congés facettés (rayon constant, coin sphérique seulement au coin convexe de trois arêtes
   de même rayon, ailleurs coins en onglet), chanfreins exacts. Les références d'un congé
   vivent dans sa propriété `edges` : il n'y a pas encore d'assistant graphique de
@@ -347,8 +406,9 @@ GUSTAVE_SKIP_GUI_TESTS=1 cargo test          # sans les tests sous Xvfb
   prisme de facettes) ; un corps importé est maillé (surfaces courbes approchées à la
   tolérance) et n'a pas d'arbre de construction : seuls matériau/densité se modifient,
   et réimporter le fichier crée un nouveau corps.
-- Les plans d'esquisse sont `XY`, `XZ`, `YZ` (avec décalage) ; pas encore de plan sur une
-  face ni de répétitions.
+- Une répétition ou un miroir de fonctions recopie l'outil de ces fonctions (outil
+  d'extrusion, de révolution ou de perçage), pas leurs congés ; les instances qui sortent
+  du corps sont ignorées par le booléen comme pour l'original.
 - Les noms de faces contiennent le nom de la fonction : renommer une fonction renomme ses
   faces (les références stockées passent alors par la correspondance géométrique).
 - Une fonction supprimée (`suppressed`) qui est la cible d'une autre bloque celle-ci
@@ -357,8 +417,10 @@ GUSTAVE_SKIP_GUI_TESTS=1 cargo test          # sans les tests sous Xvfb
 - Application de bureau : picking par lancer de rayons CPU et non par tampon d'identifiants GPU
   (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; réordonner une fonction se fait
   par l'opération `core.object.move` (palette, CLI), pas encore par glisser-déposer dans
-  l'arbre ; l'aperçu des modifications affiche les références en identifiants bruts ; pas encore de
-  coque, perçage, répétitions, plans de construction ni matériaux ; pas d'assistant
+  l'arbre ; l'aperçu des modifications affiche les références en identifiants bruts ; les nouvelles
+  fonctions (plans/axes/points de construction, coque, perçage, répétitions, miroir) ne
+  sont accessibles que par la palette d'opérations générique, et la vue 3D n'affiche pas
+  encore la géométrie de construction ; pas de matériaux ; pas d'assistant
   graphique de reconnexion (liste de candidats + bouton) ; les libellés d'historique
   (« Add circle… », « Rollback after… ») et les descriptions d'opérations restent en
   anglais.

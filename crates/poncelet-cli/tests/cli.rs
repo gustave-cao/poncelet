@@ -361,3 +361,87 @@ fn insert_a_pocket_before_a_fillet_from_the_command_line() {
         poncelet(&["check", "-d", d]);
     }
 }
+
+#[test]
+fn shell_holes_and_pattern_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("box.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    let run = |op: &str, p: &str| json(&["run", op, "-d", d, "-p", p]);
+    poncelet(&["new", d]);
+    let ops = poncelet(&["ops", "list"]);
+    for op in [
+        "design.plane",
+        "design.axis",
+        "design.point",
+        "design.shell",
+        "design.hole",
+        "design.pattern",
+        "design.mirror",
+        "design.delete",
+    ] {
+        assert!(ops.contains(op), "{op} missing");
+    }
+    run(
+        "design.plate",
+        r#"{"width":100,"height":60,"thickness":"10 mm"}"#,
+    );
+    let shell = run(
+        "design.shell",
+        r#"{"faces":["Plate/end"],"thickness":"2 mm"}"#,
+    );
+    assert_eq!(shell["result"]["created"][0]["kind"], "design.shell");
+    // Preview: nothing is written.
+    let preview = json(&[
+        "run",
+        "design.hole",
+        "-d",
+        d,
+        "--dry-run",
+        "-p",
+        r#"{"face":"Plate/start","positions":[[20,-30]],"size":"M6","extent":"through_all"}"#,
+    ]);
+    assert_eq!(preview["dry_run"], true);
+    let hole = run(
+        "design.hole",
+        r#"{"face":"Plate/start","positions":[[20,-30]],"size":"M6","extent":"through_all"}"#,
+    );
+    assert_eq!(hole["result"]["name"], "Hole1");
+    assert_eq!(hole["result"]["details"]["hole_diameter"], "6.6 mm");
+    run(
+        "design.pattern",
+        r#"{"seeds":["Hole1"],"direction":"X","count":3,"spacing":"30 mm"}"#,
+    );
+    let v = run("design.mass_properties", "{}")["result"]["bodies"][0]["volume_mm3"]
+        .as_f64()
+        .expect("volume");
+    let exact =
+        100.0 * 60.0 * 10.0 - 96.0 * 56.0 * 8.0 - 3.0 * std::f64::consts::PI * 3.3 * 3.3 * 2.0;
+    assert!((v - exact).abs() < 0.01 * exact, "{v} vs {exact}");
+    let faces = run("design.face.list", "{}");
+    assert!(
+        faces["result"]["faces"]
+            .as_array()
+            .expect("faces")
+            .iter()
+            .any(|f| f["id"] == "Pattern1/i2(Hole1/rev[1:4])"),
+        "{faces}"
+    );
+    // Deleting the pattern (destructive: confirmed with --yes) leaves the single hole.
+    let del = json(&[
+        "run",
+        "design.delete",
+        "-d",
+        d,
+        "--yes",
+        "-p",
+        r#"{"feature":"Pattern1"}"#,
+    ]);
+    assert_eq!(del["result"]["deleted"], serde_json::json!(["Pattern1"]));
+    let v1 = run("design.mass_properties", "{}")["result"]["bodies"][0]["volume_mm3"]
+        .as_f64()
+        .expect("volume");
+    let hole = std::f64::consts::PI * 3.3 * 3.3 * 2.0;
+    assert!((v1 - v - 2.0 * hole).abs() < 0.02 * hole, "{v1} {v}");
+    poncelet(&["check", "-d", d]);
+}

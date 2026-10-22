@@ -19,6 +19,14 @@ gustave-cli = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 serde_json = { workspace = true }
+gustave-api = { workspace = true }
+gustave-document = { workspace = true }
+# Bancs d'essai du recalcul (MIT OR Apache-2.0).
+divan = "0.1"
+
+[[bench]]
+name = "part"
+harness = false
 
 [lints]
 workspace = true

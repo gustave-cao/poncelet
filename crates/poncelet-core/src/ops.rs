@@ -67,7 +67,7 @@ pub(crate) fn recompute(s: &mut Session) {
     s.doc.recompute(&s.features);
 }
 
-fn sketch_id(s: &Session, name: &str) -> Result<ObjectId, OpError> {
+pub(crate) fn sketch_id(s: &Session, name: &str) -> Result<ObjectId, OpError> {
     let o = s.doc.resolve(name)?;
     if o.kind != SKETCH_KIND {
         return Err(fail(format!(
@@ -99,13 +99,13 @@ pub(crate) fn new_name(
     }
 }
 
-fn parse_op(text: Option<&str>) -> Result<Operation, OpError> {
+pub(crate) fn parse_op(text: Option<&str>) -> Result<Operation, OpError> {
     text.map_or(Ok(Operation::New), |t| t.parse::<Operation>().map_err(fail))
 }
 
 /// Resolves the target of a join/cut/intersect: a body or one of its features (its tip
 /// is used), or the most recent body.
-fn resolve_target(
+pub(crate) fn resolve_target(
     doc: &Document,
     op: Operation,
     target: Option<&str>,
@@ -151,7 +151,7 @@ fn resolve_target(
     Ok(Some(tip))
 }
 
-fn check_material(m: &Option<String>) -> Result<(), OpError> {
+pub(crate) fn check_material(m: &Option<String>) -> Result<(), OpError> {
     if let Some(m) = m {
         material(m).ok_or_else(|| fail(unknown_material(m)))?;
     }
@@ -165,30 +165,31 @@ fn check_plane(p: &Option<String>) -> Result<(), OpError> {
     Ok(())
 }
 
+/// Sketch placement given to an operation.
+pub(crate) struct PlacementArgs<'a> {
+    pub(crate) plane: &'a Option<String>,
+    pub(crate) plane_offset: &'a Option<serde_json::Value>,
+    pub(crate) face: &'a Option<String>,
+    pub(crate) body: &'a Option<String>,
+}
+
 /// Common placement / combination properties of a new feature.
-#[allow(clippy::too_many_arguments)]
 fn common_props(
-    s: &Session,
+    s: &mut Session,
     mut o: Object,
     profile: &str,
     operation: Option<&str>,
     target: Option<&str>,
-    plane: &Option<String>,
-    plane_offset: &Option<serde_json::Value>,
+    place: &PlacementArgs<'_>,
     material_name: &Option<String>,
 ) -> Result<Object, OpError> {
     let op = parse_op(operation)?;
-    check_plane(plane)?;
     check_material(material_name)?;
     o = o.with("profile", Value::Ref(sketch_id(s, profile)?));
-    if let Some(p) = plane {
-        o = o.with("plane", Value::Text(p.trim().to_ascii_uppercase()));
-    }
-    if let Some(off) = plane_offset {
-        o = o.with("plane_offset", expr_value(off, "plane_offset", "mm")?);
-    }
+    let target_id = resolve_target(&s.doc, op, target, None)?;
+    o = crate::feature_ops::placement_props(s, o, place, target_id)?;
     o = o.with("operation", Value::Text(op.as_str().into()));
-    if let Some(t) = resolve_target(&s.doc, op, target, None)? {
+    if let Some(t) = target_id {
         o = o.with("target", Value::Ref(t));
     }
     if let Some(m) = material_name {
@@ -197,7 +198,11 @@ fn common_props(
     Ok(o)
 }
 
-fn add_object(s: &mut Session, o: Object, label: String) -> Result<FeatureCreated, OpError> {
+pub(crate) fn add_object(
+    s: &mut Session,
+    o: Object,
+    label: String,
+) -> Result<FeatureCreated, OpError> {
     let name = o.name.clone();
     let created = vec![Created::object(&o)];
     let origin = s.origin.clone();
@@ -225,9 +230,26 @@ struct ExtrudeOpParams {
     name: Option<String>,
     /// Name of the sketch to extrude (its closed loops; circles inside become holes).
     profile: String,
-    /// Distance: a number (mm) or an expression such as `"12 mm"`, `"thickness"` or
-    /// `"thickness + 2 mm"`.
-    distance: serde_json::Value,
+    /// Distance (extent `blind`): a number (mm) or an expression such as `"12 mm"`,
+    /// `"thickness"` or `"thickness + 2 mm"`.
+    #[serde(default)]
+    distance: Option<serde_json::Value>,
+    /// Extent: `blind` (default, `distance`), `through_all` (through the whole target
+    /// body), `up_to` (up to the plane `up_to` or the planar face `up_to_face`) or
+    /// `up_to_next` (up to the next face of the target body met by the whole profile).
+    #[serde(default)]
+    extent: Option<String>,
+    /// Limit plane of extent `up_to`: `XY`, `XZ`, `YZ` or a construction plane name.
+    #[serde(default)]
+    up_to: Option<String>,
+    /// Limit face of extent `up_to`: persistent name of a planar face of the target
+    /// body (parallel to the sketch plane).
+    #[serde(default)]
+    up_to_face: Option<String>,
+    /// Draft (taper) angle: a number (degrees) or an expression such as `"3 deg"`;
+    /// positive narrows the solid away from the sketch plane.
+    #[serde(default)]
+    draft: Option<serde_json::Value>,
     /// Extrude half the distance on each side of the sketch plane.
     #[serde(default)]
     symmetric: bool,
@@ -240,28 +262,35 @@ struct ExtrudeOpParams {
     /// Body (or one of its features) to join/cut/intersect; default: the latest body.
     #[serde(default)]
     target: Option<String>,
-    /// Sketch plane: `XY` (default), `XZ` or `YZ`.
+    /// Sketch plane: `XY` (default), `XZ`, `YZ` or a construction plane name.
     #[serde(default)]
     plane: Option<String>,
     /// Offset of the sketch plane along its normal: number (mm) or expression.
     #[serde(default)]
     plane_offset: Option<serde_json::Value>,
+    /// Sketch on this planar face instead of `plane` (persistent face name, see
+    /// design.face.list); the sketch uses the face's canonical frame.
+    #[serde(default)]
+    face: Option<String>,
+    /// Body holding `face` (default: the target, else the body that has the face).
+    #[serde(default)]
+    body: Option<String>,
     /// Material of a new body (see design.material.list); inherited otherwise.
     #[serde(default)]
     material: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
-struct FeatureCreated {
+pub(crate) struct FeatureCreated {
     /// Name of the new feature.
-    name: String,
+    pub(crate) name: String,
     /// Body it belongs to.
-    body: String,
+    pub(crate) body: String,
     /// Operation (`new`, `join`, `cut`, `intersect`).
-    operation: String,
+    pub(crate) operation: String,
     /// Objects created by the call (uniform form; empty when an existing feature was
     /// changed).
-    created: Vec<Created>,
+    pub(crate) created: Vec<Created>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -271,8 +300,9 @@ struct RevolveOpParams {
     name: Option<String>,
     /// Name of the sketch to revolve (must lie on one side of the axis).
     profile: String,
-    /// `X`, `Y` (default: the sketch axes through its origin) or the id of a sketch line
-    /// (e.g. `5` or `"E5"`; construction lines are allowed).
+    /// `X`, `Y` (default: the sketch axes through its origin), the id of a sketch line
+    /// (e.g. `5` or `"E5"`; construction lines are allowed) or the name of a
+    /// construction axis (`design.axis`) lying in the sketch plane.
     #[serde(default)]
     axis: Option<serde_json::Value>,
     /// Angle: a number (degrees) or an expression such as `"180 deg"`; default 360 deg.
@@ -284,12 +314,18 @@ struct RevolveOpParams {
     /// Body (or one of its features) to combine with; default: the latest body.
     #[serde(default)]
     target: Option<String>,
-    /// Sketch plane: `XY` (default), `XZ` or `YZ`.
+    /// Sketch plane: `XY` (default), `XZ`, `YZ` or a construction plane name.
     #[serde(default)]
     plane: Option<String>,
     /// Offset of the sketch plane along its normal.
     #[serde(default)]
     plane_offset: Option<serde_json::Value>,
+    /// Sketch on this planar face instead of `plane`.
+    #[serde(default)]
+    face: Option<String>,
+    /// Body holding `face`.
+    #[serde(default)]
+    body: Option<String>,
     /// Material of a new body.
     #[serde(default)]
     material: Option<String>,
@@ -993,6 +1029,7 @@ fn plate_sketch(
 /// Registers the `design.*` operations.
 pub fn register_design_ops(r: &mut Registry) {
     crate::dressup_ops::register(r);
+    crate::feature_ops::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",
@@ -1019,8 +1056,11 @@ pub fn register_design_ops(r: &mut Registry) {
         ],
         |s, p: ExtrudeOpParams| {
             let name = new_name(s, p.name.clone(), "Extrude")?;
-            let mut o = Object::new(EXTRUDE_KIND, name.clone())
-                .with("distance", expr_value(&p.distance, "distance", "mm")?);
+            let mut o = Object::new(EXTRUDE_KIND, name.clone());
+            o = crate::feature_ops::extent_props(s, o, &p.extent, &p.distance, &p.up_to, &p.up_to_face, p.target.as_deref(), p.operation.as_deref())?;
+            if let Some(d) = &p.draft {
+                o = o.with("draft", expr_value(d, "draft", "deg")?);
+            }
             if p.symmetric {
                 o = o.with("symmetric", Value::Bool(true));
             }
@@ -1036,14 +1076,19 @@ pub fn register_design_ops(r: &mut Registry) {
                     }
                 }
             }
+            let place = PlacementArgs {
+                plane: &p.plane,
+                plane_offset: &p.plane_offset,
+                face: &p.face,
+                body: &p.body,
+            };
             let o = common_props(
                 s,
                 o,
                 &p.profile,
                 p.operation.as_deref(),
                 p.target.as_deref(),
-                &p.plane,
-                &p.plane_offset,
+                &place,
                 &p.material,
             )?;
             add_object(s, o, format!("Extrude {}", p.profile))
@@ -1074,7 +1119,7 @@ pub fn register_design_ops(r: &mut Registry) {
             match &p.axis {
                 None => {}
                 Some(serde_json::Value::String(a)) => {
-                    o = o.with("axis", Value::Text(a.trim().to_string()));
+                    o = o.with("axis", crate::feature_ops::revolve_axis_value(s, a)?);
                 }
                 Some(serde_json::Value::Number(n)) => {
                     let i = n
@@ -1089,14 +1134,19 @@ pub fn register_design_ops(r: &mut Registry) {
             if let Some(a) = &p.angle {
                 o = o.with("angle", expr_value(a, "angle", "deg")?);
             }
+            let place = PlacementArgs {
+                plane: &p.plane,
+                plane_offset: &p.plane_offset,
+                face: &p.face,
+                body: &p.body,
+            };
             let o = common_props(
                 s,
                 o,
                 &p.profile,
                 p.operation.as_deref(),
                 p.target.as_deref(),
-                &p.plane,
-                &p.plane_offset,
+                &place,
                 &p.material,
             )?;
             add_object(s, o, format!("Revolve {}", p.profile))
@@ -1116,7 +1166,7 @@ pub fn register_design_ops(r: &mut Registry) {
         )],
         |s, p: SetOperationParams| {
             let o = s.doc.resolve(&p.feature)?;
-            if crate::dressup::is_dressup_kind(&o.kind) {
+            if crate::feature::always_modifies(&o.kind) {
                 return Err(fail(format!(
                     "`{}` is a {}: it always modifies its target body (no operation to set)",
                     p.feature, o.kind

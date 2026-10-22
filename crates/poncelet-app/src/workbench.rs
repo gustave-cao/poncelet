@@ -15,7 +15,7 @@
 
 use crate::model::{
     BodyView, FeatureRow, MeshCache, RowState, bar_index, body_of_feature, body_views,
-    feature_rows, ghost_bodies, rollback_params, sketch_lines,
+    feature_rows, ghost_bodies, part_views, rollback_params, sketch_lines,
 };
 use crate::present::PonceletPresenter;
 use crate::sketch2d::SketchEditor;
@@ -149,9 +149,16 @@ impl PonceletWorkbench {
         self.ghost.as_ref().map(|g| g.1.as_slice()).unwrap_or(&[])
     }
 
-    fn refresh_bodies(&mut self, doc: &Document, revision: u64) {
+    /// Bodies of the current document: the meshes computed by the host's worker, or (host
+    /// without the Poncelet view builder) computed here.
+    fn refresh_bodies(&mut self, host: &gustave_shell::DocumentHost) {
+        let revision = host.revision();
         if self.bodies.as_ref().is_none_or(|(r, _)| *r != revision) {
-            self.bodies = Some((revision, body_views(doc, &mut self.meshes)));
+            let bodies = match part_views(host.views()) {
+                Some(v) => v.bodies.clone(),
+                None => body_views(host.doc(), &mut self.meshes),
+            };
+            self.bodies = Some((revision, bodies));
         }
     }
 
@@ -235,7 +242,7 @@ impl PonceletWorkbench {
                 self.move_bar(cx, k);
             }
         }
-        self.refresh_bodies(cx.host.doc(), cx.host.revision());
+        self.refresh_bodies(cx.host);
         for c in cmds {
             match c {
                 Cmd::View(v) => self.view.set_view(v),
@@ -355,13 +362,20 @@ impl PonceletWorkbench {
     fn model_view(&mut self, ui: &mut egui::Ui, cx: &mut ViewportContext<'_>) {
         self.view.labels = Self::cube_labels();
         self.view.options.grid = cx.prefs.show_grid;
-        self.refresh_bodies(cx.host.doc(), cx.host.revision());
-        // Ghost of the open dialog's dry run.
-        match cx.dialog.and_then(|d| d.preview) {
-            Some(doc) => {
+        self.refresh_bodies(cx.host);
+        // Ghost of the open dialog's dry run (meshes computed by the worker with the
+        // preview).
+        match cx
+            .dialog
+            .and_then(|d| d.preview.map(|doc| (doc, d.preview_views)))
+        {
+            Some((doc, views)) => {
                 let key = doc as *const Document as usize;
                 if self.ghost.as_ref().is_none_or(|g| g.0 != key) {
-                    let preview = body_views(doc, &mut self.meshes);
+                    let preview = match part_views(views) {
+                        Some(v) => v.bodies.clone(),
+                        None => body_views(doc, &mut self.meshes),
+                    };
                     let (g, replaced) = ghost_bodies(self.bodies(), &preview);
                     self.ghost = Some((key, g, replaced));
                 }

@@ -9,7 +9,12 @@
 //!   mesh stored in the document, faces named `<object>/imported[i]`);
 //! - `design.fillet` and `design.chamfer` objects round or bevel edges of a target body,
 //!   referenced by persistent names resolved at every recompute (see [`dressup`]); a
-//!   lost reference puts the feature in the "needs repair" state.
+//!   lost reference puts the feature in the "needs repair" state;
+//! - `design.shell`, `design.hole`, `design.pattern` and `design.mirror` objects hollow,
+//!   drill, repeat or mirror a target body (see [`bodyops`]);
+//! - `design.plane`, `design.axis` and `design.point` objects are construction geometry
+//!   (see [`datum`]); sketches can be placed on a construction plane or on a planar face
+//!   (see [`placement`]).
 //!
 //! Recompute converts the solved sketch geometry into kernel profiles whose segment tags
 //! are the sketch entity ids, so persistent face names such as `Extrude1/side[2:5]` do
@@ -22,30 +27,41 @@
 //! [`register_design_ops`] (see [`registry`]).
 
 mod body;
+pub mod bodyops;
 mod cache;
+pub mod datum;
 pub mod dressup;
 mod dressup_ops;
 pub mod feature;
+mod feature_ops;
+pub mod hole_std;
 mod import;
 mod material;
 mod ops;
+pub mod placement;
 mod profile;
+pub mod threads;
 
 pub use body::{
     Body, bodies, feature_shape, find_body, last_body_tip, parse_topo_id, splice_into_chain,
 };
+pub use bodyops::{
+    BodyOpFeature, HOLE_KIND, MIRROR_KIND, PATTERN_KIND, SHELL_KIND, is_body_op_kind,
+};
 pub use cache::{BuiltShape, CacheStats, ShapeCache, key_from_text, key_to_text};
+pub use datum::DatumFeature;
 pub use dressup::{
     CHAMFER_KIND, ChamferFeature, EdgeSelection, FILLET_KIND, FilletFeature, SelectKind,
     is_dressup_kind,
 };
 pub use feature::{
     EXTRUDE_KIND, ExtrudeFeature, Operation, REVOLVE_KIND, RevolveFeature, SKETCH_KIND,
-    is_design_kind,
+    always_modifies, is_design_kind,
 };
 pub use import::{IMPORT_KIND, ImportFeature, mesh_from_json, mesh_to_json};
 pub use material::{DEFAULT_MATERIAL, MATERIALS, Material, base_to_g_cm3, g_cm3_to_base, material};
 pub use ops::register_design_ops;
+pub use placement::{AXIS_KIND, Frame, PLANE_KIND, POINT_KIND, is_datum_kind, sketch_frame};
 pub use profile::{
     Diagnosis, PROFILE_TOLERANCE, ProfileSummary, SNAP, SketchCurves, SketchPlane, build_profiles,
     diagnose, diagnose_curves, sketch_curves,
@@ -72,6 +88,12 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(ImportFeature::default());
     f.register(FilletFeature::default());
     f.register(ChamferFeature::default());
+    for kind in [SHELL_KIND, HOLE_KIND, PATTERN_KIND, MIRROR_KIND] {
+        f.register(BodyOpFeature::global(kind));
+    }
+    f.register(DatumFeature::plane());
+    f.register(DatumFeature::axis());
+    f.register(DatumFeature::point());
     f.add_insert_hook("poncelet.chain", splice_into_chain);
     f
 }

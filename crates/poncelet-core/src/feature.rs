@@ -22,7 +22,8 @@
 
 use crate::cache::{BuiltShape, ShapeCache, StableHasher, key_from_text, key_to_text};
 use crate::material::{DEFAULT_MATERIAL, material, unknown_material};
-use crate::profile::{SketchCurves, SketchPlane, diagnose_curves, sketch_curves, snapped_line};
+use crate::placement::{Frame, WorldAxis};
+use crate::profile::{SketchCurves, diagnose_curves, sketch_curves, snapped_line};
 use gustave_document::{EvalContext, Feature, Object, ObjectId, Outputs, Value};
 use gustave_math::{Point2, Point3, Vec3};
 use gustave_sketch::{EntityId, EntityKind, LineId, Sketch};
@@ -50,14 +51,19 @@ pub fn is_design_kind(kind: &str) -> bool {
     kind == EXTRUDE_KIND
         || kind == REVOLVE_KIND
         || kind == crate::import::IMPORT_KIND
-        || crate::dressup::is_dressup_kind(kind)
+        || always_modifies(kind)
+}
+
+/// Returns `true` for features that always produce the next version of their target
+/// body (fillet, chamfer, shell, hole, pattern, mirror): they have no `operation`.
+pub fn always_modifies(kind: &str) -> bool {
+    crate::dressup::is_dressup_kind(kind) || crate::bodyops::is_body_op_kind(kind)
 }
 
 /// The previous version of the body that a design feature modifies (`target` of a
-/// join/cut/intersect, always for a fillet or chamfer).
+/// join/cut/intersect, always for a fillet, chamfer, shell, hole, pattern or mirror).
 pub(crate) fn chain_target(o: &Object) -> Option<ObjectId> {
-    let modifies = crate::dressup::is_dressup_kind(&o.kind)
-        || operation_of(o).is_ok_and(|op| op != Operation::New);
+    let modifies = always_modifies(&o.kind) || operation_of(o).is_ok_and(|op| op != Operation::New);
     match o.props.get("target") {
         Some(Value::Ref(id)) if modifies => Some(*id),
         _ => None,
@@ -133,7 +139,7 @@ pub(crate) fn text_prop(o: &Object, key: &str) -> Result<Option<String>, String>
     }
 }
 
-fn bool_prop(o: &Object, key: &str) -> Result<bool, String> {
+pub(crate) fn bool_prop(o: &Object, key: &str) -> Result<bool, String> {
     match o.props.get(key) {
         None => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
@@ -208,13 +214,13 @@ pub(crate) fn quantity_prop(
 }
 
 /// Solved sketch used as profile.
-struct SketchInput {
-    name: String,
-    solved: Sketch,
-    curves: SketchCurves,
+pub(crate) struct SketchInput {
+    pub(crate) name: String,
+    pub(crate) solved: Sketch,
+    pub(crate) curves: SketchCurves,
 }
 
-fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchInput, String> {
+pub(crate) fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchInput, String> {
     let id = match o.props.get("profile") {
         Some(Value::Ref(id)) => *id,
         Some(Value::Text(t)) => {
@@ -333,25 +339,116 @@ pub(crate) fn target_input(
     }))
 }
 
+/// Revolution axis: in sketch coordinates, or a construction axis (world).
+enum RevolveAxis {
+    Sketch { origin: Point2, direction: Point2 },
+    World(WorldAxis),
+}
+
 /// Kind-specific parameters.
 enum Tool {
     Extrude {
         distance: f64,
         symmetric: bool,
+        /// Draft angle (radians, 0 = none).
+        draft: f64,
+        /// Extent other than `blind` (hashed).
+        extent: Option<&'static str>,
     },
     Revolve {
-        origin: Point2,
-        direction: Point2,
+        axis: RevolveAxis,
         angle: f64,
     },
 }
 
-fn extrude_tool(ctx: &EvalContext<'_>, o: &Object) -> Result<Tool, String> {
-    let distance = quantity_prop(ctx, o, "distance", Dimension::LENGTH, "10 mm", true)?
-        .ok_or("missing `distance` (e.g. `10 mm` or `thickness`)")?;
-    if distance.abs() < 1e-9 {
-        return Err("`distance` must not be zero".into());
+/// Extent of an extrusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    Blind,
+    ThroughAll,
+    UpTo,
+    UpToNext,
+}
+
+fn extent_of(o: &Object) -> Result<Extent, String> {
+    Ok(
+        match text_prop(o, "extent")?
+            .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
+            .as_deref()
+        {
+            None | Some("") | Some("blind") => Extent::Blind,
+            Some("through_all") | Some("through") => Extent::ThroughAll,
+            Some("up_to") | Some("up_to_face") | Some("up_to_plane") => Extent::UpTo,
+            Some("up_to_next") | Some("next") => Extent::UpToNext,
+            Some(other) => {
+                return Err(format!(
+                    "unknown extent `{other}` (expected blind, through_all, up_to or up_to_next)"
+                ));
+            }
+        },
+    )
+}
+
+/// First intersection (`t > eps`) of the ray `p + t d` with a mesh, Möller–Trumbore.
+fn first_hit(mesh: &kernel_api::Mesh, p: Point3, d: Vec3) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for i in 0..mesh.triangles.len() {
+        let [a, b, c] = mesh.triangle(i);
+        let e1 = b - a;
+        let e2 = c - a;
+        let h = d.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-14 {
+            continue;
+        }
+        let f = 1.0 / det;
+        let sv = p - a;
+        let u = f * sv.dot(h);
+        if !(-1e-12..=1.0 + 1e-12).contains(&u) {
+            continue;
+        }
+        let q = sv.cross(e1);
+        let v = f * d.dot(q);
+        if v < -1e-12 || u + v > 1.0 + 1e-12 {
+            continue;
+        }
+        let t = f * e2.dot(q);
+        if t > 1e-6 && best.is_none_or(|b| t < b) {
+            best = Some(t);
+        }
     }
+    best
+}
+
+/// Signed distance along the sketch normal from the sketch plane to a plane parallel
+/// to it.
+fn distance_to_plane(frame: &Frame, plane: &Frame, what: &str) -> Result<f64, String> {
+    if plane.normal.cross(frame.normal).length() > 1e-9 {
+        return Err(format!(
+            "{what} is not parallel to the sketch plane (only parallel planes and faces \
+             are supported as extrusion limits)"
+        ));
+    }
+    let s = (plane.origin - frame.origin).dot(plane.normal) / frame.normal.dot(plane.normal);
+    if s.abs() < 1e-9 {
+        return Err(format!(
+            "{what} is the sketch plane itself: nothing to extrude"
+        ));
+    }
+    Ok(s)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extrude_tool(
+    engine: &Engine,
+    ctx: &EvalContext<'_>,
+    o: &Object,
+    frame: &Frame,
+    sketch: &SketchInput,
+    target: Option<&TargetInput>,
+    depth: usize,
+) -> Result<Tool, String> {
+    let extent = extent_of(o)?;
     let symmetric = bool_prop(o, "symmetric")?;
     let reverse = match text_prop(o, "direction")?.as_deref().map(str::trim) {
         None | Some("") | Some("normal") => false,
@@ -362,9 +459,115 @@ fn extrude_tool(ctx: &EvalContext<'_>, o: &Object) -> Result<Tool, String> {
             ));
         }
     };
+    let draft = quantity_prop(ctx, o, "draft", Dimension::ANGLE, "3 deg", false)?.unwrap_or(0.0);
+    if draft.abs() >= 89f64.to_radians() {
+        return Err("`draft` must be between -89 deg and 89 deg".into());
+    }
+    let sign = if reverse { -1.0 } else { 1.0 };
+    let dir = frame.normal * sign;
+    let need_target = |what: &str| -> Result<&TargetInput, String> {
+        target.ok_or_else(|| {
+            format!("extent `{what}` needs a target body (operation join, cut or intersect)")
+        })
+    };
+    let (distance, label) = match extent {
+        Extent::Blind => {
+            let distance = quantity_prop(ctx, o, "distance", Dimension::LENGTH, "10 mm", true)?
+                .ok_or("missing `distance` (e.g. `10 mm` or `thickness`)")?;
+            if distance.abs() < 1e-9 {
+                return Err("`distance` must not be zero".into());
+            }
+            (distance * sign, None)
+        }
+        Extent::ThroughAll => {
+            let t = need_target("through_all")?;
+            let shape = engine.target_shape(ctx, t, depth)?;
+            let bb = shape.unit_mass.bbox;
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for i in 0..8 {
+                let c = Point3::new(
+                    if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                    if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                    if i & 4 == 0 { bb.min.z } else { bb.max.z },
+                );
+                let p = (c - frame.origin).dot(dir);
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+            let margin = 1.0;
+            let d = if symmetric {
+                2.0 * (hi.max(-lo) + margin)
+            } else {
+                if hi <= 1e-9 {
+                    return Err(format!(
+                        "through all: body `{}` lies entirely behind the sketch plane (use \
+                         direction `reverse`)",
+                        t.body
+                    ));
+                }
+                hi + margin
+            };
+            (d * sign, Some("through_all"))
+        }
+        Extent::UpTo => {
+            if symmetric {
+                return Err("extent `up_to` cannot be symmetric".into());
+            }
+            let plane = if o.props.contains_key("up_to_face") {
+                let t = need_target("up_to")?;
+                crate::placement::face_frame(engine, ctx, o, "up_to_face", t.id, depth)?
+            } else {
+                match o.props.get("up_to") {
+                    Some(v) => crate::placement::plane_value(ctx, "up_to", v)?,
+                    None => {
+                        return Err(
+                            "extent `up_to` needs `up_to` (a plane) or `up_to_face` (a face)"
+                                .into(),
+                        );
+                    }
+                }
+            };
+            (
+                distance_to_plane(frame, &plane, "the limit plane")?,
+                Some("up_to"),
+            )
+        }
+        Extent::UpToNext => {
+            if symmetric {
+                return Err("extent `up_to_next` cannot be symmetric".into());
+            }
+            let t = need_target("up_to_next")?;
+            let shape = engine.target_shape(ctx, t, depth)?;
+            let d = diagnose_curves(&sketch.curves, frame.transform());
+            let mesh = shape.solid.mesh();
+            let mut far: f64 = 0.0;
+            for p in &d.profiles {
+                for poly in p.polygons(engine.kernel.approximation_tolerance()) {
+                    for q in &poly.points {
+                        let w = p.to_world(*q);
+                        let hit = first_hit(mesh, w, dir).ok_or_else(|| {
+                            format!(
+                                "up to next: part of profile `{}` meets no face of body `{}` \
+                                 in that direction (use direction `reverse` or another extent)",
+                                sketch.name, t.body
+                            )
+                        })?;
+                        far = far.max(hit);
+                    }
+                }
+            }
+            if far <= 0.0 {
+                return Err(format!("profile `{}` has no closed loop", sketch.name));
+            }
+            (far * sign, Some("up_to_next"))
+        }
+    };
     Ok(Tool::Extrude {
-        distance: if reverse { -distance } else { distance },
+        distance,
         symmetric,
+        draft,
+        extent: label,
     })
 }
 
@@ -387,6 +590,12 @@ fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Resu
         None => "Y".to_string(),
         Some(Value::Text(t)) => t.clone(),
         Some(Value::Int(i)) => i.to_string(),
+        Some(v @ Value::Ref(_)) => {
+            return Ok(Tool::Revolve {
+                axis: RevolveAxis::World(crate::placement::axis_value(ctx, "axis", v)?),
+                angle,
+            });
+        }
         Some(other) => {
             return Err(format!(
                 "`axis` must be `X`, `Y` or a sketch line id, got {}",
@@ -421,18 +630,14 @@ fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Resu
         return Err("the axis line has zero length".into());
     }
     Ok(Tool::Revolve {
-        origin,
-        direction,
+        axis: RevolveAxis::Sketch { origin, direction },
         angle,
     })
 }
 
-/// Placement of the sketch.
-fn placement(ctx: &EvalContext<'_>, o: &Object) -> Result<(SketchPlane, f64), String> {
-    let plane = text_prop(o, "plane")?.map_or(Ok(SketchPlane::XY), |t| t.parse::<SketchPlane>())?;
-    let offset =
-        quantity_prop(ctx, o, "plane_offset", Dimension::LENGTH, "5 mm", true)?.unwrap_or(0.0);
-    Ok((plane, offset))
+/// Offset of the sketch plane.
+fn plane_offset(ctx: &EvalContext<'_>, o: &Object) -> Result<f64, String> {
+    Ok(quantity_prop(ctx, o, "plane_offset", Dimension::LENGTH, "5 mm", true)?.unwrap_or(0.0))
 }
 
 /// Material id (or `custom`) and density (kg/mm³) of a feature.
@@ -482,6 +687,32 @@ pub(crate) fn kernel_error(e: KernelError) -> String {
     }
 }
 
+/// Inputs of an extrude / revolve evaluation.
+struct Prepared {
+    operation: Operation,
+    frame: Frame,
+    sketch: SketchInput,
+    tool: Tool,
+    target: Option<TargetInput>,
+    material: (String, f64),
+    key: u64,
+}
+
+/// User-facing message of a failed boolean with a target body.
+pub(crate) fn boolean_error(e: KernelError, operation: Operation, body: &str) -> String {
+    match e {
+        KernelError::EmptyResult => match operation {
+            Operation::Cut => format!("the cut removes the whole body `{body}`"),
+            _ => format!("the {operation} with body `{body}` leaves nothing"),
+        },
+        KernelError::BooleanFailed(m) => format!(
+            "{operation} with body `{body}` failed: {m} (bodies touching only along an edge \
+             or at a point are not supported; adjust a dimension slightly)"
+        ),
+        other => kernel_error(other),
+    }
+}
+
 /// Builds solids for design features (shared by the extrude and revolve features).
 #[derive(Debug, Clone)]
 pub(crate) struct Engine {
@@ -504,8 +735,7 @@ impl Engine {
         sketch: &SketchInput,
         profiles: &[Profile],
         tool: &Tool,
-        plane: SketchPlane,
-        offset: f64,
+        frame: &Frame,
     ) -> Result<(MeshSolid, kernel_api::TopoHistory), String> {
         let mut parts = Vec::with_capacity(profiles.len());
         for p in profiles {
@@ -513,6 +743,8 @@ impl Engine {
                 Tool::Extrude {
                     distance,
                     symmetric,
+                    draft,
+                    ..
                 } => self.kernel.extrude(
                     p,
                     &ExtrudeParams {
@@ -520,19 +752,20 @@ impl Engine {
                         distance: *distance,
                         symmetric: *symmetric,
                         direction: None,
-                        draft_angle: None,
+                        draft_angle: (*draft != 0.0).then_some(*draft),
                     },
                 ),
-                Tool::Revolve {
-                    origin,
-                    direction,
-                    angle,
-                } => {
-                    let frame = plane.frame(offset);
-                    let axis = Axis::new(
-                        frame.apply_point(Point3::new(origin.x, origin.y, 0.0)),
-                        frame.apply_vec(Vec3::new(direction.x, direction.y, 0.0)),
-                    );
+                Tool::Revolve { axis, angle } => {
+                    let axis = match axis {
+                        RevolveAxis::Sketch { origin, direction } => {
+                            let t = frame.transform();
+                            Axis::new(
+                                t.apply_point(Point3::new(origin.x, origin.y, 0.0)),
+                                t.apply_vec(Vec3::new(direction.x, direction.y, 0.0)),
+                            )
+                        }
+                        RevolveAxis::World(w) => Axis::new(w.origin, w.direction),
+                    };
                     self.kernel.revolve(
                         p,
                         &RevolveParams {
@@ -543,7 +776,13 @@ impl Engine {
                     )
                 }
             }
-            .map_err(|e| format!("profile `{}`: {}", sketch.name, kernel_error(e)))?;
+            .map_err(|e| match e {
+                KernelError::InvalidParameter(m) if m.contains("axis must lie") => format!(
+                    "profile `{}`: the revolution axis must lie in the sketch plane",
+                    sketch.name
+                ),
+                e => format!("profile `{}`: {}", sketch.name, kernel_error(e)),
+            })?;
             parts.push(op);
         }
         let mut it = parts.into_iter();
@@ -564,6 +803,123 @@ impl Engine {
         Ok((solid, history))
     }
 
+    /// Everything that determines the solid of an extrude / revolve feature.
+    fn prepare(&self, ctx: &EvalContext<'_>, o: &Object, depth: usize) -> Result<Prepared, String> {
+        let operation = operation_of(o)?;
+        let offset = plane_offset(ctx, o)?;
+        let (frame, base) = crate::placement::feature_frame(self, ctx, o, offset, depth)?;
+        let sketch = sketch_input(ctx, o)?;
+        let target = target_input(ctx, o, operation)?;
+        let tool = match o.kind.as_str() {
+            EXTRUDE_KIND => extrude_tool(self, ctx, o, &frame, &sketch, target.as_ref(), depth)?,
+            REVOLVE_KIND => revolve_tool(ctx, o, &sketch)?,
+            other => return Err(format!("`{other}` is not a design feature")),
+        };
+        let material = material_of(ctx, o, target.as_ref())?;
+        let mut h = StableHasher::new();
+        h.str(&o.kind)
+            .str(&o.id.to_string())
+            .str(&o.name)
+            .curves(&sketch.curves);
+        match base {
+            // Historical key layout for the base planes.
+            Some(p) => {
+                h.str(&p.to_string()).f64(offset);
+            }
+            None => {
+                h.str("frame");
+                frame.hash(&mut h);
+            }
+        }
+        h.str(operation.as_str())
+            .f64(self.kernel.approximation_tolerance());
+        match &tool {
+            Tool::Extrude {
+                distance,
+                symmetric,
+                draft,
+                extent,
+            } => {
+                h.str("extrude").f64(*distance).u64(u64::from(*symmetric));
+                if *draft != 0.0 {
+                    h.str("draft").f64(*draft);
+                }
+                if let Some(e) = extent {
+                    h.str(e);
+                }
+            }
+            Tool::Revolve { axis, angle } => {
+                h.str("revolve");
+                match axis {
+                    RevolveAxis::Sketch { origin, direction } => {
+                        h.f64(origin.x)
+                            .f64(origin.y)
+                            .f64(direction.x)
+                            .f64(direction.y)
+                            .f64(*angle);
+                    }
+                    RevolveAxis::World(w) => {
+                        h.str("world");
+                        w.hash(&mut h);
+                        h.f64(*angle);
+                    }
+                }
+            }
+        }
+        h.u64(target.as_ref().map_or(0, |t| t.key));
+        Ok(Prepared {
+            operation,
+            frame,
+            sketch,
+            tool,
+            target,
+            material,
+            key: h.finish(),
+        })
+    }
+
+    /// Tool solid of an extrude / revolve feature (before its boolean) and its
+    /// operation: used by patterns and mirrors of features.
+    pub(crate) fn feature_tool(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        depth: usize,
+    ) -> Result<(MeshSolid, Operation), String> {
+        if o.kind == crate::bodyops::HOLE_KIND {
+            return Ok((self.hole_tool(ctx, o, depth)?.0, Operation::Cut));
+        }
+        if o.kind != EXTRUDE_KIND && o.kind != REVOLVE_KIND {
+            return Err(format!(
+                "`{}` is a {}: only extrusions, revolutions and holes can be repeated as \
+                 features (pattern the whole body instead)",
+                o.name, o.kind
+            ));
+        }
+        let p = self.prepare(ctx, o, depth)?;
+        let profiles = self.profiles(&p)?;
+        Ok((
+            self.tool_solid(o, &p.sketch, &profiles, &p.tool, &p.frame)?
+                .0,
+            p.operation,
+        ))
+    }
+
+    fn profiles(&self, p: &Prepared) -> Result<Vec<Profile>, String> {
+        let d = diagnose_curves(&p.sketch.curves, p.frame.transform());
+        if !d.issues.is_empty() {
+            return Err(format!(
+                "profile `{}` is not a valid region: {}",
+                p.sketch.name,
+                d.issues.join("; ")
+            ));
+        }
+        if d.profiles.is_empty() {
+            return Err(format!("profile `{}` has no closed loop", p.sketch.name));
+        }
+        Ok(d.profiles)
+    }
+
     /// Evaluates (or fetches from the cache) the solid of a design feature.
     pub(crate) fn evaluate(
         &self,
@@ -580,109 +936,38 @@ impl Engine {
         if crate::dressup::is_dressup_kind(&o.kind) {
             return self.evaluate_dressup(ctx, o, depth);
         }
-        let operation = operation_of(o)?;
-        let (plane, offset) = placement(ctx, o)?;
-        let sketch = sketch_input(ctx, o)?;
-        let tool = match o.kind.as_str() {
-            EXTRUDE_KIND => extrude_tool(ctx, o)?,
-            REVOLVE_KIND => revolve_tool(ctx, o, &sketch)?,
-            other => return Err(format!("`{other}` is not a design feature")),
-        };
-        let target = target_input(ctx, o, operation)?;
-        let material = material_of(ctx, o, target.as_ref())?;
-
-        let mut h = StableHasher::new();
-        h.str(&o.kind)
-            .str(&o.id.to_string())
-            .str(&o.name)
-            .curves(&sketch.curves)
-            .str(&plane.to_string())
-            .f64(offset)
-            .str(operation.as_str())
-            .f64(self.kernel.approximation_tolerance());
-        match &tool {
-            Tool::Extrude {
-                distance,
-                symmetric,
-            } => {
-                h.str("extrude").f64(*distance).u64(u64::from(*symmetric));
-            }
-            Tool::Revolve {
-                origin,
-                direction,
-                angle,
-            } => {
-                h.str("revolve")
-                    .f64(origin.x)
-                    .f64(origin.y)
-                    .f64(direction.x)
-                    .f64(direction.y)
-                    .f64(*angle);
-            }
+        if crate::bodyops::is_body_op_kind(&o.kind) {
+            return self.evaluate_body_op(ctx, o, depth);
         }
-        h.u64(target.as_ref().map_or(0, |t| t.key));
-        let key = h.finish();
-        let body = target
+        let p = self.prepare(ctx, o, depth)?;
+        let key = p.key;
+        let operation = p.operation;
+        let body = p
+            .target
             .as_ref()
             .map_or_else(|| o.name.clone(), |t| t.body.clone());
-
+        let extra = vec![("frame".to_string(), Value::Json(p.frame.to_json()))];
         if let Some(shape) = self.cache.get(o.id, key) {
             return Ok(Evaluated {
                 shape,
                 key,
                 body,
                 operation,
-                material,
+                material: p.material,
                 cached: true,
-                extra: Vec::new(),
+                extra,
             });
         }
-
-        let d = diagnose_curves(&sketch.curves, plane.frame(offset));
-        if !d.issues.is_empty() {
-            return Err(format!(
-                "profile `{}` is not a valid region: {}",
-                sketch.name,
-                d.issues.join("; ")
-            ));
-        }
-        if d.profiles.is_empty() {
-            return Err(format!("profile `{}` has no closed loop", sketch.name));
-        }
+        let profiles = self.profiles(&p)?;
         let (tool_solid, mut history) =
-            self.tool_solid(o, &sketch, &d.profiles, &tool, plane, offset)?;
-        let solid = match (operation.boolean(), &target) {
+            self.tool_solid(o, &p.sketch, &profiles, &p.tool, &p.frame)?;
+        let solid = match (operation.boolean(), &p.target) {
             (Some(kind), Some(t)) => {
-                let base = match self.cache.get(t.id, t.key) {
-                    Some(s) => s,
-                    None => {
-                        let tobj = ctx
-                            .doc()
-                            .get(t.id)
-                            .ok_or("the target body feature no longer exists")?;
-                        self.evaluate(ctx, tobj, depth + 1)
-                            .map_err(|e| format!("rebuilding target `{}`: {e}", t.name))?
-                            .shape
-                    }
-                };
+                let base = self.target_shape(ctx, t, depth)?;
                 let r = self
                     .kernel
                     .boolean(&base.solid, &tool_solid, kind, &o.name)
-                    .map_err(|e| match e {
-                        KernelError::EmptyResult => match operation {
-                            Operation::Cut => {
-                                format!("the cut removes the whole body `{}`", t.body)
-                            }
-                            _ => format!("the {operation} with body `{}` leaves nothing", t.body),
-                        },
-                        KernelError::BooleanFailed(m) => format!(
-                            "{operation} with body `{}` failed: {m} (bodies touching only \
-                             along an edge or at a point are not supported; adjust a \
-                             dimension slightly)",
-                            t.body
-                        ),
-                        other => kernel_error(other),
-                    })?;
+                    .map_err(|e| boolean_error(e, operation, &t.body))?;
                 history.extend(r.history);
                 r.shape
             }
@@ -695,9 +980,9 @@ impl Engine {
             key,
             body,
             operation,
-            material,
+            material: p.material,
             cached: false,
-            extra: Vec::new(),
+            extra,
         })
     }
 
@@ -711,7 +996,9 @@ impl Engine {
         let mut out = Outputs::new();
         out.insert("shape_key".into(), Value::Text(key_to_text(ev.key)));
         out.insert("body".into(), Value::Text(ev.body));
-        let operation = crate::dressup::operation_label(&o.kind).unwrap_or(ev.operation.as_str());
+        let operation = crate::dressup::operation_label(&o.kind)
+            .or_else(|| crate::bodyops::operation_label(&o.kind))
+            .unwrap_or(ev.operation.as_str());
         out.insert("operation".into(), Value::Text(operation.into()));
         for (k, v) in ev.extra.clone() {
             out.insert(k, v);

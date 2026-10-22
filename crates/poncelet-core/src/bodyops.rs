@@ -1,0 +1,934 @@
+//! Body features: `design.shell`, `design.hole`, `design.pattern`, `design.mirror`.
+//!
+//! Conception (français) : comme un congé, chacune de ces fonctions produit la version
+//! suivante de son corps cible (`target`, toujours présent) ; elles n'ont donc pas de
+//! propriété `operation` et la barre de reprise les insère dans la chaîne du corps
+//! (crochet `poncelet.chain`, voir [`crate::splice_into_chain`]).
+//!
+//! - **Coque** (`design.shell`) : `thickness` (expression de longueur), `faces`
+//!   (sélections persistantes des faces ouvertes ; vide = corps creux fermé). Faces
+//!   intérieures : `Shell1/offset(<face>)`.
+//! - **Perçage** (`design.hole`) : assistant ISO sur une face plane (`face`), aux
+//!   positions `positions` (`[[u, v], …]` en mm dans le repère canonique de la face, voir
+//!   [`crate::placement`]) ou aux points isolés d'une esquisse `sketch` dessinée dans ce
+//!   même repère ; `hole_type` = `simple` / `counterbore` / `countersink` / `tapped`,
+//!   `size` (`M6`…, tables de [`crate::hole_std`] et [`crate::threads`]) ou `diameter`,
+//!   `fit`, `extent` (`blind` avec `depth`, ou `through_all`), pointe de foret
+//!   `drill_point` (118° par défaut). Faces : `Hole1/rev[k:s]` pour le trou n° `k`
+//!   (1, 2…) et le rôle `s` : 2 = paroi du lamage / cône de fraisure, 3 = fond du lamage,
+//!   4 = paroi du trou, 5 = fond (pointe). Un taraudage enregistre un filetage
+//!   cosmétique structuré ([`crate::threads::Thread`], sortie `threads`).
+//! - **Répétition** (`design.pattern`) : `pattern` = `linear` (`direction`, `count`,
+//!   `spacing`, et facultativement `direction2`, `count2`, `spacing2`) ou `circular`
+//!   (`axis`, `count`, `angle` : 360° par défaut, réparti sur `count` ; un angle
+//!   inférieur est réparti sur `count − 1` intervalles). `seeds` : fonctions répétées
+//!   (extrusions, révolutions, perçages : leur outil est copié et appliqué avec leur
+//!   opération) ; sans `seeds`, tout le corps est répété.
+//! - **Symétrie** (`design.mirror`) : plan `plane` (`XY`/`XZ`/`YZ` ou plan de
+//!   construction) ou face plane `face` du corps ; `seeds` comme ci-dessus.
+//!
+//! Noms des copies : `Pattern1/i<k>(<nom d'origine>)`, `k` = numéro d'instance (1, 2…,
+//! ligne par ligne pour deux directions ; la graine garde ses noms). Les booléens
+//! internes ne laissent pas d'enveloppe `in<k>(…)` : les faces existantes du corps
+//! gardent leur nom.
+
+use crate::cache::{BuiltShape, StableHasher};
+use crate::feature::{
+    Engine, Evaluated, Operation, SketchInput, kernel_error, material_of, quantity_prop,
+    target_input, text_prop,
+};
+use crate::hole_std::{Fit, screw_holes, size_names};
+use crate::placement::{Frame, axis_value, face_frame, plane_value, resolve_faces, selections_at};
+use crate::threads::{Hand, Thread, find_size};
+use gustave_document::{EvalContext, Feature, Object, ObjectId, Outputs, Value};
+use gustave_geom::{Curve2, Line2};
+use gustave_math::{Point2, Tolerance};
+use gustave_units::Dimension;
+use kernel_api::gustave_math::{BBox3, Point3, Transform3, Vec3};
+use kernel_api::{
+    Axis, BooleanKind, FaceRole, Kernel, KernelError, Mesh, Profile, ProfileLoop, ProfileSegment,
+    RevolveParams, TopoHistory, TopoId,
+};
+use kernel_mesh::MeshSolid;
+use std::sync::Arc;
+
+/// Kind of shell features.
+pub const SHELL_KIND: &str = "design.shell";
+/// Kind of hole features.
+pub const HOLE_KIND: &str = "design.hole";
+/// Kind of pattern features.
+pub const PATTERN_KIND: &str = "design.pattern";
+/// Kind of mirror features.
+pub const MIRROR_KIND: &str = "design.mirror";
+
+/// Maximum number of instances of a pattern.
+pub const MAX_INSTANCES: usize = 1000;
+
+/// Returns `true` for shell, hole, pattern and mirror features.
+pub fn is_body_op_kind(kind: &str) -> bool {
+    matches!(kind, SHELL_KIND | HOLE_KIND | PATTERN_KIND | MIRROR_KIND)
+}
+
+/// `shell` / `hole` / `pattern` / `mirror` (the `operation` output).
+pub(crate) fn operation_label(kind: &str) -> Option<&'static str> {
+    match kind {
+        SHELL_KIND => Some("shell"),
+        HOLE_KIND => Some("hole"),
+        PATTERN_KIND => Some("pattern"),
+        MIRROR_KIND => Some("mirror"),
+        _ => None,
+    }
+}
+
+/// Removes the `in<k>(…)` wrappers added by the feature's own booleans.
+fn unwrap_names(solid: &MeshSolid, feature: &str) -> Result<MeshSolid, String> {
+    let mut mesh = solid.mesh().clone();
+    mesh.rename_faces(|f| f.unwrapped_from(feature));
+    MeshSolid::from_mesh(mesh).map_err(kernel_error)
+}
+
+/// Copy of a mesh with every face renamed `<feature>/i<k>(<name>)`.
+fn instance_mesh(mesh: &Mesh, t: &Transform3, feature: &str, k: u32) -> Mesh {
+    let mut m = mesh.transformed(t);
+    m.rename_faces(|f| {
+        TopoId::new(
+            feature,
+            FaceRole::Instance {
+                index: k,
+                original: Box::new(f.clone()),
+            },
+        )
+    });
+    m
+}
+
+fn disjoint(a: &BBox3, b: &BBox3) -> bool {
+    let gap = 1e-6;
+    a.max.x + gap < b.min.x
+        || b.max.x + gap < a.min.x
+        || a.max.y + gap < b.min.y
+        || b.max.y + gap < a.min.y
+        || a.max.z + gap < b.min.z
+        || b.max.z + gap < a.min.z
+}
+
+/// One solid made of several closed meshes: concatenated when their boxes are
+/// disjoint, united otherwise.
+fn combine(engine: &Engine, meshes: Vec<Mesh>, feature: &str) -> Result<MeshSolid, String> {
+    let boxes: Vec<BBox3> = meshes.iter().map(Mesh::bbox).collect();
+    let all_disjoint =
+        (0..boxes.len()).all(|i| (i + 1..boxes.len()).all(|j| disjoint(&boxes[i], &boxes[j])));
+    let mut it = meshes.into_iter();
+    let first = it.next().ok_or("nothing to combine")?;
+    if all_disjoint {
+        let mut m = first;
+        for x in it {
+            m.append(&x);
+        }
+        return MeshSolid::from_mesh(m).map_err(kernel_error);
+    }
+    let mut cur = MeshSolid::from_mesh(first).map_err(kernel_error)?;
+    for x in it {
+        let s = MeshSolid::from_mesh(x).map_err(kernel_error)?;
+        let r = engine
+            .kernel
+            .boolean(&cur, &s, BooleanKind::Union, feature)
+            .map_err(|e| format!("joining the instances failed: {}", kernel_error(e)))?;
+        cur = unwrap_names(&r.shape, feature)?;
+    }
+    Ok(cur)
+}
+
+/// History of a feature that keeps the names of the faces it does not create.
+fn history_of(before: &BuiltShape, after: &MeshSolid) -> TopoHistory {
+    let mut h = TopoHistory::default();
+    for f in &after.mesh().faces {
+        if before.faces.iter().any(|d| &d.id == f) {
+            h.modified.push((f.clone(), f.clone()));
+        } else {
+            h.generated.push(f.clone());
+        }
+    }
+    for d in &before.faces {
+        if !after.mesh().faces.contains(&d.id) {
+            h.deleted.push(d.id.clone());
+        }
+    }
+    h
+}
+
+fn count_prop(
+    ctx: &EvalContext<'_>,
+    o: &Object,
+    key: &str,
+    default: Option<usize>,
+) -> Result<usize, String> {
+    let n = match o.props.get(key) {
+        None => return default.ok_or_else(|| format!("missing `{key}` (number of instances)")),
+        Some(Value::Int(i)) => *i as f64,
+        Some(_) => quantity_prop(ctx, o, key, Dimension::NONE, "4", true)?.unwrap_or(0.0),
+    };
+    if !(n.fract() == 0.0 && n >= 1.0) {
+        return Err(format!(
+            "`{key}` must be a whole number of at least 1, got {n}"
+        ));
+    }
+    if n as usize > MAX_INSTANCES {
+        return Err(format!("`{key}` is limited to {MAX_INSTANCES} instances"));
+    }
+    Ok(n as usize)
+}
+
+fn seeds_of(o: &Object) -> Result<Vec<ObjectId>, String> {
+    match o.props.get("seeds") {
+        None => Ok(Vec::new()),
+        Some(Value::Refs(ids)) => Ok(ids.clone()),
+        Some(Value::Ref(id)) => Ok(vec![*id]),
+        Some(other) => Err(format!(
+            "`seeds` must be references to features, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+/// Instances (number, transform) of a pattern or mirror, the seed excluded.
+fn instances(
+    engine: &Engine,
+    ctx: &EvalContext<'_>,
+    o: &Object,
+    base: &BuiltShape,
+    target: ObjectId,
+    depth: usize,
+) -> Result<Vec<(u32, Transform3)>, String> {
+    if o.kind == MIRROR_KIND {
+        let plane = if o.props.contains_key("face") {
+            face_frame(engine, ctx, o, "face", target, depth)?
+        } else {
+            match o.props.get("plane") {
+                Some(v) => plane_value(ctx, "plane", v)?,
+                None => return Err("missing mirror `plane` (or `face`)".into()),
+            }
+        };
+        return Ok(vec![(1, reflection(&plane))]);
+    }
+    let _ = base;
+    let kind = text_prop(o, "pattern")?
+        .map(|t| t.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "linear".into());
+    let mut out = Vec::new();
+    match kind.as_str() {
+        "linear" => {
+            let dir = |key: &str| -> Result<Option<Vec3>, String> {
+                o.props
+                    .get(key)
+                    .map(|v| axis_value(ctx, key, v).map(|a| a.direction))
+                    .transpose()
+            };
+            let d1 =
+                dir("direction")?.ok_or("missing `direction` (X, Y, Z or a construction axis)")?;
+            let c1 = count_prop(ctx, o, "count", None)?;
+            let s1 = quantity_prop(ctx, o, "spacing", Dimension::LENGTH, "20 mm", true)?
+                .ok_or("missing `spacing` (distance between instances, e.g. `20 mm`)")?;
+            let d2 = dir("direction2")?;
+            let c2 = if d2.is_some() {
+                count_prop(ctx, o, "count2", None)?
+            } else {
+                1
+            };
+            let s2 = if d2.is_some() {
+                quantity_prop(ctx, o, "spacing2", Dimension::LENGTH, "20 mm", true)?
+                    .ok_or("missing `spacing2`")?
+            } else {
+                0.0
+            };
+            if c1 * c2 > MAX_INSTANCES {
+                return Err(format!("a pattern is limited to {MAX_INSTANCES} instances"));
+            }
+            if s1.abs() < 1e-9 || (d2.is_some() && s2.abs() < 1e-9) {
+                return Err("`spacing` must not be zero".into());
+            }
+            if let Some(d2) = d2
+                && d1.cross(d2).length() < 1e-9
+            {
+                return Err("`direction2` must not be parallel to `direction`".into());
+            }
+            let d2 = d2.unwrap_or(Vec3::ZERO);
+            for j in 0..c2 {
+                for i in 0..c1 {
+                    if i == 0 && j == 0 {
+                        continue;
+                    }
+                    let v = d1 * (s1 * i as f64) + d2 * (s2 * j as f64);
+                    out.push(((j * c1 + i) as u32, Transform3::translation(v)));
+                }
+            }
+        }
+        "circular" => {
+            let axis = match o.props.get("axis") {
+                Some(v) => axis_value(ctx, "axis", v)?,
+                None => return Err("missing `axis` (X, Y, Z or a construction axis)".into()),
+            };
+            let c = count_prop(ctx, o, "count", None)?;
+            let angle = quantity_prop(ctx, o, "angle", Dimension::ANGLE, "360 deg", false)?
+                .unwrap_or(std::f64::consts::TAU);
+            if angle.abs() < 1e-9 || angle.abs() > std::f64::consts::TAU + 1e-9 {
+                return Err("`angle` must be between 0 and 360 deg".into());
+            }
+            let full = (angle.abs() - std::f64::consts::TAU).abs() < 1e-9;
+            let step = if full {
+                angle / c as f64
+            } else if c > 1 {
+                angle / (c - 1) as f64
+            } else {
+                0.0
+            };
+            let o3 = axis.origin.to_vec();
+            for k in 1..c {
+                let t = Transform3::translation(-o3)
+                    .then(&Transform3::rotation(axis.direction, step * k as f64))
+                    .then(&Transform3::translation(o3));
+                out.push((k as u32, t));
+            }
+        }
+        other => {
+            return Err(format!(
+                "unknown pattern `{other}` (expected linear or circular)"
+            ));
+        }
+    }
+    if out.is_empty() {
+        return Err("the pattern has a single instance (count = 1): nothing to repeat".into());
+    }
+    Ok(out)
+}
+
+/// Reflection about a plane.
+fn reflection(p: &Frame) -> Transform3 {
+    let n = p.normal;
+    let h = 2.0 * n.dot(p.origin.to_vec());
+    let a = [n.x, n.y, n.z];
+    let mut m = [[0.0; 4]; 3];
+    for (r, row) in m.iter_mut().enumerate() {
+        for (c, cell) in row.iter_mut().take(3).enumerate() {
+            *cell = if r == c { 1.0 } else { 0.0 } - 2.0 * a[r] * a[c];
+        }
+        row[3] = h * a[r];
+    }
+    Transform3 { m }
+}
+
+fn hash_transform(h: &mut StableHasher, t: &Transform3) {
+    for row in &t.m {
+        for v in row {
+            h.f64(*v);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------- holes
+
+/// Kind of hole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HoleType {
+    Simple,
+    Counterbore,
+    Countersink,
+    Tapped,
+}
+
+/// Hole geometry and thread of a hole feature.
+pub(crate) struct HoleSpec {
+    /// Points `(r, z)` of the half section (z = 0 on the face, material at z < 0),
+    /// with the tag of the segment ending at each point.
+    section: Vec<(Point2, u32)>,
+    /// Drill diameter.
+    pub(crate) diameter: f64,
+    thread: Option<Thread>,
+}
+
+fn hole_type(o: &Object) -> Result<HoleType, String> {
+    Ok(
+        match text_prop(o, "hole_type")?
+            .map(|t| t.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("simple") => HoleType::Simple,
+            Some("counterbore") | Some("counterbored") | Some("cbore") => HoleType::Counterbore,
+            Some("countersink") | Some("countersunk") | Some("csink") => HoleType::Countersink,
+            Some("tapped") | Some("threaded") => HoleType::Tapped,
+            Some(other) => {
+                return Err(format!(
+                    "unknown hole type `{other}` (expected simple, counterbore, countersink or tapped)"
+                ));
+            }
+        },
+    )
+}
+
+fn len_prop(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<Option<f64>, String> {
+    let v = quantity_prop(ctx, o, key, Dimension::LENGTH, ex, true)?;
+    if v.is_some_and(|x| x <= 0.0) {
+        return Err(format!("`{key}` must be positive"));
+    }
+    Ok(v)
+}
+
+/// Hole section and thread from the properties; `through` = length of a through hole.
+fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<HoleSpec, String> {
+    let ty = hole_type(o)?;
+    let size = text_prop(o, "size")?;
+    let fit = text_prop(o, "fit")?.map_or(Ok(Fit::Normal), |f| f.parse::<Fit>())?;
+    let table = |what: &str| -> Result<&'static crate::hole_std::ScrewHoles, String> {
+        let s = size
+            .as_deref()
+            .ok_or_else(|| format!("a {what} hole needs a `size` (e.g. `M6`)"))?;
+        screw_holes(s).ok_or_else(|| {
+            format!(
+                "unknown ISO metric size `{s}` (available: {})",
+                size_names()
+            )
+        })
+    };
+    let mut thread = None;
+    let diameter = match ty {
+        HoleType::Tapped => {
+            let s = size
+                .as_deref()
+                .ok_or("a tapped hole needs a `size` (e.g. `M6`)")?;
+            let (std, t) = find_size(s).ok_or_else(|| {
+                format!(
+                    "unknown ISO metric thread `{s}` (available: {})",
+                    size_names()
+                )
+            })?;
+            let hand = match text_prop(o, "hand")?.as_deref().map(str::trim) {
+                None | Some("") | Some("right") | Some("RH") => Hand::Right,
+                Some("left") | Some("LH") => Hand::Left,
+                Some(other) => return Err(format!("unknown hand `{other}` (right or left)")),
+            };
+            let class = text_prop(o, "tolerance_class")?
+                .unwrap_or_else(|| std.internal_class().to_string());
+            thread = Some(Thread {
+                standard: std.standard().into(),
+                family: std.family().into(),
+                designation: std.designation(t, &class, hand),
+                size: t.name.into(),
+                nominal_diameter_mm: t.diameter,
+                pitch_mm: Some(t.pitch),
+                tpi: None,
+                tolerance_class: class,
+                hand,
+                starts: 1,
+                kind: crate::threads::ThreadKind::Internal,
+                form: Some(std.form()),
+                length_mm: None,
+                runout_mm: None,
+                tap_drill_mm: t.tap_drill,
+                taper: None,
+                table_ref: Some(crate::threads::TableRef {
+                    family: std.family().into(),
+                    revision: std.table_revision().into(),
+                    row: t.name.into(),
+                }),
+                faces: Vec::new(),
+            });
+            len_prop(ctx, o, "diameter", "5 mm")?.unwrap_or(t.tap_drill)
+        }
+        HoleType::Simple => match len_prop(ctx, o, "diameter", "6.6 mm")? {
+            Some(d) => d,
+            None => table("simple")?.clearance(fit),
+        },
+        _ => match len_prop(ctx, o, "diameter", "6.6 mm")? {
+            Some(d) => d,
+            None => table(if ty == HoleType::Counterbore {
+                "counterbored"
+            } else {
+                "countersunk"
+            })?
+            .clearance(fit),
+        },
+    };
+    let r = 0.5 * diameter;
+    let length = match through {
+        Some(l) => l,
+        None => len_prop(ctx, o, "depth", "10 mm")?
+            .ok_or("missing `depth` (e.g. `10 mm`) or use extent `through_all`")?,
+    };
+    let point = quantity_prop(ctx, o, "drill_point", Dimension::ANGLE, "118 deg", false)?
+        .unwrap_or(118f64.to_radians());
+    let flat = through.is_some() || point <= 1e-9 || point >= std::f64::consts::PI - 1e-9;
+    let margin = 0.5_f64;
+    // Section from the top of the axis, going outwards then down.
+    let mut sec: Vec<(Point2, u32)> = vec![(Point2::new(0.0, margin), 6)];
+    let mut top = 0.0;
+    match ty {
+        HoleType::Counterbore => {
+            let t = size.as_deref().and_then(screw_holes);
+            let cd = len_prop(ctx, o, "cbore_diameter", "11 mm")?
+                .or(t.map(|t| t.cbore_diameter))
+                .ok_or("give `cbore_diameter` (no standard size)")?;
+            let ch = len_prop(ctx, o, "cbore_depth", "6 mm")?
+                .or(t.map(|t| t.cbore_depth))
+                .ok_or("give `cbore_depth` (no standard size)")?;
+            if cd <= diameter {
+                return Err(format!(
+                    "the counterbore (Ø{cd} mm) must be wider than the hole (Ø{diameter} mm)"
+                ));
+            }
+            if ch >= length {
+                return Err("the counterbore is deeper than the hole".into());
+            }
+            sec.push((Point2::new(0.5 * cd, margin), 1));
+            sec.push((Point2::new(0.5 * cd, -ch), 2));
+            sec.push((Point2::new(r, -ch), 3));
+            top = -ch;
+        }
+        HoleType::Countersink => {
+            let t = size.as_deref().and_then(screw_holes);
+            let cd = len_prop(ctx, o, "csink_diameter", "12.4 mm")?
+                .or(t.and_then(|t| t.csink_diameter))
+                .ok_or_else(|| {
+                    format!(
+                        "no standard countersink for `{}`: give `csink_diameter`",
+                        size.clone().unwrap_or_default()
+                    )
+                })?;
+            let ang = quantity_prop(ctx, o, "csink_angle", Dimension::ANGLE, "90 deg", false)?
+                .unwrap_or(std::f64::consts::FRAC_PI_2);
+            if !(ang > 0.0 && ang < std::f64::consts::PI) {
+                return Err("`csink_angle` must be between 0 and 180 deg".into());
+            }
+            if cd <= diameter {
+                return Err(format!(
+                    "the countersink (Ø{cd} mm) must be wider than the hole (Ø{diameter} mm)"
+                ));
+            }
+            let tan = (0.5 * ang).tan();
+            let h = (0.5 * cd - r) / tan;
+            if h >= length {
+                return Err("the countersink is deeper than the hole".into());
+            }
+            sec.push((Point2::new(0.5 * cd + margin * tan, margin), 1));
+            sec.push((Point2::new(r, -h), 2));
+            top = -h;
+        }
+        _ => {
+            sec.push((Point2::new(r, margin), 1));
+        }
+    }
+    let _ = top;
+    let bottom = if through.is_some() {
+        -(length + margin)
+    } else {
+        -length
+    };
+    sec.push((Point2::new(r, bottom), 4));
+    if flat {
+        sec.push((Point2::new(0.0, bottom), 5));
+    } else {
+        let tip = r / (0.5 * point).tan();
+        sec.push((Point2::new(0.0, bottom - tip), 5));
+    }
+    if let Some(t) = thread.as_mut() {
+        let td = len_prop(ctx, o, "thread_depth", "12 mm")?;
+        t.length_mm = match (through, td) {
+            (Some(_), None) => None,
+            (_, Some(d)) => {
+                if d > length + 1e-9 {
+                    return Err("`thread_depth` exceeds the hole depth".into());
+                }
+                Some(d)
+            }
+            (None, None) => {
+                // Default thread length: drill depth minus 3 pitches (tap run-out,
+                // ISO 4753 / DIN 76), at least one pitch.
+                let p = t.pitch_mm.unwrap_or(1.0);
+                Some((length - 3.0 * p).max(p))
+            }
+        };
+    }
+    Ok(HoleSpec {
+        section: sec,
+        diameter,
+        thread,
+    })
+}
+
+/// Hole positions in the face frame: `positions` or the isolated points of `sketch`.
+fn hole_positions(ctx: &EvalContext<'_>, o: &Object) -> Result<Vec<Point2>, String> {
+    if let Some(v) = o.props.get("positions") {
+        let Value::Json(j) = v else {
+            return Err("`positions` must be a JSON list of [u, v] (mm)".into());
+        };
+        let list = j
+            .as_array()
+            .ok_or("`positions` must be a list of [u, v] (mm)")?;
+        let mut out = Vec::new();
+        for p in list {
+            let a = p.as_array().filter(|a| a.len() == 2);
+            let (Some(u), Some(w)) = (a.and_then(|a| a[0].as_f64()), a.and_then(|a| a[1].as_f64()))
+            else {
+                return Err(format!("hole position {p} must be [u, v] in mm"));
+            };
+            out.push(Point2::new(u, w));
+        }
+        if out.is_empty() {
+            return Err("`positions` is empty".into());
+        }
+        return Ok(out);
+    }
+    if let Some(Value::Ref(_)) = o.props.get("sketch") {
+        let mut tmp = o.clone();
+        if let Some(v) = o.props.get("sketch") {
+            tmp.props.insert("profile".into(), v.clone());
+        }
+        let sk: SketchInput = crate::feature::sketch_input(ctx, &tmp)?;
+        let mut used = std::collections::BTreeSet::new();
+        for (_, e) in sk.solved.entities() {
+            for p in e.referenced_points() {
+                used.insert(p.0.0);
+            }
+        }
+        let snap = |v: f64| {
+            let r = (v / crate::SNAP).round() * crate::SNAP;
+            if r == 0.0 { 0.0 } else { r }
+        };
+        let mut out = Vec::new();
+        for (id, e) in sk.solved.entities() {
+            if matches!(e.kind, gustave_sketch::EntityKind::Point { .. }) && !used.contains(&id.0) {
+                let p = sk
+                    .solved
+                    .point(gustave_sketch::PointId(id))
+                    .map_err(|e| e.to_string())?;
+                out.push(Point2::new(snap(p.x), snap(p.y)));
+            }
+        }
+        if out.is_empty() {
+            return Err(format!(
+                "sketch `{}` has no isolated point to place holes on (add points with \
+                 sketch.add_point)",
+                sk.name
+            ));
+        }
+        return Ok(out);
+    }
+    Err("give the hole `positions` ([[u, v], …] in mm) or a `sketch` with points".into())
+}
+
+impl Engine {
+    /// Tool solid of a hole feature (every hole), its spec and the face frame.
+    pub(crate) fn hole_tool(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        depth: usize,
+    ) -> Result<(MeshSolid, HoleSpec, Frame, Vec<Point2>), String> {
+        let target = target_input(ctx, o, Operation::Cut)?.ok_or("a hole needs a `target` body")?;
+        let frame = face_frame(self, ctx, o, "face", target.id, depth)?;
+        let positions = hole_positions(ctx, o)?;
+        let through = match text_prop(o, "extent")?
+            .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
+            .as_deref()
+        {
+            None | Some("") | Some("blind") => None,
+            Some("through_all") | Some("through") => {
+                let shape = self.target_shape(ctx, &target, depth)?;
+                let bb = shape.unit_mass.bbox;
+                let mut deep = 0.0f64;
+                for i in 0..8 {
+                    let c = Point3::new(
+                        if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                        if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                        if i & 4 == 0 { bb.min.z } else { bb.max.z },
+                    );
+                    deep = deep.max(-frame.distance(c));
+                }
+                if deep <= 1e-9 {
+                    return Err("through all: the body lies above the face".into());
+                }
+                Some(deep + 1.0)
+            }
+            Some(other) => {
+                return Err(format!(
+                    "unknown hole extent `{other}` (expected blind or through_all)"
+                ));
+            }
+        };
+        let spec = hole_spec(ctx, o, through)?;
+        let tol = Tolerance {
+            linear: 1e-7,
+            ..Tolerance::default()
+        };
+        let mut meshes = Vec::with_capacity(positions.len());
+        for (k, p) in positions.iter().enumerate() {
+            let centre = frame.origin + frame.x * p.x + frame.y * p.y;
+            let section_frame = Transform3::from_frame(centre, frame.x, frame.normal)
+                .ok_or("degenerate face frame")?;
+            let n = spec.section.len();
+            let segs: Vec<ProfileSegment> = (0..n)
+                .map(|i| {
+                    let (a, _) = spec.section[i];
+                    let (b, tag) = spec.section[(i + 1) % n];
+                    ProfileSegment::new(Curve2::Line(Line2 { start: a, end: b }), tag)
+                })
+                .collect();
+            let tag = k as u32 + 1;
+            let profile =
+                Profile::new(section_frame, ProfileLoop::new(segs, tag), Vec::new(), &tol)
+                    .map_err(|e| format!("hole {tag}: {}", kernel_error(e)))?;
+            let op = self
+                .kernel
+                .revolve(
+                    &profile,
+                    &RevolveParams {
+                        feature: o.name.clone(),
+                        axis: Axis::new(centre, frame.normal),
+                        angle: std::f64::consts::TAU,
+                    },
+                )
+                .map_err(|e| format!("hole {tag}: {}", kernel_error(e)))?;
+            meshes.push(op.shape.mesh().clone());
+        }
+        let tool = combine(self, meshes, &o.name)?;
+        Ok((tool, spec, frame, positions))
+    }
+
+    /// Evaluates a shell, hole, pattern or mirror feature.
+    pub(crate) fn evaluate_body_op(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        depth: usize,
+    ) -> Result<Evaluated, String> {
+        let what = operation_label(&o.kind).unwrap_or("feature");
+        if !matches!(o.props.get("target"), Some(Value::Ref(_))) {
+            return Err(format!("a {what} needs a `target` body"));
+        }
+        let target =
+            target_input(ctx, o, Operation::Join)?.ok_or("the target body feature is missing")?;
+        let material = material_of(ctx, o, Some(&target))?;
+        let base = self.target_shape(ctx, &target, depth)?;
+        let mut h = StableHasher::new();
+        h.str(&o.kind)
+            .str(&o.id.to_string())
+            .str(&o.name)
+            .u64(target.key)
+            .f64(self.kernel.approximation_tolerance());
+        let mut extra: Vec<(String, Value)> = Vec::new();
+        // Inputs are resolved first (cheap), the solid is built on a cache miss only.
+        enum Plan {
+            Shell(Vec<TopoId>, f64),
+            Hole,
+            Repeat(Vec<(u32, Transform3)>, Vec<ObjectId>),
+        }
+        let plan = match o.kind.as_str() {
+            SHELL_KIND => {
+                let t = len_prop(ctx, o, "thickness", "2 mm")?
+                    .ok_or("missing `thickness` (e.g. `2 mm`)")?;
+                let sels = selections_at(o, "faces")?;
+                let ids: Vec<TopoId> = resolve_faces(&base, &sels)
+                    .map_err(|e| e.message(&o.name))?
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                h.str("shell").f64(t);
+                for id in &ids {
+                    h.str(&id.to_string());
+                }
+                extra.push((
+                    "open_faces".into(),
+                    Value::List(ids.iter().map(|f| Value::Text(f.to_string())).collect()),
+                ));
+                Plan::Shell(ids, t)
+            }
+            HOLE_KIND => Plan::Hole,
+            _ => {
+                let inst = instances(self, ctx, o, &base, target.id, depth)?;
+                let seeds = seeds_of(o)?;
+                h.str("repeat").u64(inst.len() as u64);
+                for (k, t) in &inst {
+                    h.u64(u64::from(*k));
+                    hash_transform(&mut h, t);
+                }
+                for s in &seeds {
+                    let key = match ctx.output(*s, "shape_key") {
+                        Some(Value::Text(k)) => k.clone(),
+                        _ => {
+                            let name = ctx
+                                .doc()
+                                .get(*s)
+                                .map(|x| x.name.clone())
+                                .unwrap_or_default();
+                            return Err(format!("seed feature `{name}` has no shape (in error?)"));
+                        }
+                    };
+                    h.str(&key);
+                }
+                extra.push(("instances".into(), Value::Int(inst.len() as i64 + 1)));
+                Plan::Repeat(inst, seeds)
+            }
+        };
+        // Holes: the tool is part of the key (positions, sizes…).
+        let mut hole: Option<(MeshSolid, HoleSpec)> = None;
+        if let Plan::Hole = plan {
+            let (tool, mut spec, frame, positions) = self.hole_tool(ctx, o, depth)?;
+            h.str("hole");
+            frame.hash(&mut h);
+            for (p, tag) in &spec.section {
+                h.f64(p.x).f64(p.y).u64(u64::from(*tag));
+            }
+            for p in &positions {
+                h.f64(p.x).f64(p.y);
+            }
+            if let Some(t) = spec.thread.as_mut() {
+                t.faces = (1..=positions.len())
+                    .map(|k| format!("{}/rev[{k}:4]", o.name))
+                    .collect();
+            }
+            extra.push(("holes".into(), Value::Int(positions.len() as i64)));
+            extra.push((
+                "hole_diameter".into(),
+                Value::Quantity(gustave_units::Quantity::from_base(
+                    spec.diameter,
+                    Dimension::LENGTH,
+                )),
+            ));
+            let threads: Vec<&Thread> = spec.thread.iter().collect();
+            extra.push((
+                "threads".into(),
+                Value::Json(serde_json::to_value(&threads).unwrap_or_default()),
+            ));
+            hole = Some((tool, spec));
+        }
+        let key = h.finish();
+        if let Some(shape) = self.cache.get(o.id, key) {
+            return Ok(Evaluated {
+                shape,
+                key,
+                body: target.body.clone(),
+                operation: Operation::Join,
+                material,
+                cached: true,
+                extra,
+            });
+        }
+        let fail = |e: String| format!("{what} of body `{}` failed: {e}", target.body);
+        let solid = match plan {
+            Plan::Shell(ids, t) => {
+                let r = self
+                    .kernel
+                    .shell(&base.solid, &ids, t, &o.name)
+                    .map_err(|e| fail(kernel_error(e)))?;
+                r.shape
+            }
+            Plan::Hole => {
+                let (tool, _) = hole.ok_or("hole tool missing")?;
+                let r = self
+                    .kernel
+                    .boolean(&base.solid, &tool, BooleanKind::Difference, &o.name)
+                    .map_err(|e| match e {
+                        KernelError::EmptyResult => fail("the holes remove the whole body".into()),
+                        e => fail(kernel_error(e)),
+                    })?;
+                unwrap_names(&r.shape, &o.name)?
+            }
+            Plan::Repeat(inst, seeds) => {
+                if seeds.is_empty() {
+                    let mut meshes = vec![base.solid.mesh().clone()];
+                    for (k, t) in &inst {
+                        meshes.push(instance_mesh(base.solid.mesh(), t, &o.name, *k));
+                    }
+                    combine(self, meshes, &o.name).map_err(fail)?
+                } else {
+                    let mut cur = base.solid.clone();
+                    for s in seeds {
+                        let so = ctx.doc().get(s).ok_or("a seed feature no longer exists")?;
+                        let (tool, op) = self
+                            .feature_tool(ctx, so, depth + 1)
+                            .map_err(|e| format!("seed `{}`: {e}", so.name))?;
+                        let kind = op.boolean().ok_or_else(|| {
+                            format!(
+                                "seed `{}` starts a new body: pattern that body instead",
+                                so.name
+                            )
+                        })?;
+                        let copies: Vec<Mesh> = inst
+                            .iter()
+                            .map(|(k, t)| instance_mesh(tool.mesh(), t, &o.name, *k))
+                            .collect();
+                        let tools = combine(self, copies, &o.name).map_err(fail)?;
+                        let r = self
+                            .kernel
+                            .boolean(&cur, &tools, kind, &o.name)
+                            .map_err(|e| {
+                                fail(crate::feature::boolean_error(e, op, &target.body))
+                            })?;
+                        cur = unwrap_names(&r.shape, &o.name)?;
+                    }
+                    cur
+                }
+            }
+        };
+        let history = history_of(&base, &solid);
+        let built = Arc::new(BuiltShape::new(&self.kernel, solid, history)?);
+        self.cache.insert(o.id, key, built.clone());
+        Ok(Evaluated {
+            shape: built,
+            key,
+            body: target.body,
+            operation: Operation::Join,
+            material,
+            cached: false,
+            extra,
+        })
+    }
+}
+
+/// Evaluator of shell, hole, pattern and mirror features.
+#[derive(Debug, Clone)]
+pub struct BodyOpFeature {
+    kind: &'static str,
+    engine: Engine,
+}
+
+impl BodyOpFeature {
+    /// Evaluator of `kind` using the given shape cache.
+    pub fn new(kind: &'static str, cache: crate::ShapeCache) -> Self {
+        Self {
+            kind,
+            engine: Engine::with_cache(cache),
+        }
+    }
+
+    /// Evaluator of `kind` using the global shape cache.
+    pub fn global(kind: &'static str) -> Self {
+        Self::new(kind, crate::ShapeCache::global().clone())
+    }
+}
+
+impl Feature for BodyOpFeature {
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, String> {
+        self.engine.outputs(ctx, object)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflection_is_an_involution() {
+        let p = Frame::canonical(Point3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 1.0, 1.0)).expect("p");
+        let r = reflection(&p);
+        let q = Point3::new(1.0, 2.0, 3.0);
+        let back = r.apply_point(r.apply_point(q));
+        assert!(back.distance(q) < 1e-12);
+        assert!(r.determinant() < 0.0);
+        // Points of the plane are fixed.
+        assert!(r.apply_point(p.origin).distance(p.origin) < 1e-12);
+    }
+}

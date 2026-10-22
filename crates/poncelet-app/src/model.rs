@@ -180,6 +180,34 @@ impl MeshCache {
     }
 }
 
+/// Views of a part computed off the interface thread by the document host's worker
+/// ([`view_builder`]): the display meshes of its bodies.
+#[derive(Debug, Clone, Default)]
+pub struct PartViews {
+    /// Bodies with their display mesh.
+    pub bodies: Vec<BodyView>,
+}
+
+/// Builder of [`PartViews`] for [`gustave_shell::DocumentHost::with_views`]: runs on the
+/// worker for every new document state and every preview, so that shape lookups, rebuilds
+/// of evicted shapes and meshing never run on the interface thread. The mesh cache is
+/// shared by the current document and the previews (unchanged bodies are not re-meshed).
+pub fn view_builder() -> gustave_shell::ViewBuilder {
+    let cache = std::sync::Mutex::new(MeshCache::default());
+    Arc::new(move |doc: &Document| {
+        let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+        let views: gustave_shell::Views = Arc::new(PartViews {
+            bodies: body_views(doc, &mut cache),
+        });
+        views
+    })
+}
+
+/// [`PartViews`] carried by worker views, if they are Poncelet's.
+pub fn part_views(views: Option<&gustave_shell::Views>) -> Option<&PartViews> {
+    views.and_then(|v| v.downcast_ref::<PartViews>())
+}
+
 /// A body as shown in the 3D view.
 #[derive(Debug, Clone)]
 pub struct BodyView {

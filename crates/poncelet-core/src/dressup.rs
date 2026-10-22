@@ -55,8 +55,11 @@ pub(crate) fn operation_label(kind: &str) -> Option<&'static str> {
 pub enum SelectKind {
     /// One edge (`id` = `A & B`, optionally `#k` for one piece).
     Edge,
-    /// Every edge bounding a face (`id` = face name).
+    /// Every edge bounding a face (`id` = face name); for features referencing faces
+    /// (sketch placement, shell, hole…), the face itself.
     Face,
+    /// A vertex (`id` = its faces joined by `&`), for construction points.
+    Vertex,
 }
 
 /// A persistent edge selection stored in the `edges` property of a fillet / chamfer.
@@ -132,6 +135,10 @@ impl EdgeSelection {
 /// How one selection was resolved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SelectionStatus {
+    /// Property holding the reference (`edges`, `faces`, `face`, `up_to_face`, `edge`);
+    /// empty for `edges`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// Index of the selection in `edges`.
     pub index: usize,
     /// Stored name.
@@ -160,6 +167,10 @@ pub struct RepairChoice {
 /// A selection that cannot be resolved automatically ("needs repair").
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LostReference {
+    /// Property holding the reference (`edges`, `faces`, `face`, `up_to_face`, `edge`);
+    /// empty for `edges`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// Index of the selection in `edges`.
     pub index: usize,
     /// Stored name.
@@ -173,8 +184,9 @@ pub struct LostReference {
 }
 
 impl LostReference {
-    fn from_repair(index: usize, sel: &EdgeSelection, e: &NeedsRepair) -> Self {
+    pub(crate) fn from_repair(index: usize, sel: &EdgeSelection, e: &NeedsRepair) -> Self {
         Self {
+            key: String::new(),
             index,
             id: sel.id.clone(),
             select: sel.select,
@@ -226,6 +238,7 @@ impl SelectionError {
                             match l.select {
                                 SelectKind::Edge => "edge",
                                 SelectKind::Face => "face",
+                                SelectKind::Vertex => "vertex",
                             },
                             l.index,
                             l.id,
@@ -244,6 +257,7 @@ impl SelectionError {
                         match l.select {
                             SelectKind::Edge => "edge",
                             SelectKind::Face => "face",
+                            SelectKind::Vertex => "vertex",
                         },
                     )
                 });
@@ -259,7 +273,7 @@ impl SelectionError {
 
 /// Edges and vertices of a built shape.
 pub fn shape_edges(shape: &BuiltShape) -> (Vec<EdgeDescriptor>, Vec<VertexDescriptor>) {
-    let t = shape.solid.mesh().topology();
+    let t = shape.solid.topology();
     (t.edge_descriptors(), t.vertex_descriptors())
 }
 
@@ -276,6 +290,12 @@ pub fn resolve_selections(
     let mut lost = Vec::new();
     for (i, sel) in selections.iter().enumerate() {
         let r = match sel.select {
+            SelectKind::Vertex => {
+                return Err(SelectionError::Invalid(format!(
+                    "reference #{i} `{}` is a vertex, not an edge or a face",
+                    sel.id
+                )));
+            }
             SelectKind::Edge => {
                 let id: EdgeId = sel.id.parse().map_err(|e: kernel_api::ParseIdError| {
                     SelectionError::Invalid(e.to_string())
@@ -302,6 +322,7 @@ pub fn resolve_selections(
         match r {
             Ok(r) => {
                 statuses.push(SelectionStatus {
+                    key: String::new(),
                     index: i,
                     id: sel.id.clone(),
                     step: r.step.as_str().into(),

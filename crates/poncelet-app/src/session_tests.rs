@@ -48,9 +48,13 @@ impl App {
             events: all,
             ..RawInput::default()
         };
+        // Les opérations et les aperçus tournent sur le worker de l'hôte : on attend qu'il
+        // soit inactif avant et après chaque image, pour une session déterministe.
+        self.shell.wait_idle();
         let shell = &mut self.shell;
         let mut out = self.ctx.run_ui(input, |ui| shell.frame_ui(ui));
         out.textures_delta.clear();
+        self.shell.wait_idle();
     }
 
     fn button(&mut self, at: Pos2, pressed: bool) {

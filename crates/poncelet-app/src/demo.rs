@@ -25,10 +25,12 @@ fn run(h: &mut DocumentHost, op: &str, params: Value) -> Value {
 /// `sketch.drag_point`, the operations of the sketching tools) and Poncelet's
 /// `design.*` operations and features (`poncelet_core`).
 pub fn new_host(doc: Document) -> DocumentHost {
+    // Maillages d'affichage produits par le worker (jamais sur le thread de l'interface).
     DocumentHost::with_registry(
         poncelet_core::session(doc, gustave_shell::host::GUI_ORIGIN),
         poncelet_core::registry(),
     )
+    .with_views(crate::model::view_builder())
 }
 
 /// Builds the demo document.

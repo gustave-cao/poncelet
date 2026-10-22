@@ -19,10 +19,11 @@ use gustave_canvas2d::{
 };
 use gustave_document::Document;
 use gustave_math::Point2;
-use gustave_shell::{DocumentHost, Selection, ViewportContext};
+use gustave_shell::{DocumentHost, PreviewKind, Selection, ViewportContext};
 use gustave_sketch::Constraint;
 use gustave_sketch_tools::{
-    Ghost, OpClient, PointRole, SketchContext, Sketcher, SnapKind, SnapSettings, ToolKind,
+    FinishedPreview, Ghost, OpClient, PointRole, PreviewRequest, SketchContext, Sketcher, SnapKind,
+    SnapSettings, ToolKind,
 };
 use gustave_widgets::Msg;
 use gustave_widgets::toast::ToastKind;
@@ -45,6 +46,44 @@ impl OpClient for HostClient<'_> {
         params: serde_json::Value,
     ) -> Result<(ExecResult, Document), OpError> {
         self.0.preview_interactive(op, params)
+    }
+
+    // Aperçus calculés par le worker de l'hôte (« le dernier gagne ») : le glisser et les
+    // fantômes des outils ne bloquent jamais l'interface.
+    fn request_preview(&mut self, op: &str, params: serde_json::Value) -> PreviewRequest {
+        PreviewRequest::Pending(self.0.request_preview(op, params, PreviewKind::Interactive))
+    }
+
+    fn finished_preview(&self, since: u64) -> Option<FinishedPreview> {
+        let o = self.0.preview_outcome()?;
+        if o.request < since {
+            return None;
+        }
+        let result = match &o.result {
+            Ok((r, Some(doc))) => Ok((r.clone(), doc.clone())),
+            Ok((_, None)) => Err(OpError::Failed("no resulting document".into())),
+            Err(e) => Err(e.clone()),
+        };
+        Some(FinishedPreview {
+            request: o.request,
+            op: o.op.clone(),
+            params: o.params.clone(),
+            result,
+        })
+    }
+
+    fn cancel_preview(&mut self) {
+        self.0.cancel_preview();
+    }
+
+    fn submit(
+        &mut self,
+        op: &str,
+        params: serde_json::Value,
+    ) -> Option<Result<ExecResult, OpError>> {
+        // Validation du glisser : file du worker, échec signalé par le shell.
+        self.0.submit(op, params, ExecOptions::default());
+        None
     }
 }
 
@@ -238,6 +277,8 @@ impl SketchEditor {
             *cx.active_tool = Some(script.tool.id());
         }
         self.sync_tool(*cx.active_tool);
+        // Aperçus terminés par le worker depuis l'image précédente.
+        self.sketcher.poll(&HostClient(&mut *cx.host));
         if self.cache.as_ref().is_none_or(|(r, _)| *r != cx.revision) {
             let had = self.cache.as_ref().is_some_and(|(_, s)| !s.is_empty());
             let scenes = sketch_scenes(cx.host.doc());
@@ -555,6 +596,10 @@ mod tests {
                 });
             });
             out.textures_delta.clear();
+            // Aperçus et validations tournent sur le worker de l'hôte : on attend qu'il ait
+            // fini, puis on relève l'aperçu comme le ferait l'image suivante.
+            host.wait_idle();
+            wb.sketcher.poll(&HostClient(host));
         }
 
         fn button(&mut self, at: egui::Pos2, button: PointerButton, pressed: bool) {
