@@ -584,6 +584,9 @@ struct CheckResult {
     bodies: Vec<BodyCheck>,
     /// Objects in error: `[name, message]`.
     errors: Vec<(String, String)>,
+    /// Recorded threads (`design.thread`, tapped holes) and their findings (see
+    /// design.thread.check); an `error` makes `ok` false.
+    threads: Vec<crate::thread_ops::ThreadCheckEntry>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1030,6 +1033,7 @@ fn plate_sketch(
 pub fn register_design_ops(r: &mut Registry) {
     crate::dressup_ops::register(r);
     crate::feature_ops::register(r);
+    crate::thread_ops::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",
@@ -1563,7 +1567,8 @@ pub fn register_design_ops(r: &mut Registry) {
         "Check the part",
         "Recomputes and checks every body (or one): closed, 2-manifold and consistently \
          oriented boundary; also lists design features and sketches in error with their \
-         messages. `ok` is false if anything is wrong.",
+         messages, and checks the recorded threads (see design.thread.check). `ok` is \
+         false if anything is wrong.",
         Risk::Read,
         vec![("Whole part", json!({}))],
         |s, p: BodyParam| {
@@ -1599,10 +1604,17 @@ pub fn register_design_ops(r: &mut Registry) {
                     triangles: sh.solid.mesh().triangle_count(),
                 });
             }
+            let threads = crate::thread_ops::thread_entries(s, &[])?;
+            let threads_ok = threads.iter().all(|t| {
+                t.issues
+                    .iter()
+                    .all(|i| i.severity != crate::threads::check::Severity::Error)
+            });
             Ok(CheckResult {
-                ok: errors.is_empty() && out.iter().all(|b| b.valid),
+                ok: errors.is_empty() && out.iter().all(|b| b.valid) && threads_ok,
                 bodies: out,
                 errors,
+                threads,
             })
         },
     ));

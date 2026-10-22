@@ -1,0 +1,1244 @@
+//! Dedicated parameter widgets of Poncelet's operation dialogs
+//! ([`gustave_shell::Workbench::dialog_form`]): construction planes / axes / points,
+//! extrusion (extents, draft, sketch plane), shell, hole wizard, linear / circular
+//! patterns, mirror and feature deletion.
+//!
+//! Conception : le dialogue reste celui du shell (aperçu à blanc sur le worker, « le
+//! dernier gagne », fantôme dans la vue 3D, liste des changements, confirmation des
+//! opérations destructives) ; seuls les champs changent. Les choix fermés sont des listes
+//! déroulantes, les longueurs et angles des champs d'expression (unités, paramètres,
+//! valeur évaluée affichée), et les références géométriques des **sélecteurs** : un
+//! sélecteur actif (bouton « Cliquer dans la vue 3D ») reçoit le prochain clic dans la
+//! vue 3D (face, arête, plan / axe / point de construction ou point d'un corps). Chaque
+//! modification relance l'aperçu.
+
+use crate::datums::{DatumKind, DatumView};
+use crate::workbench::{Picked, PickedKind};
+use egui::Ui;
+use gustave_document::{Document, EvalContext};
+use gustave_widgets::Msg;
+use gustave_widgets::controls::{self, Button};
+use gustave_widgets::expr_field::ExprField;
+use serde_json::{Value as Json, json};
+
+/// Operations with a dedicated form.
+pub const DEDICATED: &[&str] = &[
+    "design.plane",
+    "design.axis",
+    "design.point",
+    "design.extrude",
+    "design.shell",
+    "design.hole",
+    "design.pattern",
+    "design.mirror",
+    "design.delete",
+];
+
+/// What the forms need besides the parameters.
+pub struct FormCx<'a> {
+    /// The document.
+    pub doc: &'a Document,
+    /// Construction objects shown in the 3D view.
+    pub datums: &'a [DatumView],
+    /// Elements picked in the 3D view.
+    pub picks: &'a [Picked],
+    /// Field receiving the next 3D click (`None`: none).
+    pub active: &'a mut Option<String>,
+}
+
+/// Field that receives the 3D clicks when the dialog of `op` opens.
+pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
+    let method = params.get("method").and_then(Json::as_str).unwrap_or("");
+    Some(match op {
+        "design.plane" => match method {
+            "three_points" => "points",
+            _ => "base",
+        },
+        "design.axis" => match method {
+            "edge" => "edge",
+            "cylinder" => "face",
+            "planes" => "planes",
+            _ => "points",
+        },
+        "design.shell" => "faces",
+        "design.hole" => {
+            if params.get("face").and_then(Json::as_str).is_some() {
+                "positions"
+            } else {
+                "face"
+            }
+        }
+        "design.mirror" => "plane",
+        "design.pattern" => match params.get("pattern").and_then(Json::as_str) {
+            Some("circular") => "axis",
+            _ => "direction",
+        },
+        _ => return None,
+    })
+}
+
+// ------------------------------------------------------------------ JSON helpers
+
+fn text_of(params: &Json, key: &str) -> String {
+    match params.get(key) {
+        Some(Json::String(s)) => s.clone(),
+        Some(Json::Null) | None => String::new(),
+        Some(v) => v.to_string(),
+    }
+}
+
+fn str_list(params: &Json, key: &str) -> Vec<String> {
+    params
+        .get(key)
+        .and_then(Json::as_array)
+        .map(|l| {
+            l.iter()
+                .map(|v| match v {
+                    Json::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Typed value of an expression field: plain numbers stay numbers.
+fn expr_json(text: &str) -> Json {
+    let t = text.trim();
+    if let Ok(i) = t.parse::<i64>() {
+        return json!(i);
+    }
+    match t.replace(',', ".").parse::<f64>() {
+        Ok(n) if n.is_finite() => json!(n),
+        _ => json!(text.trim()),
+    }
+}
+
+fn set(params: &mut Json, key: &str, v: Json) {
+    if !params.is_object() {
+        *params = json!({});
+    }
+    params[key] = v;
+}
+
+fn remove(params: &mut Json, key: &str) {
+    if let Some(m) = params.as_object_mut() {
+        m.insert(key.to_string(), Json::Null);
+    }
+}
+
+fn short(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    }
+}
+
+// ------------------------------------------------------------------ widgets
+
+fn field_label(ui: &mut Ui, label: &str) {
+    ui.add_space(2.0);
+    controls::muted(ui, label);
+}
+
+fn name_field(ui: &mut Ui, params: &mut Json) -> bool {
+    field_label(
+        ui,
+        &format!("{} {}", Msg::FieldName.text(), Msg::FieldOptional.text()),
+    );
+    let mut t = text_of(params, "name");
+    if controls::text_input(ui, &mut t, "", f32::INFINITY).changed() {
+        if t.trim().is_empty() {
+            remove(params, "name");
+        } else {
+            set(params, "name", json!(t.trim()));
+        }
+        return true;
+    }
+    false
+}
+
+fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &mut Json) -> bool {
+    field_label(ui, label.text());
+    let src = text_of(params, key);
+    let eval = |p: &gustave_widgets::expr_field::ParsedInput| -> Result<String, String> {
+        use gustave_widgets::expr_field::ParsedInput;
+        let text = match p {
+            ParsedInput::Number(n) => return Ok(format!("{n}")),
+            ParsedInput::Quantity(q) => return Ok(q.to_string()),
+            ParsedInput::Expression(e) => e.clone(),
+            _ => return Err(String::new()),
+        };
+        EvalContext::evaluate_in(doc, &text).map(|q| q.to_string())
+    };
+    let r = ExprField::new((op, key), &src).evaluator(&eval).show(ui);
+    if let Some(c) = r.committed {
+        set(params, key, expr_json(&c));
+        return true;
+    }
+    false
+}
+
+fn combo(
+    ui: &mut Ui,
+    id: &str,
+    label: Msg,
+    params: &mut Json,
+    key: &str,
+    options: &[(&str, &str)],
+    default: &str,
+) -> bool {
+    field_label(ui, label.text());
+    let current = params
+        .get(key)
+        .and_then(Json::as_str)
+        .unwrap_or(default)
+        .to_string();
+    let shown = options
+        .iter()
+        .find(|(v, _)| *v == current)
+        .map_or(current.clone(), |(_, l)| (*l).to_string());
+    let mut changed = false;
+    controls::dropdown(ui, id, &shown, |ui| {
+        for (v, l) in options {
+            if controls::choice_item(ui, current == *v, l) {
+                set(params, key, json!(v));
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+fn checkbox(ui: &mut Ui, label: Msg, params: &mut Json, key: &str, default: bool) -> bool {
+    let mut v = params.get(key).and_then(Json::as_bool).unwrap_or(default);
+    if controls::checkbox(ui, &mut v, label.text()).changed() {
+        set(params, key, json!(v));
+        return true;
+    }
+    false
+}
+
+/// Picker header: label, current value and the « pick in 3D » toggle.
+fn picker_toggle(ui: &mut Ui, key: &str, active: &mut Option<String>) {
+    let on = active.as_deref() == Some(key);
+    if Button::new(Msg::PickHint.text())
+        .ghost()
+        .selected(on)
+        .height(22.0)
+        .show(ui)
+        .clicked()
+    {
+        *active = if on { None } else { Some(key.to_string()) };
+    }
+}
+
+fn body_names(doc: &Document) -> Vec<String> {
+    poncelet_core::bodies(doc)
+        .into_iter()
+        .map(|b| b.name)
+        .collect()
+}
+
+fn body_combo(ui: &mut Ui, id: &str, doc: &Document, params: &mut Json) -> bool {
+    let names = body_names(doc);
+    let latest = names.last().cloned().unwrap_or_default();
+    let opts: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    combo(ui, id, Msg::FieldTarget, params, "target", &opts, &latest)
+}
+
+/// Base planes and construction planes.
+fn plane_options(cx: &FormCx<'_>) -> Vec<String> {
+    let mut v: Vec<String> = ["XY", "XZ", "YZ"].iter().map(|s| s.to_string()).collect();
+    v.extend(
+        cx.datums
+            .iter()
+            .filter(|d| d.shape.kind() == DatumKind::Plane)
+            .map(|d| d.name.clone()),
+    );
+    v
+}
+
+fn axis_options(cx: &FormCx<'_>, signed: bool) -> Vec<String> {
+    let mut v: Vec<String> = if signed {
+        ["X", "Y", "Z", "-X", "-Y", "-Z"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        ["X", "Y", "Z"].iter().map(|s| s.to_string()).collect()
+    };
+    v.extend(
+        cx.datums
+            .iter()
+            .filter(|d| d.shape.kind() == DatumKind::Axis)
+            .map(|d| d.name.clone()),
+    );
+    v
+}
+
+/// Combo of named references (planes, axes) with a pick toggle.
+#[allow(clippy::too_many_arguments)]
+fn ref_combo(
+    ui: &mut Ui,
+    cx: &mut FormCx<'_>,
+    id: &str,
+    label: Msg,
+    params: &mut Json,
+    key: &str,
+    options: &[String],
+    default: &str,
+) -> bool {
+    let opts: Vec<(&str, &str)> = options.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            changed |= combo(ui, id, label, params, key, &opts, default);
+        });
+    });
+    picker_toggle(ui, key, cx.active);
+    changed
+}
+
+/// Single face / edge picker.
+fn element_picker(
+    ui: &mut Ui,
+    cx: &mut FormCx<'_>,
+    label: Msg,
+    params: &mut Json,
+    key: &str,
+    want: PickedKind,
+) -> bool {
+    field_label(ui, label.text());
+    let cur = text_of(params, key);
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        if cur.is_empty() {
+            controls::muted(ui, Msg::PickNone.text());
+        } else {
+            controls::mono(ui, short(&cur, 40)).on_hover_text(&cur);
+        }
+    });
+    ui.horizontal(|ui| {
+        picker_toggle(ui, key, cx.active);
+        if let Some(p) = cx.picks.iter().find(|p| p.kind == want)
+            && p.name != cur
+            && Button::new(Msg::PickFromSelection.text())
+                .ghost()
+                .height(22.0)
+                .show(ui)
+                .clicked()
+        {
+            set(params, key, json!(p.name));
+            if !p.body.is_empty() && matches!(want, PickedKind::Face | PickedKind::Edge) {
+                support_of_pick(params, key, &p.body);
+            }
+            changed = true;
+        }
+        if !cur.is_empty()
+            && Button::new(Msg::PickClear.text())
+                .ghost()
+                .height(22.0)
+                .show(ui)
+                .clicked()
+        {
+            remove(params, key);
+            changed = true;
+        }
+    });
+    changed
+}
+
+/// A list of names (faces, points…) with remove buttons and a pick toggle.
+fn list_picker(ui: &mut Ui, cx: &mut FormCx<'_>, label: Msg, params: &mut Json, key: &str) -> bool {
+    field_label(ui, label.text());
+    let items: Vec<Json> = params
+        .get(key)
+        .and_then(Json::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut changed = false;
+    let mut drop = None;
+    for (i, it) in items.iter().enumerate() {
+        let text = match it {
+            Json::String(s) => s.clone(),
+            Json::Array(a) => format!(
+                "({})",
+                a.iter()
+                    .map(|v| v.as_f64().map_or("?".into(), |f| format!("{f:.2}")))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            other => other.to_string(),
+        };
+        ui.horizontal(|ui| {
+            controls::mono(ui, short(&text, 34)).on_hover_text(&text);
+            if Button::new("×")
+                .ghost()
+                .height(20.0)
+                .tooltip(Msg::PositionRemove.text())
+                .show(ui)
+                .clicked()
+            {
+                drop = Some(i);
+            }
+        });
+    }
+    if items.is_empty() {
+        controls::muted(ui, Msg::PickNone.text());
+    }
+    if let Some(i) = drop {
+        let mut items = items;
+        items.remove(i);
+        set(params, key, Json::Array(items));
+        changed = true;
+    }
+    ui.horizontal(|ui| {
+        picker_toggle(ui, key, cx.active);
+        if !params
+            .get(key)
+            .and_then(Json::as_array)
+            .is_none_or(Vec::is_empty)
+            && Button::new(Msg::PickClear.text())
+                .ghost()
+                .height(22.0)
+                .show(ui)
+                .clicked()
+        {
+            set(params, key, json!([]));
+            changed = true;
+        }
+    });
+    changed
+}
+
+/// Records the body holding a picked face / edge (`support` of datums, `body` of
+/// sketch placements, `target` of body operations).
+fn support_of_pick(params: &mut Json, key: &str, body: &str) {
+    let _ = key;
+    if params.get("body").is_some() || params.get("support").is_some() {
+        return;
+    }
+    set(params, "body", json!(body));
+}
+
+// ------------------------------------------------------------------ forms
+
+/// Draws the dedicated form of `op`; `None` when `op` has none.
+pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Option<bool> {
+    if !DEDICATED.contains(&op) {
+        return None;
+    }
+    let before = params.clone();
+    let doc = cx.doc;
+    let mut changed = false;
+    match op {
+        "design.plane" => changed |= plane_form(ui, params, cx),
+        "design.axis" => changed |= axis_form(ui, params, cx),
+        "design.point" => {
+            let opts = [
+                ("coordinates", Msg::MethodCoordinates.text()),
+                ("vertex", Msg::MethodVertex.text()),
+            ];
+            let mut mode = if params.get("vertex").and_then(Json::as_str).is_some() {
+                json!({"m": "vertex"})
+            } else {
+                json!({"m": "coordinates"})
+            };
+            if combo(
+                ui,
+                "pt-method",
+                Msg::FieldMethod,
+                &mut mode,
+                "m",
+                &opts,
+                "coordinates",
+            ) {
+                if mode["m"] == "vertex" {
+                    set(params, "vertex", json!(""));
+                } else {
+                    remove(params, "vertex");
+                }
+                changed = true;
+            }
+            if mode["m"] == "vertex" {
+                field_label(ui, Msg::FieldVertex.text());
+                let mut t = text_of(params, "vertex");
+                if controls::text_input(ui, &mut t, "A & B & C", f32::INFINITY).changed() {
+                    set(params, "vertex", json!(t));
+                    changed = true;
+                }
+            } else {
+                for (k, m) in [("x", Msg::FieldX), ("y", Msg::FieldY), ("z", Msg::FieldZ)] {
+                    changed |= expr(ui, doc, op, k, m, params);
+                }
+                controls::muted(ui, Msg::PickHint.text());
+            }
+        }
+        "design.extrude" => changed |= extrude_form(ui, params, cx),
+        "design.shell" => {
+            changed |= body_combo(ui, "shell-target", doc, params);
+            changed |= expr(ui, doc, op, "thickness", Msg::FieldThickness, params);
+            changed |= list_picker(ui, cx, Msg::FieldOpenFaces, params, "faces");
+        }
+        "design.hole" => changed |= hole_form(ui, params, cx),
+        "design.pattern" => changed |= pattern_form(ui, params, cx),
+        "design.mirror" => {
+            changed |= body_combo(ui, "mirror-target", doc, params);
+            let face = text_of(params, "face");
+            if face.is_empty() {
+                let opts = plane_options(cx);
+                changed |= ref_combo(
+                    ui,
+                    cx,
+                    "mirror-plane",
+                    Msg::FieldMirrorPlane,
+                    params,
+                    "plane",
+                    &opts,
+                    "XY",
+                );
+            } else {
+                changed |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
+            }
+            changed |= seeds_form(ui, params, cx);
+        }
+        "design.delete" => changed |= delete_form(ui, params, cx),
+        _ => {}
+    }
+    if !changed {
+        changed = *params != before;
+    }
+    if changed {
+        ui.ctx().request_repaint();
+    }
+    ui.add_space(4.0);
+    changed |= name_field_unless(ui, op, params);
+    Some(changed)
+}
+
+fn name_field_unless(ui: &mut Ui, op: &str, params: &mut Json) -> bool {
+    if op == "design.delete" {
+        return false;
+    }
+    name_field(ui, params)
+}
+
+fn plane_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let op = "design.plane";
+    let opts = [
+        ("offset", Msg::MethodOffset.text()),
+        ("three_points", Msg::MethodThreePoints.text()),
+        ("angle", Msg::MethodAngle.text()),
+    ];
+    let mut changed = combo(
+        ui,
+        "plane-method",
+        Msg::FieldMethod,
+        params,
+        "method",
+        &opts,
+        "offset",
+    );
+    if changed {
+        *cx.active = default_active(op, params).map(String::from);
+    }
+    let method = params
+        .get("method")
+        .and_then(Json::as_str)
+        .unwrap_or("offset")
+        .to_string();
+    match method.as_str() {
+        "three_points" => {
+            changed |= list_picker(ui, cx, Msg::FieldPoints, params, "points");
+        }
+        "angle" => {
+            let planes = plane_options(cx);
+            changed |= ref_combo(
+                ui,
+                cx,
+                "plane-base",
+                Msg::FieldBase,
+                params,
+                "base",
+                &planes,
+                "XY",
+            );
+            let axes = axis_options(cx, false);
+            changed |= ref_combo(
+                ui,
+                cx,
+                "plane-axis",
+                Msg::FieldAxis,
+                params,
+                "axis",
+                &axes,
+                "X",
+            );
+            changed |= expr(ui, doc, op, "angle", Msg::FieldAngle, params);
+        }
+        _ => {
+            if text_of(params, "face").is_empty() {
+                let planes = plane_options(cx);
+                changed |= ref_combo(
+                    ui,
+                    cx,
+                    "plane-base",
+                    Msg::FieldBase,
+                    params,
+                    "base",
+                    &planes,
+                    "XY",
+                );
+            } else {
+                changed |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
+            }
+            changed |= expr(ui, doc, op, "distance", Msg::FieldDistance, params);
+        }
+    }
+    changed |= checkbox(ui, Msg::FieldFlip, params, "flip", false);
+    changed
+}
+
+fn axis_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let opts = [
+        ("two_points", Msg::MethodTwoPoints.text()),
+        ("edge", Msg::MethodEdge.text()),
+        ("planes", Msg::MethodPlanes.text()),
+        ("cylinder", Msg::MethodCylinder.text()),
+    ];
+    let mut changed = combo(
+        ui,
+        "axis-method",
+        Msg::FieldMethod,
+        params,
+        "method",
+        &opts,
+        "two_points",
+    );
+    if changed {
+        *cx.active = default_active("design.axis", params).map(String::from);
+    }
+    match params
+        .get("method")
+        .and_then(Json::as_str)
+        .unwrap_or("two_points")
+    {
+        "edge" => {
+            changed |= element_picker(ui, cx, Msg::FieldEdge, params, "edge", PickedKind::Edge)
+        }
+        "cylinder" => {
+            changed |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face)
+        }
+        "planes" => changed |= list_picker(ui, cx, Msg::FieldPlanes, params, "planes"),
+        _ => changed |= list_picker(ui, cx, Msg::FieldPoints, params, "points"),
+    }
+    changed |= checkbox(ui, Msg::FieldFlip, params, "flip", false);
+    changed
+}
+
+fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let op = "design.extrude";
+    let sketches: Vec<String> = doc
+        .objects()
+        .filter(|o| o.kind == "sketch.sketch")
+        .map(|o| o.name.clone())
+        .collect();
+    let sk: Vec<(&str, &str)> = sketches.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    let mut changed = combo(
+        ui,
+        "ex-profile",
+        Msg::FieldProfile,
+        params,
+        "profile",
+        &sk,
+        "",
+    );
+    let ops = [
+        ("new", Msg::OpNew.text()),
+        ("join", Msg::OpJoin.text()),
+        ("cut", Msg::OpCut.text()),
+        ("intersect", Msg::OpIntersect.text()),
+    ];
+    changed |= combo(
+        ui,
+        "ex-op",
+        Msg::FieldOperation,
+        params,
+        "operation",
+        &ops,
+        "new",
+    );
+    let operation = text_of(params, "operation");
+    if !operation.is_empty() && operation != "new" {
+        changed |= body_combo(ui, "ex-target", doc, params);
+    }
+    let extents = [
+        ("blind", Msg::ExtentBlind.text()),
+        ("through_all", Msg::ExtentThroughAll.text()),
+        ("up_to", Msg::ExtentUpTo.text()),
+        ("up_to_next", Msg::ExtentUpToNext.text()),
+    ];
+    changed |= combo(
+        ui,
+        "ex-extent",
+        Msg::FieldExtent,
+        params,
+        "extent",
+        &extents,
+        "blind",
+    );
+    match params
+        .get("extent")
+        .and_then(Json::as_str)
+        .unwrap_or("blind")
+    {
+        "blind" => {
+            changed |= expr(ui, doc, op, "distance", Msg::FieldDistance, params);
+            changed |= checkbox(ui, Msg::FieldSymmetric, params, "symmetric", false);
+        }
+        "up_to" => {
+            if text_of(params, "up_to_face").is_empty() {
+                let planes = plane_options(cx);
+                changed |= ref_combo(
+                    ui,
+                    cx,
+                    "ex-upto",
+                    Msg::FieldUpTo,
+                    params,
+                    "up_to",
+                    &planes,
+                    "",
+                );
+            }
+            changed |= element_picker(
+                ui,
+                cx,
+                Msg::FieldFace,
+                params,
+                "up_to_face",
+                PickedKind::Face,
+            );
+        }
+        _ => {}
+    }
+    let dirs = [
+        ("normal", Msg::DirNormal.text()),
+        ("reverse", Msg::DirReverse.text()),
+    ];
+    changed |= combo(
+        ui,
+        "ex-dir",
+        Msg::FieldDirection,
+        params,
+        "direction",
+        &dirs,
+        "normal",
+    );
+    changed |= expr(ui, doc, op, "draft", Msg::FieldDraft, params);
+    ui.add_space(4.0);
+    controls::section_header(ui, Msg::FieldSketchPlane.text());
+    if text_of(params, "face").is_empty() {
+        let planes = plane_options(cx);
+        changed |= ref_combo(
+            ui,
+            cx,
+            "ex-plane",
+            Msg::FieldSketchPlane,
+            params,
+            "plane",
+            &planes,
+            "XY",
+        );
+    }
+    changed |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
+    changed |= expr(ui, doc, op, "plane_offset", Msg::FieldPlaneOffset, params);
+    changed
+}
+
+/// ISO metric sizes of the hole wizard (`design.hole`).
+pub const HOLE_SIZES: &[&str] = &[
+    "M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M18", "M20", "M22",
+    "M24",
+];
+
+fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let op = "design.hole";
+    let mut changed = element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
+    let types = [
+        ("simple", Msg::HoleSimple.text()),
+        ("counterbore", Msg::HoleCounterbore.text()),
+        ("countersink", Msg::HoleCountersink.text()),
+        ("tapped", Msg::HoleTapped.text()),
+    ];
+    changed |= combo(
+        ui,
+        "hole-type",
+        Msg::FieldHoleType,
+        params,
+        "hole_type",
+        &types,
+        "simple",
+    );
+    let sizes: Vec<(&str, &str)> = HOLE_SIZES.iter().map(|s| (*s, *s)).collect();
+    changed |= combo(
+        ui,
+        "hole-size",
+        Msg::FieldSize,
+        params,
+        "size",
+        &sizes,
+        "M6",
+    );
+    let kind = text_of(params, "hole_type");
+    if kind != "tapped" {
+        let fits = [
+            ("close", Msg::FitClose.text()),
+            ("normal", Msg::FitNormal.text()),
+            ("loose", Msg::FitLoose.text()),
+        ];
+        changed |= combo(
+            ui,
+            "hole-fit",
+            Msg::FieldFit,
+            params,
+            "fit",
+            &fits,
+            "normal",
+        );
+    }
+    let extents = [
+        ("blind", Msg::ExtentBlind.text()),
+        ("through_all", Msg::ExtentThroughAll.text()),
+    ];
+    changed |= combo(
+        ui,
+        "hole-extent",
+        Msg::FieldExtent,
+        params,
+        "extent",
+        &extents,
+        "blind",
+    );
+    if params
+        .get("extent")
+        .and_then(Json::as_str)
+        .unwrap_or("blind")
+        == "blind"
+    {
+        changed |= expr(ui, doc, op, "depth", Msg::FieldDepth, params);
+        changed |= expr(ui, doc, op, "drill_point", Msg::FieldDrillPoint, params);
+    }
+    if kind == "tapped" {
+        changed |= expr(ui, doc, op, "thread_depth", Msg::FieldThreadDepth, params);
+    }
+    // Positions : clics sur la face, ou points isolés d'une esquisse.
+    let sketches: Vec<String> = doc
+        .objects()
+        .filter(|o| o.kind == "sketch.sketch")
+        .map(|o| o.name.clone())
+        .collect();
+    let mut opts: Vec<(&str, &str)> = vec![("", Msg::FieldPositions.text())];
+    opts.extend(sketches.iter().map(|n| (n.as_str(), n.as_str())));
+    let mut src = json!({"s": text_of(params, "sketch")});
+    if combo(
+        ui,
+        "hole-src",
+        Msg::FieldFromSketch,
+        &mut src,
+        "s",
+        &opts,
+        "",
+    ) {
+        match src["s"].as_str() {
+            Some("") | None => remove(params, "sketch"),
+            Some(s) => set(params, "sketch", json!(s)),
+        }
+        changed = true;
+    }
+    if text_of(params, "sketch").is_empty() {
+        controls::muted(ui, Msg::PositionsHint.text());
+        changed |= list_picker(ui, cx, Msg::FieldPositions, params, "positions");
+    }
+    changed
+}
+
+fn seeds_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    field_label(ui, Msg::FieldSeeds.text());
+    let target = text_of(params, "target");
+    let body = poncelet_core::bodies(doc)
+        .into_iter()
+        .find(|b| target.is_empty() || b.name == target || b.features.contains(&target))
+        .or_else(|| poncelet_core::bodies(doc).pop());
+    let mut seeds = str_list(params, "seeds");
+    let mut changed = false;
+    if seeds.is_empty() {
+        controls::muted(ui, Msg::FieldWholeBody.text());
+    }
+    for f in body.map(|b| b.features).unwrap_or_default() {
+        let Some(o) = doc.by_name(&f) else { continue };
+        if !matches!(
+            o.kind.as_str(),
+            "design.extrude" | "design.revolve" | "design.hole"
+        ) {
+            continue;
+        }
+        let mut on = seeds.contains(&f);
+        if controls::checkbox(ui, &mut on, &f).changed() {
+            if on {
+                seeds.push(f.clone());
+            } else {
+                seeds.retain(|s| s != &f);
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        set(params, "seeds", json!(seeds));
+    }
+    changed
+}
+
+fn pattern_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let op = "design.pattern";
+    let mut changed = body_combo(ui, "pat-target", doc, params);
+    let kinds = [
+        ("linear", Msg::PatternLinear.text()),
+        ("circular", Msg::PatternCircularKind.text()),
+    ];
+    if combo(
+        ui,
+        "pat-kind",
+        Msg::FieldPattern,
+        params,
+        "pattern",
+        &kinds,
+        "linear",
+    ) {
+        *cx.active = default_active(op, params).map(String::from);
+        changed = true;
+    }
+    if params.get("pattern").and_then(Json::as_str) == Some("circular") {
+        let axes = axis_options(cx, false);
+        changed |= ref_combo(
+            ui,
+            cx,
+            "pat-axis",
+            Msg::FieldAxis,
+            params,
+            "axis",
+            &axes,
+            "Z",
+        );
+        changed |= expr(ui, doc, op, "count", Msg::FieldCount, params);
+        changed |= expr(ui, doc, op, "angle", Msg::FieldAngle, params);
+    } else {
+        let axes = axis_options(cx, true);
+        changed |= ref_combo(
+            ui,
+            cx,
+            "pat-dir",
+            Msg::FieldDirection,
+            params,
+            "direction",
+            &axes,
+            "X",
+        );
+        changed |= expr(ui, doc, op, "count", Msg::FieldCount, params);
+        changed |= expr(ui, doc, op, "spacing", Msg::FieldSpacing, params);
+        controls::section_header(ui, Msg::FieldSecondDirection.text());
+        let mut opts = vec![String::new()];
+        opts.extend(axes);
+        changed |= ref_combo(
+            ui,
+            cx,
+            "pat-dir2",
+            Msg::FieldDirection,
+            params,
+            "direction2",
+            &opts,
+            "",
+        );
+        if !text_of(params, "direction2").is_empty() {
+            changed |= expr(ui, doc, op, "count2", Msg::FieldCount, params);
+            changed |= expr(ui, doc, op, "spacing2", Msg::FieldSpacing, params);
+        }
+    }
+    changed |= seeds_form(ui, params, cx);
+    changed
+}
+
+/// Names of the objects that use `feature` (dependants), for the delete dialog.
+pub fn dependants_of(doc: &Document, feature: &str) -> Vec<String> {
+    doc.by_name(feature)
+        .map(|o| {
+            doc.dependants(o.id)
+                .into_iter()
+                .filter_map(|u| doc.get(u).map(|x| x.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn delete_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let names: Vec<String> = doc
+        .objects()
+        .filter(|o| o.kind != "core.parameter")
+        .map(|o| o.name.clone())
+        .collect();
+    let opts: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    let mut changed = combo(
+        ui,
+        "del-feature",
+        Msg::FieldFeature,
+        params,
+        "feature",
+        &opts,
+        "",
+    );
+    let f = text_of(params, "feature");
+    if !f.is_empty() {
+        let deps = dependants_of(doc, &f);
+        if deps.is_empty() {
+            controls::muted(ui, Msg::DeleteNoDependents.text());
+        } else {
+            controls::label(ui, Msg::DeleteDependents.fmt(&[&deps.join(", ")]));
+        }
+    }
+    changed |= checkbox(ui, Msg::FieldReconnect, params, "reconnect", true);
+    controls::muted(ui, Msg::DeleteReconnectHint.text());
+    changed
+}
+
+// ------------------------------------------------------------------ 3D picks
+
+/// A click in the 3D view while a dialog is open: what was hit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PickEvent {
+    /// The element (face, edge, construction object).
+    pub picked: Picked,
+    /// Point under the cursor on a body (model space), if any.
+    pub point: Option<[f64; 3]>,
+    /// Coordinates of the point in the canonical frame of the picked planar face.
+    pub face_uv: Option<[f64; 2]>,
+}
+
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Applies a 3D pick to the active field of the dialog of `op`. Returns `true` when the
+/// parameters changed.
+pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> bool {
+    let p = &ev.picked;
+    let push = |params: &mut Json, v: Json, max: usize| {
+        let mut l = params
+            .get(field)
+            .and_then(Json::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if l.contains(&v) {
+            l.retain(|x| x != &v);
+        } else {
+            l.push(v);
+        }
+        while l.len() > max {
+            l.remove(0);
+        }
+        set(params, field, Json::Array(l));
+    };
+    match (field, p.kind) {
+        // Plans : plan de construction nommé, ou face plane (clé `face`).
+        ("base" | "plane" | "up_to", PickedKind::Plane) => {
+            set(params, field, json!(p.name));
+            if field != "up_to" {
+                remove(params, "face");
+            } else {
+                remove(params, "up_to_face");
+            }
+        }
+        ("base" | "plane", PickedKind::Face) => {
+            set(params, "face", json!(p.name));
+            remove(params, field);
+            if op == "design.plane" || op == "design.extrude" {
+                set(params, "body", json!(p.body));
+            }
+        }
+        ("up_to", PickedKind::Face) | ("up_to_face", PickedKind::Face) => {
+            set(params, "up_to_face", json!(p.name));
+            remove(params, "up_to");
+        }
+        ("axis" | "direction" | "direction2", PickedKind::Axis) => {
+            set(params, field, json!(p.name))
+        }
+        ("axis", PickedKind::Edge) if op == "design.plane" => set(params, field, json!(p.name)),
+        ("edge", PickedKind::Edge) => {
+            set(params, "edge", json!(p.name));
+            set(params, "body", json!(p.body));
+        }
+        ("face", PickedKind::Face) => {
+            set(params, "face", json!(p.name));
+            match op {
+                "design.hole" => {
+                    set(params, "target", json!(p.body));
+                }
+                "design.mirror" => {
+                    remove(params, "plane");
+                }
+                _ => set(params, "body", json!(p.body)),
+            }
+        }
+        ("faces", PickedKind::Face) => {
+            push(params, json!(p.name), usize::MAX);
+            if params.get("target").and_then(Json::as_str).is_none() {
+                set(params, "target", json!(p.body));
+            }
+        }
+        ("planes", PickedKind::Plane) => push(params, json!(p.name), 2),
+        ("points", PickedKind::Point) => push(params, json!(p.name), 3),
+        ("points", PickedKind::Face | PickedKind::Edge) => match ev.point {
+            Some(q) => push(
+                params,
+                json!([round3(q[0]), round3(q[1]), round3(q[2])]),
+                if op == "design.axis" { 2 } else { 3 },
+            ),
+            None => return false,
+        },
+        ("positions", PickedKind::Face) => {
+            let face = text_of(params, "face");
+            if face.is_empty() {
+                set(params, "face", json!(p.name));
+                set(params, "target", json!(p.body));
+            } else if face != p.name {
+                return false;
+            }
+            match ev.face_uv {
+                Some([u, v]) => push(params, json!([round3(u), round3(v)]), usize::MAX),
+                None => return false,
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(kind: PickedKind, name: &str) -> PickEvent {
+        PickEvent {
+            picked: Picked {
+                body: if matches!(kind, PickedKind::Face | PickedKind::Edge) {
+                    "Plate".into()
+                } else {
+                    String::new()
+                },
+                kind,
+                name: name.into(),
+            },
+            point: Some([1.0, 2.0, 8.0]),
+            face_uv: Some([1.0, 2.0]),
+        }
+    }
+
+    #[test]
+    fn picks_fill_the_active_field() {
+        let mut p = json!({"base": "XY"});
+        assert!(apply_pick(
+            "design.plane",
+            "base",
+            &pick(PickedKind::Face, "Plate/end"),
+            &mut p
+        ));
+        assert_eq!(p["face"], "Plate/end");
+        assert_eq!(p["body"], "Plate");
+        assert!(p["base"].is_null());
+        assert!(apply_pick(
+            "design.plane",
+            "base",
+            &pick(PickedKind::Plane, "P1"),
+            &mut p
+        ));
+        assert_eq!(p["base"], "P1");
+        assert!(p["face"].is_null());
+
+        let mut p = json!({});
+        assert!(apply_pick(
+            "design.shell",
+            "faces",
+            &pick(PickedKind::Face, "A"),
+            &mut p
+        ));
+        assert!(apply_pick(
+            "design.shell",
+            "faces",
+            &pick(PickedKind::Face, "B"),
+            &mut p
+        ));
+        assert_eq!(p["faces"], json!(["A", "B"]));
+        assert_eq!(p["target"], "Plate");
+        // Un second clic retire la face.
+        assert!(apply_pick(
+            "design.shell",
+            "faces",
+            &pick(PickedKind::Face, "A"),
+            &mut p
+        ));
+        assert_eq!(p["faces"], json!(["B"]));
+
+        let mut p = json!({});
+        assert!(apply_pick(
+            "design.hole",
+            "positions",
+            &pick(PickedKind::Face, "Plate/end"),
+            &mut p
+        ));
+        assert_eq!(p["face"], "Plate/end");
+        assert_eq!(p["positions"], json!([[1.0, 2.0]]));
+        assert!(!apply_pick(
+            "design.hole",
+            "positions",
+            &pick(PickedKind::Face, "Other"),
+            &mut p
+        ));
+
+        let mut p = json!({});
+        for _ in 0..4 {
+            let mut e = pick(PickedKind::Face, "Plate/end");
+            e.point = Some([
+                p["points"].as_array().map_or(0.0, |l| l.len() as f64),
+                0.0,
+                0.0,
+            ]);
+            apply_pick("design.plane", "points", &e, &mut p);
+        }
+        assert_eq!(p["points"].as_array().map(Vec::len), Some(3));
+        assert!(!apply_pick(
+            "design.mirror",
+            "plane",
+            &pick(PickedKind::Axis, "A1"),
+            &mut p
+        ));
+    }
+
+    #[test]
+    fn expressions_keep_numbers_typed() {
+        assert_eq!(expr_json("12"), json!(12));
+        assert_eq!(expr_json("2,5"), json!(2.5));
+        assert_eq!(expr_json("epaisseur / 2"), json!("epaisseur / 2"));
+        assert_eq!(default_active("design.hole", &json!({})), Some("face"));
+        assert_eq!(
+            default_active("design.hole", &json!({"face": "F"})),
+            Some("positions")
+        );
+        assert_eq!(default_active("design.fillet", &json!({})), None);
+    }
+}

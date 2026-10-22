@@ -1,0 +1,369 @@
+//! Conformity tests of the thread tables (doc 16 §6.2): invariants over every row and
+//! spot checks against published values (cited in `PROVENANCE.md`).
+
+use super::check::{FaceMeasure, Severity, pair_families};
+use super::*;
+
+fn close(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+#[test]
+fn every_row_satisfies_the_invariants() {
+    let v = super::invariants::all_violations();
+    assert!(v.is_empty(), "{}", v.join("\n"));
+    assert!(all_specs().len() > 200, "{}", all_specs().len());
+}
+
+#[test]
+fn table_metadata_is_complete() {
+    for f in FAMILIES {
+        let t = f.table();
+        assert!(t.ai_assisted && t.revision >= 1, "{f}");
+        assert!(t.sources.len() >= 2, "{f}");
+        for id in t.sources {
+            assert!(source(id).is_some(), "{f}: {id}");
+        }
+        assert!(specs(*f).count() > 0, "{f}");
+        // Statut de la table = le plus faible de ses lignes.
+        let lowest = specs(*f).map(|s| s.status).min().expect("rows");
+        assert_eq!(t.status, lowest, "{f}");
+        assert_eq!(Family::parse(f.id()), Some(*f));
+    }
+    for s in SOURCES {
+        assert!(s.url.starts_with("https://"), "{}", s.id);
+        assert_eq!(s.consulted, "2026-10-22");
+    }
+}
+
+#[test]
+fn unified_numbered_sizes_follow_the_formula() {
+    for f in [Family::Unc, Family::Unf, Family::Unef] {
+        for s in specs(f) {
+            if let Some(n) = s.size.strip_prefix('#') {
+                let n: f64 = n.parse().expect("number");
+                assert!(
+                    close(s.major_mm, (0.060 + 0.013 * n) * 25.4, 1e-9),
+                    "{}",
+                    s.size
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn iso_metric_limits_match_published_values() {
+    let lim = |t: &str, internal: bool| {
+        let d = parse_designation(t).expect(t);
+        d.spec.limits(internal, &d.class).expect(t)
+    };
+    // M6 6g / 6H (ISO 965-2 via fasteners.eu, ASME B1.13M via Engineers Edge).
+    let e = lim("M6-6g", false);
+    let (ma, pi) = (e.major.expect("value"), e.pitch.expect("value"));
+    assert_eq!(
+        (ma.max, ma.min, pi.max, pi.min),
+        (5.974, 5.794, 5.324, 5.212)
+    );
+    let i = lim("M6-6H", true);
+    let (pi, mi) = (i.pitch.expect("value"), i.minor.expect("value"));
+    assert_eq!((pi.min, pi.max, mi.min, mi.max), (5.35, 5.5, 4.917, 5.153));
+    // M10x1.25 6g, M20x1.5 6g (d2 max 18.994 : coquille 18.944 chez fasteners.eu).
+    let e = lim("M10x1.25-6g", false);
+    assert_eq!(
+        (e.major.expect("value").max, e.pitch.expect("value").max),
+        (9.972, 9.16)
+    );
+    assert_eq!(e.pitch.expect("value").min, 9.042);
+    assert_eq!(lim("M20x1.5-6g", false).pitch.expect("value").max, 18.994);
+    // M1.2 : pas de 6H/6g dans ces tables.
+    assert!(
+        parse_designation("M1.2")
+            .expect("M1.2")
+            .spec
+            .limits(true, "6H")
+            .is_err()
+    );
+}
+
+#[test]
+fn unified_limits_match_published_values() {
+    let get = |size: &str, tpi: f64, class: &str, k: &str| {
+        unified::limits_inch(size, tpi, class)
+            .expect("row")
+            .into_iter()
+            .find(|x| x.0 == k)
+            .expect(k)
+            .1
+    };
+    // 1/4-20 : American Fastener, Engineers Edge, Machining Doctor.
+    assert_eq!(get("1/4", 20.0, "2A", "dmax"), 0.2489);
+    assert_eq!(get("1/4", 20.0, "2A", "dmin"), 0.2408);
+    assert_eq!(get("1/4", 20.0, "2A", "d2max"), 0.2164);
+    assert_eq!(get("1/4", 20.0, "2A", "d2min"), 0.2127);
+    assert_eq!(get("1/4", 20.0, "3A", "d2min"), 0.2147);
+    assert_eq!(get("1/4", 20.0, "2B", "D1min"), 0.196);
+    assert_eq!(get("1/4", 20.0, "2B", "D1max"), 0.207);
+    assert_eq!(get("1/4", 20.0, "2B", "D2min"), 0.2175);
+    assert_eq!(get("1/4", 20.0, "2B", "D2max"), 0.2224);
+    assert_eq!(get("1/4", 20.0, "3B", "D2max"), 0.2211);
+    // Valeurs publiées reprises contre la formule (deux sources).
+    assert_eq!(get("5/8", 11.0, "2A", "es"), 0.0016);
+    assert_eq!(get("#10", 24.0, "2B", "D1max"), 0.156);
+    // Formule seule : à 0,0001 près des tables (1/2-13 2A, AF + EE).
+    assert_eq!(get("1/2", 13.0, "2A", "dmax"), 0.4985);
+    assert_eq!(get("1/2", 13.0, "2A", "d2min"), 0.4435);
+}
+
+#[test]
+fn pipe_threads_match_published_values() {
+    let g = parse_designation("G 1/2 A").expect("G");
+    assert_eq!(g.class, "A");
+    let a = g.spec.limits(false, "A").expect("value");
+    assert_eq!(
+        (a.major.expect("value").min, a.pitch.expect("value").min),
+        (20.671, 19.651)
+    );
+    let b = g.spec.limits(false, "B").expect("value");
+    assert_eq!(b.pitch.expect("value").min, 19.509);
+    let i = g.spec.limits(true, "").expect("value");
+    assert_eq!(
+        (i.minor.expect("value").min, i.minor.expect("value").max),
+        (18.632, 19.173)
+    );
+    assert_eq!(i.pitch.expect("value").max, 19.935);
+    assert_eq!(g.spec.tap_drill_mm, 19.1);
+    // ISO 7 (AMES, Machining Doctor pour 1/2).
+    let r = parse_designation("R 1/2")
+        .expect("R")
+        .spec
+        .taper
+        .expect("value");
+    assert_eq!(
+        (
+            r.gauge_length_mm,
+            r.gauge_tolerance_mm,
+            r.internal_gauge_tolerance_mm
+        ),
+        (8.2, 1.8, 2.3)
+    );
+    assert_eq!(
+        (r.wrench_mm, r.useful_length_mm, r.useful_length_min_mm),
+        (5.0, 13.2, 11.4)
+    );
+    let r2 = parse_designation("R 2")
+        .expect("R 2")
+        .spec
+        .taper
+        .expect("value");
+    assert_eq!((r2.wrench_mm, r2.useful_length_mm), (7.5, 23.4));
+    let r6 = parse_designation("R 6")
+        .expect("R 6")
+        .spec
+        .taper
+        .expect("value");
+    assert_eq!(
+        (r6.gauge_tolerance_mm, r6.wrench_mm, r6.useful_length_min_mm),
+        (3.5, 11.5, 36.6)
+    );
+    let rc = parse_designation("Rc 1/2").expect("Rc").spec;
+    assert_eq!(rc.tap_drill_mm, 18.7);
+    assert!(
+        parse_designation("Rp 1/2")
+            .expect("Rp")
+            .spec
+            .limits(true, "")
+            .is_ok()
+    );
+}
+
+#[test]
+fn npt_matches_published_values() {
+    let inch = |mm: f64| mm / 25.4;
+    let s = parse_designation("1/2-14 NPT").expect("NPT").spec;
+    let t = s.taper.expect("value");
+    assert!(close(
+        inch(t.small_end_pitch_mm.expect("value")),
+        0.75843,
+        6e-6
+    ));
+    assert!(close(inch(t.gauge_pitch_mm), 0.77843, 6e-6));
+    assert!(close(inch(t.useful_length_mm), 0.5337, 6e-5));
+    assert!(close(inch(t.wrench_mm), 3.0 / 14.0, 1e-9));
+    let s = parse_designation("NPT 1")
+        .expect("NPT 1")
+        .spec
+        .taper
+        .expect("value");
+    assert!(close(inch(s.gauge_pitch_mm), 1.23863, 6e-6));
+    assert!(close(inch(s.useful_length_mm), 0.6828, 6e-5));
+    let s = parse_designation("24-8 NPT")
+        .expect("NPT 24")
+        .spec
+        .taper
+        .expect("value");
+    assert!(close(inch(s.gauge_pitch_mm), 23.86094, 6e-6));
+    assert!(close(inch(s.useful_length_mm), 3.25, 6e-5));
+    assert!(close(inch(s.wrench_mm), 0.25, 1e-9));
+}
+
+#[test]
+fn designations_are_written_like_the_standards() {
+    let d = |t: &str, internal: bool| {
+        let p = parse_designation(t).expect(t);
+        let class = if p.class.is_empty() {
+            p.spec.family.default_class(internal).to_string()
+        } else {
+            p.class.clone()
+        };
+        p.spec.designation(internal, &class, p.hand, p.starts)
+    };
+    assert_eq!(d("M10x1.25-6g", false), "M10x1.25-6g");
+    assert_eq!(d("m6", true), "M6x1-6H");
+    assert_eq!(d("M2.5-LH", true), "M2.5x0.45-6H-LH");
+    assert_eq!(d("M16xPh3P1.5", true), "M16xPh3P1.5-6H");
+    assert_eq!(d("1/4-20 UNC", false), "1/4-20 UNC-2A");
+    assert_eq!(d("10-32 UNF-3B", true), "#10-32 UNF-3B");
+    assert_eq!(d("1-8 UNC", true), "1-8 UNC-2B");
+    assert_eq!(d("1-64 UNC", true), "#1-64 UNC-2B");
+    assert_eq!(d("G1/2", false), "G 1/2 A");
+    assert_eq!(d("G 1/2", true), "G 1/2");
+    assert_eq!(d("BSPP 3/4", false), "G 3/4 A");
+    assert_eq!(d("Rc 1/2", true), "Rc 1/2");
+    assert_eq!(d("Rc 1 1/2", true), "Rc 1 1/2");
+    assert_eq!(d("R1 1/2", false), "R 1/2");
+    assert_eq!(d("1/2-14 NPT", false), "1/2-14 NPT");
+    assert_eq!(d("1-1/2-11.5 NPT", true), "1 1/2-11.5 NPT");
+    assert!(parse_designation("M7x0.3").is_err());
+    assert!(parse_designation("1/4-21 UNC").is_err());
+    assert!(parse_designation("Q 1/2").is_err());
+    assert!(parse_designation("1/2-14 NPT-2A").is_err());
+}
+
+#[test]
+fn threads_carry_their_table_row() {
+    let s = parse_designation("M8").expect("M8").spec;
+    let t = Thread::from_spec(s, ThreadKind::Internal, "", Hand::Right, 1).expect("thread");
+    assert_eq!(t.designation, "M8x1.25-6H");
+    assert_eq!(t.tap_drill_mm, 6.8);
+    assert_eq!(t.table_ref.as_ref().expect("value").row, "M8x1.25");
+    assert_eq!(t.spec().map(|s| s.row_name()), Some("M8x1.25".into()));
+    assert!(Thread::from_spec(s, ThreadKind::Internal, "4H", Hand::Right, 1).is_err());
+    let r = parse_designation("R 1/2").expect("R").spec;
+    assert!(Thread::from_spec(r, ThreadKind::Internal, "", Hand::Right, 1).is_err());
+    let r = Thread::from_spec(r, ThreadKind::External, "", Hand::Right, 1).expect("R");
+    assert_eq!(r.taper.as_ref().expect("value").gauge_plane_mm, 8.2);
+}
+
+#[test]
+fn checks_report_diameter_taper_length_and_status() {
+    let s = parse_designation("M10").expect("M10").spec;
+    let t = Thread::from_spec(s, ThreadKind::External, "", Hand::Right, 1).expect("t");
+    let face = |d: f64, taper: f64, len: f64| FaceMeasure {
+        diameter_mm: d,
+        taper,
+        length_mm: len,
+        tolerance_mm: 0.01,
+    };
+    let errors = |f: &FaceMeasure| {
+        check::check_thread(&t, Some(f))
+            .into_iter()
+            .filter(|i| i.severity == Severity::Error)
+            .map(|i| i.code)
+            .collect::<Vec<_>>()
+    };
+    assert!(errors(&face(10.0, 0.0, 15.0)).is_empty());
+    assert!(errors(&face(9.9, 0.0, 15.0)).is_empty());
+    assert_eq!(errors(&face(9.5, 0.0, 15.0)), vec!["diameter"]);
+    assert_eq!(errors(&face(10.0, 1.0 / 16.0, 15.0)), vec!["taper"]);
+    let short = check::check_thread(&t, Some(&face(10.0, 0.0, 3.0)));
+    assert!(
+        short
+            .iter()
+            .any(|i| i.code == "length" && i.severity == Severity::Warning)
+    );
+    let msg = check::check_thread(&t, Some(&face(9.5, 0.0, 15.0)));
+    assert!(msg.iter().any(|i| i.message.contains("candidates")));
+    // Tap drill hole of an M10 6H accepted, nominal too.
+    let ti = Thread::from_spec(s, ThreadKind::Internal, "", Hand::Right, 1).expect("ti");
+    for d in [8.5, 10.0] {
+        let f = face(d, 0.0, 15.0);
+        assert!(
+            check::check_thread(&ti, Some(&f))
+                .iter()
+                .all(|i| i.severity != Severity::Error),
+            "{d}"
+        );
+    }
+    // Conical R 1/2 needs 1:16.
+    let r = parse_designation("R 1/2").expect("R").spec;
+    let tr = Thread::from_spec(r, ThreadKind::External, "", Hand::Right, 1).expect("R");
+    let issues = check::check_thread(&tr, Some(&face(20.5, 0.0, 15.0)));
+    assert!(issues.iter().any(|i| i.code == "taper"));
+    let ok = check::check_thread(&tr, Some(&face(20.4, 1.0 / 16.0, 15.0)));
+    assert!(ok.iter().all(|i| i.severity != Severity::Error), "{ok:?}");
+}
+
+#[test]
+fn pairing_rules() {
+    use PairingVerdict::*;
+    assert_eq!(pair_families(Family::Npt, Family::Rc).verdict, Error);
+    assert_eq!(pair_families(Family::R, Family::Npt).verdict, Error);
+    assert_eq!(pair_families(Family::Npt, Family::G).verdict, Error);
+    let rc = pair_families(Family::R, Family::Rc);
+    assert!(rc.verdict == Ok && rc.pressure_tight);
+    let rp = pair_families(Family::R, Family::Rp);
+    assert!(rp.verdict == Ok && rp.pressure_tight);
+    let rg = pair_families(Family::R, Family::G);
+    assert!(rg.verdict == Warning && !rg.pressure_tight);
+    let npt = pair_families(Family::Npt, Family::Npt);
+    assert!(npt.verdict == Ok && npt.message.contains("NPTF"));
+    assert_eq!(
+        pair_families(Family::Unc, Family::MetricCoarse).verdict,
+        Error
+    );
+    // Full threads: same size required, one external and one internal.
+    let mk = |t: &str, kind| {
+        let p = parse_designation(t).expect(t);
+        Thread::from_spec(p.spec, kind, &p.class, p.hand, 1).expect(t)
+    };
+    let r = mk("R 1/2", ThreadKind::External);
+    assert_eq!(pairing(&r, &mk("Rc 1/2", ThreadKind::Internal)).verdict, Ok);
+    assert_eq!(
+        pairing(&r, &mk("Rc 3/4", ThreadKind::Internal)).verdict,
+        Error
+    );
+    assert_eq!(
+        pairing(&r, &mk("G 1/2", ThreadKind::Internal)).verdict,
+        Warning
+    );
+    assert_eq!(
+        pairing(&r, &mk("1/2-14 NPT", ThreadKind::Internal)).verdict,
+        Error
+    );
+    assert_eq!(
+        pairing(&r, &mk("R 1/2", ThreadKind::External)).verdict,
+        Error
+    );
+    let lh = mk("M10-LH", ThreadKind::External);
+    assert_eq!(
+        pairing(&lh, &mk("M10", ThreadKind::Internal)).verdict,
+        Error
+    );
+}
+
+#[test]
+fn threads_survive_a_json_round_trip() {
+    for (text, kind) in [
+        ("M10-6H", ThreadKind::Internal),
+        ("1/4-20 UNC-2A", ThreadKind::External),
+        ("Rc 1/2", ThreadKind::Internal),
+        ("1/2-14 NPT", ThreadKind::External),
+    ] {
+        let d = parse_designation(text).expect(text);
+        let t = Thread::from_spec(d.spec, kind, &d.class, d.hand, d.starts).expect(text);
+        let j = serde_json::to_value(&t).expect("json");
+        let back: Thread = serde_json::from_value(j).expect(text);
+        assert_eq!(back, t, "{text}");
+    }
+}

@@ -4,16 +4,25 @@
 //!
 //! La barre se glisse à la souris : pendant le glisser, les lignes qui passeraient sous
 //! la barre sont grisées ; au relâchement, l'arbre rend la nouvelle position (nombre de
-//! lignes au-dessus) et le plan de travail exécute **une** opération `core.batch`.
+//! lignes au-dessus) et le plan de travail exécute **une** opération `core.rollback.set`.
+//!
+//! Une ligne se glisse aussi : un trait d'insertion suit le pointeur et, au relâchement,
+//! le plan de travail exécute `core.object.move` (refus du cœur affiché si une dépendance
+//! l'interdit). Menu contextuel : renommer (en place), supprimer (`design.delete`, avec
+//! le choix du raccordement), désactiver / réactiver, masquer / afficher (géométrie de
+//! construction et esquisses), placer la barre de reprise. La touche Suppr ouvre la
+//! suppression de la ligne sélectionnée.
 
 use crate::model::{FeatureRow, RowState};
-use egui::{Align2, Color32, CursorIcon, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, CursorIcon, FontId, Key, Rect, Sense, Stroke, Ui, pos2, vec2};
 use gustave_design_tokens::{Theme, typography};
 use gustave_document::ObjectId;
+use gustave_widgets::controls;
 use gustave_widgets::{Icon, Msg};
+use std::collections::HashSet;
 
 /// Height of a row (points).
-pub const ROW_H: f32 = 24.0;
+pub const ROW_H: f32 = 28.0;
 /// Height of the rollback bar (points).
 pub const BAR_H: f32 = 12.0;
 
@@ -28,6 +37,37 @@ pub struct TreeEvents {
     pub bar_to: Option<usize>,
     /// The repair button of a row was clicked.
     pub repair: Option<ObjectId>,
+    /// A row was dropped at a new place: (object, before this object, or after this one
+    /// when dropped at the end).
+    pub moved: Option<(ObjectId, MoveTo)>,
+    /// An action chosen in the context menu of a row (or the Delete key).
+    pub action: Option<(ObjectId, TreeAction)>,
+}
+
+/// Where a dragged row goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveTo {
+    /// Right before this object.
+    Before(ObjectId),
+    /// Right after this object (end of the tree).
+    After(ObjectId),
+}
+
+/// Action of the context menu of a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeAction {
+    /// Rename to this name.
+    Rename(String),
+    /// Delete (opens the deletion dialog).
+    Delete,
+    /// Suppress (`true`) or unsuppress.
+    Suppress(bool),
+    /// Show / hide in the 3D view.
+    ToggleHidden,
+    /// Edit the sketch in the 2D editor.
+    EditSketch,
+    /// Put the rollback bar right below this row.
+    RollHere,
 }
 
 /// A parameter line (name, value).
@@ -45,10 +85,16 @@ pub struct ParamRow {
 #[derive(Debug, Clone, Default)]
 pub struct FeatureTree {
     dragging: Option<usize>,
+    /// Row being dragged and the gap it would be dropped in.
+    row_drag: Option<(usize, usize)>,
+    /// Row being renamed and its edit buffer.
+    renaming: Option<(ObjectId, String)>,
     /// Rectangle of the bar at the last frame (tests, scripted sessions).
     pub last_bar: Option<Rect>,
     /// Top of the feature rows at the last frame.
     pub rows_top: Option<f32>,
+    /// Rectangles of the feature rows at the last frame (tests, scripted sessions).
+    pub row_rects: Vec<(ObjectId, Rect)>,
 }
 
 /// Gap (0..=n) nearest to the height `y`, rows starting at `top` (bar excluded).
@@ -64,8 +110,23 @@ fn icon_of(kind: &str) -> Icon {
         "design.fillet" => Icon::Fillet,
         "design.chamfer" => Icon::Chamfer,
         "design.import" => Icon::Import,
+        "design.plane" => Icon::Plane,
+        "design.axis" => Icon::Axis,
+        "design.point" => Icon::DatumPoint,
+        "design.shell" => Icon::Shell,
+        "design.hole" => Icon::Hole,
+        "design.pattern" => Icon::Pattern,
+        "design.mirror" => Icon::Mirror,
         _ => Icon::Object,
     }
+}
+
+/// Kinds that can be hidden in the 3D view.
+pub fn hideable(kind: &str) -> bool {
+    matches!(
+        kind,
+        "design.plane" | "design.axis" | "design.point" | "sketch.sketch"
+    )
 }
 
 fn state_icon(state: &RowState, theme: &Theme) -> Option<(Icon, Color32, String)> {
@@ -90,6 +151,7 @@ fn state_icon(state: &RowState, theme: &Theme) -> Option<(Icon, Color32, String)
 
 impl FeatureTree {
     /// Draws the tree. `bar` is the current number of rows above the bar.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -98,6 +160,7 @@ impl FeatureTree {
         rows: &[FeatureRow],
         bar: usize,
         selected: Option<ObjectId>,
+        hidden: &HashSet<ObjectId>,
     ) -> TreeEvents {
         let mut ev = TreeEvents::default();
         let p = theme.palette;
@@ -109,6 +172,9 @@ impl FeatureTree {
             .id_salt("poncelet-tree")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Lignes jointives : les calculs de position (barre, glisser) en dépendent.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                self.row_rects.clear();
                 let w = ui.available_width();
                 let header = |ui: &mut Ui, label: &str| {
                     let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
@@ -170,7 +236,7 @@ impl FeatureTree {
                     if i == shown_bar {
                         self.bar(ui, theme, w, bar, rows.len(), top, &mut ev);
                     }
-                    let (r, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click_and_drag());
                     let below = i >= shown_bar;
                     row_bg(ui, r, resp.hovered(), selected == Some(row.id));
                     let ink = if below || row.state == RowState::Suppressed {
@@ -190,14 +256,44 @@ impl FeatureTree {
                             muted
                         },
                     );
-                    ui.painter().text(
-                        pos2(r.left() + 32.0, r.center().y),
-                        Align2::LEFT_CENTER,
-                        &row.name,
-                        font.clone(),
-                        ink,
-                    );
+                    let renaming = self.renaming.as_ref().is_some_and(|(id, _)| *id == row.id);
+                    if renaming {
+                        self.rename_field(ui, r, row.id, &mut ev);
+                    } else {
+                        ui.painter().text(
+                            pos2(r.left() + 32.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            &row.name,
+                            font.clone(),
+                            ink,
+                        );
+                    }
                     let mut right = r.right() - 8.0;
+                    if hideable(&row.kind) {
+                        let is_hidden = hidden.contains(&row.id);
+                        let er = Rect::from_center_size(
+                            pos2(right - 8.0, r.center().y),
+                            vec2(16.0, 16.0),
+                        );
+                        let b = ui.interact(er, ui.scope_id().with(("eye", i)), Sense::click());
+                        if b.hovered() || is_hidden || resp.hovered() {
+                            let icon = if is_hidden {
+                                Icon::Hidden
+                            } else {
+                                Icon::Visible
+                            };
+                            icon.paint(ui.painter(), er.shrink(1.0), muted);
+                        }
+                        let tip = if is_hidden {
+                            Msg::TreeShow.text()
+                        } else {
+                            Msg::TreeHide.text()
+                        };
+                        if b.on_hover_text(tip).clicked() {
+                            ev.action = Some((row.id, TreeAction::ToggleHidden));
+                        }
+                        right -= 22.0;
+                    }
                     if let Some((icon, color, tip)) = state_icon(&row.state, theme) {
                         let ir = Rect::from_center_size(
                             pos2(right - 7.0, r.center().y),
@@ -236,12 +332,163 @@ impl FeatureTree {
                     } else if resp.clicked() {
                         ev.clicked = Some(row.id);
                     }
+                    // Glisser-déposer d'une ligne.
+                    if resp.drag_started() {
+                        self.row_drag = Some((i, i));
+                    }
+                    if resp.dragged()
+                        && let Some(pos) = resp.interact_pointer_pos()
+                        && let Some((from, _)) = self.row_drag
+                    {
+                        let mut y = pos.y;
+                        if self.last_bar.is_some_and(|b| y > b.center().y) {
+                            y -= BAR_H;
+                        }
+                        let gap = gap_at(top, rows.len(), y);
+                        self.row_drag = Some((from, gap));
+                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                        ui.ctx().request_repaint();
+                    }
+                    if resp.drag_stopped()
+                        && let Some((from, gap)) = self.row_drag.take()
+                    {
+                        ev.moved = move_target(rows, from, gap);
+                    }
+                    self.context_menu(ui, &resp, row, hidden.contains(&row.id), &mut ev);
+                    self.row_rects.push((row.id, r));
+                }
+                // Trait d'insertion pendant le glisser d'une ligne.
+                if let Some((from, gap)) = self.row_drag
+                    && move_target(rows, from, gap).is_some()
+                {
+                    let mut y = top + gap as f32 * ROW_H;
+                    if gap > bar {
+                        y += BAR_H;
+                    }
+                    ui.painter().line_segment(
+                        [
+                            pos2(ui.max_rect().left() + 6.0, y),
+                            pos2(ui.max_rect().left() + w - 6.0, y),
+                        ],
+                        Stroke::new(2.0, p.accent.to_egui()),
+                    );
+                }
+                // Suppr : supprimer la ligne sélectionnée (hors saisie).
+                let typing = ui.ctx().memory(|m| m.focused().is_some());
+                if !typing
+                    && self.renaming.is_none()
+                    && ui.input(|i| i.key_pressed(Key::Delete))
+                    && let Some(sel) = selected.filter(|s| rows.iter().any(|r| r.id == *s))
+                {
+                    ev.action = Some((sel, TreeAction::Delete));
+                }
+                // F2 : renommer la ligne sélectionnée.
+                if !typing
+                    && ui.input(|i| i.key_pressed(Key::F2))
+                    && let Some(r) = selected.and_then(|s| rows.iter().find(|r| r.id == s))
+                {
+                    self.renaming = Some((r.id, r.name.clone()));
                 }
                 if shown_bar >= rows.len() {
                     self.bar(ui, theme, w, bar, rows.len(), top, &mut ev);
                 }
             });
         ev
+    }
+
+    /// In-place rename of a row.
+    fn rename_field(&mut self, ui: &mut Ui, r: Rect, id: ObjectId, ev: &mut TreeEvents) {
+        let Some((_, buf)) = self.renaming.as_mut() else {
+            return;
+        };
+        let edit_rect = Rect::from_min_max(
+            pos2(r.left() + 28.0, r.top() + 1.0),
+            r.right_bottom() - vec2(30.0, 1.0),
+        );
+        let resp = ui.put(
+            edit_rect,
+            egui::TextEdit::singleline(buf).id(ui.scope_id().with(("rename", id))),
+        );
+        if !resp.has_focus() && !resp.lost_focus() {
+            resp.request_focus();
+        }
+        let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+        if escape {
+            self.renaming = None;
+        } else if enter || resp.lost_focus() {
+            let name = buf.trim().to_string();
+            self.renaming = None;
+            if !name.is_empty() {
+                ev.action = Some((id, TreeAction::Rename(name)));
+            }
+        }
+    }
+
+    /// Starts the in-place rename of a row (tests, context menu).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn start_rename(&mut self, id: ObjectId, name: &str) {
+        self.renaming = Some((id, name.to_string()));
+    }
+
+    fn context_menu(
+        &mut self,
+        ui: &Ui,
+        resp: &egui::Response,
+        row: &FeatureRow,
+        is_hidden: bool,
+        ev: &mut TreeEvents,
+    ) {
+        controls::context_menu(ui, resp, |ui| {
+            if row.kind == "sketch.sketch"
+                && controls::menu_item(
+                    ui,
+                    Some(Icon::Sketch),
+                    Msg::TreeEditSketch.text(),
+                    None,
+                    true,
+                )
+                .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::EditSketch));
+            }
+            if controls::menu_item(ui, None, Msg::TreeRename.text(), Some("F2"), true).clicked() {
+                self.renaming = Some((row.id, row.name.clone()));
+            }
+            let suppressed = row.state == RowState::Suppressed;
+            let label = if suppressed {
+                Msg::TreeUnsuppress.text()
+            } else {
+                Msg::TreeSuppress.text()
+            };
+            if controls::menu_item(ui, Some(Icon::StateSuppressed), label, None, true).clicked() {
+                ev.action = Some((row.id, TreeAction::Suppress(!suppressed)));
+            }
+            let (eye, eye_label) = if is_hidden {
+                (Icon::Visible, Msg::TreeShow.text())
+            } else {
+                (Icon::Hidden, Msg::TreeHide.text())
+            };
+            if hideable(&row.kind)
+                && controls::menu_item(ui, Some(eye), eye_label, None, true).clicked()
+            {
+                ev.action = Some((row.id, TreeAction::ToggleHidden));
+            }
+            if controls::menu_item(ui, None, Msg::TreeRollHere.text(), None, true).clicked() {
+                ev.action = Some((row.id, TreeAction::RollHere));
+            }
+            controls::separator(ui);
+            if controls::menu_item(
+                ui,
+                Some(Icon::Erase),
+                Msg::TreeDelete.text(),
+                Some("Suppr"),
+                true,
+            )
+            .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::Delete));
+            }
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -304,6 +551,18 @@ impl FeatureTree {
             }
             self.dragging = None;
         }
+    }
+}
+
+/// Target of the row `from` dropped in the gap `gap` (`None` when it does not move).
+pub fn move_target(rows: &[FeatureRow], from: usize, gap: usize) -> Option<(ObjectId, MoveTo)> {
+    if gap == from || gap == from + 1 || from >= rows.len() {
+        return None;
+    }
+    let id = rows[from].id;
+    match rows.get(gap) {
+        Some(r) => Some((id, MoveTo::Before(r.id))),
+        None => rows.last().map(|r| (id, MoveTo::After(r.id))),
     }
 }
 

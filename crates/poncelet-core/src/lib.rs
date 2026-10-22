@@ -40,6 +40,8 @@ mod material;
 mod ops;
 pub mod placement;
 mod profile;
+pub mod thread_feature;
+mod thread_ops;
 pub mod threads;
 
 pub use body::{
@@ -66,6 +68,7 @@ pub use profile::{
     Diagnosis, PROFILE_TOLERANCE, ProfileSummary, SNAP, SketchCurves, SketchPlane, build_profiles,
     diagnose, diagnose_curves, sketch_curves,
 };
+pub use thread_feature::{FaceGeom, THREAD_KIND, analyse_face};
 
 /// Re-export of the kernel interface used in the public API.
 pub use kernel_api;
@@ -88,7 +91,13 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(ImportFeature::default());
     f.register(FilletFeature::default());
     f.register(ChamferFeature::default());
-    for kind in [SHELL_KIND, HOLE_KIND, PATTERN_KIND, MIRROR_KIND] {
+    for kind in [
+        SHELL_KIND,
+        HOLE_KIND,
+        PATTERN_KIND,
+        MIRROR_KIND,
+        thread_feature::THREAD_KIND,
+    ] {
         f.register(BodyOpFeature::global(kind));
     }
     f.register(DatumFeature::plane());

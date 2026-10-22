@@ -39,7 +39,7 @@ use crate::feature::{
 };
 use crate::hole_std::{Fit, screw_holes, size_names};
 use crate::placement::{Frame, axis_value, face_frame, plane_value, resolve_faces, selections_at};
-use crate::threads::{Hand, Thread, find_size};
+use crate::threads::{Hand, Thread, ThreadKind, parse_designation};
 use gustave_document::{EvalContext, Feature, Object, ObjectId, Outputs, Value};
 use gustave_geom::{Curve2, Line2};
 use gustave_math::{Point2, Tolerance};
@@ -64,9 +64,12 @@ pub const MIRROR_KIND: &str = "design.mirror";
 /// Maximum number of instances of a pattern.
 pub const MAX_INSTANCES: usize = 1000;
 
-/// Returns `true` for shell, hole, pattern and mirror features.
+/// Returns `true` for shell, hole, pattern, mirror and thread features.
 pub fn is_body_op_kind(kind: &str) -> bool {
-    matches!(kind, SHELL_KIND | HOLE_KIND | PATTERN_KIND | MIRROR_KIND)
+    matches!(
+        kind,
+        SHELL_KIND | HOLE_KIND | PATTERN_KIND | MIRROR_KIND | crate::thread_feature::THREAD_KIND
+    )
 }
 
 /// `shell` / `hole` / `pattern` / `mirror` (the `operation` output).
@@ -76,12 +79,13 @@ pub(crate) fn operation_label(kind: &str) -> Option<&'static str> {
         HOLE_KIND => Some("hole"),
         PATTERN_KIND => Some("pattern"),
         MIRROR_KIND => Some("mirror"),
+        crate::thread_feature::THREAD_KIND => Some("thread"),
         _ => None,
     }
 }
 
 /// Removes the `in<k>(…)` wrappers added by the feature's own booleans.
-fn unwrap_names(solid: &MeshSolid, feature: &str) -> Result<MeshSolid, String> {
+pub(crate) fn unwrap_names(solid: &MeshSolid, feature: &str) -> Result<MeshSolid, String> {
     let mut mesh = solid.mesh().clone();
     mesh.rename_faces(|f| f.unwrapped_from(feature));
     MeshSolid::from_mesh(mesh).map_err(kernel_error)
@@ -140,7 +144,7 @@ fn combine(engine: &Engine, meshes: Vec<Mesh>, feature: &str) -> Result<MeshSoli
 }
 
 /// History of a feature that keeps the names of the faces it does not create.
-fn history_of(before: &BuiltShape, after: &MeshSolid) -> TopoHistory {
+pub(crate) fn history_of(before: &BuiltShape, after: &MeshSolid) -> TopoHistory {
     let mut h = TopoHistory::default();
     for f in &after.mesh().faces {
         if before.faces.iter().any(|d| &d.id == f) {
@@ -390,49 +394,60 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
         })
     };
     let mut thread = None;
+    let mut taper_ream: Option<f64> = None;
     let diameter = match ty {
         HoleType::Tapped => {
             let s = size
                 .as_deref()
-                .ok_or("a tapped hole needs a `size` (e.g. `M6`)")?;
-            let (std, t) = find_size(s).ok_or_else(|| {
-                format!(
-                    "unknown ISO metric thread `{s}` (available: {})",
-                    size_names()
-                )
-            })?;
-            let hand = match text_prop(o, "hand")?.as_deref().map(str::trim) {
-                None | Some("") | Some("right") | Some("RH") => Hand::Right,
-                Some("left") | Some("LH") => Hand::Left,
-                Some(other) => return Err(format!("unknown hand `{other}` (right or left)")),
+                .ok_or("a tapped hole needs a `size` (e.g. `M6`, `1/4-20 UNC`, `Rc 1/2`)")?;
+            let d = parse_designation(s).map_err(|e| format!("tapped hole: {e}"))?;
+            if !d.spec.family.allows(true) {
+                return Err(format!(
+                    "`{s}` is an external thread: tap {} instead",
+                    match d.spec.family {
+                        crate::threads::Family::R => "Rc (taper) or Rp (parallel)",
+                        _ => "the matching internal thread",
+                    }
+                ));
+            }
+            let hand = match text_prop(o, "hand")? {
+                Some(h) => Hand::parse(&h)?,
+                None => d.hand,
             };
-            let class = text_prop(o, "tolerance_class")?
-                .unwrap_or_else(|| std.internal_class().to_string());
-            thread = Some(Thread {
-                standard: std.standard().into(),
-                family: std.family().into(),
-                designation: std.designation(t, &class, hand),
-                size: t.name.into(),
-                nominal_diameter_mm: t.diameter,
-                pitch_mm: Some(t.pitch),
-                tpi: None,
-                tolerance_class: class,
-                hand,
-                starts: 1,
-                kind: crate::threads::ThreadKind::Internal,
-                form: Some(std.form()),
-                length_mm: None,
-                runout_mm: None,
-                tap_drill_mm: t.tap_drill,
-                taper: None,
-                table_ref: Some(crate::threads::TableRef {
-                    family: std.family().into(),
-                    revision: std.table_revision().into(),
-                    row: t.name.into(),
-                }),
-                faces: Vec::new(),
-            });
-            len_prop(ctx, o, "diameter", "5 mm")?.unwrap_or(t.tap_drill)
+            let class = text_prop(o, "tolerance_class")?.unwrap_or(d.class.clone());
+            let mut t = Thread::from_spec(d.spec, ThreadKind::Internal, &class, hand, 1)?;
+            // Taraudage conique (Rc, NPT) : foret droit (défaut) ou alésoir conique 1:16.
+            let practice = text_prop(o, "drill_practice")?
+                .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"));
+            let drill = match (d.spec.taper, practice.as_deref()) {
+                (_, None | Some("") | Some("straight") | Some("straight_drill")) => {
+                    t.drill_practice =
+                        Some(format!("straight drill: {}", d.spec.tap_drill_practice));
+                    d.spec.tap_drill_mm
+                }
+                (Some(tp), Some("taper_ream") | Some("tapered_ream") | Some("ream")) => {
+                    // Alésage conique au diamètre intérieur, plan de jauge sur la face.
+                    let top =
+                        tp.gauge_major_mm - d.spec.family.form().major_to_minor(d.spec.pitch_mm);
+                    taper_ream = Some(top);
+                    t.drill_practice = Some(
+                        "taper ream 1:16 at the minor diameter (gauge plane on the face)".into(),
+                    );
+                    top
+                }
+                (None, Some(_)) => {
+                    return Err(format!(
+                        "`drill_practice` applies to taper threads (Rc, NPT), not to `{s}`"
+                    ));
+                }
+                (_, Some(other)) => {
+                    return Err(format!(
+                        "unknown drill practice `{other}` (straight or taper_ream)"
+                    ));
+                }
+            };
+            thread = Some(t);
+            len_prop(ctx, o, "diameter", "5 mm")?.unwrap_or(drill)
         }
         HoleType::Simple => match len_prop(ctx, o, "diameter", "6.6 mm")? {
             Some(d) => d,
@@ -512,9 +527,10 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             sec.push((Point2::new(r, -h), 2));
             top = -h;
         }
-        _ => {
-            sec.push((Point2::new(r, margin), 1));
-        }
+        _ => match taper_ream {
+            Some(top) => sec.push((Point2::new(0.5 * top + margin / 32.0, margin), 1)),
+            None => sec.push((Point2::new(r, margin), 1)),
+        },
     }
     let _ = top;
     let bottom = if through.is_some() {
@@ -522,6 +538,8 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
     } else {
         -length
     };
+    // Alésage conique 1:16 : le rayon diminue de 1/32 par unité de profondeur.
+    let r = taper_ream.map_or(r, |top| 0.5 * top + bottom / 32.0);
     sec.push((Point2::new(r, bottom), 4));
     if flat {
         sec.push((Point2::new(0.0, bottom), 5));

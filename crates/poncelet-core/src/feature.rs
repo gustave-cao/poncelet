@@ -936,6 +936,9 @@ impl Engine {
         if crate::dressup::is_dressup_kind(&o.kind) {
             return self.evaluate_dressup(ctx, o, depth);
         }
+        if o.kind == crate::thread_feature::THREAD_KIND {
+            return self.evaluate_thread(ctx, o, depth);
+        }
         if crate::bodyops::is_body_op_kind(&o.kind) {
             return self.evaluate_body_op(ctx, o, depth);
         }

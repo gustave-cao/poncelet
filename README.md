@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="88" align="right" alt="Logo Poncelet">
+
 # poncelet
 
 Poncelet, l'application de modélisation 3D paramétrique de la suite Gustave : pièces
@@ -17,7 +19,7 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
 
 | Crate | Rôle |
 |---|---|
-| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, congés / chanfreins `design.fillet` / `design.chamfer` (sélections d'arêtes persistantes, état « à réparer »), géométrie de construction (`design.plane` / `design.axis` / `design.point`), coque `design.shell`, perçages normalisés `design.hole`, répétitions `design.pattern` / `design.mirror`, corps importés `design.import`, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
+| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, congés / chanfreins `design.fillet` / `design.chamfer` (sélections d'arêtes persistantes, état « à réparer »), géométrie de construction (`design.plane` / `design.axis` / `design.point`), coque `design.shell`, perçages normalisés `design.hole`, filetages `design.thread` (tables ISO / UN / G / R / NPT citées, cosmétiques ou modélisés), répétitions `design.pattern` / `design.mirror`, corps importés `design.import`, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
 | `poncelet-cli` | Binaire `poncelet-cli` : la CLI Gustave (`gustave_cli::main_with`, nom affiché `poncelet`) avec les opérations `design.*`. |
 | `poncelet-app` | Binaire `poncelet` : application de bureau — vue 3D des corps, arbre de construction avec barre de reprise, fonctions `design.*`, éditeur d'esquisses 2D. |
 
@@ -45,7 +47,8 @@ Une pièce vit dans un document Gustave ordinaire, à côté de ses paramètres
 | `design.axis` | Axe de construction : `method` = `two_points` (`points`), `edge` (arête rectiligne + `support`), `planes` (intersection de deux plans), `cylinder` (axe d'une face cylindrique facettée). Sorties `origin`, `direction` |
 | `design.point` | Point de construction : `x`, `y`, `z` (expressions) ou `vertex` (sommet persistant + `support`). Sortie `position` |
 | `design.shell` | `target`, `faces` (sélections persistantes des faces ouvertes, éventuellement aucune = coque fermée), `thickness` |
-| `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` (points isolés d'une esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24`), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle` |
+| `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` (points isolés d'une esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24` ; taraudé : toute désignation de `design.thread`), `drill_practice` (taraudé : `straight` ou `taper_ream` pour Rc / NPT), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle` |
+| `design.thread` | `target`, `face` (face cylindrique ou conique, sélection persistante), `designation` (`M10x1.25-6g`, `1/4-20 UNC-2A`, `G 1/2 A`, `Rc 1/2`, `1/2-14 NPT`, `PT 1/2`…) ou `standard` + `size` + `pitch` / `tpi`, `tolerance_class`, `hand`, `starts`, `kind` (`auto`/`internal`/`external`), `extent` (`full`, `length` + `length`, `up_to` + `up_to_face`, `taper_useful`), `start_offset`, `runout`, `chamfer`, `representation` (`cosmetic` par défaut / `modeled`), `profile` (`basic`/`mean`/`print`) + `clearance`, `create_taper`, `reverse`. Sorties `threads`, `thread_check`, `face_measure`, `thread_axis`, `gauge_plane` (coniques) |
 | `design.pattern` | `target`, `pattern` (`linear` par défaut ou `circular`), `seeds` (fonctions répétées ; vide = tout le corps), `direction` / `count` / `spacing`, `direction2` / `count2` / `spacing2`, `axis` / `angle` (circulaire : tour complet réparti si `angle` est omis) |
 | `design.mirror` | `target`, `plane` (`XY`/`XZ`/`YZ` ou plan de construction) ou `face` (face plane), `seeds` (vide = tout le corps) |
 | `design.import` | Corps **non paramétrique** importé d'un STEP : `mesh` (maillage fermé en JSON compact, stocké dans le document : le fichier source n'est plus nécessaire), `source`, `source_format`, `product`, `occurrence` (chemin d'assemblage), `material` ou `density` ; toujours `operation = new` |
@@ -78,14 +81,61 @@ un plan de construction parallèle au plan d'esquisse ou jusqu'à une face plane
 parallèle ; `draft` décale chaque section vers l'intérieur (onglets aux sommets), et
 refuse un angle qui ferait disparaître un côté.
 
-**Perçages** : tables séparées et citées (`threads.rs` : ISO 261 / ISO 262 pas gros
-M2–M24, perçages avant taraudage ISO 2306 / DIN 336, classe 6H ISO 965-1 ;
-`hole_std.rs` : passages ISO 273, lamages DIN 974-1 pour vis ISO 4762, fraisures 90°
-ISO 15065 / ISO 10642 — valeurs à faire relire). Un trou taraudé est percé au diamètre de
-perçage ; le filetage est **cosmétique** : attribut structuré (norme, famille,
-désignation `M6x1-6H`, diamètre nominal, pas ou filets au pouce, classe, sens, longueur,
-conicité et plan de jauge pour les filetages coniques à venir, faces portantes) publié
-dans la sortie `threads`.
+**Perçages** : tables séparées et citées (`hole_std.rs` : passages ISO 273, lamages
+DIN 974-1 pour vis ISO 4762, fraisures 90° ISO 15065 / ISO 10642 — valeurs à faire
+relire). Un trou taraudé accepte toutes les familles de filetage ci-dessous. Il est percé
+à l'avant-trou usuel de la ligne, ou alésé au cône 1:16 avec `drill_practice` =
+`taper_ream` pour Rc / NPT. Son filetage est **cosmétique** : c'est un attribut structuré
+publié dans la sortie `threads`, qui contient :
+
+- norme, famille, désignation (`M6x1-6H`) ;
+- diamètre nominal, pas ou filets au pouce, classe, sens, nombre de filets, longueur ;
+- pratique de perçage, limites de la classe ;
+- conicité et plan de jauge des filetages coniques ;
+- ligne de table (révision, statut) et faces portantes.
+
+**Filetages** (`threads/`, doc 16 phase P1). Familles couvertes :
+
+| Famille | Normes | Classes |
+|---|---|---|
+| Métrique ISO, pas gros et fins | ISO 261 / 262 / 965-1 | 6g / 6H |
+| UNC / UNF / UNEF | ASME B1.1 ; tailles numérotées calculées, `d = 0,060 + 0,013·N` | 2A / 2B / 3A / 3B |
+| G | ISO 228-1 | A / B |
+| R / Rc / Rp | ISO 7-1 : diamètre et longueur de jauge, tolérances en tours, longueurs utiles | — |
+| NPT | ASME B1.20.1 : `E0`, `E1`, `L1`, `L2`, `L3` | — |
+
+Les noms JIS et GB sont des alias de ces lignes. Une ligne par taille, avec ses sources,
+sa révision, son statut (brouillon / recoupé / revu / validé physiquement) et
+`ai_assisted`. Tout ce qui découle du profil de base est **calculé**. Provenance, sources
+datées, écarts relevés et valeurs non recoupées : `src/threads/PROVENANCE.md`.
+
+`design.thread` filète une face cylindrique ou conique désignée par nom persistant : un
+arbre (filetage extérieur) ou un trou (taraudage). L'axe, le rayon et la conicité sont
+mesurés sur le maillage, et le filet part de l'extrémité libre de la face. Contrôles :
+
+- un diamètre qui ne convient pas à la taille est **refusé** avec des tailles
+  candidates ; s'il cesse de convenir après une modification, la fonction passe « à
+  réparer » ;
+- un filetage conique exige un cône 1:16 dans le bon sens (`create_taper` le taille sur
+  un cylindre) et publie son **plan de jauge** (position, diamètre, écart en tours).
+
+Représentations :
+
+- **cosmétique** (par défaut) : un attribut, le solide est inchangé ;
+- **modélisée** : balayage hélicoïdal exact du creux (noyau `kernel_mesh::helical_sweep`)
+  soustrait au corps. Il gère filets multiples, pas à gauche, sortie de filet, chanfrein
+  d'entrée et profil `basic` / `mean` (milieu de la zone de tolérance) / `print` (jeu
+  pour l'impression 3D). Faces `Thread1/flank[+]`, `flank[-]`, `crest`, `root`,
+  `runout`.
+
+Contrôles et rapport :
+
+- `design.thread.check` recontrôle les filetages enregistrés : diamètre, conicité,
+  longueur en prise, classe, statut de table. Il juge aussi un appariement mâle /
+  femelle : R dans Rc ou Rp, G dans G ou Rp, NPT × R refusé… ;
+- `design.check` inclut ces contrôles ;
+- `design.thread.report` donne la conformité par famille ; `design.thread.sizes`
+  liste les tailles.
 
 **Matériaux intégrés** (g/cm³) : acier 7,85 (par défaut), aluminium 6061 2,70, ABS 1,04,
 PLA 1,24, chêne 0,75, laiton 8,50. Un corps hérite du matériau de sa première fonction.
@@ -169,7 +219,11 @@ nommant la dépendance).
 | `design.revolve` | write | Révolution autour de X, Y ou d'une ligne de l'esquisse |
 | `design.plane`, `design.axis`, `design.point` | write | Géométrie de construction (plans décalés, par 3 points, inclinés ; axes par 2 points, arête, intersection de plans, axe de cylindre ; points) |
 | `design.shell` | write | Coque d'épaisseur uniforme avec faces ouvertes (faces planes et courbes facettées) ; refusée avec le lieu si les parois se croisent ou si un sommet est trop pointu |
-| `design.hole` | write | Perçage ISO : simple, lamé, fraisé, taraudé (M2–M24 pas gros), borgne ou débouchant, à des positions ou aux points d'une esquisse ; filetage cosmétique |
+| `design.hole` | write | Perçage : simple, lamé, fraisé (ISO), taraudé (toutes les familles de `design.thread`, perçage droit ou alésage conique), borgne ou débouchant, à des positions ou aux points d'une esquisse ; filetage cosmétique |
+| `design.thread` | write | Filetage normalisé d'une face cylindrique ou conique (ISO métrique, UNC/UNF/UNEF, G, R/Rc/Rp, NPT, alias JIS/GB) : cosmétique ou modélisé (hélice exacte, multi-filets, pas à gauche, sortie, chanfrein), cône 1:16 créé à la demande, plan de jauge ; diamètre incompatible refusé avec candidats |
+| `design.thread.check` | read | Recontrôle des filetages enregistrés et appariement mâle / femelle (étanchéité sur filet ou non, combinaisons refusées) |
+| `design.thread.report` | read | Conformité des tables par famille : révision, statut, sources datées, lignes par statut, remarques, invariants |
+| `design.thread.sizes` | read | Tailles d'une famille : désignation, diamètre, pas, avant-trou et sa pratique, limites par classe, statut |
 | `design.pattern` | write | Répétition linéaire (1 ou 2 directions) ou circulaire de fonctions ou du corps entier |
 | `design.mirror` | write | Symétrie de fonctions ou du corps par rapport à un plan ou une face plane |
 | `design.delete` | destructive | Supprimer une fonction : la suivante de la chaîne du corps est raccordée à la précédente (`reconnect`, par défaut) ; refusé en nommant les dépendants sinon |
@@ -186,7 +240,7 @@ nommant la dépendance).
 | `design.face.list` | read | Faces avec nom persistant, aire, normale, centre |
 | `design.face.resolve` | read | Retrouver une face mémorisée |
 | `design.mass_properties` | read | Volume, aire, masse, centre de gravité, inerties, boîte englobante (surcharge de matériau/densité possible) |
-| `design.check` | read | Fermé / 2-variété / orienté par corps + objets en erreur |
+| `design.check` | read | Fermé / 2-variété / orienté par corps + objets en erreur + contrôles des filetages |
 | `design.profile.check` | read | Pourquoi une esquisse ne fait pas un profil (boucle ouverte localisée, embranchement, sur-contrainte…) |
 | `design.body.list`, `design.material.list` | read | Corps et matériaux |
 | `design.profile_rebuild` | read | Profileur de reconstruction : temps par objet, part, conseils |
@@ -245,6 +299,12 @@ poncelet-cli run design.repair -d plaque.gustaveproj -p '{"feature": "Fillet1", 
 
 ![Tracé à la souris : segment validé (bleu, sous-contraint) et fantôme du suivant](../../docs/captures/poncelet-trace-fantome.png)
 
+![Géométrie de construction : plans décalé et incliné, axe, point, esquisse sur un plan](../../docs/captures/poncelet-3d-plans.png)
+
+![Assistant de perçage : lamage M6 sur quatre positions, aperçu fantôme](../../docs/captures/poncelet-percage.png)
+
+![Onglet Paramètres : expression, unité, valeur évaluée et nombre d'utilisateurs](../../docs/captures/poncelet-parametres.png)
+
 ```sh
 cargo run -p poncelet-app -- --demo                      # document de démonstration en mémoire
 cargo run -p poncelet-app -- piece.gustave               # ouvrir un fichier
@@ -257,15 +317,17 @@ Options : `--theme light|dark|high-contrast`, `--lang fr|en`, `--size 1280x800`,
 `--show palette|palette:<requête>|preferences|<op>[{json}][!preview]|draw:<outil>:x,y;x,y;…`
 (`draw:` rejoue des clics aux positions données en mm, sauf la dernière où le curseur
 reste : utile pour capturer un aperçu fantôme),
-`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<esquisse>;op=<op>{json}`
+`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;op=<op>{json};exec=<op>{json};params;hide=<objet>`
 (session 3D scriptée : vue standard, sélection d'une face ou d'une arête par son
-`TopoId`, barre de reprise sous une fonction, dialogue d'opération ouvert avec aperçu).
+`TopoId`, barre de reprise sous une fonction, sélection d'un objet, dialogue d'opération
+ouvert avec aperçu, opération exécutée directement, onglet « Paramètres », objet masqué).
 
 ### Vue 3D, arbre et barre de reprise
 
 - **Deux modes** (boutons en haut du viewport) : *Vue 3D* (corps de `poncelet-core`, maillages
   du cache de formes) et *Esquisse 2D* (l'éditeur d'esquisses ci-dessous). En vue 3D, les
-  esquisses sont dessinées sur leur plan ; double-cliquer une esquisse dans l'arbre passe en
+  esquisses sont dessinées dans leur repère (`poncelet_core::sketch_frame` : plan de base,
+  plan de construction ou face plane) ; double-cliquer une esquisse dans l'arbre passe en
   mode 2D sur celle-ci.
 - **Caméra** : glisser = orbite, Maj/milieu = panoramique, molette = zoom au curseur ; `1` `3`
   `7` `0` = vues avant / droite / dessus / iso, `5` = perspective ↔ orthographique, `F` = tout
@@ -273,13 +335,43 @@ reste : utile pour capturer un aperçu fantôme),
 - **Sélection** : clic sur une face ou une arête (Maj : ajouter). Les arêtes sélectionnées
   alimentent directement les dialogues *Congé* et *Chanfrein* (champ `edges`, par `TopoId`),
   les faces le mode « toutes les arêtes de la face ».
-- **Barre d'outils** : Extruder, Révolution, Congé, Chanfrein, Importer STEP, Exporter — chaque
-  commande ouvre le dialogue d'opération ; *Aperçu (à blanc)* affiche le **fantôme** du corps
-  résultant (translucide, le corps remplacé passe en arêtes seules).
-- **Arbre** : paramètres puis fonctions, icône d'état par fonction (à jour, erreur, à réparer,
-  désactivée) ; une fonction « à réparer » propose ses candidats (`design.repair.list`) et se
-  reconnecte par `design.repair` depuis le panneau de propriétés, où les paramètres de la
-  fonction s'éditent (expressions acceptées).
+- **Géométrie de construction** : les plans (`design.plane`) sont des quadrilatères
+  translucides bordés, les axes des segments, les points des marqueurs, dimensionnés sur
+  l'emprise des corps. Ils se sélectionnent au clic (points, axes et bords de plan à 7 px
+  près ; l'intérieur d'un plan seulement s'il n'y a pas de corps sous le curseur) et
+  apparaissent dans l'arbre avec leur icône et un œil pour les masquer (visibilité de
+  session, non enregistrée).
+- **Barre d'outils** : Extruder, Révolution, Congé, Chanfrein, Coque, Perçage, Répétition,
+  Miroir | Plan, Axe, Point | Supprimer, Importer STEP, Exporter. Plan, axe, point,
+  extrusion (étendues, sens, dépouille), coque, perçage, répétitions linéaire/circulaire,
+  miroir et suppression ont un **dialogue dédié** (listes de choix, champs d'expression
+  évalués en direct, champ « Cliquer dans la vue 3D » qui se remplit au clic d'une face,
+  d'une arête ou d'un plan) ; les autres opérations gardent le formulaire générique.
+  Chaque modification relance l'aperçu à blanc du fil de calcul (« le dernier gagne ») :
+  le **fantôme** du corps résultant s'affiche (translucide, le corps remplacé passe en
+  arêtes seules) et la liste des modifications nomme les objets au lieu de leurs
+  identifiants.
+- **Assistant de perçage** : type (simple, lamé, fraisé, taraudé), taille M2 à M24 avec
+  ajustement (serré, normal, large), étendue, profondeur, pointe de forêt ; positions
+  cliquées sur la face (le premier clic choisit la face, les suivants ajoutent des
+  positions) ou points d'une esquisse.
+- **Suppression** : la touche Suppr, le menu contextuel de l'arbre ou l'outil ouvrent un
+  dialogue qui liste les objets dépendants et propose de reconnecter les suivants ; le
+  dialogue demande une confirmation, un refus du cœur s'affiche en notification.
+- **Arbre** : paramètres, géométrie de construction puis fonctions, icône d'état par
+  fonction (à jour, erreur, à réparer, désactivée). Glisser une ligne la déplace
+  (`core.object.move`, ligne d'insertion, refus affiché) ; menu contextuel : renommer
+  (aussi F2, en place), supprimer, désactiver / réactiver, masquer, éditer l'esquisse,
+  placer la barre de reprise ici. Quand la dernière fonction d'un corps est en erreur, la
+  vue montre la dernière version valide du corps.
+- **Onglet « Paramètres »** : liste des paramètres (nom, expression, unité, valeur ou
+  erreur, nombre d'utilisateurs) ; renommer, changer l'expression ou l'unité, ajouter ou
+  supprimer un paramètre est **une** étape d'annulation.
+- **Assistant de reconnexion** : une fonction « à réparer » liste ses références perdues
+  (`design.repair.list`, calculé dans le fil de calcul) ; « Choisir en 3D » surligne les
+  candidats dans la vue et un clic sur l'un d'eux reconnecte la référence
+  (`design.repair`) ; le panneau de propriétés propose aussi les candidats en boutons, où
+  les paramètres de la fonction s'éditent (expressions acceptées). Échap annule.
 - **Barre de reprise** : se glisse entre deux lignes de l'arbre et exécute
   `core.rollback.set` (une étape d'annulation). Les fonctions sous la barre sont « mises de
   côté » (ni recalculées ni affichées ; état distinct de la désactivation) ; « Tout
@@ -354,7 +446,10 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-3d-selection.png` (`--show '3d:pick=Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5]'`),
 `poncelet-3d-fantome.png` (`--theme dark --show '3d:pick=Plaque/end & Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5];op=design.chamfer{"distance": "3 mm"}'`),
 `poncelet-3d-reprise.png` (`--show '3d:rollback=Plaque'`),
-`poncelet-3d-insertion.png` (`--show '3d:rollback=Plaque;op=design.chamfer{"faces": ["Plaque/end"], "distance": "2 mm"}'`).
+`poncelet-3d-insertion.png` (`--show '3d:rollback=Plaque;op=design.chamfer{"faces": ["Plaque/end"], "distance": "2 mm"}'`),
+`poncelet-3d-plans.png` (`--show '3d:exec=design.plane{"name":"Plan1","base":"XY","distance":"25 mm"};exec=design.plane{"name":"Plan2","method":"angle","base":"YZ","axis":"Z","angle":"30 deg"};exec=design.axis{"name":"Axe1","method":"two_points","points":[[40,20,0],[40,20,10]]};exec=design.point{"name":"Point1","x":80,"y":40,"z":10};sketch=Plan1'`),
+`poncelet-percage.png` (`--show '3d:op=design.hole{"face":"Plaque/end","target":"Conge1","hole_type":"counterbore","size":"M6","positions":[[12,8],[68,8],[12,32],[68,32]],"extent":"through_all"}'`),
+`poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`).
 
 Dépendances système sous Linux/X11 : `libxkbcommon-x11-0` et `libxcb-xkb1` (winit),
 `libGL` (glow) et, pour wgpu sans GPU, `libegl1` + `libegl-mesa0` ; `xvfb` pour les tests
@@ -398,14 +493,28 @@ construits hors du fil d'interface.
   sommet (solution de norme minimale des décalages de ses faces) et refuse un sommet où
   plus de trois plans ne se rejoignent pas (pointe de pyramide irrégulière…) ; `up_to`
   n'accepte qu'un plan ou une face parallèle au plan d'esquisse ; un perçage part de
-  0,5 mm au-dessus de sa face ; les filetages ne sont pas modélisés (cosmétiques) ;
+  0,5 mm au-dessus de sa face ;
   congés facettés (rayon constant, coin sphérique seulement au coin convexe de trois arêtes
   de même rayon, ailleurs coins en onglet), chanfreins exacts. Les références d'un congé
-  vivent dans sa propriété `edges` : il n'y a pas encore d'assistant graphique de
-  reconnexion (opérations `design.repair.list` / `design.repair` seulement). Le STEP exporté est donc à faces planes (un cylindre devient un
+  vivent dans sa propriété `edges` ; l'assistant graphique de reconnexion ne sait pas
+  encore choisir un sommet dans la vue 3D (boutons du panneau seulement). Le STEP exporté est donc à faces planes (un cylindre devient un
   prisme de facettes) ; un corps importé est maillé (surfaces courbes approchées à la
   tolérance) et n'a pas d'arbre de construction : seuls matériau/densité se modifient,
   et réimporter le fichier crée un nouveau corps.
+- Filetages modélisés :
+  - les sommets arrondis des profils Whitworth (G, R, Rc, Rp) sont tronqués de 0,03·P
+    côté mâle, dans la tolérance de `d`. Côté taraudage, la face est portée au-dessus de
+    l'arrondi de sommet de l'écrou (environ 0,09·P sur le rayon, dans la tolérance de
+    `D1`). Une petite marche subsiste à la fin du filet ;
+  - le booléen BSP est sensible aux contacts presque dégénérés. L'hélice est reprise
+    avec d'autres décalages angulaires en cas d'échec, mais un échec reste possible
+    (message explicite ; la représentation cosmétique reste disponible) ;
+  - environ 6 600 triangles pour un M10 × 12 mm ; le booléen prend 80 ms en debug.
+
+  Un filetage est mesuré sur la face entière : un cône ou un cylindre partiel (moins
+  d'un tour) est refusé. Les classes 3A / 3B, les petits pas fins (sans 6H / 6g) et les
+  UNEF ne sont pas recoupés : voir `PROVENANCE.md`. Les avant-trous sont des pratiques
+  d'atelier, documentées par ligne.
 - Une répétition ou un miroir de fonctions recopie l'outil de ces fonctions (outil
   d'extrusion, de révolution ou de perçage), pas leurs congés ; les instances qui sortent
   du corps sont ignorées par le booléen comme pour l'original.
@@ -415,13 +524,10 @@ construits hors du fil d'interface.
   (pas encore de « passage » de la forme précédente). Réordonner ne raccorde pas les
   chaînes de corps (seule l'insertion à la barre le fait).
 - Application de bureau : picking par lancer de rayons CPU et non par tampon d'identifiants GPU
-  (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; réordonner une fonction se fait
-  par l'opération `core.object.move` (palette, CLI), pas encore par glisser-déposer dans
-  l'arbre ; l'aperçu des modifications affiche les références en identifiants bruts ; les nouvelles
-  fonctions (plans/axes/points de construction, coque, perçage, répétitions, miroir) ne
-  sont accessibles que par la palette d'opérations générique, et la vue 3D n'affiche pas
-  encore la géométrie de construction ; pas de matériaux ; pas d'assistant
-  graphique de reconnexion (liste de candidats + bouton) ; les libellés d'historique
+  (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; masquer un objet n'est pas
+  enregistré dans le document ; un perçage positionné par esquisse n'affiche pas son
+  repère en 3D (la fonction ne publie pas de `frame`) ; la révolution garde le
+  formulaire générique ; pas de matériaux ; les libellés d'historique
   (« Add circle… », « Rollback after… ») et les descriptions d'opérations restent en
   anglais.
 - Les opérations lisent le cache global : une session doit utiliser

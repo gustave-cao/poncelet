@@ -113,14 +113,14 @@ pub(crate) fn revolve_axis_value(s: &Session, text: &str) -> Result<Value, OpErr
 }
 
 /// Tip of a body given by name (or one of its features).
-fn body_tip(s: &Session, name: &str) -> Result<ObjectId, OpError> {
+pub(crate) fn body_tip(s: &Session, name: &str) -> Result<ObjectId, OpError> {
     find_body(&s.doc, name)
         .map_err(fail)?
         .tip_id()
         .ok_or_else(|| fail("body without tip"))
 }
 
-fn body_name(s: &Session, id: ObjectId) -> String {
+pub(crate) fn body_name(s: &Session, id: ObjectId) -> String {
     let n = s.doc.get(id).map(|o| o.name.clone()).unwrap_or_default();
     find_body(&s.doc, &n).map(|b| b.name).unwrap_or(n)
 }
@@ -167,7 +167,7 @@ pub(crate) fn capture_face(
     )))
 }
 
-fn selection_json(sel: &[EdgeSelection]) -> Result<Value, OpError> {
+pub(crate) fn selection_json(sel: &[EdgeSelection]) -> Result<Value, OpError> {
     Ok(Value::Json(serde_json::to_value(sel).map_err(fail)?))
 }
 
@@ -265,7 +265,7 @@ pub(crate) fn extent_props(
 }
 
 /// Adds a feature after checking that it evaluates (all-or-nothing, one undo step).
-fn add_checked(s: &mut Session, o: Object, label: String) -> Result<ObjectId, OpError> {
+pub(crate) fn add_checked(s: &mut Session, o: Object, label: String) -> Result<ObjectId, OpError> {
     let id = o.id;
     let origin = s.origin.clone();
     let features = &s.features;
@@ -317,22 +317,23 @@ fn datum_created(s: &Session, id: ObjectId) -> DatumCreated {
 }
 
 #[derive(Serialize, JsonSchema)]
-struct BodyOpCreated {
+pub(crate) struct BodyOpCreated {
     /// Name of the new feature.
     name: String,
     /// Body it modifies.
     body: String,
-    /// `shell`, `hole`, `pattern` or `mirror`.
+    /// `shell`, `hole`, `pattern`, `mirror` or `thread`.
     operation: String,
     /// Feature-specific results: `open_faces` (shell), `holes`, `hole_diameter`,
-    /// `threads` (hole: cosmetic threads with their faces), `instances` (pattern,
+    /// `threads` (hole, thread: threads with their faces), `thread_check`,
+    /// `gauge_plane`, `face_measure`, `thread_axis` (thread), `instances` (pattern,
     /// mirror).
     details: serde_json::Value,
     /// Objects created (uniform form).
     created: Vec<Created>,
 }
 
-fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCreated {
+pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCreated {
     let o = s.doc.get(id);
     let mut details = serde_json::Map::new();
     if let Some(out) = s.doc.outputs(id) {
@@ -341,6 +342,10 @@ fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCreated {
             "holes",
             "hole_diameter",
             "threads",
+            "thread_check",
+            "gauge_plane",
+            "face_measure",
+            "thread_axis",
             "instances",
             "volume",
         ] {
@@ -366,7 +371,11 @@ fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCreated {
 }
 
 /// Target tip of a new body feature: `target`, else the latest body.
-fn target_tip(s: &Session, target: Option<&str>, what: &str) -> Result<ObjectId, OpError> {
+pub(crate) fn target_tip(
+    s: &Session,
+    target: Option<&str>,
+    what: &str,
+) -> Result<ObjectId, OpError> {
     match target {
         Some(t) => body_tip(s, t),
         None => last_body_tip(&s.doc).ok_or_else(|| {
@@ -500,8 +509,10 @@ struct HoleParams {
     /// `simple` (default), `counterbore`, `countersink` or `tapped`.
     #[serde(default)]
     hole_type: Option<String>,
-    /// ISO metric size: `M2`, `M2.5`, `M3`, `M4`, `M5`, `M6`, `M8`, `M10`, `M12`,
-    /// `M14`, `M16`, `M18`, `M20`, `M22`, `M24`.
+    /// Size. Simple, counterbored, countersunk holes: ISO metric `M2` … `M24`.
+    /// Tapped holes: any thread designation (`M6`, `M10x1.25`, `1/4-20 UNC`,
+    /// `#10-32 UNF`, `G 1/2`, `Rc 1/2`, `Rp 3/8`, `1/2-14 NPT`, `PT 1/2`…; see
+    /// design.thread.sizes).
     #[serde(default)]
     size: Option<String>,
     /// Drill diameter instead of the standard one: number (mm) or expression.
@@ -523,9 +534,13 @@ struct HoleParams {
     /// through).
     #[serde(default)]
     thread_depth: Option<serde_json::Value>,
-    /// Tapped holes: tolerance class (default `6H`).
+    /// Tapped holes: tolerance class (default: `6H` metric, `2B` Unified).
     #[serde(default)]
     tolerance_class: Option<String>,
+    /// Tapped holes: drilling practice, `straight` (default: drill at the tap drill
+    /// diameter) or `taper_ream` (taper threads Rc / NPT: 1:16 reamed cone).
+    #[serde(default)]
+    drill_practice: Option<String>,
     /// Tapped holes: `right` (default) or `left`.
     #[serde(default)]
     hand: Option<String>,
@@ -918,20 +933,27 @@ pub(crate) fn register(r: &mut Registry) {
 
     r.register(TypedOp::new(
         "design.hole",
-        "Hole wizard (ISO)",
+        "Hole wizard",
         "Creates a `design.hole` feature: ISO metric holes drilled into a planar face at \
          the given positions (or at the isolated points of a sketch), simple, \
          counterbored (ISO 4762 screws, DIN 974-1), countersunk (90°, ISO 15065) or \
-         tapped (ISO 261 coarse pitch, tap drill ISO 2306), blind with a drill point or \
-         through all. Clearance diameters follow ISO 273 (`fit`). A tapped hole is \
-         drilled at the tap drill diameter and carries a cosmetic thread (designation, \
-         pitch, class, length…) recorded on its faces for drawings. Positions are in \
+         tapped, blind with a drill point or through all. Clearance diameters follow \
+         ISO 273 (`fit`). Tapped holes accept every thread family of design.thread \
+         (ISO metric coarse / fine, UNC / UNF / UNEF, G, Rc / Rp, NPT, JIS / GB names): \
+         the hole is drilled at the usual tap drill diameter (or reamed 1:16 for Rc / \
+         NPT with `drill_practice` `taper_ream`) and carries a cosmetic thread \
+         (designation, pitch, class, length, drilling practice…) recorded on its faces \
+         for drawings. Positions are in \
          the face's canonical frame (for a face parallel to XY: u = X, v = Y).",
         Risk::Write,
         vec![
             (
                 "Two M6 tapped holes, 12 mm deep",
                 json!({"face": "Extrude1/end", "positions": [[10, 10], [40, 10]], "hole_type": "tapped", "size": "M6", "depth": "12 mm"}),
+            ),
+            (
+                "1/2-14 NPT port, taper reamed",
+                json!({"face": "Extrude1/end", "positions": [[20, 20]], "hole_type": "tapped", "size": "1/2-14 NPT", "depth": "25 mm", "drill_practice": "taper_ream"}),
             ),
             (
                 "Counterbored M8, through",
@@ -966,7 +988,7 @@ pub(crate) fn register(r: &mut Registry) {
                     ));
                 }
             }
-            for (k, v) in [("hole_type", &p.hole_type), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand)] {
+            for (k, v) in [("hole_type", &p.hole_type), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice)] {
                 if let Some(v) = v {
                     o = o.with(k, Value::Text(v.trim().to_string()));
                 }

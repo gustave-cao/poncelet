@@ -1,0 +1,1291 @@
+//! Thread feature `design.thread`: a standard thread on a cylindrical or conical face.
+//!
+//! Conception (français) : la fonction référence une face cylindrique ou conique de son
+//! corps cible par une **sélection persistante** (`face`) et produit la version
+//! suivante du corps (comme un perçage : crochet `poncelet.chain`, état « à réparer »
+//! si la face disparaît). La face est analysée sur le maillage : axe (direction propre
+//! de plus petite valeur de la covariance des normales), point de l'axe (intersection
+//! au sens des moindres carrés des normales projetées), rayon et conicité (régression
+//! linéaire du rayon des sommets le long de l'axe), filetage intérieur si les normales
+//! regardent l'axe. Le filetage part de l'extrémité **libre** de la face (sonde juste
+//! au-delà de chaque extrémité ; à égalité, l'extrémité la plus haute le long de l'axe
+//! normalisé ; `reverse` inverse ce choix).
+//!
+//! Propriétés : `designation` (ou `standard` + `size` + `pitch` / `tpi`),
+//! `tolerance_class`, `hand`, `starts`, `kind` (`auto`, `internal`, `external`),
+//! `extent` (`full` par défaut, `length` avec `length`, `up_to` avec `up_to_face`,
+//! `taper_useful` : longueur utile d'ISO 7 / `L2` NPT, `L1 + L3` pour un taraudage NPT),
+//! `start_offset`, `runout`, `chamfer`, `representation` (`cosmetic` par défaut ou
+//! `modeled`), `profile` (`basic`, `mean`, `print`) et `clearance`, `create_taper`
+//! (crée le cône 1:16 d'un filetage conique sur une face cylindrique), `reverse`.
+//!
+//! Représentation cosmétique : le solide est inchangé (sauf `create_taper`), le
+//! filetage est un attribut (sortie `threads`). Représentation modélisée : balayage
+//! hélicoïdal exact du creux ([`kernel_mesh::helical_sweep`]) soustrait au corps par un
+//! booléen BSP ; faces `Thread1/flank[+]`, `flank[-]`, `crest` (la partie filetée de
+//! la face d'origine et les arrondis de sommet), `root`, `runout`. Sortie
+//! `gauge_plane` (filetages coniques) : position, diamètre attendu et mesuré, écart en
+//! tours.
+
+use crate::bodyops::{history_of, unwrap_names};
+use crate::cache::{BuiltShape, StableHasher};
+use crate::feature::{
+    Engine, Evaluated, Operation, bool_prop, kernel_error, material_of, quantity_prop,
+    target_input, text_prop,
+};
+use crate::placement::{face_frame, key_message, resolve_faces, selections_at};
+use crate::threads::check::{FaceMeasure, accepted_diameters, candidates, check_thread};
+use crate::threads::geometry::{ProfileMode, extra_half_width, groove};
+use crate::threads::{
+    Family, Hand, Representation, Thread, ThreadKind, ThreadSpec, fmt_num, lookup,
+    parse_designation,
+};
+use gustave_document::{EvalContext, Object, Value};
+use gustave_geom::{Curve2, Line2};
+use gustave_math::{Point2, Tolerance};
+use gustave_units::Dimension;
+use kernel_api::gustave_math::{Point3, Transform3, Vec3};
+use kernel_api::{
+    Axis, BooleanKind, FaceRole, Kernel, KernelError, Profile, ProfileLoop, ProfileSegment,
+    RevolveParams, ThreadPart, TopoId,
+};
+use kernel_mesh::{
+    ChamferRing, HelicalSweep, MeshSolid, ProfilePoint, chamfer_ring, helical_sweep,
+};
+use serde_json::json;
+use std::sync::Arc;
+
+/// Kind of thread features.
+pub const THREAD_KIND: &str = "design.thread";
+
+/// Geometry of a cylindrical or conical face.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceGeom {
+    /// A point of the axis.
+    pub origin: Point3,
+    /// Unit axis (sign normalised: largest component positive).
+    pub axis: Vec3,
+    /// Radius at axial coordinate 0.
+    pub r0: f64,
+    /// Radius change per unit axial length.
+    pub k: f64,
+    /// Axial extent of the face.
+    pub s_min: f64,
+    /// Axial extent of the face.
+    pub s_max: f64,
+    /// The face looks at the axis (hole).
+    pub internal: bool,
+    /// Largest deviation of a vertex from the fitted cylinder / cone.
+    pub fit_error: f64,
+}
+
+impl FaceGeom {
+    /// Radius at axial coordinate `s`.
+    pub fn radius(&self, s: f64) -> f64 {
+        self.r0 + self.k * s
+    }
+}
+
+/// Eigenvector of the smallest eigenvalue of a symmetric 3×3 matrix (Jacobi), and the
+/// eigenvalues sorted ascending.
+fn smallest_eigen(m: [[f64; 3]; 3]) -> (Vec3, [f64; 3]) {
+    let mut a = m;
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..64 {
+        let mut off = 0.0;
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            off += a[p][q] * a[p][q];
+        }
+        if off < 1e-30 {
+            break;
+        }
+        for (p, q) in [(0usize, 1usize), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-300 {
+                continue;
+            }
+            let theta = 0.5 * (a[q][q] - a[p][p]) / a[p][q];
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for row in &mut a {
+                let (akp, akq) = (row[p], row[q]);
+                row[p] = c * akp - s * akq;
+                row[q] = s * akp + c * akq;
+            }
+            let (rp, rq) = (a[p], a[q]);
+            for k in 0..3 {
+                a[p][k] = c * rp[k] - s * rq[k];
+                a[q][k] = s * rp[k] + c * rq[k];
+            }
+            for row in &mut v {
+                let vp = row[p];
+                let vq = row[q];
+                row[p] = c * vp - s * vq;
+                row[q] = s * vp + c * vq;
+            }
+        }
+    }
+    let ev = [a[0][0], a[1][1], a[2][2]];
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|&i, &j| ev[i].total_cmp(&ev[j]));
+    let i = idx[0];
+    (
+        Vec3::new(v[0][i], v[1][i], v[2][i]),
+        [ev[idx[0]], ev[idx[1]], ev[idx[2]]],
+    )
+}
+
+/// Analyses a face (several mesh face ids) as a full cylinder or cone.
+pub fn analyse_face(shape: &BuiltShape, ids: &[TopoId]) -> Result<FaceGeom, String> {
+    let mesh = shape.solid.mesh();
+    let name = ids.first().map(ToString::to_string).unwrap_or_default();
+    let fidx: Vec<u32> = ids
+        .iter()
+        .filter_map(|id| mesh.faces.iter().position(|f| f == id).map(|i| i as u32))
+        .collect();
+    let tris: Vec<usize> = (0..mesh.triangles.len())
+        .filter(|&t| fidx.contains(&mesh.face_ids[t]))
+        .collect();
+    if tris.is_empty() {
+        return Err(format!("face `{name}` has no triangles"));
+    }
+    let mut cov = [[0.0; 3]; 3];
+    let mut total = 0.0;
+    let mut data: Vec<(Point3, Vec3, f64)> = Vec::with_capacity(tris.len());
+    for &t in &tris {
+        let [a, b, c] = mesh.triangle(t);
+        let cr = (b - a).cross(c - a);
+        let area = 0.5 * cr.length();
+        let Some(n) = cr.normalized() else { continue };
+        let nv = [n.x, n.y, n.z];
+        for (i, row) in cov.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell += area * nv[i] * nv[j];
+            }
+        }
+        total += area;
+        let centroid = Point3::new(
+            (a.x + b.x + c.x) / 3.0,
+            (a.y + b.y + c.y) / 3.0,
+            (a.z + b.z + c.z) / 3.0,
+        );
+        data.push((centroid, n, area));
+    }
+    if total <= 0.0 {
+        return Err(format!("face `{name}` has no area"));
+    }
+    let (axis, ev) = smallest_eigen(cov);
+    if ev[1] < 0.05 * total {
+        return Err(format!(
+            "face `{name}` is planar: a thread needs a cylindrical or conical face"
+        ));
+    }
+    let mut axis = axis.normalized().ok_or("degenerate face normals")?;
+    let comps = [axis.x, axis.y, axis.z];
+    let big = comps
+        .iter()
+        .copied()
+        .fold(0.0f64, |m, c| if c.abs() > m.abs() + 1e-12 { c } else { m });
+    if big < 0.0 {
+        axis = axis * -1.0;
+    }
+    let u = axis
+        .any_orthogonal()
+        .normalized()
+        .ok_or("degenerate axis")?;
+    let v = axis.cross(u);
+    // Point de l'axe : moindres carrés des droites normales projetées.
+    let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (c, n, w) in &data {
+        let p = (c.to_vec().dot(u), c.to_vec().dot(v));
+        let d = (n.dot(u), n.dot(v));
+        let l = (d.0 * d.0 + d.1 * d.1).sqrt();
+        if l < 1e-9 {
+            continue;
+        }
+        let d = (d.0 / l, d.1 / l);
+        // (I − d dᵀ)
+        let m11 = 1.0 - d.0 * d.0;
+        let m12 = -d.0 * d.1;
+        let m22 = 1.0 - d.1 * d.1;
+        a11 += w * m11;
+        a12 += w * m12;
+        a22 += w * m22;
+        b1 += w * (m11 * p.0 + m12 * p.1);
+        b2 += w * (m12 * p.0 + m22 * p.1);
+    }
+    let det = a11 * a22 - a12 * a12;
+    if det.abs() < 1e-12 * (a11 + a22).powi(2).max(1e-300) {
+        return Err(format!(
+            "face `{name}` has no axis (is it a full cylinder?)"
+        ));
+    }
+    let x = (b1 * a22 - b2 * a12) / det;
+    let y = (a11 * b2 - a12 * b1) / det;
+    let origin = Point3::ORIGIN + u * x + v * y;
+    // Rayon et conicité : régression sur les sommets.
+    let mut verts: Vec<u32> = tris.iter().flat_map(|&t| mesh.triangles[t]).collect();
+    verts.sort_unstable();
+    verts.dedup();
+    let mut pts: Vec<(f64, f64, f64)> = Vec::with_capacity(verts.len());
+    for i in &verts {
+        let q = mesh.positions[*i as usize] - origin;
+        let s = q.dot(axis);
+        let radial = q - axis * s;
+        let ang = radial.dot(v).atan2(radial.dot(u));
+        pts.push((s, radial.length(), ang));
+    }
+    let n = pts.len() as f64;
+    let (ms, mr) = (
+        pts.iter().map(|p| p.0).sum::<f64>() / n,
+        pts.iter().map(|p| p.1).sum::<f64>() / n,
+    );
+    let sxx: f64 = pts.iter().map(|p| (p.0 - ms) * (p.0 - ms)).sum();
+    let sxy: f64 = pts.iter().map(|p| (p.0 - ms) * (p.1 - mr)).sum();
+    let k = if sxx > 1e-12 { sxy / sxx } else { 0.0 };
+    let r0 = mr - k * ms;
+    let fit_error = pts
+        .iter()
+        .map(|p| (p.1 - (r0 + k * p.0)).abs())
+        .fold(0.0, f64::max);
+    let (s_min, s_max) = pts
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p.0), b.max(p.0))
+        });
+    // Couverture angulaire complète.
+    let mut angles: Vec<f64> = pts.iter().map(|p| p.2).collect();
+    angles.sort_by(f64::total_cmp);
+    let mut gap = angles
+        .first()
+        .zip(angles.last())
+        .map_or(std::f64::consts::TAU, |(f, l)| {
+            f + std::f64::consts::TAU - l
+        });
+    for w in angles.windows(2) {
+        gap = gap.max(w[1] - w[0]);
+    }
+    if gap > std::f64::consts::FRAC_PI_2 {
+        return Err(format!(
+            "face `{name}` is not a full cylinder or cone (a thread needs a whole revolution)"
+        ));
+    }
+    if fit_error > 0.05 * r0.abs().max(1.0) {
+        return Err(format!(
+            "face `{name}` is not cylindrical or conical (deviation {:.3} mm)",
+            fit_error
+        ));
+    }
+    // Intérieur : normales vers l'axe.
+    let mut inward = 0.0;
+    for (c, n, w) in &data {
+        let q = *c - origin;
+        let radial = q - axis * q.dot(axis);
+        if let Some(rd) = radial.normalized() {
+            inward += w * n.dot(rd);
+        }
+    }
+    Ok(FaceGeom {
+        origin,
+        axis,
+        r0,
+        k,
+        s_min,
+        s_max,
+        internal: inward < 0.0,
+        fit_error,
+    })
+}
+
+/// Drops the names of faces that no triangle uses any more.
+fn compact_faces(mesh: &mut kernel_api::Mesh) {
+    let mut used = vec![false; mesh.faces.len()];
+    for f in &mesh.face_ids {
+        used[*f as usize] = true;
+    }
+    let mut remap = vec![0u32; mesh.faces.len()];
+    let mut table = Vec::with_capacity(mesh.faces.len());
+    for (i, f) in mesh.faces.iter().enumerate() {
+        if used[i] {
+            remap[i] = table.len() as u32;
+            table.push(f.clone());
+        }
+    }
+    for f in &mut mesh.face_ids {
+        *f = remap[*f as usize];
+    }
+    mesh.faces = table;
+}
+
+/// Everything resolved from the properties of a thread feature.
+struct Plan {
+    spec: &'static ThreadSpec,
+    class: String,
+    hand: Hand,
+    starts: u32,
+    internal: bool,
+    /// Start point on the axis and direction into the face.
+    start: Point3,
+    dir: Vec3,
+    /// Face radius at the start and its change per unit length along `dir`.
+    r_start: f64,
+    k_dir: f64,
+    face_length: f64,
+    offset: f64,
+    length: f64,
+    runout: f64,
+    chamfer: f64,
+    representation: Representation,
+    mode: ProfileMode,
+    clearance: f64,
+    create_taper: bool,
+    face_ids: Vec<TopoId>,
+    /// The far end of the face is free (nothing beyond it).
+    far_free: bool,
+}
+
+fn len_or_zero(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<f64, String> {
+    let v = quantity_prop(ctx, o, key, Dimension::LENGTH, ex, true)?.unwrap_or(0.0);
+    if v < 0.0 {
+        return Err(format!("`{key}` must not be negative"));
+    }
+    Ok(v)
+}
+
+/// Table row, class, hand and starts from the properties.
+pub(crate) fn thread_spec(o: &Object) -> Result<(&'static ThreadSpec, String, Hand, u32), String> {
+    let (spec, class, hand, starts) = match text_prop(o, "designation")? {
+        Some(d) => {
+            let p = parse_designation(&d)?;
+            (p.spec, p.class, p.hand, p.starts)
+        }
+        None => {
+            let std = text_prop(o, "standard")?
+                .ok_or("give a `designation` (e.g. `M10x1.25-6g`) or a `standard` and a `size`")?;
+            let fam = Family::parse(&std).ok_or_else(|| {
+                format!(
+                    "unknown thread standard `{std}` (metric-coarse, metric-fine, unc, unf, \
+                     unef, g, r, rc, rp, npt)"
+                )
+            })?;
+            let size = text_prop(o, "size")?.ok_or("missing thread `size`")?;
+            let num = |k: &str| -> Result<Option<f64>, String> {
+                match o.props.get(k) {
+                    None => Ok(None),
+                    Some(Value::Int(i)) => Ok(Some(*i as f64)),
+                    Some(Value::Real(r)) => Ok(Some(*r)),
+                    Some(Value::Text(t)) => t
+                        .trim()
+                        .trim_end_matches("mm")
+                        .trim()
+                        .parse()
+                        .map(Some)
+                        .map_err(|_| format!("`{k}` must be a number")),
+                    Some(Value::Quantity(q)) => Ok(Some(q.base_value())),
+                    Some(other) => {
+                        Err(format!("`{k}` must be a number, got {}", other.type_name()))
+                    }
+                }
+            };
+            let spec = lookup(fam, &size, num("pitch")?, num("tpi")?)?;
+            (spec, String::new(), Hand::Right, 1)
+        }
+    };
+    let class = text_prop(o, "tolerance_class")?.unwrap_or(class);
+    let hand = match text_prop(o, "hand")? {
+        Some(h) => Hand::parse(&h)?,
+        None => hand,
+    };
+    let starts = match o.props.get("starts") {
+        None => starts,
+        Some(Value::Int(i)) if *i >= 1 && *i <= 16 => *i as u32,
+        Some(Value::Real(r)) if r.fract() == 0.0 && *r >= 1.0 && *r <= 16.0 => *r as u32,
+        Some(_) => return Err("`starts` must be a whole number from 1 to 16".into()),
+    };
+    Ok((spec, class, hand, starts))
+}
+
+/// Expected face radius of the thread at distance `t` from its start (mm): major
+/// diameter (external) or minor diameter (internal), following the taper.
+fn spec_radius(spec: &ThreadSpec, internal: bool, t: f64, gauge_t: f64) -> f64 {
+    let major = match spec.taper {
+        Some(tp) => {
+            if internal {
+                tp.gauge_major_mm - (t - gauge_t) * tp.ratio
+            } else {
+                tp.gauge_major_mm - (gauge_t - t) * tp.ratio
+            }
+        }
+        None => spec.major_mm,
+    };
+    0.5 * major
+}
+
+impl Engine {
+    fn thread_plan(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        base: &BuiltShape,
+        target: gustave_document::ObjectId,
+        depth: usize,
+    ) -> Result<(Plan, FaceGeom), String> {
+        let (spec, class, hand, starts) = thread_spec(o)?;
+        let sels = selections_at(o, "face")?;
+        let sel = match sels.as_slice() {
+            [one] => one,
+            [] => return Err("`face` names no face".into()),
+            _ => return Err("`face` must name exactly one face".into()),
+        };
+        let face_ids = resolve_faces(base, std::slice::from_ref(sel))
+            .map_err(|e| key_message(e.message(&o.name), "face"))?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let g = analyse_face(base, &face_ids)?;
+        let internal = match text_prop(o, "kind")?
+            .map(|t| t.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("auto") => g.internal,
+            Some("internal") | Some("female") => {
+                if !g.internal {
+                    return Err("the face is an outer cylinder: the thread is external".into());
+                }
+                true
+            }
+            Some("external") | Some("male") => {
+                if g.internal {
+                    return Err("the face is a hole: the thread is internal".into());
+                }
+                false
+            }
+            Some(other) => {
+                return Err(format!(
+                    "unknown kind `{other}` (auto, internal or external)"
+                ));
+            }
+        };
+        if !spec.family.allows(internal) {
+            return Err(format!(
+                "{} is an {} thread only: this face needs {}",
+                spec.row_name(),
+                if internal { "external" } else { "internal" },
+                match (spec.family, internal) {
+                    (Family::R, true) => "Rc (taper) or Rp (parallel)",
+                    (Family::Rc | Family::Rp, false) => "R",
+                    _ => "another family",
+                }
+            ));
+        }
+        // Extrémité de départ : la plus libre.
+        let len = g.s_max - g.s_min;
+        let probe = |s: f64, out: f64| {
+            let q = s + out * (0.02 * len).clamp(0.05, 0.5);
+            let rr = 0.9 * g.radius(s).max(1e-3);
+            let radial = g
+                .axis
+                .any_orthogonal()
+                .normalized()
+                .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+            let p = g.origin + g.axis * q + radial * rr;
+            !kernel_mesh::point_in_solid(base.solid.mesh(), p)
+        };
+        let free_max = probe(g.s_max, 1.0);
+        let free_min = probe(g.s_min, -1.0);
+        let mut at_max = free_max || !free_min;
+        if bool_prop(o, "reverse")? {
+            at_max = !at_max;
+        }
+        let (s0, dir, k_dir) = if at_max {
+            (g.s_max, g.axis * -1.0, -g.k)
+        } else {
+            (g.s_min, g.axis, g.k)
+        };
+        let start = g.origin + g.axis * s0;
+        let r_start = g.radius(s0);
+        let offset = len_or_zero(ctx, o, "start_offset", "1 mm")?;
+        let runout = len_or_zero(ctx, o, "runout", "2 mm")?;
+        let chamfer = len_or_zero(ctx, o, "chamfer", "1 mm")?;
+        let extent = text_prop(o, "extent")?
+            .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
+            .unwrap_or_else(|| {
+                if o.props.contains_key("length") {
+                    "length".into()
+                } else if o.props.contains_key("up_to_face") {
+                    "up_to".into()
+                } else {
+                    "full".into()
+                }
+            });
+        let length = match extent.as_str() {
+            "full" | "" => len - offset,
+            "length" | "blind" => {
+                quantity_prop(ctx, o, "length", Dimension::LENGTH, "12 mm", true)?
+                    .ok_or("extent `length` needs `length` (e.g. `12 mm`)")?
+            }
+            "up_to" | "up_to_face" | "to_face" => {
+                let plane = face_frame(self, ctx, o, "up_to_face", target, depth)?;
+                (plane.origin - start).dot(dir) - offset
+            }
+            "taper_useful" | "useful" | "gauge" => {
+                let tp = spec.taper.ok_or_else(|| {
+                    format!("extent `{extent}` applies to taper threads (R, Rc, NPT)")
+                })?;
+                if internal && spec.family == Family::Npt {
+                    tp.gauge_length_mm + tp.wrench_mm
+                } else {
+                    tp.useful_length_mm
+                }
+            }
+            other => {
+                return Err(format!(
+                    "unknown thread extent `{other}` (full, length, up_to or taper_useful)"
+                ));
+            }
+        };
+        if length <= 1e-6 {
+            return Err("the thread has no length".into());
+        }
+        let tol = self.kernel.approximation_tolerance().max(1e-3);
+        if offset + length > len + 2.0 * tol {
+            return Err(format!(
+                "the thread ({} mm from {} mm) is longer than the face ({} mm)",
+                fmt_num(length),
+                fmt_num(offset),
+                fmt_num(len)
+            ));
+        }
+        if runout > length {
+            return Err("`runout` exceeds the thread length".into());
+        }
+        let representation = match text_prop(o, "representation")?
+            .map(|t| t.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("cosmetic") => Representation::Cosmetic,
+            Some("modeled") | Some("modelled") | Some("model") => Representation::Modeled,
+            Some(other) => {
+                return Err(format!(
+                    "unknown representation `{other}` (cosmetic or modeled)"
+                ));
+            }
+        };
+        let mode = ProfileMode::parse(&text_prop(o, "profile")?.unwrap_or_default())?;
+        let clearance = len_or_zero(ctx, o, "clearance", "0.1 mm")?;
+        let clearance = if mode == ProfileMode::Print && !o.props.contains_key("clearance") {
+            0.1
+        } else {
+            clearance
+        };
+        Ok((
+            Plan {
+                spec,
+                class,
+                hand,
+                starts,
+                internal,
+                start,
+                dir,
+                r_start,
+                k_dir,
+                face_length: len,
+                offset,
+                length,
+                runout,
+                chamfer,
+                representation,
+                mode,
+                clearance,
+                create_taper: bool_prop(o, "create_taper")?,
+                face_ids,
+                far_free: if at_max { free_min } else { free_max },
+            },
+            g,
+        ))
+    }
+
+    /// Evaluates a `design.thread` feature.
+    pub(crate) fn evaluate_thread(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        depth: usize,
+    ) -> Result<Evaluated, String> {
+        if !matches!(o.props.get("target"), Some(Value::Ref(_))) {
+            return Err("a thread needs a `target` body".into());
+        }
+        let target =
+            target_input(ctx, o, Operation::Join)?.ok_or("the target body feature is missing")?;
+        let material = material_of(ctx, o, Some(&target))?;
+        let base = self.target_shape(ctx, &target, depth)?;
+        let (plan, _geom) = self.thread_plan(ctx, o, &base, target.id, depth)?;
+        let spec = plan.spec;
+        let internal = plan.internal;
+        let tol = self.kernel.approximation_tolerance().max(1e-3);
+        // Conicité : 1:16 exigée sur un cône (ou créée sur un cylindre).
+        let face_taper = 2.0 * plan.k_dir.abs();
+        let needs_taper = spec.taper.is_some();
+        let taper_ok = if needs_taper {
+            (face_taper - 1.0 / 16.0).abs() <= 0.004
+        } else {
+            face_taper <= 0.004
+        };
+        let make_cone = needs_taper && plan.create_taper && face_taper <= 0.004;
+        if !taper_ok && !make_cone {
+            return Err(if needs_taper {
+                format!(
+                    "{} needs a 1:16 conical face (this face has {}): set `create_taper` to \
+                     cut the cone on a cylinder",
+                    spec.row_name(),
+                    if face_taper <= 0.004 {
+                        "no taper".to_string()
+                    } else {
+                        format!("1:{:.1}", 1.0 / face_taper)
+                    }
+                )
+            } else {
+                format!(
+                    "{} is a parallel thread: the face is conical (1:{:.1})",
+                    spec.row_name(),
+                    1.0 / face_taper
+                )
+            });
+        }
+        if needs_taper && taper_ok {
+            // Sens : un mâle s'élargit depuis le petit bout, un taraudage se rétrécit
+            // depuis l'entrée.
+            let widening = plan.k_dir > 0.0;
+            if widening == internal {
+                return Err(format!(
+                    "the cone runs the wrong way for {}: a taper {} thread must {} from its \
+                     start (use `reverse`)",
+                    spec.row_name(),
+                    if internal { "internal" } else { "external" },
+                    if internal { "narrow" } else { "widen" }
+                ));
+            }
+        }
+        // Plan de jauge (le long du filet, depuis son départ).
+        let gauge_t = match spec.taper {
+            Some(tp) if !internal => plan.offset + tp.gauge_length_mm,
+            Some(_) => plan.offset,
+            None => 0.0,
+        };
+        // Diamètre de la face au départ du filet comparé à la ligne de la table.
+        let d_face = 2.0 * (plan.r_start + plan.k_dir * plan.offset);
+        let class = if plan.class.trim().is_empty() {
+            spec.family.default_class(internal).to_string()
+        } else {
+            plan.class.clone()
+        };
+        if !make_cone {
+            let expected = if spec.taper.is_some() {
+                2.0 * spec_radius(spec, internal, plan.offset, gauge_t)
+            } else {
+                d_face
+            };
+            let fits = if spec.taper.is_some() {
+                // Écart de position du plan de jauge en tours.
+                let minor = if internal {
+                    spec.family.form().major_to_minor(spec.pitch_mm)
+                } else {
+                    0.0
+                };
+                let dev = (d_face - (expected - minor)) / spec.taper.map_or(1.0, |t| t.ratio);
+                let tol_mm = spec.taper.map_or(0.0, |t| {
+                    if internal {
+                        t.internal_gauge_tolerance_mm
+                    } else {
+                        t.gauge_tolerance_mm
+                    }
+                });
+                // Tolérance : jaugeage + un tour (face modélisée au nominal ou à
+                // l'avant-trou).
+                dev.abs() <= tol_mm + spec.pitch_mm + 1e-6
+                    || crate::threads::check::diameter_fits(spec, internal, &class, d_face, tol)
+            } else {
+                crate::threads::check::diameter_fits(spec, internal, &class, d_face, tol)
+            };
+            if !fits {
+                let zones: Vec<String> = accepted_diameters(spec, internal, &class)
+                    .iter()
+                    .map(|(a, b)| {
+                        if (a - b).abs() < 1e-9 {
+                            format!("Ø{}", fmt_num(*a))
+                        } else {
+                            format!("Ø{}–{}", fmt_num(*a), fmt_num(*b))
+                        }
+                    })
+                    .collect();
+                let c: Vec<String> = candidates(d_face, internal, spec.taper.is_some(), tol)
+                    .iter()
+                    .take(4)
+                    .map(|s| s.row_name())
+                    .collect();
+                return Err(format!(
+                    "needs repair: thread {} does not fit face Ø{} mm (expected {}){}; change \
+                     the `designation` (or `size`) of `{}`",
+                    spec.row_name(),
+                    fmt_num(crate::threads::family::round_to(d_face, 3)),
+                    zones.join(" or "),
+                    if c.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — candidates: {}", c.join(", "))
+                    },
+                    o.name
+                ));
+            }
+        }
+        let mut thread = Thread::from_spec(
+            spec,
+            if internal {
+                ThreadKind::Internal
+            } else {
+                ThreadKind::External
+            },
+            &class,
+            plan.hand,
+            plan.starts,
+        )?;
+        thread.length_mm = Some(plan.length);
+        thread.start_offset_mm = (plan.offset > 0.0).then_some(plan.offset);
+        thread.runout_mm = (plan.runout > 0.0).then_some(plan.runout);
+        thread.representation = plan.representation;
+        if let Some(t) = thread.taper.as_mut() {
+            t.gauge_plane_mm = gauge_t;
+        }
+        // Clé du cache.
+        let mut h = StableHasher::new();
+        h.str(&o.kind)
+            .str(&o.id.to_string())
+            .str(&o.name)
+            .u64(target.key)
+            .f64(self.kernel.approximation_tolerance())
+            .str(&spec.row_name())
+            .str(&class)
+            .u64(u64::from(plan.hand == Hand::Left))
+            .u64(u64::from(plan.starts))
+            .u64(u64::from(internal))
+            .f64(plan.offset)
+            .f64(plan.length)
+            .f64(plan.runout)
+            .f64(plan.chamfer)
+            .u64(u64::from(plan.representation == Representation::Modeled))
+            .str(&format!("{:?}", plan.mode))
+            .f64(plan.clearance)
+            .u64(u64::from(make_cone))
+            .f64(plan.start.x)
+            .f64(plan.start.y)
+            .f64(plan.start.z)
+            .f64(plan.dir.x)
+            .f64(plan.dir.y)
+            .f64(plan.dir.z);
+        for id in &plan.face_ids {
+            h.str(&id.to_string());
+        }
+        let key = h.finish();
+        let face_names: Vec<String> = plan.face_ids.iter().map(ToString::to_string).collect();
+        thread.faces = if plan.representation == Representation::Modeled {
+            [
+                ThreadPart::FlankPlus,
+                ThreadPart::FlankMinus,
+                ThreadPart::Crest,
+                ThreadPart::Root,
+            ]
+            .iter()
+            .map(|p| format!("{}/{}", o.name, p.as_str()))
+            .collect()
+        } else {
+            face_names.clone()
+        };
+        let measure = FaceMeasure {
+            diameter_mm: if make_cone {
+                2.0 * spec_radius(spec, internal, plan.offset, gauge_t)
+                    - if internal {
+                        spec.family.form().major_to_minor(spec.pitch_mm)
+                    } else {
+                        0.0
+                    }
+            } else {
+                d_face
+            },
+            taper: if make_cone { 1.0 / 16.0 } else { face_taper },
+            length_mm: plan.length,
+            tolerance_mm: tol,
+        };
+        let issues = check_thread(&thread, Some(&measure));
+        let mut extra: Vec<(String, Value)> = vec![
+            (
+                "threads".into(),
+                Value::Json(serde_json::to_value(vec![&thread]).unwrap_or_default()),
+            ),
+            (
+                "face_measure".into(),
+                Value::Json(serde_json::to_value(measure).unwrap_or_default()),
+            ),
+            (
+                "thread_check".into(),
+                Value::Json(serde_json::to_value(&issues).unwrap_or_default()),
+            ),
+            (
+                "thread_axis".into(),
+                Value::Json(json!({
+                    "start": [plan.start.x + 0.0, plan.start.y + 0.0, plan.start.z + 0.0],
+                    "direction": [plan.dir.x + 0.0, plan.dir.y + 0.0, plan.dir.z + 0.0],
+                    "face_length_mm": plan.face_length,
+                })),
+            ),
+        ];
+        if let Some(tp) = spec.taper {
+            let o_g = plan.start + plan.dir * gauge_t;
+            let measured = if make_cone {
+                tp.gauge_major_mm
+            } else {
+                2.0 * (plan.r_start + plan.k_dir * gauge_t)
+                    + if internal {
+                        spec.family.form().major_to_minor(spec.pitch_mm)
+                    } else {
+                        0.0
+                    }
+            };
+            let standoff = (measured - tp.gauge_major_mm) / tp.ratio / spec.pitch_mm;
+            extra.push((
+                "gauge_plane".into(),
+                Value::Json(json!({
+                    "origin": [o_g.x + 0.0, o_g.y + 0.0, o_g.z + 0.0],
+                    "normal": [plan.dir.x + 0.0, plan.dir.y + 0.0, plan.dir.z + 0.0],
+                    "distance_from_start_mm": gauge_t,
+                    "gauge_diameter_mm": tp.gauge_major_mm,
+                    "measured_diameter_mm": measured,
+                    "standoff_turns": standoff,
+                    "tolerance_mm": if internal { tp.internal_gauge_tolerance_mm } else { tp.gauge_tolerance_mm },
+                })),
+            ));
+        }
+        if let Some(shape) = self.cache.get(o.id, key) {
+            return Ok(Evaluated {
+                shape,
+                key,
+                body: target.body,
+                operation: Operation::Join,
+                material,
+                cached: true,
+                extra,
+            });
+        }
+        let fail = |e: String| format!("thread on body `{}` failed: {e}", target.body);
+        let mut cur: MeshSolid = base.solid.clone();
+        let mut changed = false;
+        // Profil arrondi modélisé : sommets tronqués de `trunc` (ni contact rasant
+        // avec la face, ni copeau mince entre deux tours de l'outil).
+        let modeled = plan.representation == Representation::Modeled;
+        let trunc = if modeled && spec.family.form() == crate::threads::Form::Whitworth55 {
+            if internal {
+                // Taraudage : face au-dessus de l'arrondi de sommet de l'écrou.
+                crate::threads::geometry::crest_clearance(
+                    spec.pitch_mm,
+                    self.kernel.approximation_tolerance(),
+                )
+            } else {
+                (0.03 * spec.pitch_mm).max(4.0 * tol)
+            }
+        } else {
+            0.0
+        };
+        let mut cone = None;
+        if make_cone {
+            cur = self
+                .cone_cut(&cur, &plan, spec, internal, gauge_t, trunc, &o.name)
+                .map_err(fail)?;
+            cone = Some(trunc);
+            changed = true;
+        }
+        if modeled {
+            cur = self
+                .modeled_thread(
+                    &cur, &plan, spec, internal, &class, gauge_t, cone, trunc, &o.name,
+                )
+                .map_err(fail)?;
+            changed = true;
+        }
+        if !changed {
+            // Cosmétique : même solide.
+            self.cache.insert(o.id, key, base.clone());
+            return Ok(Evaluated {
+                shape: base,
+                key,
+                body: target.body,
+                operation: Operation::Join,
+                material,
+                cached: false,
+                extra,
+            });
+        }
+        let mut history = history_of(&base, &cur);
+        if plan.representation == Representation::Modeled {
+            let crest = TopoId::new(
+                &o.name,
+                FaceRole::Thread {
+                    part: ThreadPart::Crest,
+                },
+            );
+            for f in &plan.face_ids {
+                history.modified.push((f.clone(), crest.clone()));
+            }
+        }
+        let built = Arc::new(BuiltShape::new(&self.kernel, cur, history)?);
+        self.cache.insert(o.id, key, built.clone());
+        Ok(Evaluated {
+            shape: built,
+            key,
+            body: target.body,
+            operation: Operation::Join,
+            material,
+            cached: false,
+            extra,
+        })
+    }
+
+    /// Cuts the 1:16 cone of a taper thread on a cylindrical face, or (`shrink` > 0)
+    /// truncates the crests of a rounded profile `shrink` below the basic crest.
+    #[allow(clippy::too_many_arguments)]
+    fn cone_cut(
+        &self,
+        solid: &MeshSolid,
+        plan: &Plan,
+        spec: &ThreadSpec,
+        internal: bool,
+        gauge_t: f64,
+        shrink: f64,
+        feature: &str,
+    ) -> Result<MeshSolid, String> {
+        let minor = if internal {
+            spec.family.form().major_to_minor(spec.pitch_mm)
+        } else {
+            0.0
+        };
+        // Rayon du cône (diamètre extérieur du mâle, intérieur du taraudage).
+        let rc = |t: f64| {
+            if internal {
+                spec_radius(spec, internal, t, gauge_t) - 0.5 * minor + shrink
+            } else {
+                spec_radius(spec, internal, t, gauge_t) - shrink
+            }
+        };
+        let r_face = |t: f64| plan.r_start + plan.k_dir * t;
+        let m = 0.05 * spec.pitch_mm + 0.1;
+        let (t0, t1) = (plan.offset, plan.offset + plan.length);
+        // Fin de la coupe : bout du filet, ou rencontre du cône et de la face.
+        let slope = (rc(t1) - rc(t0)) / (t1 - t0) - plan.k_dir;
+        let meet = |gap0: f64| {
+            if slope.abs() < 1e-12 {
+                t1
+            } else {
+                (t0 + gap0 / slope).min(t1)
+            }
+        };
+        // Section (rayon, t) du volume enlevé, débordant de m au départ.
+        let mut sec: Vec<Point2> = Vec::new();
+        if internal {
+            // Taraudage : enlève entre la face et le cône (plus large).
+            if rc(t0) <= r_face(t0) + 1e-6 {
+                return Err(format!(
+                    "the hole (Ø{}) is already wider than the cone of {} at its entry: drill \
+                     it at Ø{} or less",
+                    fmt_num(crate::threads::family::round_to(2.0 * r_face(t0), 3)),
+                    spec.row_name(),
+                    fmt_num(spec.tap_drill_mm)
+                ));
+            }
+            let t_end = if rc(t1) > r_face(t1) {
+                t1
+            } else {
+                meet(r_face(t0) - rc(t0))
+            };
+            let r_lo = r_face(t0 - m).min(r_face(t1)) - m;
+            sec.push(Point2::new(r_lo, t0 - m));
+            sec.push(Point2::new(rc(t0 - m), t0 - m));
+            sec.push(Point2::new(rc(t_end), t_end));
+            if rc(t_end) > r_lo + 1e-9 {
+                sec.push(Point2::new(r_lo, t_end));
+            }
+        } else {
+            if rc(t0) >= r_face(t0) - 1e-6 {
+                return Err(format!(
+                    "the cylinder (Ø{}) is smaller than the small end of the cone of {}",
+                    fmt_num(crate::threads::family::round_to(2.0 * r_face(t0), 3)),
+                    spec.row_name()
+                ));
+            }
+            let t_end = if rc(t1) < r_face(t1) {
+                t1
+            } else {
+                meet(r_face(t0) - rc(t0))
+            };
+            let r_hi = r_face(t0 - m).max(r_face(t1)) + m;
+            sec.push(Point2::new(rc(t0 - m), t0 - m));
+            sec.push(Point2::new(r_hi, t0 - m));
+            if rc(t_end) < r_hi - 1e-9 {
+                sec.push(Point2::new(r_hi, t_end));
+            }
+            sec.push(Point2::new(rc(t_end), t_end));
+        }
+        let radial = plan
+            .dir
+            .any_orthogonal()
+            .normalized()
+            .ok_or("degenerate axis")?;
+        let frame =
+            Transform3::from_frame(plan.start, radial, plan.dir).ok_or("degenerate frame")?;
+        let n = sec.len();
+        let segs: Vec<ProfileSegment> = (0..n)
+            .map(|i| {
+                ProfileSegment::new(
+                    Curve2::Line(Line2 {
+                        start: sec[i],
+                        end: sec[(i + 1) % n],
+                    }),
+                    i as u32 + 1,
+                )
+            })
+            .collect();
+        let tol = Tolerance {
+            linear: 1e-7,
+            ..Tolerance::default()
+        };
+        let profile = Profile::new(frame, ProfileLoop::new(segs, 1), Vec::new(), &tol)
+            .map_err(kernel_error)?;
+        let op = self
+            .kernel
+            .revolve(
+                &profile,
+                &RevolveParams {
+                    feature: feature.to_string(),
+                    axis: Axis::new(plan.start, plan.dir),
+                    angle: std::f64::consts::TAU,
+                },
+            )
+            .map_err(kernel_error)?;
+        let r = self
+            .kernel
+            .boolean(solid, &op.shape, BooleanKind::Difference, feature)
+            .map_err(kernel_error)?;
+        unwrap_names(&r.shape, feature)
+    }
+
+    /// Helical sweep of the thread groove and boolean with the body.
+    #[allow(clippy::too_many_arguments)]
+    fn modeled_thread(
+        &self,
+        solid: &MeshSolid,
+        plan: &Plan,
+        spec: &ThreadSpec,
+        internal: bool,
+        class: &str,
+        gauge_t: f64,
+        cone: Option<f64>,
+        trunc: f64,
+        feature: &str,
+    ) -> Result<MeshSolid, String> {
+        let p = spec.pitch_mm;
+        let chord = self.kernel.approximation_tolerance();
+        let r_spec = |t: f64| spec_radius(spec, internal, t, gauge_t);
+        let minor = spec.family.form().major_to_minor(p);
+        let (t0, t1) = (plan.offset, plan.offset + plan.length);
+        // Troncature des sommets arrondis quand la face est trop près du sommet.
+        let crest_gap = |t: f64| {
+            let f = plan.r_start + plan.k_dir * t;
+            if internal {
+                f - (r_spec(t) - 0.5 * minor)
+            } else {
+                r_spec(t) - f
+            }
+        };
+        let mut cur = solid.clone();
+        let mut cone = cone;
+        if cone.is_none() && trunc > 0.0 && crest_gap(t0).min(crest_gap(t1)) < trunc - 1e-9 {
+            cur = self.cone_cut(&cur, plan, spec, internal, gauge_t, trunc, feature)?;
+            cone = Some(trunc);
+        }
+        // Rayon de la face au point t (après le cône ou la troncature éventuels).
+        let r_face = |t: f64| match cone {
+            Some(sh) if internal => r_spec(t) - 0.5 * minor + sh,
+            Some(sh) => r_spec(t) - sh,
+            None => plan.r_start + plan.k_dir * t,
+        };
+        let margin = 0.05 * p;
+        let outer = if internal {
+            (r_face(t0) - r_spec(t0)).min(r_face(t1) - r_spec(t1)) - margin
+        } else {
+            (r_face(t0) - r_spec(t0)).max(r_face(t1) - r_spec(t1)) + margin
+        };
+        if internal && outer >= -0.1 * minor {
+            return Err(format!(
+                "the hole (Ø{}) is too wide for a modelled {}: model it at the tap drill \
+                 diameter (Ø{})",
+                fmt_num(2.0 * r_face(t0)),
+                spec.row_name(),
+                fmt_num(spec.tap_drill_mm)
+            ));
+        }
+        let extra = extra_half_width(spec, internal, class, plan.mode, plan.clearance)?;
+        let mut pts = groove(spec, internal, extra, outer, chord)?;
+        // Aucun sommet du profil sur la face elle-même : une arête hélicoïdale posée
+        // sur les arêtes des facettes est un cas dégénéré du booléen (écart ≤ 2 µm).
+        let gap = 2e-3;
+        for f in [r_face(t0) - r_spec(t0), r_face(t1) - r_spec(t1)] {
+            for q in &mut pts {
+                if (q.1 - f).abs() < gap {
+                    q.1 = if q.1 >= f { f + gap } else { f - gap };
+                }
+            }
+        }
+        let profile: Vec<ProfilePoint> = pts
+            .iter()
+            .map(|&(dz, dr, part)| ProfilePoint { dz, dr, part })
+            .collect();
+        let depth = pts.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
+        let height = pts.iter().map(|q| q.1).fold(f64::NEG_INFINITY, f64::max);
+        let taper = match spec.taper {
+            Some(tp) => {
+                if internal {
+                    -0.5 * tp.ratio
+                } else {
+                    0.5 * tp.ratio
+                }
+            }
+            None => 0.0,
+        };
+        // Départ hors matière d'un pas si le filet commence à l'extrémité.
+        let z_start = if plan.offset <= 1e-9 { -p } else { t0 };
+        let runout = (plan.runout > 0.0).then(|| {
+            let shift = if internal {
+                -(height - outer) - margin
+            } else {
+                -depth + margin
+            };
+            (t1 - plan.runout, shift)
+        });
+        // Départ de l'hélice décalé d'une fraction irrationnelle de pas angulaire : les
+        // sommets de l'outil ne tombent pas sur les arêtes des facettes de la face
+        // (même tolérance de corde, donc souvent même découpage), cas dégénéré du
+        // booléen.
+        let x0 = plan
+            .dir
+            .any_orthogonal()
+            .normalized()
+            .ok_or("degenerate axis")?;
+        let y0 = plan.dir.cross(x0);
+        let per_turn = kernel_mesh::segments_per_turn(r_spec(0.0), chord, 24);
+        let reaches_end = plan.far_free && t1 >= plan.face_length - 1e-6 && plan.runout <= 0.0;
+        let sweep_at = |phase: f64, over: f64, fine: f64| HelicalSweep {
+            feature: feature.to_string(),
+            origin: plan.start,
+            axis: plan.dir,
+            x_dir: {
+                let phi = phase * std::f64::consts::TAU / f64::from(per_turn);
+                x0 * phi.cos() + y0 * phi.sin()
+            },
+            // Départ (et fin, si le filet atteint une extrémité libre) hors matière
+            // d'environ un pas.
+            z_start: if z_start < 0.0 { -over * p } else { z_start },
+            z_end: if reaches_end { t1 + over * p } else { t1 },
+            pitch: p,
+            starts: plan.starts,
+            left_hand: plan.hand == Hand::Left,
+            radius: r_spec(0.0),
+            taper,
+            profile: profile.clone(),
+            runout,
+            chord_tolerance: chord * fine,
+            min_segments_per_turn: 24,
+        };
+        if plan.chamfer > 0.0 && plan.offset <= 1e-9 {
+            let ring = chamfer_ring(&ChamferRing {
+                feature: feature.to_string(),
+                origin: plan.start,
+                axis: plan.dir,
+                radius: r_face(0.0),
+                depth: plan.chamfer.min(0.9 * r_face(0.0)),
+                length: plan.chamfer,
+                internal,
+                chord_tolerance: chord,
+            })
+            .map_err(kernel_error)?;
+            let r = self
+                .kernel
+                .boolean(&cur, &ring, BooleanKind::Difference, feature)
+                .map_err(kernel_error)?;
+            cur = unwrap_names(&r.shape, feature)?;
+        }
+        // Le booléen BSP (à epsilon) échoue parfois sur des contacts presque
+        // dégénérés : nouvel essai avec un autre décalage angulaire de l'hélice
+        // (suite fixe : le résultat reste déterministe).
+        let mut last_err = String::new();
+        let mut result = None;
+        for (phase, over, fine) in [
+            (0.381_966, 1.0, 1.0),
+            (0.763_932, 1.236, 1.0),
+            (0.145_898, 0.854, 0.618),
+            (0.527_864, 1.618, 0.809),
+            (0.909_830, 1.382, 0.5),
+        ] {
+            let tool = helical_sweep(&sweep_at(phase, over, fine)).map_err(kernel_error)?;
+            match self
+                .kernel
+                .boolean(&cur, &tool, BooleanKind::Difference, feature)
+            {
+                Ok(r) => {
+                    result = Some(r);
+                    break;
+                }
+                Err(KernelError::EmptyResult) => {
+                    return Err("the thread removes the whole body".to_string());
+                }
+                Err(e) => last_err = kernel_error(e),
+            }
+        }
+        let r = result.ok_or(last_err)?;
+        let cur = unwrap_names(&r.shape, feature)?;
+        // La partie filetée de la face d'origine devient le sommet du filet.
+        let mut mesh = cur.mesh().clone();
+        let crest = TopoId::new(
+            feature,
+            FaceRole::Thread {
+                part: ThreadPart::Crest,
+            },
+        );
+        let crest_id = match mesh.faces.iter().position(|f| *f == crest) {
+            Some(i) => i as u32,
+            None => {
+                mesh.faces.push(crest.clone());
+                (mesh.faces.len() - 1) as u32
+            }
+        };
+        let olds: Vec<u32> = plan
+            .face_ids
+            .iter()
+            .filter_map(|id| mesh.faces.iter().position(|f| f == id).map(|i| i as u32))
+            .collect();
+        for t in 0..mesh.triangles.len() {
+            if !olds.contains(&mesh.face_ids[t]) {
+                continue;
+            }
+            let [a, b, c] = mesh.triangle(t);
+            let cen = Point3::new(
+                (a.x + b.x + c.x) / 3.0,
+                (a.y + b.y + c.y) / 3.0,
+                (a.z + b.z + c.z) / 3.0,
+            );
+            let s = (cen - plan.start).dot(plan.dir);
+            if s >= t0 - 1e-6 && s <= t1 + 1e-6 {
+                mesh.face_ids[t] = crest_id;
+            }
+        }
+        compact_faces(&mut mesh);
+        MeshSolid::from_mesh(mesh).map_err(kernel_error)
+    }
+}

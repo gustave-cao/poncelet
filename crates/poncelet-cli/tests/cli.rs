@@ -445,3 +445,69 @@ fn shell_holes_and_pattern_from_the_command_line() {
     assert!((v1 - v - 2.0 * hole).abs() < 0.02 * hole, "{v1} {v}");
     poncelet(&["check", "-d", d]);
 }
+
+#[test]
+fn threads_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("fitting.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    let run = |op: &str, p: &str| json(&["run", op, "-d", d, "-p", p]);
+    poncelet(&["new", d]);
+    let ops = poncelet(&["ops", "list"]);
+    for op in [
+        "design.thread",
+        "design.thread.check",
+        "design.thread.report",
+        "design.thread.sizes",
+    ] {
+        assert!(ops.contains(op), "{op} missing");
+    }
+    run(
+        "design.plate",
+        r#"{"width":40,"height":40,"thickness":"20 mm"}"#,
+    );
+    // Taraudage 1/4-20 UNC, puis filetage de l'alésage par design.thread.
+    let hole = run(
+        "design.hole",
+        r#"{"face":"Plate/end","positions":[[20,20]],"hole_type":"tapped","size":"1/4-20 UNC","extent":"through_all"}"#,
+    );
+    let t = &hole["result"]["details"]["threads"][0];
+    assert_eq!(t["designation"], "1/4-20 UNC-2B", "{hole}");
+    assert_eq!(t["family"], "unc");
+    let wall = t["faces"][0].as_str().expect("face").to_string();
+    // Diamètre qui ne convient pas : code de sortie non nul, candidats cités.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_poncelet-cli"))
+        .args([
+            "run",
+            "design.thread",
+            "-d",
+            d,
+            "-p",
+            &format!(r#"{{"face":"{wall}","designation":"M10"}}"#),
+        ])
+        .output()
+        .expect("run");
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("needs repair") && err.contains("candidates"),
+        "{err}"
+    );
+    let th = run(
+        "design.thread",
+        &format!(r#"{{"face":"{wall}","designation":"1/4-20 UNC-2B","representation":"modeled"}}"#),
+    );
+    assert_eq!(th["result"]["operation"], "thread", "{th}");
+    assert_eq!(th["result"]["details"]["threads"][0]["kind"], "internal");
+    let check = run("design.thread.check", "{}");
+    assert_eq!(check["result"]["ok"], true, "{check}");
+    let pair = run(
+        "design.thread.check",
+        r#"{"pair":["1/4-20 UNC-2A","Thread1"]}"#,
+    );
+    assert_eq!(pair["result"]["pairing"]["verdict"], "ok", "{pair}");
+    let report = run("design.thread.report", r#"{"family":"g"}"#);
+    assert_eq!(report["result"]["ok"], true, "{report}");
+    assert_eq!(report["result"]["families"][0]["id"], "g");
+    poncelet(&["check", "-d", d]);
+}

@@ -84,6 +84,18 @@ impl App {
         self.frame(Vec::new());
     }
 
+    /// Screen position of a model point in the 3D view.
+    fn screen_of(&self, p: Vec3) -> Pos2 {
+        let view = self.wb().view();
+        let rect = view.last_rect().expect("rect");
+        let s = view
+            .last_frame()
+            .expect("frame")
+            .project(p)
+            .expect("visible");
+        pos2(rect.left() + s.x as f32, rect.top() + s.y as f32)
+    }
+
     fn wb(&self) -> &PonceletWorkbench {
         self.shell.workbench()
     }
@@ -356,17 +368,62 @@ fn needs_repair_features_offer_their_candidates() {
         "{:?}",
         fillet.state
     );
-    // Selecting it (tree click) fetches design.repair.list for the properties panel.
-    app.shell.select_by_name("Fillet1");
+    // The repair button of the row selects it and arms the graphical reconnection: the
+    // candidates are highlighted, a click on one of them reconnects (design.repair.list
+    // computed by the worker with the views).
+    let row = row_center(&app, "Fillet1");
+    let bar = app.wb().tree().last_bar.expect("bar");
+    app.click(pos2(bar.right() - 37.0, row.y));
     app.frame(Vec::new());
     let list = app.wb().repair_list().expect("repair data").clone();
     let lost = &list["features"][0]["lost"][0];
     assert_eq!(lost["select"], "face");
+    let pick = app.wb().repair_pick().cloned().expect("armed");
+    assert_eq!(pick.0, "Fillet1");
+    let cands = app.wb().repair_highlight().to_vec();
+    assert!(!cands.is_empty());
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let spot = cands.iter().find_map(|c| {
+        let f = mesh.face_index(c)?;
+        let centre = mesh.face_center(f)?;
+        let probes: Vec<Vec3> = (0..25)
+            .map(|i| {
+                centre
+                    + Vec3::new(
+                        (i % 5) as f64 * 1.5 - 3.0,
+                        (i / 5) as f64 * 1.5 - 3.0,
+                        (i % 3) as f64 - 1.0,
+                    )
+            })
+            .collect();
+        app.find_spot(&probes, Element::Face(f))
+            .map(|at| (c.clone(), at))
+    });
+    {
+        let (name, at) = spot.expect("a candidate is visible");
+        app.click(at);
+        app.frame(Vec::new());
+        assert!(app.wb().repair_pick().is_none());
+        let rows = feature_rows(app.shell.host().doc());
+        let fillet = rows.iter().find(|r| r.name == "Fillet1").expect("row");
+        assert_eq!(
+            fillet.state,
+            RowState::Ok,
+            "reconnected to {name}: {:?}",
+            toast_texts(&app)
+        );
+        app.shell.run_entry(&app.ctx.clone(), "core.history.undo");
+        app.frame(Vec::new());
+        app.frame(Vec::new());
+        app.shell.select_by_name("Fillet1");
+        app.frame(Vec::new());
+    }
     // The « Reconnect to … » button queues exactly this request.
     app.shell.request(gustave_shell::ShellRequest::Execute {
         op: "design.repair".into(),
         params: crate::workbench::repair_params(
             "Fillet1",
+            None,
             0,
             PickedKind::Face,
             "Extrude2/in0(Extrude1/start)",
@@ -379,4 +436,349 @@ fn needs_repair_features_offer_their_candidates() {
     app.frame(Vec::new());
     assert!(app.wb().repair_list().is_none());
     assert_eq!(app.wb().bodies()[0].tip_name, "Fillet1");
+}
+
+#[test]
+fn construction_geometry_is_shown_picked_and_hidden() {
+    let mut h = plate_host();
+    for (op, p) in [
+        (
+            "design.plane",
+            json!({"name": "Haut", "base": "XY", "distance": "20 mm"}),
+        ),
+        (
+            "design.axis",
+            json!({"name": "AxeZ", "method": "two_points", "points": [[0, 0, 0], [0, 0, 10]]}),
+        ),
+        (
+            "design.point",
+            json!({"name": "P1", "x": 30, "y": 20, "z": 8}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    let mut app = App::new(h);
+    assert_eq!(app.wb().datums().len(), 3);
+    // Le plan translucide est dans l'image (couleur « construction »).
+    let c = gustave_design_tokens::Theme::light().viewport.construction;
+    let count = |app: &App| {
+        let img = app.wb().view().last_cpu_image().expect("image");
+        img.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| {
+                (i32::from(p[0]) - i32::from(c.r)).abs() < 12
+                    && (i32::from(p[1]) - i32::from(c.g)).abs() < 12
+                    && (i32::from(p[2]) - i32::from(c.b)).abs() < 12
+            })
+            .count()
+    };
+    let before = count(&app);
+    assert!(before > 50, "{before} construction-coloured pixels");
+    // Clic sur le point de construction : sélection dans l'arbre et pick 3D.
+    let at = app.screen_of(Vec3::new(30.0, 20.0, 8.0));
+    app.click(at);
+    let p1 = app.shell.host().doc().by_name("P1").expect("P1").id;
+    assert_eq!(
+        app.shell.selection().object.as_deref(),
+        Some(p1.to_string().as_str())
+    );
+    assert_eq!(app.wb().picks()[0].kind, PickedKind::Point);
+    // Masquer le plan : plus de pixels de construction.
+    let haut = app.shell.host().doc().by_name("Haut").expect("plane").id;
+    app.shell.workbench_mut().toggle_hidden(haut);
+    app.frame(Vec::new());
+    assert!(app.wb().hidden().contains(&haut));
+    assert!(count(&app) < before / 2, "{} → {}", before, count(&app));
+}
+
+#[test]
+fn hole_wizard_through_the_interface() {
+    let mut app = App::new(plate_host());
+    app.shell.run_entry(&app.ctx.clone(), "design.hole");
+    app.frame(Vec::new());
+    assert_eq!(app.shell.dialog().expect("dialog").op_id(), "design.hole");
+    assert_eq!(app.wb().active_field(), Some("face"));
+    // Premier clic : la face supérieure ; les suivants placent les trous.
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let top = mesh.face_index("Plate/end").expect("top");
+    let spots: Vec<Vec3> = (0..30)
+        .map(|i| Vec3::new(8.0 + (i % 6) as f64 * 9.0, 6.0 + (i / 6) as f64 * 6.0, 8.0))
+        .collect();
+    let at = app.find_spot(&spots, Element::Face(top)).expect("top face");
+    app.click(at);
+    assert_eq!(app.wb().active_field(), Some("positions"));
+    let mut placed = 0;
+    for p in [Vec3::new(15.0, 30.0, 8.0), Vec3::new(45.0, 30.0, 8.0)] {
+        if let Some(at) = app.find_spot(&[p], Element::Face(top)) {
+            app.click(at);
+            placed += 1;
+        }
+    }
+    assert!(placed >= 1);
+    app.shell
+        .update_dialog(&json!({"size": "M5", "extent": "through_all"}), true);
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    let params = d.params_json().expect("params");
+    assert_eq!(params["face"], "Plate/end", "{params}");
+    assert_eq!(params["target"], "Plate");
+    let positions = params["positions"].as_array().expect("positions").clone();
+    assert_eq!(positions.len(), placed);
+    // Repère canonique de la face XY : u = X, v = Y.
+    assert!(
+        (positions[0][1].as_f64().expect("v") - 30.0).abs() < 0.5,
+        "{positions:?}"
+    );
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    assert_eq!(app.wb().ghosts().len(), 1, "ghost of the drilled plate");
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(app.wb().bodies()[0].tip_name, "Hole1");
+}
+
+/// Centre of the row `name` of the construction tree (as laid out at the last frame).
+fn row_center(app: &App, name: &str) -> Pos2 {
+    let id = app.shell.host().doc().by_name(name).expect("row").id;
+    app.wb()
+        .tree()
+        .row_rects
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map(|(_, r)| r.center())
+        .expect("row shown")
+}
+
+#[test]
+fn tree_rows_are_reordered_by_drag_and_drop() {
+    let mut h = plate_host();
+    h.execute(
+        "sketch.create",
+        json!({"name": "Libre"}),
+        ExecOptions::default(),
+    )
+    .expect("sketch");
+    let mut app = App::new(h);
+    let names = |app: &App| -> Vec<String> {
+        feature_rows(app.shell.host().doc())
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+    };
+    assert_eq!(names(&app), ["Plate_sketch", "Plate", "Libre"]);
+    let undo = app.shell.host().doc().undo_labels().len();
+    // « Libre » glissée tout en haut : core.object.move, une étape d'annulation.
+    let from = row_center(&app, "Libre");
+    let to = row_center(&app, "Plate_sketch") - vec2(0.0, ROW_H * 0.4);
+    app.drag(from, to);
+    assert_eq!(
+        names(&app),
+        ["Libre", "Plate_sketch", "Plate"],
+        "{:?}",
+        toast_texts(&app)
+    );
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    // « Plate » au-dessus de son esquisse : refus du cœur, affiché.
+    let from = row_center(&app, "Plate");
+    let to = row_center(&app, "Plate_sketch") - vec2(0.0, ROW_H * 0.4);
+    app.drag(from, to);
+    assert_eq!(names(&app), ["Libre", "Plate_sketch", "Plate"]);
+    assert!(
+        toast_texts(&app).iter().any(|t| t.contains("Plate_sketch")),
+        "{:?}",
+        toast_texts(&app)
+    );
+}
+
+#[test]
+fn delete_key_and_rename_from_the_tree() {
+    let mut app = App::new(crate::model::tests_support::plate_with_fillet());
+    // Suppr sur la fonction sélectionnée : dialogue de suppression dédié, aperçu.
+    app.click(row_center(&app, "Fillet1"));
+    app.frame(vec![Event::Key {
+        key: egui::Key::Delete,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("delete dialog");
+    assert_eq!(d.op_id(), "design.delete");
+    assert_eq!(d.params_json().expect("params")["feature"], "Fillet1");
+    app.shell.apply_dialog(); // confirmer
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert!(app.shell.host().doc().by_name("Fillet1").is_none());
+    assert_eq!(app.wb().bodies()[0].tip_name, "Plate");
+    // Une fonction dont d'autres dépendent : le refus est montré dans l'aperçu.
+    app.click(row_center(&app, "Plate_sketch"));
+    app.frame(vec![Event::Key {
+        key: egui::Key::Delete,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("delete dialog");
+    let err = d.preview_error().unwrap_or_default().to_string();
+    assert!(err.contains("Plate"), "{err:?}");
+    app.shell
+        .request(gustave_shell::ShellRequest::Select(Default::default()));
+    app.frame(Vec::new());
+
+    // Renommer en place (F2 / menu) : taper puis Entrée.
+    let plate = app.shell.host().doc().by_name("Plate").expect("plate").id;
+    app.shell.workbench_mut().tree_mut().start_rename(plate, "");
+    app.frame(Vec::new());
+    app.frame(vec![Event::Text("Socle".into())]);
+    app.frame(vec![Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    app.frame(Vec::new());
+    assert_eq!(
+        app.shell
+            .host()
+            .doc()
+            .get(plate)
+            .map(|o| o.name.clone())
+            .as_deref(),
+        Some("Socle"),
+        "{:?}",
+        toast_texts(&app)
+    );
+}
+
+#[test]
+fn parameter_table_edits_are_single_undo_steps() {
+    let mut app = App::new(crate::demo::demo_host());
+    app.shell.workbench_mut().show_parameters(true);
+    app.frame(Vec::new());
+    let undo = app.shell.host().doc().undo_labels().len();
+    let edit = crate::params_panel::ParamEdit::Set {
+        name: "largeur".into(),
+        value: "100 mm".into(),
+        unit: Some("mm".into()),
+    };
+    let (op, params) = edit.request();
+    app.shell.request(gustave_shell::ShellRequest::Execute {
+        op: op.into(),
+        params,
+    });
+    app.frame(Vec::new());
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    let e = crate::params_panel::param_entries(app.shell.host().doc());
+    let hauteur = e.iter().find(|p| p.name == "hauteur").expect("hauteur");
+    assert!(hauteur.value.contains("50"), "{}", hauteur.value);
+    // La plaque suit.
+    app.frame(Vec::new());
+    let b = app.wb().bodies()[0].mesh.bounds();
+    assert!(
+        (b.max.x - b.min.x - 100.0).abs() < 1e-3,
+        "{b:?} {:?}",
+        app.wb()
+            .bodies()
+            .iter()
+            .map(|b| b.tip_name.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Opens the dialog of `op` (tool bar entry), merges `params`, previews and applies it;
+/// returns the dialog's last preview error, if any.
+fn run_dialog(app: &mut App, op: &str, params: serde_json::Value) {
+    app.shell.run_entry(&app.ctx.clone(), op);
+    app.frame(Vec::new());
+    assert_eq!(app.shell.dialog().expect("dialog").op_id(), op);
+    app.shell.update_dialog(&params, true);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(
+        d.preview_document().is_some(),
+        "{op}: {:?} {:?}",
+        d.preview_error(),
+        d.params_json()
+    );
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{op}: {:?}", toast_texts(app));
+}
+
+#[test]
+fn dedicated_dialogs_create_datums_shell_pattern_and_mirror() {
+    let mut h = crate::demo::new_host(gustave_document::Document::new("t"));
+    for (op, p) in [
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "S", "width": "60 mm", "height": "40 mm"}),
+        ),
+        (
+            "design.extrude",
+            json!({"name": "Box", "profile": "S", "distance": "20 mm"}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    let mut app = App::new(h);
+    // Plan décalé de la face supérieure, choisie par un clic dans la vue 3D.
+    app.shell.run_entry(&app.ctx.clone(), "design.plane");
+    app.frame(Vec::new());
+    assert_eq!(app.wb().active_field(), Some("base"));
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let top = mesh.face_index("Box/end").expect("top");
+    let spots: Vec<Vec3> = (0..30)
+        .map(|i| Vec3::new(8.0 + (i % 6) as f64 * 9.0, 6.0 + (i / 6) as f64 * 6.0, 20.0))
+        .collect();
+    let at = app.find_spot(&spots, Element::Face(top)).expect("top face");
+    app.click(at);
+    app.shell.update_dialog(&json!({"distance": "12 mm"}), true);
+    app.frame(Vec::new());
+    let params = app
+        .shell
+        .dialog()
+        .expect("d")
+        .params_json()
+        .expect("params");
+    assert_eq!(params["face"], "Box/end", "{params}");
+    assert_eq!(params["body"], "Box");
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    let d = app.wb().datums().to_vec();
+    assert_eq!(d.len(), 1);
+    let crate::datums::DatumShape::Plane(f) = d[0].shape else {
+        panic!("plane")
+    };
+    assert!((f.origin.z - 32.0).abs() < 1e-6, "{f:?}");
+
+    // Coque ouverte sur la face supérieure, répétition et symétrie de la plaque.
+    run_dialog(
+        &mut app,
+        "design.shell",
+        json!({"faces": ["Box/end"], "thickness": "2 mm", "target": "Box"}),
+    );
+    assert_eq!(app.wb().bodies()[0].tip_name, "Shell1");
+    run_dialog(
+        &mut app,
+        "design.pattern",
+        json!({"pattern": "linear", "direction": "X", "count": 2, "spacing": "70 mm"}),
+    );
+    run_dialog(&mut app, "design.mirror", json!({"plane": "YZ"}));
+    let b = app.wb().bodies()[0].mesh.bounds();
+    assert!(b.min.x < -100.0 && b.max.x > 120.0, "{b:?}");
+    // Les changements de l'aperçu nomment les objets (pas d'identifiants bruts).
+    app.shell.run_entry(&app.ctx.clone(), "design.extrude");
+    app.frame(Vec::new());
+    assert_eq!(app.shell.dialog().expect("d").op_id(), "design.extrude");
 }

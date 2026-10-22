@@ -13,13 +13,18 @@
 //! ouvert : chaque clic met à jour ses paramètres et relance l'aperçu à blanc, dont le
 //! résultat s'affiche en fantôme.
 
+use crate::datums::{
+    DatumKind, DatumScale, DatumShape, DatumView, datum_lines, datum_views, pick_datum, plane_item,
+};
+use crate::dialogs::{FormCx, PickEvent};
 use crate::model::{
     BodyView, FeatureRow, MeshCache, RowState, bar_index, body_of_feature, body_views,
     feature_rows, ghost_bodies, part_views, rollback_params, sketch_lines,
 };
+use crate::params_panel::ParamTable;
 use crate::present::PonceletPresenter;
 use crate::sketch2d::SketchEditor;
-use crate::tree::{FeatureTree, ParamRow};
+use crate::tree::{FeatureTree, MoveTo, ParamRow, TreeAction};
 use egui::{Align, Align2, FontId, Layout, Rect, UiBuilder, pos2, vec2};
 use gustave_api::ExecOptions;
 use gustave_design_tokens::typography;
@@ -28,12 +33,13 @@ use gustave_shell::doc_view::value_text;
 use gustave_shell::{ObjectPresenter, Selection, ShellRequest, ViewportContext, Workbench};
 use gustave_viewport::{
     CubeLabels, Element, Highlight, ItemStyle, Pick, Projection, Scene, SceneItem, StandardView,
-    ViewStyle, Viewport3d,
+    Vec3, ViewStyle, Viewport3d,
 };
 use gustave_widgets::controls::{self, Button};
 use gustave_widgets::toast::ToastKind;
 use gustave_widgets::{Icon, Msg};
 use serde_json::{Value as Json, json};
+use std::collections::HashSet;
 
 /// What the central area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,14 +58,39 @@ pub enum PickedKind {
     Face,
     /// An edge.
     Edge,
+    /// A construction plane.
+    Plane,
+    /// A construction axis.
+    Axis,
+    /// A construction point.
+    Point,
+}
+
+impl PickedKind {
+    /// Kind of a picked construction object.
+    pub fn of_datum(k: DatumKind) -> PickedKind {
+        match k {
+            DatumKind::Plane => PickedKind::Plane,
+            DatumKind::Axis => PickedKind::Axis,
+            DatumKind::Point => PickedKind::Point,
+        }
+    }
+
+    /// `true` for construction objects.
+    pub fn is_datum(self) -> bool {
+        matches!(
+            self,
+            PickedKind::Plane | PickedKind::Axis | PickedKind::Point
+        )
+    }
 }
 
 /// An element picked in the 3D view, by persistent name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picked {
-    /// Body name.
+    /// Body name (empty for construction objects).
     pub body: String,
-    /// Face or edge.
+    /// Face, edge or construction object.
     pub kind: PickedKind,
     /// Persistent name (`Plaque/end`, `Plaque/end & Plaque/side[2:5]`).
     pub name: String,
@@ -74,6 +105,12 @@ enum Cmd {
     Rollback(String),
     Sketch(String),
     Op(String, Json),
+    /// Execute an operation before showing the view (documentation captures).
+    Exec(String, Json),
+    /// Show the parameter table.
+    Params,
+    /// Hide an object in the 3D view.
+    Hide(String),
 }
 
 fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
@@ -93,6 +130,12 @@ fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
                     Some(i) => Cmd::Op(v[..i].to_string(), serde_json::from_str(&v[i..]).ok()?),
                     None => Cmd::Op(v.to_string(), json!({})),
                 },
+                "exec" => {
+                    let i = v.find('{')?;
+                    Cmd::Exec(v[..i].to_string(), serde_json::from_str(&v[i..]).ok()?)
+                }
+                "params" => Cmd::Params,
+                "hide" => Cmd::Hide(v.to_string()),
                 _ => return None,
             })
         })
@@ -115,6 +158,26 @@ pub struct PonceletWorkbench {
     repair: Option<(u64, ObjectId, Json)>,
     selection: Selection,
     script: Option<Vec<Cmd>>,
+    /// Construction objects of the current document: (revision, views).
+    datums: Option<(u64, Vec<DatumView>)>,
+    /// Objects hidden in the 3D view (construction geometry, sketches).
+    hidden: HashSet<ObjectId>,
+    /// Field of the open dedicated dialog receiving the 3D clicks: (operation, field).
+    active_field: Option<(String, Option<String>)>,
+    /// Draft parameters of the open dedicated dialog, as drawn at the last frame.
+    dialog_draft: Option<(String, Json)>,
+    /// Construction object under the cursor.
+    hovered_datum: Option<ObjectId>,
+    /// Graphical repair: (feature, reference key, reference index) waiting for a click.
+    repair_pick: Option<(String, Option<String>, u64)>,
+    /// Candidates of the references being repaired, highlighted in the 3D view.
+    repair_highlight: Vec<String>,
+    /// The tree's repair button was clicked: arm the 3D pick of the first lost reference.
+    arm_repair: bool,
+    /// The tree panel shows the parameter table.
+    params_tab: bool,
+    /// Parameter table.
+    params: ParamTable,
 }
 
 fn rgba(c: gustave_design_tokens::Rgba) -> [u8; 4] {
@@ -132,6 +195,16 @@ impl PonceletWorkbench {
     /// The construction tree widget.
     pub fn tree(&self) -> &FeatureTree {
         &self.tree
+    }
+
+    /// The construction tree widget (scripted sessions).
+    pub fn tree_mut(&mut self) -> &mut FeatureTree {
+        &mut self.tree
+    }
+
+    /// Shows the parameter table instead of the tree.
+    pub fn show_parameters(&mut self, on: bool) {
+        self.params_tab = on;
     }
 
     /// The 3D viewport (camera, renderer).
@@ -162,9 +235,56 @@ impl PonceletWorkbench {
         }
     }
 
+    /// Construction objects of the current document.
+    pub fn datums(&self) -> &[DatumView] {
+        self.datums.as_ref().map(|d| d.1.as_slice()).unwrap_or(&[])
+    }
+
+    /// Objects hidden in the 3D view.
+    pub fn hidden(&self) -> &HashSet<ObjectId> {
+        &self.hidden
+    }
+
+    /// Field of the open dialog receiving the 3D clicks.
+    pub fn active_field(&self) -> Option<&str> {
+        self.active_field.as_ref().and_then(|a| a.1.as_deref())
+    }
+
+    /// Shows or hides an object in the 3D view.
+    pub fn toggle_hidden(&mut self, id: ObjectId) {
+        if !self.hidden.remove(&id) {
+            self.hidden.insert(id);
+        }
+    }
+
+    fn refresh_datums(&mut self, host: &gustave_shell::DocumentHost) {
+        let revision = host.revision();
+        if self.datums.as_ref().is_none_or(|(r, _)| *r != revision) {
+            self.datums = Some((revision, datum_views(host.doc())));
+        }
+    }
+
+    /// Visible construction objects.
+    fn visible_datums(&self) -> Vec<DatumView> {
+        self.datums()
+            .iter()
+            .filter(|d| !self.hidden.contains(&d.id))
+            .cloned()
+            .collect()
+    }
+
+    /// Scale of the construction geometry (bounds of the shown bodies).
+    fn datum_scale(&self) -> DatumScale {
+        let mut b = gustave_viewport::Bounds3::EMPTY;
+        for body in self.bodies() {
+            b = b.union(&body.mesh.bounds());
+        }
+        DatumScale::from_bounds(&b)
+    }
+
     /// Parameters of a fillet/chamfer from the picks (first picked body only).
     fn pick_params(&self) -> Option<Json> {
-        let body = &self.picks.first()?.body;
+        let body = &self.picks.iter().find(|p| !p.kind.is_datum())?.body;
         let of = |k: PickedKind| -> Vec<&str> {
             self.picks
                 .iter()
@@ -230,6 +350,14 @@ impl PonceletWorkbench {
     fn run_script(&mut self, cx: &mut ViewportContext<'_>, cmds: Vec<Cmd>) {
         // Document changes first, then the view.
         for c in &cmds {
+            if let Cmd::Exec(op, params) = c
+                && let Err(e) = cx.host.execute(op, params.clone(), ExecOptions::default())
+            {
+                cx.toasts
+                    .push(ToastKind::Error, Msg::OpFailed.fmt(&[op, &e]));
+            }
+        }
+        for c in &cmds {
             if let Cmd::Rollback(name) = c {
                 let rows = feature_rows(cx.host.doc());
                 let k = if name == "start" {
@@ -269,10 +397,65 @@ impl PonceletWorkbench {
                     params,
                     preview: true,
                 }),
-                Cmd::Rollback(_) => {}
+                Cmd::Params => self.params_tab = true,
+                Cmd::Hide(name) => {
+                    if let Some(o) = cx.host.doc().by_name(&name) {
+                        self.hidden.insert(o.id);
+                    }
+                }
+                Cmd::Rollback(_) | Cmd::Exec(..) => {}
             }
         }
         self.selection = cx.selection.clone();
+    }
+
+    /// Sends a 3D pick to the active field of the open dedicated dialog. Returns `true`
+    /// when the dialog took it.
+    fn route_pick(&mut self, cx: &mut ViewportContext<'_>, ev: &PickEvent) -> bool {
+        let Some(d) = cx.dialog else {
+            return false;
+        };
+        let Some((op, Some(field))) = self.active_field.clone() else {
+            return false;
+        };
+        if op != d.op {
+            return false;
+        }
+        let mut params = match &self.dialog_draft {
+            Some((o, p)) if *o == op => p.clone(),
+            _ => json!({}),
+        };
+        if !crate::dialogs::apply_pick(&op, &field, ev, &mut params) {
+            return false;
+        }
+        // La face d'un perçage choisie, les clics suivants placent les trous.
+        if op == "design.hole" && field == "face" {
+            self.active_field = Some((op.clone(), Some("positions".into())));
+        }
+        self.dialog_draft = Some((op.clone(), params.clone()));
+        cx.requests.push(ShellRequest::UpdateDialog {
+            params,
+            preview: true,
+        });
+        true
+    }
+
+    /// Graphical repair: a click on an edge or a face reconnects the reference waiting
+    /// for it ([`Self::repair_pick`]). Returns `true` when the click was used.
+    fn repair_click(&mut self, cx: &mut ViewportContext<'_>, p: &Picked) -> bool {
+        let Some((feature, key, index)) = self.repair_pick.clone() else {
+            return false;
+        };
+        if !matches!(p.kind, PickedKind::Face | PickedKind::Edge) {
+            return false;
+        }
+        cx.requests.push(ShellRequest::Execute {
+            op: "design.repair".into(),
+            params: repair_params(&feature, key.as_deref(), index, p.kind, &p.name),
+        });
+        self.repair_pick = None;
+        self.repair_highlight.clear();
+        true
     }
 
     fn cube_labels() -> CubeLabels {
@@ -404,7 +587,36 @@ impl PonceletWorkbench {
             cx.selection.object.as_deref(),
             rgba(vp.under_constrained),
             rgba(vp.selection),
+            &self.hidden,
         );
+
+        // Géométrie de construction : plans translucides, axes, points.
+        self.refresh_datums(cx.host);
+        let datums = self.visible_datums();
+        let dscale = self.datum_scale();
+        let selected_obj = cx
+            .selection
+            .object
+            .as_ref()
+            .and_then(|s| s.parse::<ObjectId>().ok());
+        for d in &datums {
+            let picked = self
+                .picks
+                .iter()
+                .any(|p| p.kind.is_datum() && p.name == d.name);
+            let color = if picked || selected_obj == Some(d.id) {
+                rgba(vp.selection)
+            } else if self.hovered_datum == Some(d.id) {
+                rgba(vp.hover)
+            } else {
+                rgba(vp.construction)
+            };
+            if let DatumShape::Plane(f) = d.shape {
+                scene.items.push(plane_item(d, &f, &dscale, color));
+            }
+            let on_top = color != rgba(vp.construction);
+            scene.lines.extend(datum_lines(d, &dscale, color, on_top));
+        }
 
         // Highlight: picks by name, hovered element, body of the selected feature.
         let mut hl = Highlight {
@@ -419,17 +631,29 @@ impl PonceletWorkbench {
             let element = match p.kind {
                 PickedKind::Face => m.face_index(&p.name).map(Element::Face),
                 PickedKind::Edge => m.edge_index(&p.name).map(Element::Edge),
+                _ => None,
             };
             if let Some(element) = element {
                 hl.selected.push(Pick { item, element });
             }
         }
+        for name in &self.repair_highlight {
+            for (item, it) in scene.items.iter().enumerate() {
+                if let Some(f) = it.mesh.face_index(name) {
+                    hl.selected.push(Pick {
+                        item,
+                        element: Element::Face(f),
+                    });
+                } else if let Some(e) = it.mesh.edge_index(name) {
+                    hl.selected.push(Pick {
+                        item,
+                        element: Element::Edge(e),
+                    });
+                }
+            }
+        }
         if self.picks.is_empty()
-            && let Some(id) = cx
-                .selection
-                .object
-                .as_ref()
-                .and_then(|s| s.parse::<ObjectId>().ok())
+            && let Some(id) = selected_obj
             && let Some(body) = body_of_feature(cx.host.doc(), id)
             && let Some(i) = scene.item_index(&body)
         {
@@ -440,46 +664,115 @@ impl PonceletWorkbench {
         }
         let out = self.view.show(ui, &scene, &style, &hl);
         let rect = out.rect;
+        let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
 
-        // Clicks: pick faces and edges (Shift or Ctrl adds / removes).
+        // Échap abandonne la reconnexion graphique en cours.
+        if self.repair_pick.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.repair_pick = None;
+            self.repair_highlight.clear();
+        }
+
+        // Survol de la géométrie de construction.
+        let hovered = out.response.hover_pos().and_then(|p| {
+            let (sx, sy) = local(p);
+            pick_datum(
+                &datums,
+                &dscale,
+                &out.frame,
+                sx,
+                sy,
+                self.view.hovered().is_some(),
+            )
+        });
+        if hovered != self.hovered_datum {
+            self.hovered_datum = hovered;
+            ui.ctx().request_repaint();
+        }
+
+        // Clicks: pick faces, edges and construction objects (Shift or Ctrl adds /
+        // removes).
         if let Some(click) = out.clicked {
             let add = out.modifiers.shift || out.modifiers.command;
-            let picked = click.and_then(|h| {
-                let it = scene.items.get(h.pick.item)?;
-                let (kind, name) = match h.pick.element {
-                    Element::Face(f) => (PickedKind::Face, it.mesh.face_name(f).to_string()),
-                    Element::Edge(e) => (
-                        PickedKind::Edge,
-                        it.mesh.edges.get(e as usize)?.name.clone(),
-                    ),
-                };
-                Some(Picked {
-                    body: it.key.clone(),
-                    kind,
-                    name,
-                })
+            let pointer = out.response.interact_pointer_pos().map(local);
+            let datum = pointer.and_then(|(sx, sy)| {
+                pick_datum(&datums, &dscale, &out.frame, sx, sy, click.is_some())
             });
+            let mut event = None;
+            let picked = if let Some(id) = datum {
+                datums.iter().find(|d| d.id == id).map(|d| Picked {
+                    body: String::new(),
+                    kind: PickedKind::of_datum(d.shape.kind()),
+                    name: d.name.clone(),
+                })
+            } else {
+                click.and_then(|h| {
+                    let it = scene.items.get(h.pick.item)?;
+                    let (kind, name) = match h.pick.element {
+                        Element::Face(f) => (PickedKind::Face, it.mesh.face_name(f).to_string()),
+                        Element::Edge(e) => (
+                            PickedKind::Edge,
+                            it.mesh.edges.get(e as usize)?.name.clone(),
+                        ),
+                    };
+                    let p = Picked {
+                        body: it.key.clone(),
+                        kind,
+                        name,
+                    };
+                    let face_uv = match h.pick.element {
+                        Element::Face(f) => face_uv(&it.mesh, f, h.point),
+                        Element::Edge(_) => None,
+                    };
+                    event = Some(PickEvent {
+                        picked: p.clone(),
+                        point: Some([h.point.x, h.point.y, h.point.z]),
+                        face_uv,
+                    });
+                    Some(p)
+                })
+            };
             match picked {
                 Some(p) => {
-                    let body = p.body.clone();
-                    if add {
-                        if let Some(i) = self.picks.iter().position(|q| *q == p) {
-                            self.picks.remove(i);
-                        } else {
-                            self.picks.push(p);
-                        }
+                    let ev = event.unwrap_or_else(|| PickEvent {
+                        picked: p.clone(),
+                        point: None,
+                        face_uv: None,
+                    });
+                    if self.repair_click(cx, &p) {
+                        // Reconnexion graphique : le clic sert la réparation.
+                    } else if self.route_pick(cx, &ev) {
+                        // Le champ actif du dialogue dédié a reçu le clic (sa valeur
+                        // s'affiche dans le dialogue) : il ne reste pas sélectionné.
+                        self.picks.clear();
                     } else {
-                        self.picks = vec![p];
-                    }
-                    self.select_body_tip(cx, &body);
-                    if let Some(d) = cx.dialog
-                        && (d.op == "design.fillet" || d.op == "design.chamfer")
-                        && let Some(params) = self.pick_params()
-                    {
-                        cx.requests.push(ShellRequest::UpdateDialog {
-                            params,
-                            preview: true,
-                        });
+                        if add {
+                            if let Some(i) = self.picks.iter().position(|q| *q == p) {
+                                self.picks.remove(i);
+                            } else {
+                                self.picks.push(p.clone());
+                            }
+                        } else {
+                            self.picks = vec![p.clone()];
+                        }
+                        if p.kind.is_datum() {
+                            if let Some(id) = datum {
+                                *cx.selection = Selection {
+                                    object: Some(id.to_string()),
+                                    entity: None,
+                                };
+                            }
+                        } else {
+                            self.select_body_tip(cx, &p.body);
+                        }
+                        if let Some(d) = cx.dialog
+                            && (d.op == "design.fillet" || d.op == "design.chamfer")
+                            && let Some(params) = self.pick_params()
+                        {
+                            cx.requests.push(ShellRequest::UpdateDialog {
+                                params,
+                                preview: true,
+                            });
+                        }
                     }
                 }
                 None if !add => {
@@ -542,10 +835,14 @@ impl PonceletWorkbench {
             .and_then(|s| s.parse::<ObjectId>().ok());
         let Some(row) = sel.and_then(|id| rows.iter().find(|r| r.id == id)) else {
             self.repair = None;
+            self.repair_pick = None;
+            self.repair_highlight.clear();
             return;
         };
         if !matches!(row.state, RowState::NeedsRepair(_)) {
             self.repair = None;
+            self.repair_pick = None;
+            self.repair_highlight.clear();
             return;
         }
         let rev = cx.host.revision();
@@ -556,16 +853,57 @@ impl PonceletWorkbench {
         {
             return;
         }
-        let list = cx
-            .host
-            .execute(
-                "design.repair.list",
-                json!({"feature": row.name}),
-                ExecOptions::default(),
-            )
-            .map(|r| r.result)
+        // Liste calculée par le worker avec les vues de l'état courant.
+        let Some(all) = part_views(cx.host.views()).and_then(|v| v.repair.as_ref()) else {
+            return;
+        };
+        let entry = all["features"]
+            .as_array()
+            .and_then(|l| l.iter().find(|f| f["feature"] == row.name.as_str()))
+            .cloned()
             .unwrap_or(Json::Null);
-        self.repair = Some((cx.host.revision(), row.id, list));
+        self.repair = Some((rev, row.id, json!({"features": [entry]})));
+        if std::mem::take(&mut self.arm_repair) {
+            let lost = &self
+                .repair
+                .as_ref()
+                .map(|r| r.2.clone())
+                .unwrap_or_default()["features"][0]["lost"][0];
+            if lost.is_object() {
+                self.start_repair_pick(&row.name, lost);
+            }
+        }
+    }
+
+    /// Waits for a 3D click reconnecting the lost reference `lost` of `feature`; its
+    /// candidates are highlighted.
+    fn start_repair_pick(&mut self, feature: &str, lost: &Json) {
+        let key = lost["key"]
+            .as_str()
+            .filter(|k| !k.is_empty())
+            .map(String::from);
+        let index = lost["index"].as_u64().unwrap_or(0);
+        self.repair_pick = Some((feature.to_string(), key, index));
+        self.repair_highlight = lost["candidates"]
+            .as_array()
+            .map(|c| {
+                c.iter()
+                    .filter_map(|c| c["id"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    /// Reference waiting for a 3D click (graphical repair).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn repair_pick(&self) -> Option<&(String, Option<String>, u64)> {
+        self.repair_pick.as_ref()
+    }
+
+    /// Candidates highlighted in the 3D view.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn repair_highlight(&self) -> &[String] {
+        &self.repair_highlight
     }
 
     /// Repair data of the selected feature, if it needs repair.
@@ -573,6 +911,33 @@ impl PonceletWorkbench {
     pub fn repair_list(&self) -> Option<&Json> {
         self.repair.as_ref().map(|r| &r.2)
     }
+}
+
+/// Coordinates of `point` in the canonical frame of the planar face `face` of `mesh`
+/// (the frame of `design.hole` positions and of sketches placed on the face).
+pub fn face_uv(mesh: &gustave_viewport::ViewMesh, face: u32, point: Vec3) -> Option<[f64; 2]> {
+    use poncelet_core::kernel_api::gustave_math as gm;
+    let n = face_normal(mesh, face)?;
+    let f = poncelet_core::Frame::canonical(
+        gm::Point3::new(point.x, point.y, point.z),
+        gm::Vec3::new(n.x, n.y, n.z),
+    )?;
+    let d = gm::Point3::new(point.x, point.y, point.z) - f.origin;
+    Some([d.dot(f.x), d.dot(f.y)])
+}
+
+/// Outward normal of a face of a display mesh (area-weighted triangle normals).
+pub fn face_normal(mesh: &gustave_viewport::ViewMesh, face: u32) -> Option<Vec3> {
+    let mut acc = Vec3::ZERO;
+    for (t, tri) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+        if mesh.tri_faces.get(t) != Some(&face) {
+            continue;
+        }
+        let p = |i: u32| Vec3::from_f32(mesh.positions[i as usize]);
+        let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
+        acc += (b - a).cross(c - a);
+    }
+    acc.normalized()
 }
 
 fn short(s: &str, n: usize) -> String {
@@ -583,14 +948,25 @@ fn short(s: &str, n: usize) -> String {
     }
 }
 
-/// `design.repair` parameters reconnecting reference `index` of `feature` to `id`.
-pub fn repair_params(feature: &str, index: u64, kind: PickedKind, id: &str) -> Json {
-    let key = match kind {
-        PickedKind::Face => "face",
-        PickedKind::Edge => "edge",
+/// `design.repair` parameters reconnecting reference `index` (of the property `key`, if
+/// the feature has several) of `feature` to `id`.
+pub fn repair_params(
+    feature: &str,
+    key: Option<&str>,
+    index: u64,
+    kind: PickedKind,
+    id: &str,
+) -> Json {
+    let kind_key = match kind {
+        PickedKind::Face | PickedKind::Plane => "face",
+        PickedKind::Edge | PickedKind::Axis => "edge",
+        PickedKind::Point => "vertex",
     };
     let mut p = json!({"feature": feature, "reference": index});
-    p[key] = json!(id);
+    p[kind_key] = json!(id);
+    if let Some(k) = key {
+        p["key"] = json!(k);
+    }
     p
 }
 
@@ -665,6 +1041,35 @@ impl Workbench for PonceletWorkbench {
                     .unwrap_or_default(),
             })
             .collect();
+        // Onglets : arbre de construction / table des paramètres.
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            if controls::choice(ui, !self.params_tab, Msg::TabTree.text()).clicked() {
+                self.params_tab = false;
+            }
+            if controls::choice(ui, self.params_tab, Msg::TabParameters.text()).clicked() {
+                self.params_tab = true;
+            }
+        });
+        if self.params_tab {
+            let edits = self.params.show(ui, cx.host.doc());
+            for e in edits {
+                let (op, params) = e.request();
+                if matches!(e, crate::params_panel::ParamEdit::Delete(_)) {
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: op.into(),
+                        params,
+                        preview: true,
+                    });
+                } else {
+                    cx.requests.push(ShellRequest::Execute {
+                        op: op.into(),
+                        params,
+                    });
+                }
+            }
+            return true;
+        }
         let rows = feature_rows(doc);
         let bar = bar_index(&rows);
         let selected = cx
@@ -686,7 +1091,9 @@ impl Workbench for PonceletWorkbench {
                 }
             });
         }
-        let ev = self.tree.show(ui, cx.theme, &params, &rows, bar, selected);
+        let ev = self
+            .tree
+            .show(ui, cx.theme, &params, &rows, bar, selected, &self.hidden);
         let select = |cx: &mut ViewportContext<'_>, id: ObjectId| {
             *cx.selection = Selection {
                 object: Some(id.to_string()),
@@ -696,6 +1103,10 @@ impl Workbench for PonceletWorkbench {
         if let Some(id) = ev.clicked.or(ev.repair) {
             select(cx, id);
             self.picks.clear();
+        }
+        if ev.repair.is_some() {
+            self.arm_repair = true;
+            self.repair = None;
         }
         if let Some(id) = ev.double_clicked {
             select(cx, id);
@@ -711,6 +1122,55 @@ impl Workbench for PonceletWorkbench {
         }
         if let Some(k) = ev.bar_to {
             self.move_bar(cx, k);
+        }
+        let name_of = |cx: &ViewportContext<'_>, id: ObjectId| {
+            cx.host
+                .doc()
+                .get(id)
+                .map(|o| o.name.clone())
+                .unwrap_or_default()
+        };
+        if let Some((id, to)) = ev.moved {
+            let object = name_of(cx, id);
+            let params = match to {
+                MoveTo::Before(b) => json!({"object": object, "before": name_of(cx, b)}),
+                MoveTo::After(a) => json!({"object": object, "after": name_of(cx, a)}),
+            };
+            cx.requests.push(ShellRequest::Execute {
+                op: "core.object.move".into(),
+                params,
+            });
+        }
+        if let Some((id, action)) = ev.action {
+            let name = name_of(cx, id);
+            match action {
+                TreeAction::Rename(to) => cx.requests.push(ShellRequest::Execute {
+                    op: "core.object.rename".into(),
+                    params: json!({"object": name, "name": to}),
+                }),
+                TreeAction::Delete => {
+                    select(cx, id);
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: "design.delete".into(),
+                        params: json!({"feature": name}),
+                        preview: true,
+                    });
+                }
+                TreeAction::Suppress(on) => cx.requests.push(ShellRequest::Execute {
+                    op: "core.object.suppress".into(),
+                    params: json!({"object": name, "suppressed": on}),
+                }),
+                TreeAction::ToggleHidden => self.toggle_hidden(id),
+                TreeAction::EditSketch => {
+                    select(cx, id);
+                    self.mode = Mode::Sketch;
+                }
+                TreeAction::RollHere => {
+                    if let Some(i) = rows.iter().position(|r| r.id == id) {
+                        self.move_bar(cx, i + 1);
+                    }
+                }
+            }
         }
         let rows = feature_rows(cx.host.doc());
         self.refresh_repair(cx, &rows);
@@ -738,10 +1198,10 @@ impl Workbench for PonceletWorkbench {
                 self.mode = Mode::Sketch;
             }
         }
-        let Some((_, id, list)) = &self.repair else {
+        let Some((_, id, list)) = self.repair.clone() else {
             return;
         };
-        if *id != o.id {
+        if id != o.id {
             return;
         }
         ui.add_space(12.0);
@@ -757,22 +1217,56 @@ impl Workbench for PonceletWorkbench {
             controls::muted(ui, Msg::RepairOk.text());
             return;
         }
+        controls::muted(ui, Msg::RepairStillLost.fmt(&[&lost.len()]));
+        controls::muted(ui, Msg::RepairCandidatesHint.text());
         let feature = o.name.clone();
         for l in lost {
             let index = l["index"].as_u64().unwrap_or(0);
+            let key = l["key"]
+                .as_str()
+                .filter(|k| !k.is_empty())
+                .map(String::from);
             let stored = l["id"].as_str().unwrap_or("?");
             ui.add_space(6.0);
             controls::label(ui, Msg::RepairLost.fmt(&[&index, &short(stored, 60)]));
+            if let Some(k) = &key {
+                controls::muted(ui, Msg::RepairKey.fmt(&[k]));
+            }
             if let Some(reason) = l["reason"].as_str() {
                 controls::muted(ui, reason);
+            }
+            let waiting = self
+                .repair_pick
+                .as_ref()
+                .is_some_and(|(f, k, i)| *f == feature && *k == key && *i == index);
+            if waiting {
+                controls::colored(
+                    ui,
+                    Msg::RepairPickActive.fmt(&[&index]),
+                    gustave_widgets::style::theme(ui.ctx()).palette.accent,
+                );
+            }
+            if Button::new(Msg::RepairPickStart.text())
+                .icon(Icon::Pointer)
+                .selected(waiting)
+                .height(24.0)
+                .show(ui)
+                .clicked()
+            {
+                if waiting {
+                    self.repair_pick = None;
+                    self.repair_highlight.clear();
+                } else {
+                    self.start_repair_pick(&feature, &l);
+                }
             }
             let cands = l["candidates"].as_array().cloned().unwrap_or_default();
             for c in cands.iter().take(5) {
                 let cid = c["id"].as_str().unwrap_or_default();
-                let kind = if c["kind"] == "face" {
-                    PickedKind::Face
-                } else {
-                    PickedKind::Edge
+                let kind = match c["kind"].as_str() {
+                    Some("face") => PickedKind::Face,
+                    Some("vertex") => PickedKind::Point,
+                    _ => PickedKind::Edge,
                 };
                 let label = Msg::RepairReconnect.fmt(&[&short(cid, 44)]);
                 if Button::new(&label)
@@ -784,16 +1278,22 @@ impl Workbench for PonceletWorkbench {
                 {
                     requests.push(ShellRequest::Execute {
                         op: "design.repair".into(),
-                        params: repair_params(&feature, index, kind, cid),
+                        params: repair_params(&feature, key.as_deref(), index, kind, cid),
                     });
+                    self.repair_pick = None;
+                    self.repair_highlight.clear();
                 }
             }
-            if let Some(p) = self.picks.first() {
+            if let Some(p) = self
+                .picks
+                .iter()
+                .find(|p| matches!(p.kind, PickedKind::Face | PickedKind::Edge))
+            {
                 let label = Msg::RepairToSelection.fmt(&[&short(&p.name, 36)]);
                 if Button::new(&label).height(24.0).show(ui).clicked() {
                     requests.push(ShellRequest::Execute {
                         op: "design.repair".into(),
-                        params: repair_params(&feature, index, p.kind, &p.name),
+                        params: repair_params(&feature, key.as_deref(), index, p.kind, &p.name),
                     });
                 }
             } else if cands.is_empty() {
@@ -805,9 +1305,13 @@ impl Workbench for PonceletWorkbench {
                 .show(ui)
                 .clicked()
             {
+                let mut params = json!({"feature": feature, "reference": index, "remove": true});
+                if let Some(k) = &key {
+                    params["key"] = json!(k);
+                }
                 requests.push(ShellRequest::Execute {
                     op: "design.repair".into(),
-                    params: json!({"feature": feature, "reference": index, "remove": true}),
+                    params,
                 });
             }
         }
@@ -824,12 +1328,21 @@ impl Workbench for PonceletWorkbench {
                         // The last sketch that no feature uses yet.
                         doc.objects()
                             .filter(|o| o.kind == "sketch.sketch" && !o.suppressed)
-                            .filter(|o| !crate::model::sketch_placement(doc, o.id).2)
+                            .filter(|o| !crate::model::sketch_placement(doc, o.id).1)
                             .last()
                             .map(|o| o.name.clone())
                     });
                 if let Some(s) = sketch {
                     params["profile"] = json!(s);
+                }
+                // Plan d'esquisse depuis la sélection 3D : plan de construction ou face.
+                if op == "design.extrude" {
+                    if let Some(p) = self.picks.iter().find(|p| p.kind == PickedKind::Plane) {
+                        params["plane"] = json!(p.name);
+                    } else if let Some(f) = self.picks.iter().find(|p| p.kind == PickedKind::Face) {
+                        params["face"] = json!(f.name);
+                        params["body"] = json!(f.body);
+                    }
                 }
             }
             "design.fillet" | "design.chamfer" => {
@@ -841,6 +1354,71 @@ impl Workbench for PonceletWorkbench {
                     }
                 } else if let Some(body) = selected.and_then(|o| body_of_feature(doc, o.id)) {
                     params["target"] = json!(body);
+                }
+            }
+            "design.delete" if params.get("feature").is_none() => {
+                if let Some(o) = selected {
+                    params["feature"] = json!(o.name);
+                }
+            }
+            "design.shell" | "design.hole" | "design.pattern" | "design.mirror"
+            | "design.plane" | "design.axis" => {
+                let face = self.picks.iter().find(|p| p.kind == PickedKind::Face);
+                let body = face
+                    .map(|p| p.body.clone())
+                    .or_else(|| selected.and_then(|o| body_of_feature(doc, o.id)));
+                if let Some(b) = &body
+                    && op != "design.plane"
+                    && op != "design.axis"
+                {
+                    params["target"] = json!(b);
+                }
+                let faces: Vec<&str> = self
+                    .picks
+                    .iter()
+                    .filter(|p| p.kind == PickedKind::Face)
+                    .map(|p| p.name.as_str())
+                    .collect();
+                let plane = self.picks.iter().find(|p| p.kind == PickedKind::Plane);
+                let axis = self.picks.iter().find(|p| p.kind == PickedKind::Axis);
+                match op {
+                    "design.shell" => params["faces"] = json!(faces),
+                    "design.hole" => {
+                        if let Some(f) = face {
+                            params["face"] = json!(f.name);
+                        }
+                    }
+                    "design.mirror" => {
+                        if let Some(p) = plane {
+                            params["plane"] = json!(p.name);
+                        } else if let Some(f) = face {
+                            params["face"] = json!(f.name);
+                        }
+                    }
+                    "design.pattern" => {
+                        if let Some(a) = axis {
+                            params["direction"] = json!(a.name);
+                        }
+                        if params.get("count").is_none() {
+                            params["count"] = json!(3);
+                        }
+                    }
+                    "design.plane" => {
+                        if let Some(p) = plane {
+                            params["base"] = json!(p.name);
+                        } else if let Some(f) = face {
+                            params["face"] = json!(f.name);
+                            params["body"] = json!(f.body);
+                        }
+                    }
+                    "design.axis" => {
+                        if let Some(e) = self.picks.iter().find(|p| p.kind == PickedKind::Edge) {
+                            params["method"] = json!("edge");
+                            params["edge"] = json!(e.name);
+                            params["body"] = json!(e.body);
+                        }
+                    }
+                    _ => {}
                 }
             }
             "design.export" => {
@@ -859,6 +1437,37 @@ impl Workbench for PonceletWorkbench {
             _ => {}
         }
         Ok(())
+    }
+
+    fn dialog_form(
+        &mut self,
+        ui: &mut egui::Ui,
+        op: &str,
+        params: &mut Json,
+        doc: &Document,
+    ) -> Option<bool> {
+        if !crate::dialogs::DEDICATED.contains(&op) {
+            return None;
+        }
+        // Champ actif par défaut à l'ouverture d'un dialogue.
+        if self.active_field.as_ref().is_none_or(|(o, _)| o != op) {
+            self.active_field = Some((
+                op.to_string(),
+                crate::dialogs::default_active(op, params).map(String::from),
+            ));
+        }
+        let datums = datum_views(doc);
+        let mut active = self.active_field.as_ref().and_then(|a| a.1.clone());
+        let mut cx = FormCx {
+            doc,
+            datums: &datums,
+            picks: &self.picks,
+            active: &mut active,
+        };
+        let r = crate::dialogs::form(ui, op, params, &mut cx);
+        self.active_field = Some((op.to_string(), active));
+        self.dialog_draft = Some((op.to_string(), params.clone()));
+        r
     }
 
     fn dialog_docked(&self, op: &str) -> bool {
@@ -891,9 +1500,17 @@ mod tests {
                 Cmd::Op("design.fillet".into(), json!({"radius": 2})),
             ]
         );
+        assert_eq!(
+            parse_script("3d:exec=design.point{\"x\": 1};params;hide=P1").expect("script"),
+            [
+                Cmd::Exec("design.point".into(), json!({"x": 1})),
+                Cmd::Params,
+                Cmd::Hide("P1".into()),
+            ]
+        );
         assert!(parse_script("3d:view=sideways").is_none());
         assert!(parse_script("draw:line:0,0").is_none());
-        let p = repair_params("Fillet1", 0, PickedKind::Face, "E/start");
+        let p = repair_params("Fillet1", None, 0, PickedKind::Face, "E/start");
         assert_eq!(
             p,
             json!({"feature": "Fillet1", "reference": 0, "face": "E/start"})

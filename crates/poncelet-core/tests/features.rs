@@ -550,15 +550,15 @@ fn hole_wizard_iso_holes() {
     assert_eq!(th["kind"], "internal");
     assert_eq!(th["starts"], 1);
     assert_eq!(th["form"]["angle_deg"], 60.0);
-    assert_eq!(th["table_ref"]["row"], "M6");
-    assert_eq!(th["standard"], "ISO 261");
+    assert_eq!(th["table_ref"]["row"], "M6x1");
+    assert_eq!(th["standard"], "ISO 261 / ISO 262 / ISO 965-1");
     assert_eq!(th["pitch_mm"], 1.0);
     assert_eq!(th["tap_drill_mm"], 5.0);
     assert_eq!(th["length_mm"], 9.0);
     assert_eq!(th["size"], "M6");
     assert_eq!(th["kind"], "internal");
     assert_eq!(th["form"]["angle_deg"], 60.0);
-    assert_eq!(th["table_ref"]["row"], "M6");
+    assert_eq!(th["table_ref"]["row"], "M6x1");
     assert_eq!(th["faces"], json!(["Hole1/rev[1:4]", "Hole1/rev[2:4]"]));
     let ids = topo_ids(&s, "Hole1");
     assert!(ids.contains(&"Hole1/rev[2:4]".to_string()), "{ids:?}");
@@ -614,12 +614,9 @@ fn hole_wizard_iso_holes() {
     let e = fails(
         &mut s,
         "design.hole",
-        json!({"face": "Extrude1/end", "positions": [[5, 5]], "hole_type": "tapped", "size": "M7", "depth": 5}),
+        json!({"face": "Extrude1/end", "positions": [[5, 5]], "hole_type": "tapped", "size": "M13", "depth": 5}),
     );
-    assert!(
-        e.contains("unknown ISO metric thread `M7`") && e.contains("M24"),
-        "{e}"
-    );
+    assert!(e.contains("M13") && e.contains("M12"), "{e}");
     let e = fails(
         &mut s,
         "design.hole",

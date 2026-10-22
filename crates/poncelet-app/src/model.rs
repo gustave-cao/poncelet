@@ -11,9 +11,11 @@
 
 use gustave_document::{Document, EvalContext, Object, ObjectId, ObjectState, Value};
 use gustave_viewport::{SceneLine, Vec3, ViewEdge, ViewMesh};
-use poncelet_core::{BuiltShape, ShapeCache, SketchPlane, bodies, is_design_kind, key_from_text};
+use poncelet_core::{
+    BuiltShape, Frame, ShapeCache, SketchPlane, bodies, is_design_kind, key_from_text,
+};
 use serde_json::{Value as Json, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Kind of parameters (never rolled back, listed apart).
@@ -186,6 +188,29 @@ impl MeshCache {
 pub struct PartViews {
     /// Bodies with their display mesh.
     pub bodies: Vec<BodyView>,
+    /// `design.repair.list` of the document when a feature needs repair (computed on the
+    /// worker: the repair assistant never runs an operation on the interface thread).
+    pub repair: Option<Json>,
+}
+
+/// `true` when a feature of the document needs repair.
+pub fn needs_repair(doc: &Document) -> bool {
+    doc.objects()
+        .any(|o| matches!(row_state(doc, o), RowState::NeedsRepair(_)))
+}
+
+/// `design.repair.list` of a document (on a copy: nothing is changed).
+pub fn repair_list(registry: &gustave_api::Registry, doc: &Document) -> Option<Json> {
+    let mut session = poncelet_core::session(doc.clone(), gustave_shell::host::GUI_ORIGIN);
+    registry
+        .execute(
+            &mut session,
+            "design.repair.list",
+            json!({}),
+            gustave_api::ExecOptions::default(),
+        )
+        .ok()
+        .map(|r| r.result)
 }
 
 /// Builder of [`PartViews`] for [`gustave_shell::DocumentHost::with_views`]: runs on the
@@ -194,10 +219,14 @@ pub struct PartViews {
 /// shared by the current document and the previews (unchanged bodies are not re-meshed).
 pub fn view_builder() -> gustave_shell::ViewBuilder {
     let cache = std::sync::Mutex::new(MeshCache::default());
+    let registry = poncelet_core::registry();
     Arc::new(move |doc: &Document| {
         let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
         let views: gustave_shell::Views = Arc::new(PartViews {
             bodies: body_views(doc, &mut cache),
+            repair: needs_repair(doc)
+                .then(|| repair_list(&registry, doc))
+                .flatten(),
         });
         views
     })
@@ -224,20 +253,29 @@ pub struct BodyView {
     pub mesh: Arc<ViewMesh>,
 }
 
-/// Bodies of a document with their display mesh (tips in error are skipped).
+/// Bodies of a document with their display mesh. A body whose tip is in error (needs
+/// repair…) shows its last valid version, so that the part stays visible while it is
+/// repaired.
 pub fn body_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
     bodies(doc)
         .into_iter()
         .filter_map(|b| {
             let tip = b.tip_id()?;
-            if !matches!(doc.state(tip), ObjectState::Ok) {
-                return None;
-            }
-            let (key, mesh) = cache.mesh(doc, tip)?;
+            let shown = std::iter::once(tip)
+                .chain(
+                    b.features
+                        .iter()
+                        .rev()
+                        .filter_map(|n| doc.by_name(n).map(|o| o.id)),
+                )
+                .find(|id| {
+                    matches!(doc.state(*id), ObjectState::Ok) && shape_key(doc, *id).is_some()
+                })?;
+            let (key, mesh) = cache.mesh(doc, shown)?;
             Some(BodyView {
                 name: b.name,
-                tip,
-                tip_name: b.tip,
+                tip: shown,
+                tip_name: doc.get(shown).map(|o| o.name.clone()).unwrap_or(b.tip),
                 key,
                 mesh,
             })
@@ -269,21 +307,17 @@ pub fn body_of_feature(doc: &Document, id: ObjectId) -> Option<String> {
 
 // ---------------------------------------------------------------------- sketches
 
-/// Plane and offset of a sketch: those of the first design feature using it as profile
-/// (`XY` at 0 otherwise), and whether a feature uses it.
-pub fn sketch_placement(doc: &Document, sketch: ObjectId) -> (SketchPlane, f64, bool) {
-    let user = doc.objects().find(|o| {
+/// First design feature using the sketch `sketch` as its profile.
+fn profile_user(doc: &Document, sketch: ObjectId) -> Option<&Object> {
+    doc.objects().find(|o| {
         is_design_kind(&o.kind)
             && matches!(o.props.get("profile"), Some(Value::Ref(r)) if *r == sketch)
-    });
-    let Some(f) = user else {
-        return (SketchPlane::XY, 0.0, false);
-    };
-    let plane = match f.props.get("plane") {
-        Some(Value::Text(t)) => t.parse().unwrap_or_default(),
-        _ => SketchPlane::XY,
-    };
-    let offset = match f.props.get("plane_offset") {
+    })
+}
+
+/// Length property in mm (number, quantity or expression), 0 when absent or invalid.
+fn length_mm(doc: &Document, v: Option<&Value>) -> f64 {
+    match v {
         Some(Value::Quantity(q)) => q.value_in("mm").unwrap_or(0.0),
         Some(Value::Real(r)) => *r,
         Some(Value::Int(i)) => *i as f64,
@@ -291,24 +325,52 @@ pub fn sketch_placement(doc: &Document, sketch: ObjectId) -> (SketchPlane, f64, 
             .and_then(|q| q.value_in("mm").map_err(|e| e.to_string()))
             .unwrap_or(0.0),
         _ => 0.0,
+    }
+}
+
+/// Sketch frame of a sketch (placement of the first design feature using it as profile,
+/// `XY` otherwise) and whether a feature uses it.
+///
+/// Le repère vient de la sortie `frame` de la fonction (`poncelet_core::sketch_frame`) :
+/// plan de base décalé, plan de construction ou face plane d'un corps, exactement celui
+/// du solide. Tant que la fonction n'a pas de sortie (mise de côté par la barre de
+/// reprise, en erreur), on retombe sur `plane` + `plane_offset` quand le plan est un plan
+/// de base, puis sur le plan de construction référencé (sa sortie `frame`).
+pub fn sketch_placement(doc: &Document, sketch: ObjectId) -> (Frame, bool) {
+    let Some(user) = profile_user(doc, sketch) else {
+        return (Frame::base(SketchPlane::XY, 0.0), false);
     };
-    (plane, offset, true)
+    if let Some(f) = poncelet_core::sketch_frame(doc, sketch) {
+        return (f, true);
+    }
+    let offset = length_mm(doc, user.props.get("plane_offset"));
+    let frame = match user.props.get("plane") {
+        Some(Value::Text(t)) => Frame::base(t.parse().unwrap_or_default(), offset),
+        Some(Value::Ref(r)) => datum_frame(doc, *r)
+            .map(|f| f.offset(offset))
+            .unwrap_or_else(|| Frame::base(SketchPlane::XY, offset)),
+        _ => Frame::base(SketchPlane::XY, offset),
+    };
+    (frame, true)
+}
+
+/// Frame published by a construction plane (`frame` output).
+pub fn datum_frame(doc: &Document, id: ObjectId) -> Option<Frame> {
+    match doc.outputs(id).and_then(|o| o.get("frame")) {
+        Some(Value::Json(j)) => Frame::from_json(j),
+        _ => None,
+    }
 }
 
 /// Polylines of a sketch scene on its plane (circles and arcs tessellated).
-pub fn sketch_polylines(
-    scene: &gustave_canvas2d::SketchScene,
-    plane: SketchPlane,
-    offset: f64,
-) -> Vec<Vec<Vec3>> {
+pub fn sketch_polylines(scene: &gustave_canvas2d::SketchScene, frame: &Frame) -> Vec<Vec<Vec3>> {
     use gustave_canvas2d::scene::Geom;
-    let (ax, ay) = plane.axes();
-    let n = plane.normal();
+    let (o, ax, ay) = (frame.origin, frame.x, frame.y);
     let to3 = |x: f64, y: f64| {
         Vec3::new(
-            ax.x * x + ay.x * y + n.x * offset,
-            ax.y * x + ay.y * y + n.y * offset,
-            ax.z * x + ay.z * y + n.z * offset,
+            o.x + ax.x * x + ay.x * y,
+            o.y + ax.y * x + ay.y * y,
+            o.z + ax.z * x + ay.z * y,
         )
     };
     let arc = |cx: f64, cy: f64, r: f64, start: f64, sweep: f64| {
@@ -349,19 +411,23 @@ pub fn sketch_lines(
     selected: Option<&str>,
     free: [u8; 4],
     highlight: [u8; 4],
+    hidden: &HashSet<ObjectId>,
 ) -> Vec<SceneLine> {
     let mut out = Vec::new();
     for s in gustave_canvas2d::sketch_scenes(doc) {
         let Ok(id) = s.object_id.parse::<ObjectId>() else {
             continue;
         };
-        let (plane, offset, used) = sketch_placement(doc, id);
+        if hidden.contains(&id) {
+            continue;
+        }
+        let (frame, used) = sketch_placement(doc, id);
         let is_selected = selected == Some(s.object_id.as_str());
         if used && !is_selected {
             continue;
         }
         let color = if is_selected { highlight } else { free };
-        for points in sketch_polylines(&s, plane, offset) {
+        for points in sketch_polylines(&s, &frame) {
             out.push(SceneLine {
                 points,
                 color,
@@ -523,6 +589,71 @@ mod tests {
     }
 
     #[test]
+    fn sketches_on_construction_planes_and_faces_follow_their_frame() {
+        let mut h = plate_host();
+        let run = |h: &mut gustave_shell::DocumentHost, op: &str, p: Json| {
+            h.execute(op, p, ExecOptions::default()).expect(op)
+        };
+        // Plan incliné de 30° autour de X, puis une esquisse extrudée dessus.
+        run(
+            &mut h,
+            "design.plane",
+            json!({"name": "Incline", "method": "angle", "base": "XY", "axis": "X", "angle": 30}),
+        );
+        run(&mut h, "sketch.create", json!({"name": "S"}));
+        run(
+            &mut h,
+            "sketch.add_circle",
+            json!({"sketch": "S", "center": [10, 0], "radius": 3}),
+        );
+        run(
+            &mut h,
+            "design.extrude",
+            json!({"profile": "S", "distance": 2, "plane": "Incline", "operation": "new"}),
+        );
+        let s = h.doc().by_name("S").expect("S").id;
+        let (frame, used) = sketch_placement(h.doc(), s);
+        assert!(used);
+        let n = frame.normal;
+        assert!((n.z - 30f64.to_radians().cos()).abs() < 1e-9, "{n:?}");
+        let sel = sketch_lines(
+            h.doc(),
+            Some(&s.to_string()),
+            [0; 4],
+            [255; 4],
+            &HashSet::new(),
+        );
+        assert_eq!(sel.len(), 1);
+        for p in &sel[0].points {
+            // Sur le plan incliné (passant par l'origine) : n · p = 0.
+            let d = n.x * p.x + n.y * p.y + n.z * p.z;
+            assert!(d.abs() < 1e-9, "{p:?}");
+        }
+        // Esquisse posée sur la face supérieure de la plaque (z = 8).
+        run(&mut h, "sketch.create", json!({"name": "OnTop"}));
+        run(
+            &mut h,
+            "sketch.add_circle",
+            json!({"sketch": "OnTop", "center": [5, 5], "radius": 2}),
+        );
+        run(
+            &mut h,
+            "design.extrude",
+            json!({"profile": "OnTop", "distance": 3, "face": "Plate/end", "operation": "join", "target": "Plate"}),
+        );
+        let top = h.doc().by_name("OnTop").expect("OnTop").id;
+        let lines = sketch_lines(
+            h.doc(),
+            Some(&top.to_string()),
+            [0; 4],
+            [255; 4],
+            &HashSet::new(),
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].points.iter().all(|p| (p.z - 8.0).abs() < 1e-9));
+    }
+
+    #[test]
     fn sketches_are_placed_on_their_plane() {
         let mut h = crate::demo::new_host(Document::new("t"));
         for (op, p) in [
@@ -534,7 +665,7 @@ mod tests {
         ] {
             h.execute(op, p, ExecOptions::default()).expect(op);
         }
-        let free = sketch_lines(h.doc(), None, [0; 4], [255; 4]);
+        let free = sketch_lines(h.doc(), None, [0; 4], [255; 4], &HashSet::new());
         assert_eq!(free.len(), 1);
         assert!(free[0].points.iter().all(|p| p.z.abs() < 1e-12));
         h.execute(
@@ -544,9 +675,9 @@ mod tests {
         )
         .expect("extrude");
         // Used by a feature: hidden unless selected, then on the XZ plane at y = -3.
-        assert!(sketch_lines(h.doc(), None, [0; 4], [255; 4]).is_empty());
+        assert!(sketch_lines(h.doc(), None, [0; 4], [255; 4], &HashSet::new()).is_empty());
         let id = h.doc().by_name("S").expect("S").id.to_string();
-        let sel = sketch_lines(h.doc(), Some(&id), [0; 4], [255; 4]);
+        let sel = sketch_lines(h.doc(), Some(&id), [0; 4], [255; 4], &HashSet::new());
         assert_eq!(sel.len(), 1);
         for p in &sel[0].points {
             assert!((p.y + 3.0).abs() < 1e-9, "{p:?}");

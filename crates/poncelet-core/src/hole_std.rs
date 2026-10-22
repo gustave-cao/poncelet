@@ -195,12 +195,24 @@ pub fn size_names() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::threads::ISO_METRIC_COARSE;
+    use crate::threads::{Family, specs};
 
     #[test]
     fn tables_cover_the_same_sizes_and_are_ordered() {
-        assert_eq!(SCREW_HOLES.len(), ISO_METRIC_COARSE.len());
-        for (h, t) in SCREW_HOLES.iter().zip(ISO_METRIC_COARSE) {
+        // Chaque taille de vis existe dans la série métrique à pas gros, dans l'ordre.
+        let coarse: Vec<_> = specs(Family::MetricCoarse).collect();
+        let mut last = 0.0;
+        for h in SCREW_HOLES {
+            let t = coarse
+                .iter()
+                .find(|t| t.size == h.name)
+                .unwrap_or_else(|| panic!("{} not in the coarse series", h.name));
+            assert!(t.major_mm > last, "{}", h.name);
+            last = t.major_mm;
+            let t = Hd {
+                name: h.name,
+                diameter: t.major_mm,
+            };
             assert_eq!(h.name, t.name);
             assert!(h.clearance[0] > t.diameter, "{}", h.name);
             assert!(h.clearance[0] < h.clearance[1] && h.clearance[1] < h.clearance[2]);
@@ -211,6 +223,10 @@ mod tests {
             }
         }
         let m6 = screw_holes("m6").expect("M6");
+        struct Hd {
+            name: &'static str,
+            diameter: f64,
+        }
         assert_eq!(m6.clearance(Fit::Normal), 6.6);
         assert_eq!("fine".parse::<Fit>(), Ok(Fit::Close));
     }
