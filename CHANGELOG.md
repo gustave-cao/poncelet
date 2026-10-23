@@ -20,12 +20,45 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
   `sketch_point`.
 - **Paramètres** (E-21 à E-23) : table « utilisé par », renommage, suppression gardée,
   création depuis une valeur, erreurs d'expression en clair (`gustave-api`).
+- **Interface (doc 17)** : barre d'outils contextuelle par sections (pièce, esquisse,
+  assemblage), un seul « Terminer l'esquisse » mis en avant (Ctrl+Entrée ; Entrée ou
+  Échap hors saisie) ; sélection 3D au rectangle (fenêtre / capture) et filtres ;
+  dialogues structurés (boîtes de sélection, sections repliables, aperçu à chaque
+  champ) ; saisie dynamique et éditeur de cote à expressions et paramètres ; outil
+  Cote (D).
+- **Esquisse sur un support dans l'interface** (E-10) : « Esquisse » (S) sur la face
+  plane ou le plan sélectionné, sinon choix du support dans la vue (plans de base,
+  faces planes), vue orientée normale au plan ; « Changer le support » dans l'arbre et
+  les propriétés.
+- **Points d'esquisse en 3D** (E-15) : affichés et cliquables quand un dialogue en
+  demande ; perçage par points cliqués ou par tous les points d'une esquisse (règle),
+  la face venant du support de l'esquisse.
+- **Suppression avec impact dans l'interface** (E-50) : Suppr dans la vue 3D, l'arbre
+  ou l'esquisse ouvre la boîte d'impact (supprimer et reconstruire, supprimer aussi
+  les dépendantes, annuler) ; suppression multiple ; fonctions désactivées visibles
+  avec leur raison.
+- **Table des paramètres sur le cœur** : `core.parameter.list` (« utilisé par » en
+  langage métier, liens vers les utilisateurs), `core.parameter.rename`,
+  `core.parameter.delete`, `core.parameter.create_from` depuis un champ.
+- Noms lisibles des faces et arêtes dans les dialogues et la vue (« Face d'extrémité
+  de Plaque », « 4 arêtes de Plaque ») ; propriétés d'occurrence, de composant et de
+  liaison en langage métier.
+- Captures : commandes de script `support`, `remove=<objet>`,
+  `edit=<esquisse>:<entité>`.
 
 ### Modifié
 
 - **Taraudage gaz ISO 7** (E-60) : une désignation `R …` pour un perçage taraudé ou un
   taraudage donne **Rp** par défaut (EN 10226-1), Rc sur demande (`Rc`, `R2`, `BSPT`,
   `PT`) ; phrase d'aide et taraudage par défaut dans `design.thread.sizes`.
+- Dialogues de filetage et de perçage taraudé : note d'aide sur les filetages gaz,
+  Rp proposé avant Rc.
+
+### Corrigé
+
+- La frise de l'historique ne passe plus sous la zone d'état de la barre du bas.
+- Tests de capture : un serveur Xvfb privé par capture (`-displayfd`), plus d'échec
+  quand les tests tournent en parallèle.
 
 ## [1.0.0-rc.1] — 2026-10-23
 

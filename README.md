@@ -460,6 +460,12 @@ fonctionne (Windows, macOS), sans paquet ni entrée de menu pour l'instant.
 
 ![Table des paramètres : nom, expression, valeur, unité, commentaire, « utilisé par »](../../docs/captures/poncelet-table-parametres.png)
 
+![Nouvelle esquisse : la vue attend le support (plans de base proposés, faces planes cliquables)](../../docs/captures/poncelet-support-esquisse.png)
+
+![Suppression : impact sur les fonctions dépendantes, « Supprimer et reconstruire » par défaut](../../docs/captures/poncelet-suppression-impact.png)
+
+![Perçage taraudé sur trois points d'esquisse cliqués dans la vue 3D, aperçu fantôme](../../docs/captures/poncelet-percage-points.png)
+
 ```sh
 cargo run -p poncelet-app -- --demo                      # document de démonstration en mémoire
 cargo run -p poncelet-app -- piece.gustave               # ouvrir un fichier
@@ -473,12 +479,13 @@ Options : `--theme light|dark|high-contrast`, `--lang fr|en`, `--size 1280x800`,
 (`draw:` rejoue des clics aux positions données en mm, sauf la dernière où le curseur
 reste : utile pour capturer un aperçu fantôme ; les valeurs facultatives sont tapées dans
 les champs de saisie dynamique),
-`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;edit=<esquisse>;op=<op>{json};exec=<op>{json};params;table;hide=<objet>`
+`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;edit=<esquisse>[:<entité>];op=<op>{json};exec=<op>{json};params;table;hide=<objet>;support;remove=<objet>`
 (session 3D scriptée : vue standard, sélection d'une face ou d'une arête par son
-`TopoId`, barre de reprise sous une fonction, sélection d'un objet, dialogue d'opération
-ouvert avec aperçu, opération exécutée directement, onglet « Paramètres », table des
-paramètres en grand, objet masqué —
-`hide` exécute `design.visibility.set`, donc modifie le document).
+`TopoId`, barre de reprise sous une fonction, sélection d'un objet, esquisse ouverte en
+mode 2D (entité sélectionnée), dialogue d'opération ouvert avec aperçu, opération
+exécutée directement, onglet « Paramètres », table des paramètres en grand, objet
+masqué, attente du support d'une nouvelle esquisse, boîte de suppression avec son
+impact — `hide` exécute `design.visibility.set`, donc modifie le document).
 
 ### Vue 3D, arbre et barre de reprise
 
@@ -503,7 +510,30 @@ paramètres en grand, objet masqué —
   (Tout, Faces, Arêtes, Corps) règle ce que prennent clics et rectangles. La
   multi-sélection alimente les dialogues : *Congé* et *Chanfrein* reprennent toutes les
   arêtes sélectionnées (une face cliquée dans la liste d'arêtes donne toutes ses arêtes),
-  le *Perçage* reçoit une position par clic sur la face.
+  le *Perçage* reçoit une position par clic sur la face. Les boîtes de sélection et
+  l'étiquette de la sélection montrent des **noms lisibles** (« Face d'extrémité de
+  Plaque », « Arête extrémité / latérale 2 (Plaque) », « 4 arêtes de Plaque ») ; le nom
+  persistant reste dans l'infobulle.
+- **Nouvelle esquisse** (E-10) : « Esquisse » (`S`) crée l'esquisse sur la face plane ou
+  le plan sélectionné (`design.sketch.create`, une étape) et passe en mode esquisse ;
+  sans sélection, la vue attend le support — plans de base XY / XZ / YZ affichés et
+  proposés en boutons, faces planes cliquables, support contrôlé par
+  `design.sketch.support` (une face courbe est refusée en clair), Échap annule. La vue
+  3D est orientée normale au plan. « Changer le support » (menu de l'arbre, propriétés
+  de l'esquisse) choisit de la même façon une autre face ou un autre plan
+  (`design.sketch.place`) ; les fonctions qui l'utilisent suivent.
+- **Points d'esquisse en 3D** (E-15) : quand un dialogue demande des points (perçage,
+  plan par trois points, axe par deux points, point 3D), les points des esquisses
+  (`design.sketch.points`) sont dessinés dans la vue et se cliquent (priorité sur les
+  faces à 9 px près) ; le point survolé est cerclé avec son nom (« Point 3 de Trous »).
+  Le perçage les prend comme références persistantes : les trous suivent l'esquisse.
+- **Suppression** (E-50) : `Suppr` dans la vue 3D (faces, arêtes ou objets de
+  construction sélectionnés, plusieurs à la fois), dans l'arbre ou sur des entités
+  d'esquisse utilisées ouvre une boîte qui montre l'**impact** (`design.remove.impact` :
+  fonctions reconstruites, raccordées, amputées, à réparer ou désactivées) avec
+  « Supprimer et reconstruire » (défaut, `Entrée`), « Supprimer aussi les
+  dépendantes » et « Annuler » (`Échap`) ; une étape d'annulation. Une fonction
+  désactivée reste visible dans l'arbre, grisée, avec sa raison.
 - **Géométrie de construction** : les plans (`design.plane`) sont des quadrilatères
   translucides bordés, les axes des segments, les points des marqueurs, dimensionnés sur
   l'emprise des corps. Ils se sélectionnent au clic (points, axes et bords de plan à 7 px
@@ -558,8 +588,12 @@ paramètres en grand, objet masqué —
   ajustement (serré, normal, large) ; taraudé : famille puis désignation parmi toutes les
   familles de `design.thread.sizes`, et pratique de perçage (droit ou alésage conique)
   pour Rc / NPT ; étendue, profondeur, pointe de forêt ; positions cliquées sur la face
-  (le premier clic choisit la face, les suivants ajoutent des positions) ou points d'une
-  esquisse.
+  (le premier clic choisit la face, les suivants ajoutent des positions), **points
+  d'esquisse cliqués** dans la vue (`points`) ou **tous les points d'une esquisse**
+  retenus par une règle (points isolés, centres, les deux, tous ; `sketch` +
+  `sketch_points`), le nombre de trous affiché ; la face vient alors du support de
+  l'esquisse. Taraudé gaz : note d'aide du cœur (R toujours conique, taraudage **Rp**
+  par défaut, Rc au choix, proposé après Rp).
 - **Dialogue de filetage** : un clic sur une face cylindrique ou conique la choisit et la
   mesure (diamètre, intérieur / extérieur, conicité) ; la liste des désignations est
   filtrée par famille et par ce diamètre (zones de diamètre acceptées par le cœur ; une
@@ -677,9 +711,9 @@ clics). Les touches simples sont ignorées pendant la saisie dans un champ.
 Ergonomie de l'esquisse (doc 17) :
 
 - **Création immédiate, « Terminer l'esquisse »** (E-13) : chaque forme est créée dès
-  qu'elle est complète (une étape d'annulation). Le bouton « Terminer l'esquisse » (en haut
-  à droite du mode esquisse), **Entrée** hors saisie, ou **Échap** quand plus rien n'est en
-  cours ramènent à la vue 3D. Échap agit en cascade : valeur en cours → forme en cours →
+  qu'elle est complète (une étape d'annulation). Le bouton « Terminer l'esquisse » de la
+  barre d'outils (mis en avant, `Ctrl+Entrée`), **Entrée** hors saisie, ou **Échap**
+  quand plus rien n'est en cours ramènent à la vue 3D. Échap agit en cascade : valeur en cours → forme en cours →
   outil → sélection → esquisse.
 - **Saisie dynamique** (E-11) : pendant un tracé, des champs suivent le curseur — longueur
   et angle (ligne), largeur et hauteur (rectangle), diamètre (cercle), rayon puis ouverture
@@ -767,8 +801,13 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-esquisse-cotee.png` (sans `--demo` : `--show '3d:exec=core.parameter.set{"name":"entraxe","value":"50 mm"};exec=sketch.create{"name":"Plaque"};exec=sketch.draw{"sketch":"Plaque","shape":{"rectangle":{"corner":[0,0],"opposite":[80,50]}},"dimensions":[{"kind":"width","value":"80"},{"kind":"height","value":"50"}]};exec=sketch.constrain{"sketch":"Plaque","kind":"fix","entities":[0]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[15,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[65,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"horizontal","value":"15","at":[7,12]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"vertical","value":"25","at":[8,8]};exec=sketch.dimension{"sketch":"Plaque","entities":[12,14],"kind":"horizontal","value":"entraxe","at":[40,40]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,14],"kind":"vertical","value":"25","at":[58,10]};exec=sketch.dimension{"sketch":"Plaque","entities":[14,5],"driven":true,"at":[73,12]};edit=Plaque'`),
 `poncelet-barre-3d.png` (`--show '3d:view=iso'`),
 `poncelet-dialogue-structure.png` (`--show '3d:pick=Plaque/end & Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5];op=design.chamfer{"distance": "3 mm"}'`),
-`poncelet-table-parametres.png` (`--show '3d:table'`). Toutes avec `--demo --size 1280x800`
-sauf mention contraire, `--screenshot <fichier>` sous `xvfb-run` ;
+`poncelet-table-parametres.png` (`--show '3d:table'`),
+`poncelet-support-esquisse.png` (`--show '3d:support'`),
+`poncelet-suppression-impact.png` (`--show '3d:remove=Plaque'`),
+`poncelet-percage-points.png` (`--show '3d:exec=design.sketch.create{"name":"Trous","face":"Plaque/end","body":"Conge1"};exec=sketch.draw{"sketch":"Trous","shape":{"point":{"at":[15,12]}}};exec=sketch.draw{"sketch":"Trous","shape":{"point":{"at":[65,12]}}};exec=sketch.draw{"sketch":"Trous","shape":{"point":{"at":[15,28]}}};exec=sketch.draw{"sketch":"Trous","shape":{"point":{"at":[65,28]}}};op=design.hole{"face":"Plaque/end","target":"Conge1","hole_type":"tapped","size":"M6","depth":"10 mm","points":["Trous/P0","Trous/P1","Trous/P2"]}'`).
+Toutes avec `--demo --size 1280x800` sauf mention contraire, `--screenshot <fichier>`
+sous `xvfb-run -s "-screen 0 1280x800x24"`, **`WAYLAND_DISPLAY` retiré de
+l'environnement** (sinon la fenêtre s'ouvre sur la session Wayland et prend sa taille) ;
 `poncelet-apercu-operation.png` : `--show 'sketch.add_circle{"sketch":"Profil","center":[62,20],"radius":"4 mm"}!preview'`,
 `poncelet-palette-dark.png` : `--theme dark --show palette`.
 
