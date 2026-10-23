@@ -124,6 +124,8 @@ enum Cmd {
     Params,
     /// Hide an object in the 3D view.
     Hide(String),
+    /// Edit a sketch in the 2D sketch mode.
+    Edit(String),
 }
 
 fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
@@ -149,6 +151,7 @@ fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
                 }
                 "params" => Cmd::Params,
                 "hide" => Cmd::Hide(v.to_string()),
+                "edit" => Cmd::Edit(v.to_string()),
                 _ => return None,
             })
         })
@@ -507,6 +510,15 @@ impl PonceletWorkbench {
                             object: Some(o.id.to_string()),
                             entity: None,
                         };
+                    }
+                }
+                Cmd::Edit(name) => {
+                    if let Some(o) = cx.host.doc().by_name(&name) {
+                        *cx.selection = Selection {
+                            object: Some(o.id.to_string()),
+                            entity: None,
+                        };
+                        self.mode = Mode::Sketch;
                     }
                 }
                 Cmd::Op(op, params) => cx.requests.push(ShellRequest::Invoke {
@@ -1382,6 +1394,24 @@ pub fn repair_params(
     p
 }
 
+impl PonceletWorkbench {
+    /// `true` while the 2D sketch editor is shown (hook for the contextual toolbar: its
+    /// « Terminer l'esquisse » button calls [`PonceletWorkbench::finish_sketch`]).
+    pub fn in_sketch(&self) -> bool {
+        self.mode == Mode::Sketch
+    }
+
+    /// Finishes the sketch being edited (E-13): drops what is in progress (shape,
+    /// dimension, 2D selection), leaves the sketching tool and goes back to the 3D view.
+    /// The shapes are already in the document (one undo step each): nothing is applied
+    /// here.
+    pub fn finish_sketch(&mut self, active_tool: &mut Option<&'static str>) {
+        self.sketch.reset();
+        *active_tool = None;
+        self.mode = Mode::Model;
+    }
+}
+
 impl Workbench for PonceletWorkbench {
     fn initial(&mut self, spec: &str) -> bool {
         if self.sketch.initial(spec) {
@@ -1414,24 +1444,26 @@ impl Workbench for PonceletWorkbench {
             Mode::Sketch => {
                 let rect = ui.available_rect_before_wrap();
                 self.sketch.show(ui, cx);
-                // Back to the 3D view (top-right corner, clear of the sketch overlays).
+                // « Terminer l'esquisse » (E-13) : coin supérieur droit, à l'écart des
+                // superpositions de l'esquisse ; Entrée ou Échap sans rien en cours aussi.
                 let r = Rect::from_min_size(
-                    pos2(rect.right() - 130.0, rect.top() + 10.0),
-                    vec2(120.0, 30.0),
+                    pos2(rect.right() - 200.0, rect.top() + 10.0),
+                    vec2(190.0, 30.0),
                 );
                 let mut child = ui.new_child(
                     UiBuilder::new()
                         .max_rect(r)
                         .layout(Layout::right_to_left(Align::Center)),
                 );
-                if Button::new(Msg::View3d.text())
-                    .icon(Icon::Body)
+                let clicked = Button::new(Msg::SkFinish.text())
+                    .icon(Icon::Check)
+                    .primary()
+                    .tooltip(Msg::SkFinishTip.text())
                     .height(26.0)
                     .show(&mut child)
-                    .clicked()
-                {
-                    self.mode = Mode::Model;
-                    *cx.active_tool = None;
+                    .clicked();
+                if clicked || self.sketch.take_finish_request() {
+                    self.finish_sketch(cx.active_tool);
                 }
             }
             Mode::Model => self.model_view(ui, cx),
@@ -1511,6 +1543,7 @@ impl Workbench for PonceletWorkbench {
             });
         }
         self.refresh_hidden(cx.host);
+        self.tree.ignore_delete = self.in_sketch();
         let ev = self
             .tree
             .show(ui, cx.theme, &params, &rows, bar, selected, &self.hidden.1);

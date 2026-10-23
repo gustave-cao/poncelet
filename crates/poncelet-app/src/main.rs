@@ -110,6 +110,14 @@ fn config(renderer: String) -> ShellConfig {
                 Key::C,
             ),
             mode(Icon::Arc, Msg::ToolArc, Some("arc"), "ui.tool.arc", Key::A),
+            // Cotation intelligente (doc 17, E-12) : géré par l'éditeur d'esquisse.
+            mode(
+                Icon::Dimension,
+                Msg::SkToolDimension,
+                Some(sketch2d::DIMENSION_TOOL),
+                "ui.tool.dimension",
+                Key::D,
+            ),
             ToolEntry::Separator,
             tool(
                 Icon::Constraint,

@@ -1522,6 +1522,7 @@ dependencies = [
  "gustave-document",
  "gustave-math",
  "gustave-sketch",
+ "gustave-units",
  "serde_json",
 ]
 
@@ -2854,6 +2855,7 @@ dependencies = [
  "gustave-shell",
  "gustave-sketch",
  "gustave-sketch-tools",
+ "gustave-units",
  "gustave-viewport",
  "gustave-widgets",
  "image",

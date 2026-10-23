@@ -1,32 +1,60 @@
 //! 2D sketch mode of Poncelet: every sketch of the document in the 2D canvas, with the
-//! mouse sketching tools (point, polyline, rectangle, circle, arc), snapping, ghost
-//! preview and live dragging of points.
+//! mouse sketching tools (point, polyline, rectangle, circle, arc), dynamic input of
+//! lengths and angles, the smart dimension tool, multiple and box selection, snapping,
+//! ghost preview and live dragging of points.
 //!
 //! La vue n'est qu'un client du registre : le contrôleur [`Sketcher`] prévisualise chaque
 //! tracé par `DocumentHost::preview` (aperçu à blanc, rien n'est appliqué ni écrit) et le
-//! valide par `DocumentHost::execute` (`sketch.draw`, `sketch.drag_point`), une transaction
-//! par entité ou par glisser.
+//! valide par `DocumentHost::execute` (`sketch.draw`, `sketch.drag_point`,
+//! `sketch.dimension`, `sketch.constrain`, `sketch.delete`…), une transaction par entité,
+//! par cote ou par glisser.
+//!
+//! Exigences couvertes (doc 17) :
+//! - E-13 : chaque forme est créée dès qu'elle est complète (une étape d'annulation) ;
+//!   « Terminer l'esquisse » (bouton, Entrée, ou Échap quand rien n'est en cours) ramène à
+//!   la vue 3D ([`SketchEditor::take_finish_request`]) ;
+//! - E-11 : champs de saisie dynamique près du curseur (longueur et angle d'une ligne,
+//!   largeur et hauteur d'un rectangle, diamètre d'un cercle, rayon puis ouverture d'un
+//!   arc) ; Tab passe au champ suivant, Entrée valide, une valeur tapée verrouille la forme
+//!   et devient une cote pilotante (nombre, quantité, expression ou nom de paramètre) ;
+//! - E-12 : outil Cote (`dimension`) : choix des entités, fantôme qui suit le curseur,
+//!   pose par un clic, champ de valeur ; une cote qui sur-contraindrait est proposée en
+//!   cote de référence ; double-clic sur une cote : modification en place ; glisser son
+//!   texte : déplacement ;
+//! - E-31/E-32 en 2D : Maj/Ctrl+clic, sélection par fenêtre (gauche → droite) ou par
+//!   capture (droite → gauche), contraintes et cotation de la sélection, Suppr ;
+//! - E-14 : couleurs de degrés de liberté conservées, suggestions repliées dans le
+//!   panneau de propriétés.
 
 use egui::Key;
 use gustave_api::{ExecOptions, ExecResult, OpError};
-use gustave_canvas2d::display::{Highlight, status_color};
+use gustave_canvas2d::display::{Highlight, dimension_layout, status_color};
 use gustave_canvas2d::grid::grid_spacing;
 use gustave_canvas2d::scene::Geom;
+use gustave_canvas2d::transform::ScreenPt;
 use gustave_canvas2d::view::PICK_TOLERANCE_PX;
 use gustave_canvas2d::{
-    ConstraintGlyph, ConstraintStatus, GlyphKind, Hit, RenderOptions, SketchScene, SketchView,
-    SnapMarker, SnapMarkerKind, ToolOverlay, ViewOverlay, sketch_scenes,
+    ConstraintGlyph, ConstraintStatus, DimHit, GlyphKind, Hit, RenderOptions, SketchScene,
+    SketchView, SnapMarker, SnapMarkerKind, ToolOverlay, ViewOverlay, box_select, sketch_scenes,
 };
-use gustave_document::Document;
+use gustave_document::{Document, EvalContext, Value};
 use gustave_math::Point2;
 use gustave_shell::{DocumentHost, PreviewKind, Selection, ViewportContext};
-use gustave_sketch::Constraint;
+use gustave_sketch::{Constraint, ConstraintId};
+use gustave_sketch_tools::ops::{DimensionKind, infer_dimension, measured_text};
 use gustave_sketch_tools::{
-    FinishedPreview, Ghost, OpClient, PointRole, PreviewRequest, SketchContext, Sketcher, SnapKind,
-    SnapSettings, ToolKind,
+    ConstrainKind, ConstrainParams, DeleteParams, DimTool, DimensionParams, FinishedPreview, Ghost,
+    InputField, OpClient, PointRole, PreviewRequest, SetDrivenParams, SketchContext, Sketcher,
+    SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue, constraints_for, dim_source,
+    sketch_of,
 };
-use gustave_widgets::Msg;
+use gustave_units::Dimension;
 use gustave_widgets::toast::ToastKind;
+use gustave_widgets::{Button, Msg};
+use serde_json::json;
+
+/// Tool id of the smart dimension tool (toolbar mode entry).
+pub const DIMENSION_TOOL: &str = "dimension";
 
 /// [`OpClient`] over the shell's document host (origin `gui`, audit, undo).
 pub struct HostClient<'a>(pub &'a mut DocumentHost);
@@ -87,18 +115,25 @@ impl OpClient for HostClient<'_> {
     }
 }
 
-/// Scripted tool session for documentation captures (`--show draw:<tool>:x,y;x,y;…`): every
-/// position but the last is a click, the last one is where the cursor rests.
+/// Scripted tool session for documentation captures
+/// (`--show draw:<tool>:x,y;x,y;…[:v1|v2]`): every position but the last is a click, the
+/// last one is where the cursor rests; the optional values are typed in the dynamic input
+/// fields of the step in progress.
 #[derive(Debug, Clone, PartialEq)]
 struct Script {
     tool: ToolKind,
     points: Vec<Point2>,
+    values: Vec<String>,
 }
 
 impl Script {
     fn parse(spec: &str) -> Option<Script> {
         let rest = spec.strip_prefix("draw:")?;
-        let (tool, pts) = rest.split_once(':')?;
+        let (tool, rest) = rest.split_once(':')?;
+        let (pts, values) = match rest.split_once(':') {
+            Some((p, v)) => (p, v.split('|').map(|s| s.trim().to_string()).collect()),
+            None => (rest, Vec::new()),
+        };
         let tool = ToolKind::from_id(tool)?;
         let points = pts
             .split(';')
@@ -107,8 +142,51 @@ impl Script {
                 Some(Point2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
             })
             .collect::<Option<Vec<_>>>()?;
-        (!points.is_empty()).then_some(Script { tool, points })
+        (!points.is_empty()).then_some(Script {
+            tool,
+            points,
+            values,
+        })
     }
+}
+
+/// Dynamic input fields of the shape in progress (E-11).
+#[derive(Debug, Default)]
+struct DynInput {
+    /// Step the texts belong to (tool, clicks, last placed point).
+    key: Option<String>,
+    /// Text of each field of [`ToolState::input_fields`].
+    texts: Vec<String>,
+    /// Field to focus on this frame, with the text cursor at the end.
+    focus: Option<usize>,
+    /// Screen position of the fields while one is being typed in (they stop following
+    /// the cursor so that they can be clicked).
+    pinned: Option<egui::Pos2>,
+}
+
+/// What the value editor of a dimension edits.
+#[derive(Debug, Clone, PartialEq)]
+enum EditTarget {
+    /// A dimension being created by the dimension tool.
+    New(DimensionParams),
+    /// An existing dimension (double click).
+    Existing { constraint: u32, driven: bool },
+}
+
+/// In-place value editor of a dimension (E-12).
+#[derive(Debug, Clone, PartialEq)]
+struct DimEditor {
+    sketch: String,
+    target: EditTarget,
+    /// Position of the editor (world).
+    at: Point2,
+    text: String,
+    angular: bool,
+    /// The driving dimension was refused because it over-constrains: offer a reference.
+    over: bool,
+    error: Option<String>,
+    /// Focus the text on the next frame.
+    focus: bool,
 }
 
 /// State of the 2D sketch editor.
@@ -122,6 +200,23 @@ pub struct SketchEditor {
     script: Option<Script>,
     /// Cursor kept by a script (no real pointer in captures).
     scripted_cursor: Option<Point2>,
+    dyn_input: DynInput,
+    dim_tool: DimTool,
+    /// Last `sketch.dimension` preview requested by the dimension tool.
+    dim_preview: Option<serde_json::Value>,
+    editor: Option<DimEditor>,
+    /// Selected entities (the first one is mirrored in the shell selection).
+    sel: Vec<Hit>,
+    /// Selected dimensions.
+    sel_dims: Vec<DimHit>,
+    /// Shell selection last written by the editor (an outside change resets `sel`).
+    written: Option<Selection>,
+    /// A box selection is being dragged from this point (world).
+    boxing: Option<Point2>,
+    /// A dimension text is being dragged: the dimension and the cursor (world).
+    dim_drag: Option<(DimHit, Option<Point2>)>,
+    /// "Finish sketch" was asked (Enter / Esc with nothing in progress).
+    finish: bool,
 }
 
 fn status_label(s: ConstraintStatus) -> String {
@@ -147,8 +242,84 @@ fn tool_hint(tool: Option<ToolKind>, dragging: bool) -> Msg {
     }
 }
 
+fn field_label(f: InputField) -> Msg {
+    match f {
+        InputField::Length => Msg::SkFieldLength,
+        InputField::Angle => Msg::SkFieldAngle,
+        InputField::Width => Msg::SkFieldWidth,
+        InputField::Height => Msg::SkFieldHeight,
+        InputField::Diameter => Msg::SkFieldDiameter,
+        InputField::Radius => Msg::SkFieldRadius,
+        InputField::Sweep => Msg::SkFieldSweep,
+    }
+}
+
+/// Constraint kinds offered for a selection, with their labels.
+const CONSTRAIN_KINDS: [(ConstrainKind, Msg); 10] = [
+    (ConstrainKind::Horizontal, Msg::SkConstrainHorizontal),
+    (ConstrainKind::Vertical, Msg::SkConstrainVertical),
+    (ConstrainKind::Parallel, Msg::SkConstrainParallel),
+    (ConstrainKind::Perpendicular, Msg::SkConstrainPerpendicular),
+    (ConstrainKind::Equal, Msg::SkConstrainEqual),
+    (ConstrainKind::Coincident, Msg::SkConstrainCoincident),
+    (ConstrainKind::Tangent, Msg::SkConstrainTangent),
+    (ConstrainKind::Midpoint, Msg::SkConstrainMidpoint),
+    (ConstrainKind::Symmetric, Msg::SkConstrainSymmetric),
+    (ConstrainKind::Fix, Msg::SkConstrainFix),
+];
+
 fn p2((x, y): (f64, f64)) -> Point2 {
     Point2::new(x, y)
+}
+
+fn pos(p: ScreenPt) -> egui::Pos2 {
+    egui::pos2(p.x, p.y)
+}
+
+/// Evaluates a value typed in a field or in the dimension editor: plain numbers are read
+/// in mm (degrees for angles); quantities, expressions and parameter names are evaluated
+/// against the document. The source kept is the driving expression of the dimension.
+fn eval_typed(doc: &Document, text: &str, angular: bool) -> Result<TypedValue, String> {
+    let src = dim_source(text, angular);
+    let q = EvalContext::evaluate_in(doc, &src)?;
+    let expected = if angular {
+        Dimension::ANGLE
+    } else {
+        Dimension::LENGTH
+    };
+    if q.dimension() != expected && !q.dimension().is_none() {
+        return Err(format!("{expected} ?"));
+    }
+    let v = q.base_value();
+    if !v.is_finite() || (!angular && v <= 0.0) {
+        return Err(format!("{v}"));
+    }
+    Ok(TypedValue::new(v, src))
+}
+
+/// Value of a field measured from the cursor (shown greyed until a value is typed).
+fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
+    let p = t.placed();
+    let (first, last) = (p.first()?.at, p.last()?.at);
+    Some(match f {
+        InputField::Length => last.distance(at),
+        InputField::Angle => (at.y - last.y).atan2(at.x - last.x),
+        InputField::Width => (at.x - first.x).abs(),
+        InputField::Height => (at.y - first.y).abs(),
+        InputField::Diameter => 2.0 * first.distance(at),
+        InputField::Radius => first.distance(at),
+        InputField::Sweep => {
+            let start = p.get(1)?.at;
+            let a0 = (start.y - first.y).atan2(start.x - first.x);
+            let a1 = (at.y - first.y).atan2(at.x - first.x);
+            (a1 - a0).rem_euclid(std::f64::consts::TAU)
+        }
+    })
+}
+
+fn short(v: f64, angular: bool) -> String {
+    let t = gustave_canvas2d::scene::value_text(v, angular);
+    t.trim_end_matches(" mm").to_string()
 }
 
 /// Ghost prims and constraint glyphs of a preview, for the tool overlay.
@@ -156,6 +327,16 @@ fn ghost_overlay(ghost: &Ghost, scenes: &[SketchScene], o: &mut ToolOverlay) {
     let Some(scene) = scenes.iter().find(|s| s.name == ghost.sketch) else {
         return;
     };
+    if ghost.op == "sketch.dimension" {
+        let ids: Vec<u32> = ghost.new_constraints.iter().map(|(id, _)| *id).collect();
+        o.ghost_dims = scene
+            .dims
+            .iter()
+            .filter(|d| ids.contains(&d.constraint))
+            .cloned()
+            .collect();
+        return;
+    }
     o.ghost = scene
         .prims
         .iter()
@@ -209,6 +390,14 @@ fn ghost_overlay(ghost: &Ghost, scenes: &[SketchScene], o: &mut ToolOverlay) {
         };
         o.glyphs.extend(glyph);
     }
+    // Les cotes tapées apparaissent déjà sur le fantôme.
+    let ids: Vec<u32> = ghost.new_constraints.iter().map(|(id, _)| *id).collect();
+    o.ghost_dims = scene
+        .dims
+        .iter()
+        .filter(|d| ids.contains(&d.constraint))
+        .cloned()
+        .collect();
 }
 
 impl SketchEditor {
@@ -241,7 +430,16 @@ impl SketchEditor {
     /// Runs one click of the active tool and reports the outcome.
     fn tool_click(&mut self, cx: &mut ViewportContext<'_>, sk: &SketchContext, at: Point2) {
         let mut client = HostClient(cx.host);
-        match self.sketcher.clicked(&mut client, sk, at) {
+        let r = self.sketcher.clicked(&mut client, sk, at);
+        self.report_click(cx, r);
+    }
+
+    fn report_click(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        r: Result<gustave_sketch_tools::ClickEvent, String>,
+    ) {
+        match r {
             Ok(ev) => {
                 if let Some(name) = ev.created_sketch {
                     cx.toasts
@@ -257,10 +455,451 @@ impl SketchEditor {
             Err(e) => cx.toasts.push(ToastKind::Error, Msg::DrawFailed.fmt(&[&e])),
         }
     }
+
+    /// `true` once after "finish sketch" was asked from the keyboard (Enter, or Esc with
+    /// nothing in progress): the workbench goes back to the 3D view.
+    pub fn take_finish_request(&mut self) -> bool {
+        std::mem::take(&mut self.finish)
+    }
+
+    /// Forgets everything in progress (shape, dimension, selection) — when leaving the
+    /// sketch mode.
+    pub fn reset(&mut self) {
+        self.sketcher.set_tool(None);
+        self.sketcher.clear_preview();
+        self.dim_tool.clear();
+        self.dim_preview = None;
+        self.editor = None;
+        self.dyn_input = DynInput::default();
+        self.sel.clear();
+        self.sel_dims.clear();
+        self.boxing = None;
+        self.dim_drag = None;
+        self.finish = false;
+    }
+
+    /// Mirrors the multiple selection in the shell selection (first entity).
+    fn write_selection(&mut self, cx: &mut ViewportContext<'_>, scenes: &[SketchScene]) {
+        let sketch = self
+            .sel
+            .first()
+            .map(|h| h.sketch)
+            .or(self.sel_dims.first().map(|d| d.sketch));
+        let object = sketch
+            .and_then(|i| scenes.get(i))
+            .map(|s| s.object_id.clone())
+            .or_else(|| cx.selection.object.clone());
+        *cx.selection = Selection {
+            object,
+            entity: self.sel.first().map(|h| h.entity),
+        };
+        self.written = Some(cx.selection.clone());
+    }
+
+    fn clear_selection(&mut self, cx: &mut ViewportContext<'_>, scenes: &[SketchScene]) {
+        self.sel.clear();
+        self.sel_dims.clear();
+        self.write_selection(cx, scenes);
+    }
+
+    /// Selected entities and dimensions of one sketch (the sketch of the first item).
+    fn selection_in(&self, scenes: &[SketchScene]) -> Option<(String, Vec<u32>, Vec<u32>)> {
+        let i = self
+            .sel
+            .first()
+            .map(|h| h.sketch)
+            .or(self.sel_dims.first().map(|d| d.sketch))?;
+        let name = scenes.get(i)?.name.clone();
+        let ents = self
+            .sel
+            .iter()
+            .filter(|h| h.sketch == i)
+            .map(|h| h.entity)
+            .collect();
+        let dims = self
+            .sel_dims
+            .iter()
+            .filter(|d| d.sketch == i)
+            .map(|d| d.constraint)
+            .collect();
+        Some((name, ents, dims))
+    }
+
+    fn delete_selection(&mut self, cx: &mut ViewportContext<'_>, scenes: &[SketchScene]) {
+        let Some((sketch, entities, constraints)) = self.selection_in(scenes) else {
+            return;
+        };
+        let p = DeleteParams {
+            sketch,
+            entities,
+            constraints,
+        };
+        match cx
+            .host
+            .execute("sketch.delete", p.to_json(), ExecOptions::default())
+        {
+            Ok(_) => self.clear_selection(cx, scenes),
+            Err(e) => cx
+                .toasts
+                .push(ToastKind::Error, Msg::SkDeleteFailed.fmt(&[&e])),
+        }
+    }
+
+    /// Opens the value editor of an existing dimension.
+    fn edit_dimension(&mut self, doc: &Document, scenes: &[SketchScene], d: DimHit) {
+        let Some(scene) = scenes.get(d.sketch) else {
+            return;
+        };
+        let Some(s) = sketch_of(doc, &scene.name) else {
+            return;
+        };
+        let Some(c) = s.constraint(ConstraintId(d.constraint)) else {
+            return;
+        };
+        let angular = c.is_angular();
+        let driven = s.is_driven(ConstraintId(d.constraint));
+        let text = match doc
+            .by_name(&scene.name)
+            .and_then(|o| o.props.get(&format!("dim_{}", d.constraint)))
+        {
+            Some(Value::Expr(src)) if !driven => src.clone(),
+            _ => s
+                .measure(c)
+                .map(|v| measured_text(v, angular))
+                .unwrap_or_default(),
+        };
+        let at = scene
+            .dims
+            .iter()
+            .find(|a| a.constraint == d.constraint)
+            .map(|a| match a.offset {
+                Some((dx, dy)) => Point2::new(a.anchor.x + dx, a.anchor.y + dy),
+                None => self
+                    .view
+                    .transform
+                    .to_world(dimension_layout(a, &self.view.transform).text_pos),
+            })
+            .unwrap_or(Point2::new(0.0, 0.0));
+        self.editor = Some(DimEditor {
+            sketch: scene.name.clone(),
+            target: EditTarget::Existing {
+                constraint: d.constraint,
+                driven,
+            },
+            at,
+            text,
+            angular,
+            over: false,
+            error: None,
+            focus: true,
+        });
+    }
+
+    /// Validates the value editor (`driven`: create a reference dimension instead).
+    fn commit_editor(&mut self, cx: &mut ViewportContext<'_>, driven: bool) {
+        let Some(ed) = self.editor.clone() else {
+            return;
+        };
+        let text = ed.text.trim().to_string();
+        let (op, params) = match &ed.target {
+            EditTarget::New(p) => {
+                let mut p = p.clone();
+                p.driven = driven;
+                p.value = (!driven && !text.is_empty()).then(|| text.clone());
+                ("sketch.dimension", p.to_json())
+            }
+            EditTarget::Existing {
+                constraint,
+                driven: true,
+            } => (
+                "sketch.set_driven",
+                serde_json::to_value(SetDrivenParams {
+                    sketch: ed.sketch.clone(),
+                    constraint: *constraint,
+                    driven: false,
+                    value: (!text.is_empty()).then(|| text.clone()),
+                })
+                .unwrap_or_default(),
+            ),
+            EditTarget::Existing { constraint, .. } => (
+                "sketch.set_dimension",
+                json!({"sketch": ed.sketch, "constraint": constraint,
+                       "value": dim_source(&text, ed.angular)}),
+            ),
+        };
+        match cx.host.execute(op, params, ExecOptions::default()) {
+            Ok(_) => {
+                self.editor = None;
+                self.dim_tool.clear();
+                self.dim_preview = None;
+                self.sketcher.clear_preview();
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if let Some(ed) = &mut self.editor {
+                    ed.over =
+                        matches!(ed.target, EditTarget::New(_)) && msg.contains("over-constrained");
+                    ed.error = (!ed.over).then_some(msg);
+                    ed.focus = true;
+                }
+            }
+        }
+    }
+
+    /// Draws the value editor; returns `(validate, create driven, cancel)`.
+    fn editor_ui(&mut self, ui: &mut egui::Ui) -> (bool, bool, bool) {
+        let Some(ed) = &mut self.editor else {
+            return (false, false, false);
+        };
+        let at = pos(self.view.transform.to_screen(ed.at));
+        let id = egui::Id::unique("sk-dim-editor");
+        let (mut ok, mut driven, mut cancel) = (false, false, false);
+        egui::Area::new(id.with("area"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at + egui::vec2(-60.0, -16.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(300.0);
+                    ui.horizontal(|ui| {
+                        ui.label(Msg::SkDimValue.text());
+                        let mut te = egui::TextEdit::singleline(&mut ed.text)
+                            .id(id)
+                            .desired_width(130.0);
+                        if ed.error.is_some() {
+                            te = te.text_color(ui.visuals().error_fg_color);
+                        }
+                        let r = ui.add(te);
+                        if std::mem::take(&mut ed.focus) {
+                            r.request_focus();
+                        }
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            ok = true;
+                        }
+                    });
+                    if ed.over {
+                        ui.label(
+                            egui::RichText::new(Msg::SkDimOver.text())
+                                .color(ui.visuals().warn_fg_color),
+                        );
+                        ui.horizontal(|ui| {
+                            driven = Button::new(Msg::SkDimCreateDriven.text())
+                                .primary()
+                                .height(24.0)
+                                .show(ui)
+                                .clicked();
+                            cancel = Button::new(Msg::Cancel.text())
+                                .height(24.0)
+                                .show(ui)
+                                .clicked();
+                        });
+                    } else if let Some(e) = &ed.error {
+                        ui.label(
+                            egui::RichText::new(Msg::SkDimFailed.fmt(&[e]))
+                                .small()
+                                .color(ui.visuals().error_fg_color),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new(Msg::SkDimValueHint.text())
+                                .small()
+                                .weak(),
+                        );
+                    }
+                });
+            });
+        // Cote refusée (sur-contrainte) : Entrée crée la cote de référence proposée.
+        let over = ed.over;
+        (ok && !over, driven || (ok && over), cancel)
+    }
+
+    /// Dynamic input fields near the cursor while a shape is in progress (E-11).
+    /// Returns `true` when Enter was pressed in a field (validate the step).
+    fn dyn_input_ui(&mut self, ui: &mut egui::Ui, doc: &Document, cursor: Option<Point2>) -> bool {
+        let Some(t) = self.sketcher.tool_state().cloned() else {
+            self.dyn_input = DynInput::default();
+            return false;
+        };
+        let fields = t.input_fields();
+        let Some(cursor) = cursor.or(self.sketcher.last_cursor()) else {
+            return false;
+        };
+        if fields.is_empty() {
+            self.dyn_input.key = None;
+            return false;
+        }
+        let key = format!(
+            "{:?}:{}:{:?}",
+            t.kind(),
+            t.placed().len(),
+            t.placed()
+                .last()
+                .map(|p| (p.at.x.to_bits(), p.at.y.to_bits()))
+        );
+        if self.dyn_input.key.as_deref() != Some(key.as_str()) {
+            let focus = self
+                .dyn_input
+                .focus
+                .filter(|_| self.dyn_input.key.is_none());
+            self.dyn_input = DynInput {
+                key: Some(key),
+                texts: vec![String::new(); fields.len()],
+                focus,
+                pinned: None,
+            };
+        }
+        let ids: Vec<egui::Id> = (0..fields.len())
+            .map(|i| egui::Id::unique(("sk-dyn-field", i)))
+            .collect();
+        let focused = ids
+            .iter()
+            .position(|id| ui.ctx().memory(|m| m.has_focus(*id)));
+        // Tab / Maj+Tab : champ suivant / précédent (le champ garde le focus clavier).
+        if let Some(i) = focused {
+            let (tab, back) = ui.input(|inp| {
+                (
+                    inp.key_pressed(Key::Tab) && !inp.modifiers.shift,
+                    inp.key_pressed(Key::Tab) && inp.modifiers.shift,
+                )
+            });
+            let n = fields.len();
+            if tab {
+                self.dyn_input.focus = Some((i + 1) % n);
+            } else if back {
+                self.dyn_input.focus = Some((i + n - 1) % n);
+            }
+        }
+        // Au-dessus à droite du curseur (les cotes fantômes sont dessous et à droite de la
+        // forme) ; figés dès qu'une valeur est tapée, pour pouvoir les cliquer.
+        let active = focused.is_some() || self.dyn_input.texts.iter().any(|t| !t.is_empty());
+        // Du côté du curseur opposé à la forme (les cotes fantômes longent la forme), et
+        // jamais sous la barre du haut (« Terminer l'esquisse », pastille d'état).
+        let at = pos(self.view.transform.to_screen(cursor));
+        let origin = t.placed().first().map_or(cursor, |p| p.at);
+        let right = cursor.x >= origin.x;
+        let rect = ui.max_rect();
+        let below = cursor.y < origin.y || at.y < rect.top() + 110.0;
+        let below = below && at.y < rect.bottom() - 110.0;
+        let follow = at
+            + egui::vec2(
+                if right { 18.0 } else { -18.0 },
+                if below { 22.0 } else { -14.0 },
+            );
+        let pivot = egui::Align2([
+            if right {
+                egui::Align::Min
+            } else {
+                egui::Align::Max
+            },
+            if below {
+                egui::Align::Min
+            } else {
+                egui::Align::Max
+            },
+        ]);
+        let anchor = if active {
+            *self.dyn_input.pinned.get_or_insert(follow)
+        } else {
+            self.dyn_input.pinned = None;
+            follow
+        };
+        let (_, invalid) = self.typed_values(doc, fields);
+        let typed_before = self.sketcher.typed().clone();
+        let mut enter = false;
+        let focus = self.dyn_input.focus.take();
+        egui::Area::new(egui::Id::unique("sk-dyn-area"))
+            .order(egui::Order::Foreground)
+            .pivot(pivot)
+            .fixed_pos(anchor)
+            .interactable(true)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (i, f) in fields.iter().enumerate() {
+                            ui.label(field_label(*f).text());
+                            let live = live_value(&t, *f, cursor)
+                                .map(|v| short(v, f.is_angular()))
+                                .unwrap_or_default();
+                            let mut te = egui::TextEdit::singleline(&mut self.dyn_input.texts[i])
+                                .id(ids[i])
+                                .hint_text(live)
+                                .lock_focus(true)
+                                .desired_width(70.0);
+                            if invalid[i] {
+                                te = te.text_color(ui.visuals().error_fg_color);
+                            } else if typed_before.get(*f).is_some() {
+                                te = te.text_color(ui.visuals().strong_text_color());
+                            }
+                            let r = ui.add(te);
+                            if focus == Some(i) {
+                                r.request_focus();
+                                let len = self.dyn_input.texts[i].chars().count();
+                                if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), ids[i]) {
+                                    let c = egui::text::CCursor::new(len);
+                                    st.cursor
+                                        .set_char_range(Some(egui::text::CCursorRange::one(c)));
+                                    st.store(ui.ctx(), ids[i]);
+                                }
+                            }
+                            if r.lost_focus() && ui.input(|inp| inp.key_pressed(Key::Enter)) {
+                                enter = true;
+                            }
+                        }
+                    });
+                    ui.label(egui::RichText::new(Msg::SkDynHint.text()).small().weak());
+                });
+            });
+        // Le fantôme est recalculé par l'appelant (`Sketcher::refresh`).
+        let (typed, _) = self.typed_values(doc, fields);
+        self.sketcher.set_typed(typed);
+        enter
+    }
+
+    /// Values of the fields that evaluate, and which fields do not.
+    fn typed_values(&self, doc: &Document, fields: &[InputField]) -> (Typed, Vec<bool>) {
+        let mut typed = Typed::default();
+        let mut invalid = vec![false; fields.len()];
+        for (i, f) in fields.iter().enumerate() {
+            let text = self.dyn_input.texts.get(i).map(|t| t.trim()).unwrap_or("");
+            if text.is_empty() {
+                continue;
+            }
+            match eval_typed(doc, text, f.is_angular()) {
+                Ok(v) => typed.set(*f, Some(v)),
+                Err(_) => invalid[i] = true,
+            }
+        }
+        (typed, invalid)
+    }
+
+    /// Keyboard entry into the dynamic input fields when none has the focus: Tab focuses
+    /// the first one, typing a number starts the first one with it.
+    fn dyn_keyboard(&mut self, ui: &egui::Ui) {
+        if self.dyn_input.key.is_none() || self.dyn_input.texts.is_empty() {
+            return;
+        }
+        let (tab, text) = ui.input(|i| {
+            let text = i.events.iter().find_map(|e| match e {
+                egui::Event::Text(t)
+                    if t.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-') =>
+                {
+                    Some(t.clone())
+                }
+                _ => None,
+            });
+            (i.key_pressed(Key::Tab), text)
+        });
+        if let Some(t) = text {
+            self.dyn_input.texts[0] = t;
+            self.dyn_input.focus = Some(0);
+        } else if tab {
+            self.dyn_input.focus = Some(0);
+        }
+    }
 }
 
 impl SketchEditor {
-    /// Scripted tool session (`draw:<tool>:x,y;…`); returns `true` if `spec` is one.
+    /// Scripted tool session (`draw:<tool>:x,y;…[:v1|v2]`); returns `true` if `spec` is
+    /// one.
     pub fn initial(&mut self, spec: &str) -> bool {
         match Script::parse(spec) {
             Some(s) => {
@@ -276,7 +915,24 @@ impl SketchEditor {
         if let Some(script) = &self.script {
             *cx.active_tool = Some(script.tool.id());
         }
+        let dim_mode = *cx.active_tool == Some(DIMENSION_TOOL);
         self.sync_tool(*cx.active_tool);
+        if !dim_mode {
+            if !self.dim_tool.picks().is_empty() || self.dim_preview.is_some() {
+                self.dim_tool.clear();
+                self.dim_preview = None;
+                self.sketcher.clear_preview();
+            }
+            if matches!(
+                self.editor,
+                Some(DimEditor {
+                    target: EditTarget::New(_),
+                    ..
+                })
+            ) {
+                self.editor = None;
+            }
+        }
         // Aperçus terminés par le worker depuis l'image précédente.
         self.sketcher.poll(&HostClient(&mut *cx.host));
         if self.cache.as_ref().is_none_or(|(r, _)| *r != cx.revision) {
@@ -306,6 +962,23 @@ impl SketchEditor {
             Some(s) => s,
             None => self.cache.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
         };
+        // Sélection changée ailleurs (arbre, propriétés) : la sélection multiple suit.
+        if self.written.as_ref() != Some(&*cx.selection) {
+            let sketch = cx
+                .selection
+                .object
+                .as_ref()
+                .and_then(|id| base.iter().position(|s| s.object_id == *id));
+            self.sel = match (sketch, cx.selection.entity) {
+                (Some(i), Some(e)) => vec![Hit {
+                    sketch: i,
+                    entity: e,
+                }],
+                _ => Vec::new(),
+            };
+            self.sel_dims.clear();
+            self.written = Some(cx.selection.clone());
+        }
         let frame = self.view.interact(ui, &base);
         let r = frame.response.clone();
         let sketch = Self::active_sketch(&base, cx.selection);
@@ -314,29 +987,91 @@ impl SketchEditor {
             snap: self.snap_settings(cx.prefs.show_grid, &opts),
         };
         let typing = ui.ctx().memory(|m| m.focused().is_some());
-        let esc = !typing && ui.input(|i| i.key_pressed(Key::Escape));
+        let (esc, enter, delete) = if typing {
+            (false, false, false)
+        } else {
+            ui.input(|i| {
+                (
+                    i.key_pressed(Key::Escape),
+                    i.key_pressed(Key::Enter),
+                    i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
+                )
+            })
+        };
+        if !typing {
+            self.dyn_keyboard(ui);
+        }
 
         // Scripted session (documentation captures).
+        let mut script_values = None;
         if let Some(script) = self.script.take() {
             let (clicks, rest) = script.points.split_at(script.points.len() - 1);
             for at in clicks {
                 self.tool_click(cx, &sk_for(cx, &sk), *at);
             }
             self.scripted_cursor = rest.first().copied();
+            script_values = Some(script.values);
         }
         let sk = sk_for(cx, &sk);
 
+        // Échap en cascade : valeur en cours, forme en cours, outil, sélection, esquisse.
         if esc || r.secondary_clicked {
-            if self.sketcher.finish() && self.sketcher.tool().is_none() {
-                *cx.active_tool = None;
+            if self.editor.take().is_some() {
+                self.sketcher.clear_preview();
+                self.dim_preview = None;
+            } else if dim_mode {
+                if self.dim_tool.picks().is_empty() {
+                    if esc {
+                        *cx.active_tool = None;
+                    }
+                } else {
+                    self.dim_tool.clear();
+                }
+                self.dim_preview = None;
+                self.sketcher.clear_preview();
+            } else if self.sketcher.tool().is_some() || self.sketcher.is_dragging() {
+                if self.sketcher.finish() && self.sketcher.tool().is_none() {
+                    *cx.active_tool = None;
+                }
+                self.dyn_input = DynInput::default();
+            } else if esc && (!self.sel.is_empty() || !self.sel_dims.is_empty()) {
+                self.clear_selection(cx, &base);
+            } else if esc {
+                self.finish = true;
             }
             self.scripted_cursor = None;
+        }
+        // Entrée hors saisie : termine la polyligne en cours, sinon l'esquisse.
+        if enter && self.editor.is_none() {
+            match self.sketcher.tool_state() {
+                Some(t) if !t.is_idle() => {
+                    if t.kind() == ToolKind::Line {
+                        self.sketcher.finish();
+                    }
+                }
+                _ if self.sketcher.is_dragging() || !self.dim_tool.picks().is_empty() => {}
+                _ => self.finish = true,
+            }
+        }
+        if delete && self.editor.is_none() && self.sketcher.tool().is_none() && !dim_mode {
+            self.delete_selection(cx, &base);
         }
         // A scripted cursor wins until the real pointer moves.
         if ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
             self.scripted_cursor = None;
         }
         let cursor = self.scripted_cursor.or(r.cursor_world.map(p2));
+        // A click in the view closes the value editor (cancel).
+        let editor_open = self.editor.is_some();
+        if editor_open && (r.clicked.is_some() || r.drag_started.is_some()) {
+            self.editor = None;
+            self.dim_preview = None;
+            self.sketcher.clear_preview();
+        }
+        let double_dim = (r.double_clicked && !editor_open)
+            .then_some(r.hovered_dim)
+            .flatten();
+
         if self.sketcher.tool().is_some() {
             if r.hovered_ui {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -361,35 +1096,44 @@ impl SketchEditor {
             {
                 self.tool_click(cx, &sk, p2(w));
             }
+        } else if dim_mode {
+            self.dimension_tool(cx, &base, &r, cursor, double_dim, editor_open);
         } else {
-            if let Some((_, Some(hit))) = r.drag_started
-                && let Some(scene) = base.get(hit.sketch)
-            {
-                let name = scene.name.clone();
-                self.sketcher
-                    .begin_drag(&HostClient(cx.host), &name, hit.entity);
-            }
-            if self.sketcher.is_dragging() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                if let Some(c) = r.cursor_world.map(p2) {
-                    self.sketcher
-                        .pointer_moved(&mut HostClient(cx.host), &sk, c);
+            self.selection_mode(cx, &base, &r, &sk, double_dim, editor_open);
+        }
+        if let Some(d) = double_dim
+            && self.editor.is_none()
+            && self.sketcher.tool().is_none()
+        {
+            self.edit_dimension(cx.host.doc(), &base, d);
+        }
+
+        // Saisie dynamique (après les clics : l'étape affichée est l'étape courante).
+        if let Some(values) = script_values {
+            // Valeurs tapées par un script de capture : remplies dans les champs.
+            let _ = self.dyn_input_ui(ui, cx.host.doc(), cursor);
+            for (i, v) in values.into_iter().enumerate() {
+                if let Some(t) = self.dyn_input.texts.get_mut(i) {
+                    *t = v;
                 }
-                if r.drag_stopped.is_some()
-                    && let Err(e) = self.sketcher.end_drag(&mut HostClient(cx.host))
-                {
-                    cx.toasts.push(ToastKind::Error, Msg::DragFailed.fmt(&[&e]));
-                }
             }
-            if let Some(click) = r.clicked {
-                *cx.selection = match click {
-                    Some(hit) => Selection {
-                        object: Some(base[hit.sketch].object_id.clone()),
-                        entity: Some(hit.entity),
-                    },
-                    None => Selection::default(),
-                };
+        }
+        let validate = self.dyn_input_ui(ui, cx.host.doc(), cursor);
+        if self.sketcher.tool().is_some() {
+            self.sketcher.refresh(&mut HostClient(cx.host), &sk);
+            if validate {
+                let r = self.sketcher.validate(&mut HostClient(cx.host), &sk);
+                self.report_click(cx, r);
             }
+        }
+        // Éditeur de valeur d'une cote.
+        let (ok, driven, cancel) = self.editor_ui(ui);
+        if ok || driven {
+            self.commit_editor(cx, driven);
+        } else if cancel {
+            self.editor = None;
+            self.dim_preview = None;
+            self.sketcher.clear_preview();
         }
 
         // Ghost scenes (rebuilt only when the previewed request changes).
@@ -414,15 +1158,338 @@ impl SketchEditor {
         {
             self.cache = Some((cx.host.revision(), sketch_scenes(cx.host.doc())));
         }
-        let scenes: Vec<SketchScene> = match (&self.ghost_scenes, self.sketcher.is_dragging()) {
+        let mut scenes: Vec<SketchScene> = match (&self.ghost_scenes, self.sketcher.is_dragging()) {
             (Some((_, g)), true) => g.clone(),
             _ => self.cache.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
         };
+        // Texte de cote en cours de déplacement : suit le curseur.
+        if let Some((d, Some(at))) = self.dim_drag
+            && let Some(a) = scenes
+                .get_mut(d.sketch)
+                .and_then(|s| s.dims.iter_mut().find(|a| a.constraint == d.constraint))
+        {
+            a.offset = Some((at.x - a.anchor.x, at.y - a.anchor.y));
+        }
 
-        // Tool overlay: ghost, inferred constraints, snap marker, guide.
+        let tools = self.tool_overlay(&scenes, &r);
+        let selected_sketch = cx
+            .selection
+            .object
+            .as_ref()
+            .and_then(|id| scenes.iter().position(|s| s.object_id == *id));
+        let chip_scene = selected_sketch.or((!scenes.is_empty()).then_some(0));
+        let tool_active = self.sketcher.tool().is_some() || self.sketcher.is_dragging();
+        // In selection mode, hovering a point explains that it can be dragged.
+        let hovering_point = r.hovered.is_some_and(|h| {
+            base.get(h.sketch).is_some_and(|s| {
+                s.prims
+                    .iter()
+                    .any(|p| p.entity == h.entity && matches!(p.geom, Geom::Point(_)))
+            })
+        });
+        let hint = if dim_mode {
+            if self.editor.is_some() {
+                Msg::SkDimValueHint
+            } else if self.dim_tool.picks().is_empty() {
+                Msg::SkHintDimension
+            } else {
+                Msg::SkHintDimensionPlace
+            }
+        } else if tool_active || hovering_point || !self.sel.is_empty() {
+            tool_hint(self.sketcher.tool(), self.sketcher.is_dragging())
+        } else {
+            Msg::ViewportHint
+        };
+        let overlay = ViewOverlay {
+            chip: chip_scene.map(|i| {
+                let s = &scenes[i];
+                (
+                    format!("{} · {}", s.name, status_label(s.status)),
+                    status_color(&cx.theme.viewport, s.status),
+                )
+            }),
+            hint: Some(hint.text().into()),
+            empty: (scenes.is_empty() && !tool_active).then(|| {
+                (
+                    Msg::ViewportEmpty.text().to_string(),
+                    Msg::ViewportEmptyHint.text().to_string(),
+                )
+            }),
+            coordinates: true,
+        };
+        let highlight = Highlight {
+            hovered: None,
+            selected: self.sel.first().copied(),
+            selected_sketch,
+            also_selected: self.sel.iter().skip(1).copied().collect(),
+            hovered_dim: None,
+            selected_dims: self.sel_dims.clone(),
+        };
+        self.view.paint(
+            ui, &frame, &scenes, cx.theme, &opts, highlight, &overlay, &tools,
+        );
+        // Barre d'actions de la sélection (contraintes, cote, suppression).
+        if !dim_mode && self.sketcher.tool().is_none() && !self.sketcher.is_dragging() {
+            self.selection_bar(ui, cx, frame.rect, &scenes);
+        }
+        if self.sketcher.is_dragging() || self.dim_drag.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if dim_mode && r.hovered_ui && r.hovered.is_none() && r.hovered_dim.is_none() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        if self.sketcher.is_dragging()
+            || self.scripted_cursor.is_some()
+            || self.boxing.is_some()
+            || self.dim_drag.is_some()
+        {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Smart dimension tool: picks, ghost, placement, value editor.
+    fn dimension_tool(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        base: &[SketchScene],
+        r: &gustave_canvas2d::ViewResponse,
+        cursor: Option<Point2>,
+        double_dim: Option<DimHit>,
+        editor_open: bool,
+    ) {
+        if editor_open {
+            return;
+        }
+        let model = |name: &str| sketch_of(cx.host.doc(), name);
+        if let Some(click) = r.clicked {
+            match (click, r.clicked_dim) {
+                (_, Some(d)) if double_dim.is_none() && self.dim_tool.picks().is_empty() => {
+                    self.edit_dimension(cx.host.doc(), base, d);
+                }
+                (Some(hit), _) => {
+                    if let Some(scene) = base.get(hit.sketch)
+                        && let Some(s) = model(&scene.name)
+                    {
+                        self.dim_tool.pick(&scene.name, &s, hit.entity);
+                        self.dim_preview = None;
+                    }
+                }
+                (None, _) => {
+                    let s = self.dim_tool.sketch().and_then(model);
+                    if let (Some(s), Some(c)) = (s, cursor)
+                        && let Some(p) = self.dim_tool.request(&s, c, None, false)
+                    {
+                        let measured = infer_dimension(&s, &p.entities, p.kind)
+                            .ok()
+                            .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
+                        let (text, angular) = match measured {
+                            Some((v, a)) => (measured_text(v, a), a),
+                            None => (String::new(), false),
+                        };
+                        self.editor = Some(DimEditor {
+                            sketch: p.sketch.clone(),
+                            target: EditTarget::New(p),
+                            at: c,
+                            text,
+                            angular,
+                            over: false,
+                            error: None,
+                            focus: true,
+                        });
+                        return;
+                    }
+                }
+            }
+        }
+        // Fantôme : la cote (de référence, pour ne jamais échouer) suit le curseur.
+        let s = self.dim_tool.sketch().and_then(model);
+        match (s, cursor) {
+            (Some(s), Some(c)) => match self.dim_tool.request(&s, c, None, true) {
+                Some(p) => {
+                    let j = p.to_json();
+                    if self.dim_preview.as_ref() != Some(&j) {
+                        self.sketcher.preview_op(
+                            &mut HostClient(cx.host),
+                            "sketch.dimension",
+                            j.clone(),
+                            &p.sketch,
+                        );
+                        self.dim_preview = Some(j);
+                    }
+                }
+                None => {
+                    if self.dim_preview.take().is_some() {
+                        self.sketcher.clear_preview();
+                    }
+                }
+            },
+            _ => {
+                if self.dim_preview.take().is_some() {
+                    self.sketcher.clear_preview();
+                }
+            }
+        }
+    }
+
+    /// Selection mode: (multiple) selection, box selection, dragging points and dimension
+    /// texts.
+    fn selection_mode(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        base: &[SketchScene],
+        r: &gustave_canvas2d::ViewResponse,
+        sk: &SketchContext,
+        double_dim: Option<DimHit>,
+        editor_open: bool,
+    ) {
+        let add = r.modifiers.shift || r.modifiers.command || r.modifiers.ctrl;
+        if let Some((start, hit)) = r.drag_started
+            && !editor_open
+        {
+            match (hit, r.drag_start_dim, r.drag_start_entity) {
+                (Some(hit), _, _) => {
+                    if let Some(scene) = base.get(hit.sketch) {
+                        let name = scene.name.clone();
+                        self.sketcher
+                            .begin_drag(&HostClient(cx.host), &name, hit.entity);
+                    }
+                }
+                (None, Some(d), _) => self.dim_drag = Some((d, None)),
+                (None, None, None) => self.boxing = Some(p2(start)),
+                _ => {}
+            }
+        }
+        if self.sketcher.is_dragging() {
+            if let Some(c) = r.cursor_world.map(p2) {
+                self.sketcher.pointer_moved(&mut HostClient(cx.host), sk, c);
+            }
+            if r.drag_stopped.is_some()
+                && let Err(e) = self.sketcher.end_drag(&mut HostClient(cx.host))
+            {
+                cx.toasts.push(ToastKind::Error, Msg::DragFailed.fmt(&[&e]));
+            }
+        }
+        if let Some((d, _)) = self.dim_drag {
+            self.dim_drag = Some((d, r.cursor_world.map(p2)));
+            if let Some(w) = r.drag_stopped {
+                self.dim_drag = None;
+                if let Some(scene) = base.get(d.sketch) {
+                    let params = json!({"sketch": scene.name, "constraint": d.constraint,
+                                        "at": [w.0, w.1]});
+                    if let Err(e) =
+                        cx.host
+                            .execute("sketch.dimension.place", params, ExecOptions::default())
+                    {
+                        cx.toasts.push(ToastKind::Error, Msg::DragFailed.fmt(&[&e]));
+                    }
+                }
+            }
+        }
+        if let (Some(a), Some(w)) = (self.boxing, r.drag_stopped) {
+            self.boxing = None;
+            self.box_select(cx, base, a, p2(w), add);
+        }
+        if self.boxing.is_some()
+            && !r.dragging
+            && r.drag_started.is_none()
+            && r.drag_stopped.is_none()
+        {
+            self.boxing = None;
+        }
+        if double_dim.is_some() || editor_open {
+            return;
+        }
+        if let Some(d) = r.clicked_dim {
+            if add {
+                match self.sel_dims.iter().position(|x| *x == d) {
+                    Some(i) => {
+                        self.sel_dims.remove(i);
+                    }
+                    None => self.sel_dims.push(d),
+                }
+            } else {
+                self.sel.clear();
+                self.sel_dims = vec![d];
+            }
+            self.write_selection(cx, base);
+        } else if let Some(click) = r.clicked {
+            match click {
+                Some(hit) if add => {
+                    match self.sel.iter().position(|x| *x == hit) {
+                        Some(i) => {
+                            self.sel.remove(i);
+                        }
+                        None => self.sel.push(hit),
+                    }
+                    self.write_selection(cx, base);
+                }
+                Some(hit) => {
+                    self.sel = vec![hit];
+                    self.sel_dims.clear();
+                    self.write_selection(cx, base);
+                }
+                None if add => {}
+                None => {
+                    self.sel.clear();
+                    self.sel_dims.clear();
+                    *cx.selection = Selection::default();
+                    self.written = Some(cx.selection.clone());
+                }
+            }
+        }
+    }
+
+    /// Box selection in the active sketch (window left to right, crossing right to left).
+    fn box_select(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        scenes: &[SketchScene],
+        a: Point2,
+        b: Point2,
+        add: bool,
+    ) {
+        let i = cx
+            .selection
+            .object
+            .as_ref()
+            .and_then(|id| scenes.iter().position(|s| s.object_id == *id))
+            .or((!scenes.is_empty()).then_some(0));
+        let Some(i) = i else {
+            return;
+        };
+        let hits: Vec<Hit> = box_select(&scenes[i], a, b)
+            .into_iter()
+            .map(|entity| Hit { sketch: i, entity })
+            .collect();
+        if !add {
+            self.sel.clear();
+            self.sel_dims.clear();
+        }
+        for h in hits {
+            if !self.sel.contains(&h) {
+                self.sel.push(h);
+            }
+        }
+        if self.sel.is_empty() && self.sel_dims.is_empty() {
+            *cx.selection = Selection {
+                object: Some(scenes[i].object_id.clone()),
+                entity: None,
+            };
+            self.written = Some(cx.selection.clone());
+        } else {
+            self.write_selection(cx, scenes);
+        }
+    }
+
+    /// Tool overlay: ghost, inferred constraints, snap marker, guide, picks, selection
+    /// box.
+    fn tool_overlay(
+        &self,
+        scenes: &[SketchScene],
+        r: &gustave_canvas2d::ViewResponse,
+    ) -> ToolOverlay {
         let mut tools = ToolOverlay::default();
         if let (Some(g), Some((_, gs))) = (self.sketcher.ghost(), &self.ghost_scenes)
-            && g.op == "sketch.draw"
+            && (g.op == "sketch.draw" || g.op == "sketch.dimension")
         {
             ghost_overlay(g, gs, &mut tools);
         }
@@ -454,63 +1521,122 @@ impl SketchEditor {
         if let Some(t) = self.sketcher.tool_state() {
             tools.placed = t.placed().iter().map(|p| p.at).collect();
         }
+        if let Some(scene) = self
+            .dim_tool
+            .sketch()
+            .and_then(|n| scenes.iter().find(|s| s.name == n))
+        {
+            tools.picked = scene
+                .prims
+                .iter()
+                .filter(|p| self.dim_tool.picks().contains(&p.entity))
+                .cloned()
+                .collect();
+        }
+        if let (Some(a), Some((_, b))) = (self.boxing, r.drag_box) {
+            tools.selection_box = Some((a, p2(b)));
+        }
+        tools
+    }
 
-        let selected_sketch = cx
-            .selection
-            .object
-            .as_ref()
-            .and_then(|id| scenes.iter().position(|s| s.object_id == *id));
-        let selected = selected_sketch.and_then(|i| {
-            cx.selection.entity.map(|e| Hit {
-                sketch: i,
-                entity: e,
-            })
-        });
-        let chip_scene = selected_sketch.or((!scenes.is_empty()).then_some(0));
-        let tool_active = self.sketcher.tool().is_some() || self.sketcher.is_dragging();
-        // In selection mode, hovering a point explains that it can be dragged.
-        let hovering_point = r.hovered.is_some_and(|h| {
-            base.get(h.sketch).is_some_and(|s| {
-                s.prims
-                    .iter()
-                    .any(|p| p.entity == h.entity && matches!(p.geom, Geom::Point(_)))
-            })
-        });
-        let overlay = ViewOverlay {
-            chip: chip_scene.map(|i| {
-                let s = &scenes[i];
-                (
-                    format!("{} · {}", s.name, status_label(s.status)),
-                    status_color(&cx.theme.viewport, s.status),
-                )
-            }),
-            hint: Some(if tool_active || hovering_point {
-                tool_hint(self.sketcher.tool(), self.sketcher.is_dragging())
-                    .text()
-                    .into()
-            } else {
-                Msg::ViewportHint.text().into()
-            }),
-            empty: (scenes.is_empty() && !tool_active).then(|| {
-                (
-                    Msg::ViewportEmpty.text().to_string(),
-                    Msg::ViewportEmptyHint.text().to_string(),
-                )
-            }),
-            coordinates: true,
+    /// Floating bar of the actions available for the selection (E-31/E-32 in 2D).
+    fn selection_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        cx: &mut ViewportContext<'_>,
+        rect: egui::Rect,
+        scenes: &[SketchScene],
+    ) {
+        let Some((name, ents, dims)) = self.selection_in(scenes) else {
+            return;
         };
-        let highlight = Highlight {
-            hovered: None,
-            selected,
-            selected_sketch,
+        let Some(s) = sketch_of(cx.host.doc(), &name) else {
+            return;
         };
-        self.view.paint(
-            ui, &frame, &scenes, cx.theme, &opts, highlight, &overlay, &tools,
-        );
-        if self.sketcher.is_dragging() || self.scripted_cursor.is_some() {
-            ui.ctx().request_repaint();
+        let kinds: Vec<(ConstrainKind, Msg)> = if ents.is_empty() {
+            Vec::new()
+        } else {
+            CONSTRAIN_KINDS
+                .iter()
+                .copied()
+                .filter(|(k, _)| constraints_for(&s, *k, &ents).is_ok_and(|v| !v.is_empty()))
+                .collect()
+        };
+        let can_dim = !ents.is_empty() && infer_dimension(&s, &ents, DimensionKind::Auto).is_ok();
+        let mut action: Option<Action> = None;
+        egui::Area::new(egui::Id::unique("sk-selection-bar"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 44.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_max_width(rect.width() - 40.0);
+                        ui.label(
+                            egui::RichText::new(
+                                Msg::SkSelection.fmt(&[&(ents.len() + dims.len())]),
+                            )
+                            .weak(),
+                        );
+                        for (k, label) in &kinds {
+                            if Button::new(label.text()).height(24.0).show(ui).clicked() {
+                                action = Some(Action::Constrain(*k));
+                            }
+                        }
+                        if can_dim
+                            && Button::new(Msg::SkDimensionSelection.text())
+                                .icon(gustave_widgets::Icon::Dimension)
+                                .height(24.0)
+                                .show(ui)
+                                .clicked()
+                        {
+                            action = Some(Action::Dimension);
+                        }
+                        if Button::new(Msg::SkDeleteSelection.text())
+                            .icon(gustave_widgets::Icon::Erase)
+                            .height(24.0)
+                            .show(ui)
+                            .clicked()
+                        {
+                            action = Some(Action::Delete);
+                        }
+                    });
+                });
+            });
+        match action {
+            Some(Action::Constrain(kind)) => {
+                let p = ConstrainParams {
+                    sketch: name,
+                    kind,
+                    entities: ents,
+                };
+                if let Err(e) =
+                    cx.host
+                        .execute("sketch.constrain", p.to_json(), ExecOptions::default())
+                {
+                    cx.toasts
+                        .push(ToastKind::Error, Msg::SkConstrainFailed.fmt(&[&e]));
+                }
+            }
+            Some(Action::Dimension) => {
+                self.dim_tool.clear();
+                for e in &ents {
+                    self.dim_tool.pick(&name, &s, *e);
+                }
+                *cx.active_tool = Some(DIMENSION_TOOL);
+            }
+            Some(Action::Delete) => self.delete_selection(cx, scenes),
+            None => {}
         }
     }
+}
+
+/// Action of the selection bar.
+#[derive(Debug, Clone, Copy)]
+enum Action {
+    Constrain(ConstrainKind),
+    Dimension,
+    Delete,
 }
 
 /// The sketch context, updated with the selection (a sketch may have just been created).
@@ -545,6 +1671,8 @@ mod tests {
         tool: Option<&'static str>,
         toasts: Toasts,
         prefs: Preferences,
+        /// Keyboard modifiers held during the next frames.
+        mods: Modifiers,
     }
 
     impl Harness {
@@ -559,13 +1687,16 @@ mod tests {
                 tool,
                 toasts: Toasts::default(),
                 prefs: Preferences::default(),
+                mods: Modifiers::NONE,
             }
         }
 
         fn frame(&mut self, events: Vec<Event>) {
+            let mut all = vec![Event::ModifiersChanged(self.mods)];
+            all.extend(events);
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                events,
+                events: all,
                 ..RawInput::default()
             };
             let theme = gustave_design_tokens::Theme::light();
@@ -577,6 +1708,7 @@ mod tests {
                 tool,
                 toasts,
                 prefs,
+                mods: _,
             } = self;
             let mut out = ctx.run_ui(input, |ui| {
                 egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -607,8 +1739,48 @@ mod tests {
                 pos: at,
                 button,
                 pressed,
-                modifiers: Modifiers::NONE,
+                modifiers: self.mods,
             }]);
+        }
+
+        fn text(&mut self, t: &str) {
+            self.frame(vec![Event::Text(t.to_string())]);
+        }
+
+        /// Press at `a`, move to `b` in two steps, release.
+        fn drag(&mut self, a: egui::Pos2, b: egui::Pos2) {
+            self.frame(vec![Event::PointerMoved(a)]);
+            self.button(a, PointerButton::Primary, true);
+            let mid = pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            self.frame(vec![Event::PointerMoved(mid)]);
+            self.frame(vec![Event::PointerMoved(b)]);
+            self.button(b, PointerButton::Primary, false);
+        }
+
+        fn exec(&mut self, op: &str, params: serde_json::Value) -> serde_json::Value {
+            self.host
+                .execute(op, params, ExecOptions::default())
+                .unwrap_or_else(|e| panic!("{op}: {e}"))
+                .result
+        }
+
+        fn sketch_named(&self, name: &str) -> gustave_sketch::Sketch {
+            gustave_sketch_tools::sketch_of(self.host.doc(), name).expect("sketch")
+        }
+
+        /// Screen position of the text of a dimension.
+        fn dim_label(&self, constraint: u32) -> egui::Pos2 {
+            let scenes = sketch_scenes(self.host.doc());
+            let d = scenes
+                .iter()
+                .flat_map(|s| s.dims.iter())
+                .find(|d| d.constraint == constraint)
+                .expect("dimension");
+            pos(dimension_layout(d, &self.wb.view.transform).text_pos)
+        }
+
+        fn undo_count(&self) -> usize {
+            self.host.doc().undo_labels().len()
         }
 
         fn click(&mut self, at: egui::Pos2, button: PointerButton) {
@@ -751,5 +1923,284 @@ mod tests {
         assert!(Script::parse("draw:spline:0,0").is_none());
         assert!(Script::parse("draw:line:0,a").is_none());
         assert!(Script::parse("palette").is_none());
+    }
+
+    fn line_len(s: &gustave_sketch::Sketch, id: u32) -> f64 {
+        let (a, b) = s
+            .line(gustave_sketch::LineId(gustave_sketch::EntityId(id)))
+            .expect("line");
+        a.distance(b)
+    }
+
+    fn rect_size(s: &gustave_sketch::Sketch) -> (f64, f64) {
+        let (mut lo, mut hi) = (
+            Point2::new(f64::MAX, f64::MAX),
+            Point2::new(f64::MIN, f64::MIN),
+        );
+        for (id, _) in s.entities() {
+            if let Ok(p) = s.point(gustave_sketch::PointId(id)) {
+                lo = Point2::new(lo.x.min(p.x), lo.y.min(p.y));
+                hi = Point2::new(hi.x.max(p.x), hi.y.max(p.y));
+            }
+        }
+        (hi.x - lo.x, hi.y - lo.y)
+    }
+
+    fn dim_props(h: &Harness, sketch: &str) -> Vec<(String, String)> {
+        let o = h.host.doc().by_name(sketch).expect("sketch");
+        o.props
+            .iter()
+            .filter(|(k, _)| k.starts_with("dim_"))
+            .map(|(k, v)| {
+                let v = match v {
+                    Value::Expr(e) => e.clone(),
+                    other => format!("{other:?}"),
+                };
+                (k.clone(), v)
+            })
+            .collect()
+    }
+
+    /// Draws a 40 × 20 rectangle by typing its size in the dynamic input fields.
+    fn typed_rectangle() -> Harness {
+        let mut h = Harness::new(Some("rectangle"));
+        h.frame(Vec::new());
+        let a = h.screen(0.0, 0.0);
+        h.click(a, PointerButton::Primary);
+        assert_eq!(h.host.doc().undo_labels(), ["Create Sketch1"]);
+        // Cursor somewhere up right: the fields follow it with the live size.
+        h.frame(vec![Event::PointerMoved(h.screen(30.0, 15.0))]);
+        assert_eq!(
+            h.wb.sketcher.tool_state().expect("tool").input_fields(),
+            [InputField::Width, InputField::Height]
+        );
+        // Typing a number starts the first field; Tab goes to the next one.
+        h.text("40");
+        assert_eq!(h.wb.dyn_input.texts, ["40", ""]);
+        h.key(Key::Tab);
+        h.text("20");
+        assert_eq!(h.wb.dyn_input.texts, ["40", "20"]);
+        // The ghost already has the typed size.
+        let g = h.wb.sketcher.ghost().expect("ghost");
+        let gs = gustave_sketch_tools::sketch_of(&g.doc, "Sketch1").expect("ghost sketch");
+        let (w, hh) = rect_size(&gs);
+        assert!(
+            (w - 40.0).abs() < 1e-6 && (hh - 20.0).abs() < 1e-6,
+            "{w} × {hh}"
+        );
+        assert_eq!(h.sketch().entities().count(), 0, "nothing applied yet");
+        // Enter validates: one undo step, driving dimensions.
+        h.key(Key::Enter);
+        h
+    }
+
+    #[test]
+    fn typed_rectangle_becomes_driving_dimensions_in_one_step() {
+        let h = typed_rectangle();
+        assert_eq!(
+            h.host.doc().undo_labels(),
+            ["Create Sketch1", "Draw rectangle (Sketch1)"]
+        );
+        let (w, hh) = rect_size(&h.sketch());
+        assert!(
+            (w - 40.0).abs() < 1e-6 && (hh - 20.0).abs() < 1e-6,
+            "{w} × {hh}"
+        );
+        let dims: Vec<String> = dim_props(&h, "Sketch1")
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(dims, ["40 mm", "20 mm"]);
+        // The tool stays active, the fields are reset for the next rectangle.
+        assert_eq!(h.tool, Some("rectangle"));
+        assert!(h.wb.sketcher.typed().is_empty());
+        assert!(!h.wb.finish);
+    }
+
+    #[test]
+    fn typed_sessions_are_deterministic() {
+        let a = typed_rectangle();
+        let b = typed_rectangle();
+        let sketch = |h: &Harness| h.host.doc().by_name("Sketch1").expect("s").props.clone();
+        assert_eq!(sketch(&a), sketch(&b));
+    }
+
+    #[test]
+    fn editing_a_dimension_in_place_moves_the_geometry_in_one_step() {
+        let mut h = typed_rectangle();
+        h.tool = None;
+        h.frame(Vec::new());
+        let (key, _) = dim_props(&h, "Sketch1")[0].clone();
+        let id: u32 = key.trim_start_matches("dim_").parse().expect("id");
+        // Double click on the width text: in-place editor with the driving expression.
+        let at = h.dim_label(id);
+        h.click(at, PointerButton::Primary);
+        h.click(at, PointerButton::Primary);
+        let ed = h.wb.editor.as_ref().expect("editor");
+        assert_eq!(ed.text, "40 mm");
+        let before = h.undo_count();
+        h.wb.editor.as_mut().expect("editor").text = "55".into();
+        h.frame(Vec::new());
+        h.key(Key::Enter);
+        assert!(h.wb.editor.is_none());
+        assert_eq!(h.undo_count(), before + 1, "one undo step");
+        let (w, hh) = rect_size(&h.sketch());
+        assert!(
+            (w - 55.0).abs() < 1e-6 && (hh - 20.0).abs() < 1e-6,
+            "{w} × {hh}"
+        );
+        assert_eq!(dim_props(&h, "Sketch1")[0].1, "55 mm");
+        h.host.undo().expect("undo");
+        let (w, _) = rect_size(&h.sketch());
+        assert!((w - 40.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn dimension_tool_links_a_line_to_a_parameter() {
+        let mut h = Harness::new(Some(DIMENSION_TOOL));
+        h.exec(
+            "core.parameter.set",
+            json!({"name": "Longueur", "value": "30 mm"}),
+        );
+        h.exec("sketch.create", json!({"name": "S"}));
+        let d = h.exec(
+            "sketch.draw",
+            json!({"sketch": "S", "shape": {"line": {"start": [0, 0], "end": [25, 10]}}}),
+        );
+        let line = d["entities"][0].as_u64().expect("line") as u32;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        // Pick the line, then click in empty space below it: value editor.
+        h.click(h.screen(12.5, 5.0), PointerButton::Primary);
+        assert_eq!(h.wb.dim_tool.picks(), [line]);
+        h.frame(vec![Event::PointerMoved(h.screen(28.0, -3.0))]);
+        h.frame(Vec::new());
+        let g = h.wb.sketcher.ghost().expect("ghost dimension");
+        assert_eq!(g.op, "sketch.dimension");
+        h.click(h.screen(28.0, -3.0), PointerButton::Primary);
+        let ed = h.wb.editor.as_ref().expect("editor");
+        assert!(ed.text.ends_with(" mm"), "{}", ed.text);
+        h.wb.editor.as_mut().expect("editor").text = "Longueur".into();
+        h.frame(Vec::new());
+        let before = h.undo_count();
+        h.key(Key::Enter);
+        assert!(h.wb.editor.is_none(), "{:?}", h.wb.editor);
+        assert_eq!(h.undo_count(), before + 1);
+        assert!((line_len(&h.sketch_named("S"), line) - 30.0).abs() < 1e-6);
+        // The parameter changes: the line follows.
+        h.exec(
+            "core.parameter.set",
+            json!({"name": "Longueur", "value": "45 mm"}),
+        );
+        assert!((line_len(&h.sketch_named("S"), line) - 45.0).abs() < 1e-6);
+        // Esc leaves the tool, Esc again finishes the sketch.
+        h.key(Key::Escape);
+        assert_eq!(h.tool, None);
+        h.key(Key::Escape);
+        assert!(h.wb.take_finish_request());
+    }
+
+    #[test]
+    fn over_constraining_dimension_is_offered_as_a_reference() {
+        let mut h = typed_rectangle();
+        h.tool = Some(DIMENSION_TOOL);
+        h.frame(Vec::new());
+        // The top line: its length is already fixed by the width and the H/V constraints.
+        h.click(h.screen(20.0, 20.0), PointerButton::Primary);
+        assert_eq!(h.wb.dim_tool.picks().len(), 1);
+        h.frame(vec![Event::PointerMoved(h.screen(20.0, 30.0))]);
+        h.click(h.screen(20.0, 30.0), PointerButton::Primary);
+        assert!(h.wb.editor.is_some());
+        let before = h.undo_count();
+        h.frame(Vec::new());
+        h.key(Key::Enter);
+        let ed = h.wb.editor.as_ref().expect("still open");
+        assert!(ed.over, "{ed:?}");
+        assert_eq!(h.undo_count(), before, "nothing applied");
+        // Enter again: reference (driven) dimension.
+        h.wb.editor.as_mut().expect("editor").focus = true;
+        h.frame(Vec::new());
+        h.key(Key::Enter);
+        assert!(h.wb.editor.is_none());
+        assert_eq!(h.undo_count(), before + 1);
+        let s = h.sketch();
+        assert_eq!(s.driven().len(), 1);
+    }
+
+    #[test]
+    fn box_selection_window_crossing_and_multiple_delete() {
+        let mut h = Harness::new(None);
+        h.exec("sketch.create", json!({"name": "S"}));
+        let r = h.exec(
+            "sketch.draw",
+            json!({"sketch": "S", "shape": {"rectangle": {"corner": [0, 0], "opposite": [40, 20]}}}),
+        );
+        let c = h.exec(
+            "sketch.draw",
+            json!({"sketch": "S", "shape": {"circle": {"center": [70, 10], "radius": 5}}}),
+        );
+        let lines: Vec<u32> = r["entities"].as_array().expect("ids")[..4]
+            .iter()
+            .map(|v| v.as_u64().expect("id") as u32)
+            .collect();
+        let circle = c["entities"][0].as_u64().expect("circle") as u32;
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        // Window (left to right) around the rectangle only.
+        h.drag(h.screen(-5.0, 25.0), h.screen(45.0, -5.0));
+        let sel: Vec<u32> = h.wb.sel.iter().map(|x| x.entity).collect();
+        assert!(lines.iter().all(|l| sel.contains(l)), "{sel:?}");
+        assert!(!sel.contains(&circle));
+        // Crossing (right to left) touching the circle and the rectangle's right side.
+        h.drag(h.screen(68.0, 30.0), h.screen(38.0, 12.0));
+        let sel: Vec<u32> = h.wb.sel.iter().map(|x| x.entity).collect();
+        assert!(sel.contains(&circle), "{sel:?}");
+        assert!(sel.contains(&lines[1]), "right side touched: {sel:?}");
+        assert!(!sel.contains(&lines[3]), "left side not touched: {sel:?}");
+        // Shift+click adds the left side.
+        h.mods = Modifiers::SHIFT;
+        h.click(h.screen(0.0, 10.0), PointerButton::Primary);
+        h.mods = Modifiers::NONE;
+        assert!(h.wb.sel.iter().any(|x| x.entity == lines[3]));
+        // Delete: one undo step for everything selected.
+        let before = h.undo_count();
+        h.key(Key::Delete);
+        assert_eq!(h.undo_count(), before + 1);
+        let s = h.sketch_named("S");
+        assert!(s.entity(gustave_sketch::EntityId(circle)).is_none());
+        assert!(s.entity(gustave_sketch::EntityId(lines[1])).is_none());
+        assert!(s.entity(gustave_sketch::EntityId(lines[0])).is_some());
+        assert!(h.wb.sel.is_empty());
+    }
+
+    #[test]
+    fn enter_with_nothing_in_progress_finishes_the_sketch() {
+        let mut h = Harness::new(Some("line"));
+        h.frame(Vec::new());
+        h.click(h.screen(0.0, 0.0), PointerButton::Primary);
+        // A polyline in progress: Enter ends it, the sketch stays open.
+        h.key(Key::Enter);
+        assert!(!h.wb.take_finish_request());
+        assert!(h.wb.sketcher.tool_state().is_some_and(|t| t.is_idle()));
+        h.key(Key::Enter);
+        assert!(h.wb.take_finish_request());
+    }
+
+    #[test]
+    fn typed_script_values_fill_the_fields() {
+        let s = Script::parse("draw:rectangle:0,0;35,18:40|20").expect("script");
+        assert_eq!(s.values, ["40", "20"]);
+        let mut h = Harness::new(None);
+        assert!(h.wb.initial("draw:rectangle:0,0;35,18:40|20"));
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert_eq!(h.wb.dyn_input.texts, ["40", "20"]);
+        let g = h.wb.sketcher.ghost().expect("ghost");
+        let gs = gustave_sketch_tools::sketch_of(&g.doc, "Sketch1").expect("ghost sketch");
+        let (w, hh) = rect_size(&gs);
+        assert!(
+            (w - 40.0).abs() < 1e-6 && (hh - 20.0).abs() < 1e-6,
+            "{w} × {hh}"
+        );
     }
 }

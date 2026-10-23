@@ -153,41 +153,57 @@ pub fn sketch_section(
         ConstraintStatus::Under(_) if suggestions.is_empty() => {
             small(ui, Msg::SketchSuggestNone.text());
         }
+        // Suggestions discrètes (E-14) : repliées par défaut, la couleur des entités suffit
+        // à voir ce qui reste libre.
         ConstraintStatus::Under(_) => {
-            small(ui, Msg::SketchSuggestionsHint.text());
-            for s in suggestions {
-                ui.horizontal(|ui| {
-                    if Button::new(Msg::SketchSuggestApply.text())
-                        .height(22.0)
-                        .show(ui)
-                        .clicked()
-                    {
-                        requests.push(ShellRequest::Execute {
-                            op: "sketch.add_constraint".into(),
-                            params: suggestion_params(&o.name, s),
-                        });
-                    }
-                    text(ui, suggestion_label(s));
-                });
-            }
-            if suggestions.len() > 1
-                && Button::new(Msg::SketchSuggestApplyAll.text())
-                    .primary()
-                    .height(24.0)
-                    .show(ui)
-                    .clicked()
-            {
-                let steps: Vec<serde_json::Value> = suggestions
-                    .iter()
-                    .map(|s| json!({"op": "sketch.add_constraint", "params": suggestion_params(&o.name, s)}))
-                    .collect();
-                requests.push(ShellRequest::Execute {
-                    op: "core.batch".into(),
-                    params: json!({"label": Msg::SketchSuggestApplyAll.text(), "steps": steps}),
-                });
-            }
+            egui::CollapsingHeader::new(Msg::SkSuggestions.fmt(&[&suggestions.len()]))
+                .id_salt(("sketch-suggestions", o.id.to_string()))
+                .default_open(false)
+                .show(ui, |ui| suggestions_list(ui, o, suggestions, requests));
         }
         _ => {}
+    }
+}
+
+fn suggestions_list(
+    ui: &mut egui::Ui,
+    o: &Object,
+    suggestions: &[Suggestion],
+    requests: &mut Vec<ShellRequest>,
+) {
+    small(ui, Msg::SketchSuggestionsHint.text());
+    for s in suggestions {
+        ui.horizontal(|ui| {
+            if Button::new(Msg::SketchSuggestApply.text())
+                .height(22.0)
+                .show(ui)
+                .clicked()
+            {
+                requests.push(ShellRequest::Execute {
+                    op: "sketch.add_constraint".into(),
+                    params: suggestion_params(&o.name, s),
+                });
+            }
+            text(ui, suggestion_label(s));
+        });
+    }
+    if suggestions.len() > 1
+        && Button::new(Msg::SketchSuggestApplyAll.text())
+            .primary()
+            .height(24.0)
+            .show(ui)
+            .clicked()
+    {
+        let steps: Vec<serde_json::Value> = suggestions
+            .iter()
+            .map(
+                |s| json!({"op": "sketch.add_constraint", "params": suggestion_params(&o.name, s)}),
+            )
+            .collect();
+        requests.push(ShellRequest::Execute {
+            op: "core.batch".into(),
+            params: json!({"label": Msg::SketchSuggestApplyAll.text(), "steps": steps}),
+        });
     }
 }
 
