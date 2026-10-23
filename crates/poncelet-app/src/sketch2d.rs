@@ -1723,6 +1723,7 @@ mod tests {
                         toasts,
                         dialog: None,
                         requests: &mut Vec::new(),
+                        commands: &[],
                     };
                     wb.show(ui, &mut cx);
                 });

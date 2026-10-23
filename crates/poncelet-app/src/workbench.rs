@@ -42,17 +42,25 @@ use gustave_design_tokens::typography;
 use gustave_document::{Document, ObjectId};
 use gustave_shell::doc_view::value_text;
 use gustave_shell::{
-    ObjectPresenter, PreviewKind, Selection, ShellRequest, ViewportContext, Workbench,
+    EditDialog, ObjectPresenter, PreviewKind, Selection, ShellRequest, ViewportContext, Workbench,
 };
 use gustave_viewport::{
-    CubeLabels, Element, Highlight, ItemStyle, Pick, Projection, Scene, SceneItem, StandardView,
-    Vec3, ViewStyle, Viewport3d,
+    BoxSelection, CubeLabels, Element, Highlight, ItemStyle, Navigation, Pick, PickFilter,
+    Projection, Scene, SceneItem, StandardView, Vec3, ViewFrame, ViewStyle, Viewport3d,
+    pick_in_rect,
 };
 use gustave_widgets::controls::{self, Button};
 use gustave_widgets::toast::ToastKind;
 use gustave_widgets::{Icon, Msg};
 use serde_json::{Value as Json, json};
 use std::collections::{HashMap, HashSet};
+
+/// Tool-bar command leaving the sketch for the 3D part (doc 17 E-13); the sketch mode
+/// may send it too (`ShellRequest::Command`).
+pub const FINISH_SKETCH: &str = "ui.sketch.finish";
+
+/// Tool-bar command showing the parameter table (doc 17 E-22).
+pub const SHOW_PARAMETERS: &str = "ui.parameters.show";
 
 /// What the central area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +85,50 @@ pub enum PickedKind {
     Axis,
     /// A construction point.
     Point,
+    /// A whole body (selection filter « Bodies »).
+    Body,
+}
+
+/// Selection filter of the 3D view (doc 17 E-31): what clicks and rectangles take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelFilter {
+    /// Faces and edges (construction objects are always pickable).
+    #[default]
+    All,
+    /// Faces only.
+    Faces,
+    /// Edges only.
+    Edges,
+    /// Whole bodies.
+    Bodies,
+}
+
+impl SelFilter {
+    /// Every filter, in the order of the overlay.
+    pub const ALL: [SelFilter; 4] = [
+        SelFilter::All,
+        SelFilter::Faces,
+        SelFilter::Edges,
+        SelFilter::Bodies,
+    ];
+
+    /// Label of the overlay.
+    pub fn label(self) -> Msg {
+        match self {
+            SelFilter::All => Msg::FilterAll,
+            SelFilter::Faces => Msg::FilterFaces,
+            SelFilter::Edges => Msg::FilterEdges,
+            SelFilter::Bodies => Msg::FilterBodies,
+        }
+    }
+
+    /// Ray-cast filter of the viewport.
+    pub fn pick_filter(self) -> PickFilter {
+        PickFilter {
+            faces: !matches!(self, SelFilter::Edges),
+            edges: matches!(self, SelFilter::All | SelFilter::Edges),
+        }
+    }
 }
 
 impl PickedKind {
@@ -120,8 +172,10 @@ enum Cmd {
     Op(String, Json),
     /// Execute an operation before showing the view (documentation captures).
     Exec(String, Json),
-    /// Show the parameter table.
+    /// Show the parameter tab of the tree panel.
     Params,
+    /// Open the wide parameter table.
+    Table,
     /// Hide an object in the 3D view.
     Hide(String),
     /// Edit a sketch in the 2D sketch mode.
@@ -150,6 +204,7 @@ fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
                     Cmd::Exec(v[..i].to_string(), serde_json::from_str(&v[i..]).ok()?)
                 }
                 "params" => Cmd::Params,
+                "table" => Cmd::Table,
                 "hide" => Cmd::Hide(v.to_string()),
                 "edit" => Cmd::Edit(v.to_string()),
                 _ => return None,
@@ -216,6 +271,10 @@ pub struct PonceletWorkbench {
     revision: u64,
     /// Suggested constraints of the selected sketch.
     suggestions: crate::properties::SketchSuggestions,
+    /// Selection filter of the 3D view.
+    filter: SelFilter,
+    /// The document is an assembly (tool-bar context).
+    is_assembly: bool,
 }
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
@@ -239,6 +298,16 @@ fn rgba(c: gustave_design_tokens::Rgba) -> [u8; 4] {
 // Accessors used by the headless sessions (tests).
 #[cfg_attr(not(test), allow(dead_code))]
 impl PonceletWorkbench {
+    /// Current mode (3D model or 2D sketch).
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Changes the selection filter of the 3D view.
+    pub fn set_filter(&mut self, f: SelFilter) {
+        self.filter = f;
+    }
+
     /// Elements picked in the 3D view.
     pub fn picks(&self) -> &[Picked] {
         &self.picks
@@ -527,6 +596,7 @@ impl PonceletWorkbench {
                     preview: true,
                 }),
                 Cmd::Params => self.params_tab = true,
+                Cmd::Table => self.params.window = true,
                 Cmd::Hide(_) => {}
                 Cmd::Rollback(_) | Cmd::Exec(..) => {}
             }
@@ -765,9 +835,130 @@ impl PonceletWorkbench {
         }
     }
 
+    /// Picks of a selection rectangle (doc 17 E-31): window or crossing, by the filter;
+    /// Shift or Ctrl adds to the current picks. The open dialog receives them like clicks.
+    fn box_select(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        scene: &Scene,
+        frame: &ViewFrame,
+        b: BoxSelection,
+    ) {
+        let found = pick_in_rect(scene, frame, b.rect, b.mode, self.filter.pick_filter());
+        let real = |key: &str| !key.starts_with("ghost:") && !key.starts_with("interference:");
+        let mut picked: Vec<Picked> = Vec::new();
+        if self.filter == SelFilter::Bodies {
+            for &i in &found.items {
+                let it = &scene.items[i];
+                if real(&it.key) {
+                    picked.push(Picked {
+                        body: it.key.clone(),
+                        kind: PickedKind::Body,
+                        name: it.key.clone(),
+                    });
+                }
+            }
+        } else {
+            for p in &found.elements {
+                let it = &scene.items[p.item];
+                if !real(&it.key) {
+                    continue;
+                }
+                let (kind, name) = match p.element {
+                    Element::Face(f) => (PickedKind::Face, it.mesh.face_name(f).to_string()),
+                    Element::Edge(e) => match it.mesh.edges.get(e as usize) {
+                        Some(edge) => (PickedKind::Edge, edge.name.clone()),
+                        None => continue,
+                    },
+                };
+                picked.push(Picked {
+                    body: it.key.clone(),
+                    kind,
+                    name,
+                });
+            }
+        }
+        // Champ actif d'un dialogue dédié : chaque élément y entre comme un clic.
+        if cx.dialog.is_some() && self.active_field.as_ref().is_some_and(|a| a.1.is_some()) {
+            let mut used = false;
+            for p in &picked {
+                let ev = PickEvent {
+                    picked: p.clone(),
+                    point: None,
+                    face_uv: None,
+                };
+                used |= self.route_pick(cx, &ev);
+            }
+            if used {
+                self.picks.clear();
+                return;
+            }
+        }
+        let add = b.modifiers.shift || b.modifiers.command;
+        if !add {
+            self.picks.clear();
+        }
+        for p in picked {
+            if !self.picks.contains(&p) {
+                self.picks.push(p);
+            }
+        }
+        if let Some(body) = self.picks.first().map(|p| p.body.clone()) {
+            self.select_body_tip(cx, &body);
+        } else if !add {
+            *cx.selection = Selection::default();
+        }
+        self.feed_dressup_dialog(cx);
+    }
+
+    /// The open fillet / chamfer dialog takes the picked edges and faces (multi-selection).
+    fn feed_dressup_dialog(&self, cx: &mut ViewportContext<'_>) {
+        if let Some(d) = cx.dialog
+            && (d.op == "design.fillet" || d.op == "design.chamfer")
+            && let Some(params) = self.pick_params()
+        {
+            cx.requests.push(ShellRequest::UpdateDialog {
+                params,
+                preview: true,
+            });
+        }
+    }
+
+    /// Selection filter overlay (Tout / Faces / Arêtes / Corps).
+    fn filter_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let bar = Rect::from_min_size(rect.min + vec2(10.0, 46.0), vec2(360.0, 26.0));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(bar)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        child.spacing_mut().item_spacing.x = 2.0;
+        controls::muted(&mut child, Msg::FilterLabel.text());
+        for f in SelFilter::ALL {
+            if Button::new(f.label().text())
+                .ghost()
+                .selected(self.filter == f)
+                .height(22.0)
+                .show(&mut child)
+                .clicked()
+            {
+                self.filter = f;
+                self.picks.retain(|p| match f {
+                    SelFilter::All => p.kind != PickedKind::Body,
+                    SelFilter::Faces => p.kind == PickedKind::Face || p.kind.is_datum(),
+                    SelFilter::Edges => p.kind == PickedKind::Edge || p.kind.is_datum(),
+                    SelFilter::Bodies => p.kind == PickedKind::Body || p.kind.is_datum(),
+                });
+            }
+        }
+    }
+
     fn model_view(&mut self, ui: &mut egui::Ui, cx: &mut ViewportContext<'_>) {
         self.view.labels = Self::cube_labels();
         self.view.options.grid = cx.prefs.show_grid;
+        // Navigation (préférence, doc 17 E-32) et filtre de sélection (E-31).
+        self.view.navigation = Navigation::from_id(&cx.prefs.navigation).unwrap_or_default();
+        self.view.filter = self.filter.pick_filter();
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
         self.doc_dir = cx
@@ -911,6 +1102,10 @@ impl PonceletWorkbench {
             let element = match p.kind {
                 PickedKind::Face => m.face_index(&p.name).map(Element::Face),
                 PickedKind::Edge => m.edge_index(&p.name).map(Element::Edge),
+                PickedKind::Body => {
+                    hl.selected_items.push(item);
+                    None
+                }
                 _ => None,
             };
             if let Some(element) = element {
@@ -997,6 +1192,7 @@ impl PonceletWorkbench {
                 click.and_then(|h| {
                     let it = scene.items.get(h.pick.item)?;
                     let (kind, name) = match h.pick.element {
+                        _ if self.filter == SelFilter::Bodies => (PickedKind::Body, it.key.clone()),
                         Element::Face(f) => (PickedKind::Face, it.mesh.face_name(f).to_string()),
                         Element::Edge(e) => (
                             PickedKind::Edge,
@@ -1053,15 +1249,7 @@ impl PonceletWorkbench {
                         } else {
                             self.select_body_tip(cx, &p.body);
                         }
-                        if let Some(d) = cx.dialog
-                            && (d.op == "design.fillet" || d.op == "design.chamfer")
-                            && let Some(params) = self.pick_params()
-                        {
-                            cx.requests.push(ShellRequest::UpdateDialog {
-                                params,
-                                preview: true,
-                            });
-                        }
+                        self.feed_dressup_dialog(cx);
                     }
                 }
                 None if !add => {
@@ -1071,9 +1259,22 @@ impl PonceletWorkbench {
                 None => {}
             }
         }
+        // Rectangle de sélection relâché (fenêtre ou capture).
+        if let Some(b) = out.boxed {
+            self.box_select(cx, &scene, &out.frame, b);
+        }
+        // Échap sans dialogue ouvert : vide la sélection 3D.
+        if cx.dialog.is_none()
+            && self.repair_pick.is_none()
+            && !self.picks.is_empty()
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.picks.clear();
+        }
 
         // Overlays.
         self.mode_buttons(ui, rect, cx);
+        self.filter_bar(ui, rect);
         let p = cx.theme.palette;
         let painter = ui.painter_at(rect);
         // Infobulle : nom persistant de la face survolée et rôle d'une face filetée.
@@ -1099,7 +1300,7 @@ impl PonceletWorkbench {
                 p.text.to_egui(),
                 (rect.width() - 160.0).max(100.0),
             );
-            let at = pos2(rect.left() + 12.0, rect.top() + 50.0);
+            let at = pos2(rect.left() + 12.0, rect.top() + 84.0);
             let bg = Rect::from_min_size(at, galley.size()).expand(5.0);
             painter.rect_filled(bg, 4.0, p.bg_elevated.to_egui().gamma_multiply(0.92));
             painter.galley(at, galley, p.text.to_egui());
@@ -1141,10 +1342,11 @@ impl PonceletWorkbench {
         painter.text(
             pos2(rect.center().x, rect.bottom() - 12.0),
             Align2::CENTER_BOTTOM,
-            if self.move_mode {
-                Msg::MoveOccurrenceHint.text()
-            } else {
-                Msg::Hint3d.text()
+            match self.view.navigation {
+                _ if self.move_mode => Msg::MoveOccurrenceHint.text(),
+                Navigation::Middle => Msg::Hint3d.text(),
+                Navigation::Right => Msg::NavigationRight.text(),
+                Navigation::Left => Msg::NavigationLeft.text(),
             },
             FontId::proportional(typography::CAPTION),
             p.text_muted.to_egui(),
@@ -1372,6 +1574,26 @@ fn thread_properties(ui: &mut egui::Ui, doc: &Document, o: &gustave_document::Ob
     }
 }
 
+/// Sends the edits of the parameter table: one operation each (deletion through its
+/// confirmation dialog).
+fn push_param_edits(cx: &mut ViewportContext<'_>, edits: Vec<crate::params_panel::ParamEdit>) {
+    for e in edits {
+        let (op, params) = e.request();
+        if matches!(e, crate::params_panel::ParamEdit::Delete(_)) {
+            cx.requests.push(ShellRequest::Invoke {
+                op: op.into(),
+                params,
+                preview: true,
+            });
+        } else {
+            cx.requests.push(ShellRequest::Execute {
+                op: op.into(),
+                params,
+            });
+        }
+    }
+}
+
 /// `design.repair` parameters reconnecting reference `index` (of the property `key`, if
 /// the feature has several) of `feature` to `id`.
 pub fn repair_params(
@@ -1382,7 +1604,7 @@ pub fn repair_params(
     id: &str,
 ) -> Json {
     let kind_key = match kind {
-        PickedKind::Face | PickedKind::Plane => "face",
+        PickedKind::Face | PickedKind::Plane | PickedKind::Body => "face",
         PickedKind::Edge | PickedKind::Axis => "edge",
         PickedKind::Point => "vertex",
     };
@@ -1432,7 +1654,16 @@ impl Workbench for PonceletWorkbench {
             self.run_script(cx, cmds);
         }
         cx.requests.append(&mut self.pending);
+        // Commandes de la barre d'outils (doc 17 E-13) : « Terminer l'esquisse ».
+        for c in cx.commands {
+            match *c {
+                FINISH_SKETCH => self.finish_sketch(cx.active_tool),
+                SHOW_PARAMETERS => self.params.window = true,
+                _ => {}
+            }
+        }
         self.revision = cx.host.revision();
+        self.is_assembly = part_views(cx.host.views()).is_some_and(|v| v.assembly.is_some());
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
         // Choosing a sketching tool enters the 2D sketch editor.
@@ -1442,36 +1673,42 @@ impl Workbench for PonceletWorkbench {
         self.selection = cx.selection.clone();
         match self.mode {
             Mode::Sketch => {
-                let rect = ui.available_rect_before_wrap();
                 self.sketch.show(ui, cx);
-                // « Terminer l'esquisse » (E-13) : coin supérieur droit, à l'écart des
-                // superpositions de l'esquisse ; Entrée ou Échap sans rien en cours aussi.
-                let r = Rect::from_min_size(
-                    pos2(rect.right() - 200.0, rect.top() + 10.0),
-                    vec2(190.0, 30.0),
-                );
-                let mut child = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(r)
-                        .layout(Layout::right_to_left(Align::Center)),
-                );
-                let clicked = Button::new(Msg::SkFinish.text())
-                    .icon(Icon::Check)
-                    .primary()
-                    .tooltip(Msg::SkFinishTip.text())
-                    .height(26.0)
-                    .show(&mut child)
-                    .clicked();
-                if clicked || self.sketch.take_finish_request() {
+                // « Terminer l'esquisse » (E-13) : bouton de la barre contextuelle
+                // (Ctrl+Entrée), ou Entrée / Échap sans rien en cours dans l'esquisse.
+                if self.sketch.take_finish_request() {
                     self.finish_sketch(cx.active_tool);
                 }
             }
             Mode::Model => self.model_view(ui, cx),
         }
+        // Table des paramètres en grand (doc 17 E-22).
+        let edits = self.params.show_window(ui.ctx(), cx.host.doc());
+        push_param_edits(cx, edits);
     }
 
     fn presenter(&self) -> &dyn ObjectPresenter {
         &PonceletPresenter
+    }
+
+    fn toolbar_context(&self) -> Option<&'static str> {
+        Some(match self.mode {
+            Mode::Sketch => "sketch",
+            Mode::Model if self.is_assembly => "assembly",
+            Mode::Model => "part",
+        })
+    }
+
+    fn mode_label(&self) -> Option<Msg> {
+        Some(match self.toolbar_context() {
+            Some("sketch") => Msg::ModeSketch,
+            Some("assembly") => Msg::ModeAssembly,
+            _ => Msg::ModePart,
+        })
+    }
+
+    fn edit_dialog(&self, object: &str, doc: &Document) -> Option<EditDialog> {
+        crate::edit::edit_dialog(doc, object)
     }
 
     fn tree_panel(&mut self, ui: &mut egui::Ui, cx: &mut ViewportContext<'_>) -> bool {
@@ -1501,21 +1738,7 @@ impl Workbench for PonceletWorkbench {
         });
         if self.params_tab {
             let edits = self.params.show(ui, cx.host.doc());
-            for e in edits {
-                let (op, params) = e.request();
-                if matches!(e, crate::params_panel::ParamEdit::Delete(_)) {
-                    cx.requests.push(ShellRequest::Invoke {
-                        op: op.into(),
-                        params,
-                        preview: true,
-                    });
-                } else {
-                    cx.requests.push(ShellRequest::Execute {
-                        op: op.into(),
-                        params,
-                    });
-                }
-            }
+            push_param_edits(cx, edits);
             return true;
         }
         let mut rows = feature_rows(doc);
@@ -1564,13 +1787,13 @@ impl Workbench for PonceletWorkbench {
         if let Some(id) = ev.double_clicked {
             select(cx, id);
             self.picks.clear();
-            if cx
-                .host
-                .doc()
-                .get(id)
-                .is_some_and(|o| o.kind == "sketch.sketch")
-            {
-                self.mode = Mode::Sketch;
+            match cx.host.doc().get(id) {
+                Some(o) if o.kind == "sketch.sketch" => self.mode = Mode::Sketch,
+                // Double-clic sur une fonction : son dialogue, pré-rempli, avec aperçu (E-43).
+                Some(o) if crate::edit::editable(&o.kind) => {
+                    cx.requests.push(ShellRequest::Edit(o.name.clone()));
+                }
+                _ => {}
             }
         }
         if let Some(k) = ev.bar_to {

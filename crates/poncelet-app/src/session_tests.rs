@@ -74,13 +74,26 @@ impl App {
     }
 
     fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.drag_with(PointerButton::Primary, from, to);
+    }
+
+    /// Drag with any button (middle: orbit in the default navigation, doc 17 E-32).
+    fn drag_with(&mut self, button: PointerButton, from: Pos2, to: Pos2) {
+        let press = |app: &mut App, at: Pos2, pressed: bool| {
+            app.frame(vec![Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers: app.modifiers,
+            }]);
+        };
         self.frame(vec![Event::PointerMoved(from)]);
-        self.button(from, true);
+        press(self, from, true);
         for i in 1..=6 {
             let t = i as f32 / 6.0;
             self.frame(vec![Event::PointerMoved(from + (to - from) * t)]);
         }
-        self.button(to, false);
+        press(self, to, false);
         self.frame(Vec::new());
     }
 
@@ -152,11 +165,15 @@ fn plate_orbit_pick_fillet_and_rollback_through_the_interface() {
     );
     assert!(app.wb().view().last_cpu_image().is_some());
 
-    // Orbit: drag in the 3D view.
+    // Orbit: middle-button drag in the 3D view (default navigation).
     let rect = app.wb().view().last_rect().expect("rect");
     let yaw0 = app.wb().view().camera.yaw;
     let c = rect.center();
-    app.drag(c + vec2(-150.0, 120.0), c + vec2(-60.0, 100.0));
+    app.drag_with(
+        PointerButton::Middle,
+        c + vec2(-150.0, 120.0),
+        c + vec2(-60.0, 100.0),
+    );
     let yaw1 = app.wb().view().camera.yaw;
     assert!((yaw1 - yaw0).abs() > 0.3, "{yaw0} → {yaw1}");
     assert!(app.wb().picks().is_empty(), "a drag is not a click");
@@ -1116,8 +1133,11 @@ fn sketch_mode_deletes_entities_not_the_sketch_and_finishes_from_the_keyboard() 
         },
     ));
     app.frame(Vec::new());
-    // L : outil Ligne, mode esquisse ; Échap : retour à la sélection, toujours en esquisse.
-    press(&mut app, egui::Key::L);
+    // Outil Ligne (barre contextuelle), mode esquisse ; Échap : retour à la sélection,
+    // toujours en esquisse.
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.line");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
     assert!(app.wb().in_sketch());
     press(&mut app, egui::Key::Escape);
     assert!(app.wb().in_sketch());
@@ -1132,4 +1152,272 @@ fn sketch_mode_deletes_entities_not_the_sketch_and_finishes_from_the_keyboard() 
     // Échap sans rien en cours : « Terminer l'esquisse », retour à la vue 3D.
     press(&mut app, egui::Key::Escape);
     assert!(!app.wb().in_sketch());
+}
+
+// ------------------------------------------------------------------ ergonomie (doc 17)
+
+fn key(k: egui::Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key: k,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+#[test]
+fn toolbar_follows_the_context_and_finish_sketch_returns_to_the_part() {
+    use gustave_shell::Workbench;
+    let mut app = App::new(plate_host());
+    assert_eq!(app.wb().toolbar_context(), Some("part"));
+    // Pièce : « E » ouvre l'extrusion (raccourci de la barre contextuelle).
+    app.frame(vec![key(egui::Key::E, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(app.shell.open_operation(), Some("design.extrude"));
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(app.shell.open_operation(), None, "Esc cancels the dialog");
+    // Un outil de tracé fait entrer dans l'esquisse : la barre change de contexte.
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.line");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert_eq!(app.wb().toolbar_context(), Some("sketch"));
+    assert_eq!(app.wb().mode(), crate::workbench::Mode::Sketch);
+    // Esquisse : « E » n'est plus l'extrusion (raccourci hors contexte ignoré).
+    app.frame(vec![key(egui::Key::E, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(app.shell.open_operation(), None);
+    // « Terminer l'esquisse » (Ctrl+Entrée, bouton mis en avant) : retour à la pièce.
+    app.frame(vec![key(egui::Key::Enter, Modifiers::COMMAND)]);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert_eq!(app.wb().toolbar_context(), Some("part"));
+    assert_eq!(app.shell.active_tool(), None);
+    // Le mode esquisse (chantier B) peut envoyer la même commande.
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.line");
+    app.frame(Vec::new());
+    app.shell.request(gustave_shell::ShellRequest::Command(
+        crate::workbench::FINISH_SKETCH,
+    ));
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert_eq!(app.wb().toolbar_context(), Some("part"));
+}
+
+#[test]
+fn box_selection_window_and_crossing_in_3d() {
+    let mut app = App::new(plate_host());
+    let rect = app.wb().view().last_rect().expect("rect");
+    // Fenêtre (gauche → droite) autour de toute la vue : toutes les faces y sont.
+    app.shell
+        .workbench_mut()
+        .set_filter(crate::workbench::SelFilter::Faces);
+    app.frame(Vec::new());
+    app.drag(
+        rect.left_top() + vec2(20.0, 90.0),
+        rect.right_bottom() - vec2(20.0, 40.0),
+    );
+    let all = app.wb().picks().len();
+    assert!(all >= 6, "window around the plate: {all} faces");
+    assert!(
+        app.wb().picks().iter().all(|p| p.kind == PickedKind::Face),
+        "filter: faces only"
+    );
+    // Petit rectangle au centre de la plaque : la fenêtre ne prend rien d'entier, la
+    // capture (droite → gauche) prend ce qu'il touche (la face du dessus au moins).
+    let c = app.screen_of(Vec3::new(30.0, 20.0, 8.0));
+    let (a, b) = (c - vec2(12.0, 8.0), c + vec2(12.0, 8.0));
+    app.drag(a, b);
+    let window = app.wb().picks().len();
+    app.drag(b, a);
+    let crossing = app.wb().picks().to_vec();
+    assert!(
+        crossing.len() > window,
+        "crossing {} > window {window}",
+        crossing.len()
+    );
+    assert!(
+        crossing.iter().any(|p| p.name == "Plate/end"),
+        "{crossing:?}"
+    );
+    // Maj : le rectangle ajoute à la sélection.
+    app.modifiers = Modifiers::SHIFT;
+    app.drag(
+        rect.left_top() + vec2(20.0, 90.0),
+        rect.right_bottom() - vec2(20.0, 40.0),
+    );
+    app.modifiers = Modifiers::NONE;
+    assert_eq!(app.wb().picks().len(), all);
+    // Filtre « Arêtes » : la capture ne prend que des arêtes.
+    app.shell
+        .workbench_mut()
+        .set_filter(crate::workbench::SelFilter::Edges);
+    app.frame(Vec::new());
+    app.drag(
+        rect.right_bottom() - vec2(20.0, 40.0),
+        rect.left_top() + vec2(20.0, 90.0),
+    );
+    assert!(!app.wb().picks().is_empty());
+    assert!(app.wb().picks().iter().all(|p| p.kind == PickedKind::Edge));
+    // Clic dans le vide : tout est désélectionné.
+    app.click(rect.left_top() + vec2(30.0, rect.height() - 60.0));
+    assert!(app.wb().picks().is_empty());
+}
+
+#[test]
+fn fillet_on_a_box_selection_previews_on_every_field_change() {
+    let mut app = App::new(plate_host());
+    let rect = app.wb().view().last_rect().expect("rect");
+    app.shell
+        .workbench_mut()
+        .set_filter(crate::workbench::SelFilter::Edges);
+    app.frame(Vec::new());
+    // Arêtes prises par une capture au coin de la plaque.
+    let corner = app.screen_of(Vec3::new(60.0, 0.0, 4.0));
+    app.drag(corner + vec2(14.0, 14.0), corner - vec2(14.0, 14.0));
+    let edges = app.wb().picks().len();
+    assert!(edges >= 1, "edges under the crossing box");
+    let _ = rect;
+    // Le congé reprend toutes les arêtes sélectionnées.
+    app.frame(vec![key(egui::Key::F, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("fillet dialog");
+    assert_eq!(d.op_id(), "design.fillet");
+    assert_eq!(
+        d.draft_params()["edges"].as_array().map(Vec::len),
+        Some(edges)
+    );
+    // Chaque modification d'un champ relance l'aperçu (pas de bouton « Aperçu »).
+    app.shell.update_dialog(&json!({"radius": "1 mm"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let first = app
+        .shell
+        .dialog()
+        .and_then(|d| d.preview_arc().cloned())
+        .expect("preview after the first value");
+    app.shell.update_dialog(&json!({"radius": "1.5 mm"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let second = app
+        .shell
+        .dialog()
+        .and_then(|d| d.preview_arc().cloned())
+        .expect("preview after the second value");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &second),
+        "a new dry run for the new radius"
+    );
+    assert!(app.shell.host().doc().by_name("Fillet1").is_none());
+    // Entrée valide : une opération, une étape d'annulation.
+    let undo = app.shell.host().doc().undo_labels().len();
+    app.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    assert!(app.shell.host().doc().by_name("Fillet1").is_some());
+}
+
+#[test]
+fn value_fields_bind_and_create_parameters() {
+    let mut h = plate_host();
+    h.execute(
+        "core.parameter.set",
+        json!({"name": "rayon", "value": "2 mm"}),
+        ExecOptions::default(),
+    )
+    .expect("param");
+    let edges = vertical_edges(&mut h);
+    let mut app = App::new(h);
+    // Champ lié à un paramètre : l'aperçu l'évalue, la fonction garde l'expression.
+    app.shell.run_entry(&app.ctx.clone(), "design.fillet");
+    app.frame(Vec::new());
+    app.shell.update_dialog(
+        &json!({"target": "Plate", "edges": [edges[0]], "radius": "rayon"}),
+        false,
+    );
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    let f = app.shell.host().doc().by_name("Fillet1").expect("fillet");
+    assert_eq!(
+        f.props.get("radius"),
+        Some(&gustave_document::Value::Expr("rayon".into()))
+    );
+    // « Créer un paramètre depuis cette valeur » : le paramètre est créé (une étape), le
+    // champ y est lié et l'aperçu suit.
+    app.shell.run_entry(&app.ctx.clone(), "design.chamfer");
+    app.frame(Vec::new());
+    app.shell.update_dialog(
+        &json!({"target": "Fillet1", "edges": [edges[1]], "distance": "1.5 mm"}),
+        false,
+    );
+    app.frame(Vec::new());
+    let undo = app.shell.host().doc().undo_labels().len();
+    crate::dialogs::queue_creation(&app.ctx, "Distance1", "1.5 mm");
+    app.shell
+        .update_dialog(&json!({"distance": "Distance1"}), false);
+    for _ in 0..4 {
+        app.frame(Vec::new());
+    }
+    assert!(
+        app.shell.host().doc().by_name("Distance1").is_some(),
+        "{:?}",
+        toast_texts(&app)
+    );
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    let d = app.shell.dialog().expect("dialog");
+    assert!(
+        d.preview_document().is_some() && d.preview_error().is_none(),
+        "{:?}",
+        d.preview_error()
+    );
+}
+
+#[test]
+fn double_click_in_the_tree_edits_the_feature_with_its_dialog() {
+    let mut app = App::new(crate::model::tests_support::plate_with_fillet());
+    let at = row_center(&app, "Fillet1");
+    app.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..2 {
+        app.button(at, true);
+        app.button(at, false);
+    }
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("edit dialog");
+    assert_eq!(d.op_id(), "design.fillet");
+    assert_eq!(d.edited(), Some("Fillet1"));
+    let params = d.draft_params();
+    assert_eq!(params["radius"], "3 mm", "{params}");
+    assert_eq!(params["edges"].as_array().map(Vec::len), Some(4));
+    // Nouveau rayon : aperçu, puis Valider → une seule étape d'annulation.
+    app.shell.update_dialog(&json!({"radius": "5 mm"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("edit dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    assert!(app.wb().ghosts().len() == 1, "ghost of the edited fillet");
+    let undo = app.shell.host().doc().undo_labels().len();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    let f = app.shell.host().doc().by_name("Fillet1").expect("fillet");
+    assert_eq!(
+        f.props.get("radius"),
+        Some(&gustave_document::Value::Expr("5 mm".into()))
+    );
+    // Annuler (Ctrl+Z) rend le rayon d'origine d'un coup.
+    app.frame(vec![key(egui::Key::Z, Modifiers::COMMAND)]);
+    app.frame(Vec::new());
+    let f = app.shell.host().doc().by_name("Fillet1").expect("fillet");
+    assert_ne!(
+        f.props.get("radius"),
+        Some(&gustave_document::Value::Expr("5 mm".into()))
+    );
 }
