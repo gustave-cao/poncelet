@@ -1450,3 +1450,87 @@ fn double_click_in_the_tree_edits_the_feature_with_its_dialog() {
         Some(&gustave_document::Value::Expr("5 mm".into()))
     );
 }
+
+/// Last sketch of the document and its support (`design.sketch.support`).
+fn last_sketch(app: &mut App) -> (String, serde_json::Value) {
+    let name = app
+        .shell
+        .host()
+        .doc()
+        .objects()
+        .filter(|o| o.kind == "sketch.sketch")
+        .last()
+        .map(|o| o.name.clone())
+        .expect("sketch");
+    app.shell.wait_idle();
+    let info = sketch_support_of(&app.shell, &name);
+    (name, info)
+}
+
+fn sketch_support_of(shell: &Shell<PonceletWorkbench>, name: &str) -> serde_json::Value {
+    let mut s = poncelet_core::session(shell.host().doc().clone(), "test");
+    poncelet_core::registry()
+        .execute(
+            &mut s,
+            "design.sketch.support",
+            json!({"sketch": name}),
+            ExecOptions::default(),
+        )
+        .expect("support")
+        .result
+}
+
+/// Screen position of a point of the top face (`Plate/end`, z = 8) of the plate.
+fn top_face_spot(app: &App) -> Pos2 {
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let top = mesh.face_index("Plate/end").expect("top");
+    let spots: Vec<Vec3> = (0..30)
+        .map(|i| Vec3::new(8.0 + (i % 6) as f64 * 9.0, 6.0 + (i / 6) as f64 * 6.0, 8.0))
+        .collect();
+    app.find_spot(&spots, Element::Face(top)).expect("top face")
+}
+
+#[test]
+fn new_sketch_on_a_picked_face_or_after_choosing_the_support() {
+    use crate::workbench::SupportChoice;
+    let mut app = App::new(plate_host());
+    // Rien de sélectionné : « Esquisse » (S) attend le support (E-10).
+    app.frame(vec![key(egui::Key::S, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(app.wb().support_choice(), Some(&SupportChoice::New));
+    // Clic sur la face supérieure : esquisse créée dessus (une étape), mode esquisse.
+    let undo = app.shell.host().doc().undo_labels().len();
+    let at = top_face_spot(&app);
+    app.click(at);
+    assert!(app.wb().in_sketch(), "{:?}", toast_texts(&app));
+    assert_eq!(app.wb().support_choice(), None);
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    let (first, info) = last_sketch(&mut app);
+    assert_eq!(info["kind"], "face", "{info}");
+    assert_eq!(info["support"], "Plate/end", "{info}");
+    // Terminer (Ctrl+Entrée) ; face déjà sélectionnée : S crée l'esquisse directement.
+    app.frame(vec![key(egui::Key::Enter, Modifiers::COMMAND)]);
+    app.frame(Vec::new());
+    assert!(!app.wb().in_sketch());
+    let at = top_face_spot(&app);
+    app.click(at);
+    assert_eq!(app.wb().picks().len(), 1);
+    app.frame(vec![key(egui::Key::S, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(app.wb().in_sketch());
+    let (second, info) = last_sketch(&mut app);
+    assert_ne!(first, second);
+    assert_eq!(info["support"], "Plate/end", "{info}");
+    // « Changer le support » : la vue attend le nouveau support ; Échap annule.
+    app.frame(vec![key(egui::Key::Enter, Modifiers::COMMAND)]);
+    app.frame(Vec::new());
+    app.shell.workbench_mut().change_support(&second);
+    app.frame(Vec::new());
+    assert_eq!(
+        app.wb().support_choice(),
+        Some(&SupportChoice::Place(second.clone()))
+    );
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(app.wb().support_choice(), None);
+}

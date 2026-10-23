@@ -66,6 +66,19 @@ pub const SHOW_PARAMETERS: &str = "ui.parameters.show";
 /// Tool-bar command (Del) deleting the selection with its impact dialog (doc 17 E-50).
 pub const DELETE: &str = "ui.delete";
 
+/// Tool-bar command « New sketch » (doc 17 E-10): on the selected planar face or plane,
+/// else after choosing the support in the 3D view.
+pub const NEW_SKETCH: &str = "ui.sketch.new";
+
+/// What the support chosen in the 3D view is for (doc 17 E-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SupportChoice {
+    /// A new sketch (`design.sketch.create`).
+    New,
+    /// Another support for this sketch (`design.sketch.place`).
+    Place(String),
+}
+
 /// What the central area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -283,6 +296,10 @@ pub struct PonceletWorkbench {
     editing: Option<String>,
     /// Confirmation of a deletion with its impact (E-50).
     remove: Option<RemoveDialog>,
+    /// The 3D view waits for the click choosing a sketch support (E-10).
+    support_choice: Option<SupportChoice>,
+    /// Base planes XY, XZ, YZ shown while choosing a sketch support.
+    base_planes: Vec<DatumView>,
 }
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
@@ -1071,7 +1088,12 @@ impl PonceletWorkbench {
 
         // Géométrie de construction : plans translucides, axes, points.
         self.refresh_datums(cx.host);
-        let datums = self.visible_datums();
+        let mut datums = self.visible_datums();
+        // Choix du support d'une esquisse (E-10) : les plans de base sont montrés et
+        // cliquables, comme des plans de construction.
+        if self.support_choice.is_some() {
+            datums.extend(self.base_planes());
+        }
         let dscale = self.datum_scale();
         let selected_obj = cx
             .selection
@@ -1158,10 +1180,13 @@ impl PonceletWorkbench {
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
         self.drag_occurrence(cx, &out, hovered_occ, local);
 
-        // Échap abandonne la reconnexion graphique en cours.
+        // Échap abandonne la reconnexion graphique ou le choix d'un support en cours.
         if self.repair_pick.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.repair_pick = None;
             self.repair_highlight.clear();
+        }
+        if self.support_choice.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.support_choice = None;
         }
 
         // Survol de la géométrie de construction.
@@ -1231,7 +1256,17 @@ impl PonceletWorkbench {
                         point: None,
                         face_uv: None,
                     });
-                    if self.repair_click(cx, &p) {
+                    if let Some(choice) = self.support_choice.clone() {
+                        // Choix du support d'une esquisse : face plane ou plan cliqué.
+                        let support = match p.kind {
+                            PickedKind::Face => Some(json!({"face": p.name, "body": p.body})),
+                            PickedKind::Plane => Some(json!({"plane": p.name})),
+                            _ => None,
+                        };
+                        if let Some(s) = support {
+                            self.use_support(cx, choice, s);
+                        }
+                    } else if self.repair_click(cx, &p) {
                         // Reconnexion graphique : le clic sert la réparation.
                     } else if self.route_pick(cx, &ev) {
                         // Le champ actif du dialogue dédié a reçu le clic (sa valeur
@@ -1283,6 +1318,7 @@ impl PonceletWorkbench {
         // Overlays.
         self.mode_buttons(ui, rect, cx);
         self.filter_bar(ui, rect);
+        self.support_banner(ui, rect, cx);
         let p = cx.theme.palette;
         let painter = ui.painter_at(rect);
         // Infobulle : nom persistant de la face survolée et rôle d'une face filetée.
@@ -1673,6 +1709,205 @@ impl PonceletWorkbench {
         RemoveTarget::objects(names)
     }
 
+    /// Support of a new sketch from the selection: a picked planar face, a picked or
+    /// selected construction plane.
+    fn selected_support(&self, doc: &Document) -> Option<Json> {
+        if let Some(f) = self.picks.iter().find(|p| p.kind == PickedKind::Face) {
+            return Some(json!({"face": f.name, "body": f.body}));
+        }
+        if let Some(p) = self.picks.iter().find(|p| p.kind == PickedKind::Plane) {
+            return Some(json!({"plane": p.name}));
+        }
+        gustave_shell::doc_view::selected_object(doc, &self.selection)
+            .filter(|o| o.kind == poncelet_core::PLANE_KIND)
+            .map(|o| json!({"plane": o.name}))
+    }
+
+    /// « New sketch » (E-10): directly on the selected planar face or plane, else the 3D
+    /// view waits for the support (base planes shown, planar faces clickable).
+    fn new_sketch(&mut self, cx: &mut ViewportContext<'_>) {
+        self.mode = Mode::Model;
+        *cx.active_tool = None;
+        match self.selected_support(cx.host.doc()) {
+            Some(s) if self.use_support(cx, SupportChoice::New, s.clone()) => {}
+            _ => {
+                self.picks.clear();
+                self.support_choice = Some(SupportChoice::New);
+            }
+        }
+    }
+
+    /// Starts choosing another support for the sketch `name` (`design.sketch.place`).
+    pub fn change_support(&mut self, name: &str) {
+        self.mode = Mode::Model;
+        self.picks.clear();
+        self.support_choice = Some(SupportChoice::Place(name.to_string()));
+    }
+
+    /// Support being chosen in the 3D view, if any.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn support_choice(&self) -> Option<&SupportChoice> {
+        self.support_choice.as_ref()
+    }
+
+    /// Uses `support` (`plane` or `face` + `body`) for `choice`: checked by
+    /// `design.sketch.support` (a curved face is refused with the reason), then the
+    /// sketch is created and opened in the sketch editor — or moved. The 3D view turns
+    /// normal to the sketch. Returns `true` when done.
+    fn use_support(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        choice: SupportChoice,
+        support: Json,
+    ) -> bool {
+        let probe = cx.host.execute(
+            "design.sketch.support",
+            support.clone(),
+            ExecOptions {
+                dry_run: true,
+                ..ExecOptions::default()
+            },
+        );
+        let info = match probe {
+            Ok(r) if r.result["valid"].as_bool() == Some(true) => r.result,
+            Ok(r) => {
+                let why = r.result["message"].as_str().unwrap_or("").to_string();
+                cx.toasts
+                    .push(ToastKind::Warning, Msg::SketchSupportInvalid.fmt(&[&why]));
+                return false;
+            }
+            Err(e) => {
+                cx.toasts
+                    .push(ToastKind::Warning, Msg::SketchSupportInvalid.fmt(&[&e]));
+                return false;
+            }
+        };
+        let label = support["face"]
+            .as_str()
+            .or(support["plane"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let (op, params) = match &choice {
+            SupportChoice::New => ("design.sketch.create", support),
+            SupportChoice::Place(sketch) => {
+                let mut p = support;
+                p["sketch"] = json!(sketch);
+                ("design.sketch.place", p)
+            }
+        };
+        match cx.host.execute(op, params, ExecOptions::default()) {
+            Ok(r) => {
+                self.support_choice = None;
+                self.picks.clear();
+                if let Some(n) = info["frame"]["normal"].as_array() {
+                    let f = |i: usize| n.get(i).and_then(Json::as_f64).unwrap_or(0.0);
+                    self.view.camera.look_from(Vec3::new(f(0), f(1), f(2)));
+                }
+                let name = r.result["name"].as_str().unwrap_or("").to_string();
+                if let Some(o) = cx.host.doc().by_name(&name) {
+                    *cx.selection = Selection {
+                        object: Some(o.id.to_string()),
+                        entity: None,
+                    };
+                }
+                let msg = match choice {
+                    SupportChoice::New => {
+                        // Nouvelle esquisse : on y entre, outil Ligne prêt (E-10/E-13).
+                        self.mode = Mode::Sketch;
+                        Msg::SketchCreatedOn.fmt(&[&name, &label])
+                    }
+                    SupportChoice::Place(_) => Msg::SketchPlacedOn.fmt(&[&name, &label]),
+                };
+                cx.toasts.push(ToastKind::Success, msg);
+                true
+            }
+            Err(e) => {
+                cx.toasts
+                    .push(ToastKind::Error, Msg::OpFailed.fmt(&[&op, &e]));
+                false
+            }
+        }
+    }
+
+    /// Base planes XY, XZ, YZ as construction planes (support choice).
+    fn base_planes(&mut self) -> Vec<DatumView> {
+        if self.base_planes.is_empty() {
+            use poncelet_core::SketchPlane;
+            self.base_planes = [
+                ("XY", SketchPlane::XY),
+                ("XZ", SketchPlane::XZ),
+                ("YZ", SketchPlane::YZ),
+            ]
+            .into_iter()
+            .map(|(name, plane)| DatumView {
+                id: ObjectId::new(),
+                name: name.to_string(),
+                shape: DatumShape::Plane(poncelet_core::Frame::base(plane, 0.0)),
+            })
+            .collect();
+        }
+        self.base_planes.clone()
+    }
+
+    /// Banner of the support choice: what to click, the base planes, Cancel.
+    fn support_banner(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &mut ViewportContext<'_>) {
+        let Some(choice) = self.support_choice.clone() else {
+            return;
+        };
+        let w = (rect.width() - 40.0).clamp(200.0, 640.0);
+        let bar = Rect::from_min_size(
+            pos2(rect.center().x - w / 2.0, rect.top() + 84.0),
+            vec2(w, 64.0),
+        );
+        let p = cx.theme.palette;
+        ui.painter()
+            .rect_filled(bar, 6.0, p.bg_elevated.to_egui().gamma_multiply(0.95));
+        ui.painter().rect_stroke(
+            bar,
+            6.0,
+            egui::Stroke::new(1.0, p.accent.to_egui()),
+            egui::StrokeKind::Inside,
+        );
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(bar.shrink(8.0))
+                .layout(Layout::top_down(Align::Center)),
+        );
+        let title = match &choice {
+            SupportChoice::New => Msg::SketchSupportTitle.text().to_string(),
+            SupportChoice::Place(s) => Msg::SketchSupportPlace.fmt(&[s]),
+        };
+        controls::label(&mut child, title);
+        let mut chosen = None;
+        let mut cancel = false;
+        child.horizontal(|ui| {
+            controls::muted(ui, Msg::SketchSupportHint.text());
+            for plane in ["XY", "XZ", "YZ"] {
+                if Button::new(&Msg::SketchSupportBase.fmt(&[&plane]))
+                    .ghost()
+                    .height(22.0)
+                    .show(ui)
+                    .clicked()
+                {
+                    chosen = Some(plane);
+                }
+            }
+            if Button::new(Msg::Cancel.text())
+                .ghost()
+                .height(22.0)
+                .show(ui)
+                .clicked()
+            {
+                cancel = true;
+            }
+        });
+        if let Some(plane) = chosen {
+            self.use_support(cx, choice, json!({"plane": plane}));
+        } else if cancel {
+            self.support_choice = None;
+        }
+    }
+
     /// Opens the impact dialog of a deletion (nothing to delete: a toast says so).
     fn open_remove(&mut self, cx: &mut ViewportContext<'_>, target: RemoveTarget) {
         if target.is_empty() {
@@ -1735,6 +1970,7 @@ impl Workbench for PonceletWorkbench {
                     let target = self.delete_target(cx.host.doc(), cx.selection);
                     self.open_remove(cx, target);
                 }
+                NEW_SKETCH => self.new_sketch(cx),
                 _ => {}
             }
         }
@@ -1945,6 +2181,10 @@ impl Workbench for PonceletWorkbench {
                     select(cx, id);
                     self.mode = Mode::Sketch;
                 }
+                TreeAction::ChangeSupport => {
+                    select(cx, id);
+                    self.change_support(&name);
+                }
                 TreeAction::RollHere => {
                     if let Some(i) = rows.iter().position(|r| r.id == id) {
                         self.move_bar(cx, i + 1);
@@ -1976,6 +2216,16 @@ impl Workbench for PonceletWorkbench {
                 .clicked()
             {
                 self.mode = Mode::Sketch;
+            }
+            if Button::new(Msg::ChangeSupport.text())
+                .icon(Icon::Plane)
+                .ghost()
+                .height(26.0)
+                .tooltip(Msg::ChangeSupportHint.text())
+                .show(ui)
+                .clicked()
+            {
+                self.change_support(&o.name);
             }
             let list = self.suggestions.get(doc, o, self.revision).to_vec();
             crate::properties::sketch_section(ui, doc, o, &list, requests);

@@ -66,6 +66,8 @@ pub enum TreeAction {
     ToggleHidden,
     /// Edit the sketch in the 2D editor.
     EditSketch,
+    /// Choose another support for the sketch in the 3D view (`design.sketch.place`).
+    ChangeSupport,
     /// Put the rollback bar right below this row.
     RollHere,
 }
@@ -508,10 +510,16 @@ impl FeatureTree {
             {
                 ev.action = Some((row.id, TreeAction::EditSketch));
             }
+            if row.kind == "sketch.sketch"
+                && controls::menu_item(ui, Some(Icon::Plane), Msg::ChangeSupport.text(), None, true)
+                    .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::ChangeSupport));
+            }
             if controls::menu_item(ui, None, Msg::TreeRename.text(), Some("F2"), true).clicked() {
                 self.renaming = Some((row.id, row.name.clone()));
             }
-            let suppressed = row.state == RowState::Suppressed;
+            let suppressed = matches!(row.state, RowState::Suppressed | RowState::Disabled(_));
             let label = if suppressed {
                 Msg::TreeUnsuppress.text()
             } else {

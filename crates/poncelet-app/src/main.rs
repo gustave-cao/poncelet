@@ -183,12 +183,15 @@ fn config(renderer: String) -> ShellConfig {
             ),
             // --- Pièce 3D.
             section(Msg::SectionSketch, PART),
-            action(
+            // Nouvelle esquisse (doc 17 E-10) : sur la face plane ou le plan sélectionné,
+            // sinon choix du support dans la vue 3D.
+            command(
                 Icon::Sketch,
                 Msg::ToolSketch,
                 Msg::TipSketch,
-                "sketch.create",
-                Some(Key::S),
+                workbench::NEW_SKETCH,
+                Some(KeyboardShortcut::new(Modifiers::NONE, Key::S)),
+                false,
             ),
             section(Msg::SectionFeatures, PART),
             action(
