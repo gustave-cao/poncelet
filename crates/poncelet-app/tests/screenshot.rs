@@ -1,9 +1,10 @@
-//! End-to-end test: runs `poncelet --screenshot` under a virtual X server (`xvfb-run`) and
-//! checks the PNG. Skipped when `xvfb-run` is not installed or `GUSTAVE_SKIP_GUI_TESTS` is
+//! End-to-end test: runs `poncelet --screenshot` under a private virtual X server (`Xvfb`) and
+//! checks the PNG. Skipped when `Xvfb` is not installed or `GUSTAVE_SKIP_GUI_TESTS` is
 //! set.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn which(cmd: &str) -> Option<PathBuf> {
@@ -18,11 +19,54 @@ fn skip() -> bool {
         eprintln!("GUSTAVE_SKIP_GUI_TESTS set: GUI test skipped");
         return true;
     }
-    if which("xvfb-run").is_none() {
-        eprintln!("xvfb-run not found: GUI test skipped");
+    if which("Xvfb").is_none() {
+        eprintln!("Xvfb not found: GUI test skipped");
         return true;
     }
     false
+}
+
+/// A private virtual X server for one capture. `Xvfb -displayfd` picks a free display
+/// number itself and reports it once ready, so captures run in parallel never race for
+/// the same display (with `xvfb-run -a`, two tests could pick the same number between
+/// the lock check and the server start: one server died and its capture failed).
+struct VirtualDisplay {
+    server: Child,
+    /// Keeps the pipe of the display number open while the server runs.
+    _report: BufReader<ChildStdout>,
+    display: String,
+}
+
+impl VirtualDisplay {
+    fn start() -> VirtualDisplay {
+        let mut server = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn Xvfb");
+        let mut report = BufReader::new(server.stdout.take().expect("Xvfb stdout"));
+        let mut line = String::new();
+        report.read_line(&mut line).expect("Xvfb display number");
+        let number = line.trim();
+        assert!(
+            !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
+            "Xvfb reported no display number ({line:?})"
+        );
+        VirtualDisplay {
+            display: format!(":{number}"),
+            server,
+            _report: report,
+        }
+    }
+}
+
+impl Drop for VirtualDisplay {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
 }
 
 /// Runs poncelet in screenshot mode and returns the decoded image.
@@ -33,15 +77,16 @@ fn screenshot(out: &Path, extra: &[&str]) -> image::RgbaImage {
 /// Runs poncelet in screenshot mode on a demo (`--demo`, `--demo-assembly`).
 fn screenshot_of(demo: &str, out: &Path, extra: &[&str]) -> image::RgbaImage {
     let _ = std::fs::remove_file(out);
-    let mut cmd = Command::new("xvfb-run");
-    cmd.args(["-a", "-s", "-screen 0 1280x800x24"])
-        .arg(env!("CARGO_BIN_EXE_poncelet"))
+    let display = VirtualDisplay::start();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_poncelet"));
+    cmd.env("DISPLAY", &display.display)
+        .env_remove("WAYLAND_DISPLAY")
         .args([demo, "--size", "1024x700", "--screenshot"])
         .arg(out)
         .args(extra)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().expect("spawn xvfb-run");
+    let mut child = cmd.spawn().expect("spawn the application");
     let start = Instant::now();
     loop {
         if child.try_wait().expect("wait").is_some() {
