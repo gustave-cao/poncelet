@@ -572,8 +572,12 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
     })
 }
 
-/// Hole positions in the face frame: `positions` or the isolated points of `sketch`.
-fn hole_positions(ctx: &EvalContext<'_>, o: &Object) -> Result<Vec<Point2>, String> {
+/// Hole positions in the face frame: `positions`, or the points of `sketch` chosen by
+/// `sketch_points` ([`crate::sketch_place::PointRule`], isolated points by default).
+///
+/// A sketch with its own support (plane, face) gives world points, projected on the
+/// face; a sketch without support is read in the face frame (historical behaviour).
+fn hole_positions(ctx: &EvalContext<'_>, o: &Object, face: &Frame) -> Result<Vec<Point2>, String> {
     if let Some(v) = o.props.get("positions") {
         let Value::Json(j) = v else {
             return Err("`positions` must be a JSON list of [u, v] (mm)".into());
@@ -595,40 +599,40 @@ fn hole_positions(ctx: &EvalContext<'_>, o: &Object) -> Result<Vec<Point2>, Stri
         }
         return Ok(out);
     }
-    if let Some(Value::Ref(_)) = o.props.get("sketch") {
+    if let Some(Value::Ref(sk_id)) = o.props.get("sketch") {
         let mut tmp = o.clone();
-        if let Some(v) = o.props.get("sketch") {
-            tmp.props.insert("profile".into(), v.clone());
-        }
+        tmp.props.insert("profile".into(), Value::Ref(*sk_id));
         let sk: SketchInput = crate::feature::sketch_input(ctx, &tmp)?;
-        let mut used = std::collections::BTreeSet::new();
-        for (_, e) in sk.solved.entities() {
-            for p in e.referenced_points() {
-                used.insert(p.0.0);
-            }
+        let rule = crate::sketch_place::PointRule::of(o)?;
+        let pts = crate::sketch_place::rule_points(&sk.solved, &rule);
+        if pts.is_empty() {
+            return Err(format!(
+                "sketch `{}` has no {} to place holes on (add points with \
+                 sketch.add_point, or change `sketch_points`)",
+                sk.name,
+                rule.describe()
+            ));
         }
+        let own = match ctx.output(*sk_id, "frame") {
+            Some(Value::Json(j)) => Frame::from_json(j),
+            _ => None,
+        };
         let snap = |v: f64| {
             let r = (v / crate::SNAP).round() * crate::SNAP;
             if r == 0.0 { 0.0 } else { r }
         };
-        let mut out = Vec::new();
-        for (id, e) in sk.solved.entities() {
-            if matches!(e.kind, gustave_sketch::EntityKind::Point { .. }) && !used.contains(&id.0) {
-                let p = sk
-                    .solved
-                    .point(gustave_sketch::PointId(id))
-                    .map_err(|e| e.to_string())?;
-                out.push(Point2::new(snap(p.x), snap(p.y)));
-            }
-        }
-        if out.is_empty() {
-            return Err(format!(
-                "sketch `{}` has no isolated point to place holes on (add points with \
-                 sketch.add_point)",
-                sk.name
-            ));
-        }
-        return Ok(out);
+        return Ok(pts
+            .into_iter()
+            .map(|(_, p)| match &own {
+                None => p,
+                Some(f) => {
+                    // Point de l'esquisse dans la pièce, projeté sur la face d'appui.
+                    let w = f.origin + f.x * p.x + f.y * p.y;
+                    let d = w - face.origin;
+                    Point2::new(snap(d.dot(face.x)), snap(d.dot(face.y)))
+                }
+            })
+            .collect());
     }
     Err("give the hole `positions` ([[u, v], …] in mm) or a `sketch` with points".into())
 }
@@ -643,7 +647,7 @@ impl Engine {
     ) -> Result<(MeshSolid, HoleSpec, Frame, Vec<Point2>), String> {
         let target = target_input(ctx, o, Operation::Cut)?.ok_or("a hole needs a `target` body")?;
         let frame = face_frame(self, ctx, o, "face", target.id, depth)?;
-        let positions = hole_positions(ctx, o)?;
+        let positions = hole_positions(ctx, o, &frame)?;
         let through = match text_prop(o, "extent")?
             .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
             .as_deref()

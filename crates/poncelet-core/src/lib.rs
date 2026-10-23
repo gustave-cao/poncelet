@@ -44,6 +44,8 @@ mod material;
 mod ops;
 pub mod placement;
 mod profile;
+mod sketch_ops;
+pub mod sketch_place;
 pub mod thread_feature;
 mod thread_ops;
 pub mod threads;
@@ -74,6 +76,11 @@ pub use profile::{
     Diagnosis, PROFILE_TOLERANCE, ProfileSummary, SNAP, SketchCurves, SketchPlane, build_profiles,
     diagnose, diagnose_curves, sketch_curves,
 };
+pub use sketch_ops::{FrameInfo, SupportInfo};
+pub use sketch_place::{
+    PlacedSketchFeature, PointRole, PointRule, SketchPoint, display_frame, has_placement,
+    parse_point_ref, sketch_points,
+};
 pub use thread_feature::{FaceGeom, THREAD_KIND, analyse_face, designation_candidates};
 pub use thread_ops::{
     SizeRow, SizesResult, ThreadCheckEntry, thread_checks, thread_pairing, thread_sizes,
@@ -95,6 +102,8 @@ pub fn registry() -> gustave_api::Registry {
 /// ([`splice_into_chain`]).
 pub fn features() -> gustave_document::FeatureRegistry {
     let mut f = gustave_features::full_features();
+    // Esquisses avec support propre (plan, plan de construction ou face d'un corps).
+    f.register(PlacedSketchFeature::default());
     f.register(ExtrudeFeature::default());
     f.register(RevolveFeature::default());
     f.register(ImportFeature::default());

@@ -18,7 +18,9 @@
 //! - axe : `two_points`, `edge` (arête rectiligne), `planes` (intersection de deux
 //!   plans), `cylinder` (axe d'une face cylindrique facettée) ;
 //! - point : `coordinates` (`x`, `y`, `z`, expressions de longueur), `vertex` (sommet
-//!   nommé d'un corps).
+//!   nommé d'un corps), `sketch_point` (point `point` de l'esquisse `sketch`, dans le
+//!   repère de son support propre, `XY` pour une esquisse sans support : il suit
+//!   l'esquisse).
 
 use crate::cache::ShapeCache;
 use crate::dressup::{EdgeSelection, LostReference, SelectKind, SelectionError};
@@ -384,10 +386,43 @@ fn point_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Point3
                 .map(|(_, p)| p)
                 .map_err(|e| key_message(e.message(&o.name), "vertex"))
         }
+        "sketch_point" => sketch_point(ctx, o),
         other => Err(format!(
-            "unknown point method `{other}` (expected coordinates or vertex)"
+            "unknown point method `{other}` (expected coordinates, vertex or sketch_point)"
         )),
     }
+}
+
+/// Position of point `point` of sketch `sketch` in the part.
+fn sketch_point(ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, String> {
+    let Some(Value::Ref(sk)) = o.props.get("sketch") else {
+        return Err("missing `sketch` (a reference to a sketch)".into());
+    };
+    let id = match o.props.get("point") {
+        Some(Value::Int(i)) if *i >= 0 => u32::try_from(*i).map_err(|e| e.to_string())?,
+        _ => return Err("missing `point` (a point id of the sketch)".into()),
+    };
+    let sk_name = ctx
+        .doc()
+        .get(*sk)
+        .map(|x| x.name.clone())
+        .ok_or("the sketch no longer exists")?;
+    let solved: gustave_sketch::Sketch = match ctx.output(*sk, "solved") {
+        Some(Value::Json(j)) => serde_json::from_value(j.clone())
+            .map_err(|e| format!("sketch `{sk_name}` is unreadable: {e}"))?,
+        _ => return Err(format!("sketch `{sk_name}` has no solution")),
+    };
+    let (_, _, _, p) = crate::sketch_place::solved_points(&solved)
+        .into_iter()
+        .find(|(i, ..)| *i == id)
+        .ok_or_else(|| {
+            format!("needs repair: point P{id} of sketch `{sk_name}` no longer exists")
+        })?;
+    let frame = match ctx.output(*sk, "frame") {
+        Some(Value::Json(j)) => Frame::from_json(j).ok_or("unreadable sketch frame")?,
+        _ => Frame::base(crate::profile::SketchPlane::XY, 0.0),
+    };
+    Ok(frame.transform().apply_point(Point3::new(p.x, p.y, 0.0)))
 }
 
 /// Evaluator of construction geometry (`design.plane`, `design.axis`, `design.point`).

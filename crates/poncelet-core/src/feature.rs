@@ -307,16 +307,7 @@ pub(crate) fn target_input(
             ));
         }
     };
-    let t = ctx
-        .doc()
-        .get(id)
-        .ok_or("the target body feature no longer exists")?;
-    if !is_design_kind(&t.kind) {
-        return Err(format!(
-            "target `{}` is a {}, not a body feature",
-            t.name, t.kind
-        ));
-    }
+    let (id, t) = effective_body_feature(ctx.doc(), id)?;
     let key = match ctx.output(id, "shape_key") {
         Some(Value::Text(k)) => key_from_text(k),
         _ => None,
@@ -337,6 +328,52 @@ pub(crate) fn target_input(
             .and_then(Value::as_quantity)
             .map(|q| q.base_value()),
     }))
+}
+
+/// The body feature a reference to `id` designates: `id` itself, or — when it is
+/// disabled (`suppressed`) — the previous version of its body, walking back through
+/// every disabled feature of the chain.
+///
+/// Conception (français) : une fonction désactivée est **transparente** dans la chaîne
+/// de son corps : la suivante se construit sur la version d'avant (« passage » de la
+/// forme). C'est ce qui permet à la suppression avec reconstruction (ADR-0019) de
+/// mettre une fonction « à réparer » sans bloquer le reste de l'arbre. Une fonction
+/// désactivée qui commence son corps n'a pas de version précédente : erreur claire.
+pub(crate) fn effective_body_feature(
+    doc: &gustave_document::Document,
+    id: ObjectId,
+) -> Result<(ObjectId, &Object), String> {
+    let mut id = id;
+    let mut t = doc
+        .get(id)
+        .ok_or("the target body feature no longer exists")?;
+    let mut hops = 0;
+    loop {
+        if !is_design_kind(&t.kind) {
+            return Err(format!(
+                "target `{}` is a {}, not a body feature",
+                t.name, t.kind
+            ));
+        }
+        if !t.suppressed {
+            return Ok((id, t));
+        }
+        let prev = chain_target(t).ok_or_else(|| {
+            format!(
+                "the body feature `{}` it builds on is disabled and starts its body \
+                 (re-enable or repair it, or delete the features built on it)",
+                t.name
+            )
+        })?;
+        hops += 1;
+        if hops > MAX_CHAIN {
+            return Err("body history is too deep to rebuild".into());
+        }
+        id = prev;
+        t = doc
+            .get(id)
+            .ok_or("the target body feature no longer exists")?;
+    }
 }
 
 /// Revolution axis: in sketch coordinates, or a construction axis (world).
@@ -636,7 +673,7 @@ fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Resu
 }
 
 /// Offset of the sketch plane.
-fn plane_offset(ctx: &EvalContext<'_>, o: &Object) -> Result<f64, String> {
+pub(crate) fn plane_offset(ctx: &EvalContext<'_>, o: &Object) -> Result<f64, String> {
     Ok(quantity_prop(ctx, o, "plane_offset", Dimension::LENGTH, "5 mm", true)?.unwrap_or(0.0))
 }
 
@@ -807,7 +844,11 @@ impl Engine {
     fn prepare(&self, ctx: &EvalContext<'_>, o: &Object, depth: usize) -> Result<Prepared, String> {
         let operation = operation_of(o)?;
         let offset = plane_offset(ctx, o)?;
-        let (frame, base) = crate::placement::feature_frame(self, ctx, o, offset, depth)?;
+        let (frame, base) = match crate::sketch_place::profile_frame(ctx, o) {
+            // Esquisse avec son propre support, fonction sans placement : on le reprend.
+            Some(f) => (f.offset(offset), None),
+            None => crate::placement::feature_frame(self, ctx, o, offset, depth)?,
+        };
         let sketch = sketch_input(ctx, o)?;
         let target = target_input(ctx, o, operation)?;
         let tool = match o.kind.as_str() {

@@ -284,13 +284,10 @@ impl Engine {
         id: ObjectId,
         depth: usize,
     ) -> Result<Arc<BuiltShape>, String> {
-        let o = ctx
-            .doc()
-            .get(id)
-            .ok_or("the referenced body feature no longer exists")?;
-        if !is_design_kind(&o.kind) {
-            return Err(format!("`{}` is a {}, not a body feature", o.name, o.kind));
+        if ctx.doc().get(id).is_none() {
+            return Err("the referenced body feature no longer exists".into());
         }
+        let (id, o) = crate::feature::effective_body_feature(ctx.doc(), id)?;
         let key = match ctx.output(id, "shape_key") {
             Some(Value::Text(k)) => key_from_text(k),
             _ => None,
@@ -502,10 +499,14 @@ pub(crate) fn feature_frame(
     }
 }
 
-/// Sketch frame of a sketch object: the placement of the first design feature using it
-/// as profile (`XY` otherwise), for displaying sketches in 3D. Evaluates nothing: a
-/// face placement uses the outputs already computed (`frame` output of the feature).
+/// Sketch frame of a sketch object: its own support (`frame` output of a sketch placed
+/// on a plane or a face, see [`crate::sketch_place`]), else the placement of the first
+/// design feature using it as profile (`None` otherwise: `XY`), for displaying
+/// sketches in 3D. Evaluates nothing: it reads the outputs already computed.
 pub fn sketch_frame(doc: &gustave_document::Document, sketch: ObjectId) -> Option<Frame> {
+    if let Some(Value::Json(j)) = doc.outputs(sketch).and_then(|out| out.get("frame")) {
+        return Frame::from_json(j);
+    }
     let user = doc.objects().find(|o| {
         is_design_kind(&o.kind)
             && matches!(o.props.get("profile"), Some(Value::Ref(r)) if *r == sketch)

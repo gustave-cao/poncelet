@@ -112,6 +112,79 @@ pub(crate) fn revolve_axis_value(s: &Session, text: &str) -> Result<Value, OpErr
     }
 }
 
+/// Sketch and point rule of a hole: `sketch` + `sketch_points` (rule name or list of
+/// points), or `points` (`["Sketch1/P3", …]`). Returns the sketch id and the
+/// `sketch_points` property to store (`None`: default rule).
+pub(crate) fn hole_sketch_points(
+    s: &Session,
+    sketch: &Option<String>,
+    rule: &Option<serde_json::Value>,
+    points: &[String],
+) -> Result<(Option<ObjectId>, Option<Value>), OpError> {
+    let mut sketch_name = sketch.clone();
+    let mut ids: Vec<u32> = Vec::new();
+    let mut add_ref = |text: &str, sketch_name: &mut Option<String>| -> Result<(), OpError> {
+        let (sk, id) = crate::sketch_place::parse_point_ref(text).map_err(fail)?;
+        if let Some(sk) = sk {
+            match sketch_name {
+                Some(cur) if *cur != sk => {
+                    return Err(fail(format!(
+                        "hole points must come from one sketch (`{cur}` and `{sk}`)"
+                    )));
+                }
+                _ => *sketch_name = Some(sk),
+            }
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+        Ok(())
+    };
+    for t in points {
+        add_ref(t, &mut sketch_name)?;
+    }
+    let mut stored = None;
+    match rule {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::String(t)) => {
+            crate::sketch_place::PointRule::parse(t).map_err(fail)?;
+            stored = Some(Value::Text(t.trim().to_ascii_lowercase()));
+        }
+        Some(serde_json::Value::Array(items)) => {
+            for it in items {
+                match it {
+                    serde_json::Value::Number(n) => add_ref(&n.to_string(), &mut sketch_name)?,
+                    serde_json::Value::String(t) => add_ref(t, &mut sketch_name)?,
+                    other => return Err(fail(format!("`{other}` is not a sketch point"))),
+                }
+            }
+        }
+        Some(other) => {
+            return Err(fail(format!(
+                "`sketch_points` must be a rule name or a list of points, got {other}"
+            )));
+        }
+    }
+    if !ids.is_empty() {
+        if stored.is_some() {
+            return Err(fail("give either a point rule or a list of points"));
+        }
+        stored = Some(Value::List(
+            ids.iter().map(|i| Value::Int(i64::from(*i))).collect(),
+        ));
+    }
+    let Some(name) = sketch_name else {
+        if stored.is_some() {
+            return Err(fail(
+                "sketch points need a `sketch` (or `Sketch1/P3` names)",
+            ));
+        }
+        return Ok((None, None));
+    };
+    let id = crate::ops::sketch_id(s, &name)?;
+    Ok((Some(id), stored))
+}
+
 /// Tip of a body given by name (or one of its features).
 pub(crate) fn body_tip(s: &Session, name: &str) -> Result<ObjectId, OpError> {
     find_body(&s.doc, name)
@@ -146,8 +219,19 @@ pub(crate) fn capture_face(
     if candidates.is_empty() {
         return Err(fail("the part has no body yet"));
     }
-    for tip in &candidates {
-        let sh = shape(s, *tip)?;
+    for first in &candidates {
+        // Pointe en erreur (fonction « à réparer »…) : dernière version valide du corps.
+        let mut tip = *first;
+        let sh = loop {
+            match shape(s, tip) {
+                Ok(sh) => break sh,
+                Err(e) => match s.doc.get(tip).and_then(crate::feature::chain_target) {
+                    Some(prev) if body.is_none() && default.is_none() => tip = prev,
+                    _ => return Err(e),
+                },
+            }
+        };
+        let tip = &tip;
         if let Some(d) = sh.faces.iter().find(|f| f.id == id) {
             return Ok((*tip, EdgeSelection::face(d)));
         }
@@ -474,6 +558,10 @@ struct PointParams {
     /// Body holding `vertex` (default: the latest body).
     #[serde(default)]
     body: Option<String>,
+    /// A sketch point instead (`Sketch1/P3`, see design.sketch.points): the point
+    /// follows the sketch.
+    #[serde(default)]
+    sketch_point: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -505,9 +593,21 @@ struct HoleParams {
     /// parallel to XY: u = X, v = Y).
     #[serde(default)]
     positions: Vec<[f64; 2]>,
-    /// Or a sketch whose isolated points are the hole centres (drawn in the same frame).
+    /// Or a sketch whose points are the hole centres (a sketch with its own support is
+    /// projected on the face; one without support is read in the face frame). The
+    /// holes follow the sketch when it changes.
     #[serde(default)]
     sketch: Option<String>,
+    /// Which points of `sketch`: `isolated` (default: points used by no line, circle or
+    /// arc), `centers` (circle and arc centres), `isolated_and_centers`, `all` (every
+    /// point, end points included; coincident points once), or a list of points
+    /// (`[3, 7]`, `["P3", "Sketch1/P7"]`).
+    #[serde(default)]
+    sketch_points: Option<serde_json::Value>,
+    /// Or individual sketch points `["Sketch1/P3", "Sketch1/P7"]` (one sketch; sets
+    /// `sketch` and `sketch_points`).
+    #[serde(default)]
+    points: Vec<String>,
     /// `simple` (default), `counterbore`, `countersink` or `tapped`.
     #[serde(default)]
     hole_type: Option<String>,
@@ -854,8 +954,9 @@ pub(crate) fn register(r: &mut Registry) {
         "design.point",
         "Construction point",
         "Creates a construction point (`design.point`) from coordinates (expressions \
-         allowed, so it follows parameters) or on a vertex of a body. Points define \
-         planes (three points) and axes (two points).",
+         allowed, so it follows parameters), on a vertex of a body or on a sketch point \
+         (`sketch_point`: `Sketch1/P3`, in the frame of the sketch support; it follows \
+         the sketch). Points define planes (three points) and axes (two points).",
         Risk::Write,
         vec![
             ("Coordinates", json!({"x": 10, "y": "width / 2", "z": 0})),
@@ -868,7 +969,15 @@ pub(crate) fn register(r: &mut Registry) {
             recompute(s);
             let name = new_name(s, p.name.clone(), "Point")?;
             let mut o = Object::new(POINT_KIND, name.clone());
-            if let Some(v) = &p.vertex {
+            if let Some(sp) = &p.sketch_point {
+                let (sk, id) = crate::sketch_place::parse_point_ref(sp).map_err(fail)?;
+                let sk =
+                    sk.ok_or_else(|| fail("`sketch_point` must name its sketch: `Sketch1/P3`"))?;
+                o = o
+                    .with("method", Value::Text("sketch_point".into()))
+                    .with("sketch", Value::Ref(crate::ops::sketch_id(s, &sk)?))
+                    .with("point", Value::Int(i64::from(id)));
+            } else if let Some(v) = &p.vertex {
                 let tip = target_tip(s, p.body.as_deref(), "construction point")?;
                 let built = shape(s, tip)?;
                 let id: VertexId = v.trim().parse().map_err(fail)?;
@@ -977,16 +1086,21 @@ pub(crate) fn register(r: &mut Registry) {
             let mut o = Object::new(HOLE_KIND, name.clone())
                 .with("target", Value::Ref(tip))
                 .with("face", selection_json(&[sel])?);
-            match (&p.sketch, p.positions.is_empty()) {
+            let (sketch, rule) = hole_sketch_points(s, &p.sketch, &p.sketch_points, &p.points)?;
+            match (sketch, p.positions.is_empty()) {
                 (Some(sk), true) => {
-                    o = o.with("sketch", Value::Ref(crate::ops::sketch_id(s, sk)?));
+                    o = o.with("sketch", Value::Ref(sk));
+                    if let Some(r) = rule {
+                        o = o.with("sketch_points", r);
+                    }
                 }
                 (None, false) => {
                     o = o.with("positions", Value::Json(json!(p.positions)));
                 }
                 _ => {
                     return Err(fail(
-                        "give exactly one of `positions` ([[u, v], …] in mm) or `sketch`",
+                        "give exactly one of `positions` ([[u, v], …] in mm) or `sketch` / \
+                         `points` (sketch points)",
                     ));
                 }
             }

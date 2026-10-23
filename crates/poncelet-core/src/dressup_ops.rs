@@ -220,7 +220,7 @@ pub fn repair_list(s: &mut Session, feature: Option<&str>) -> Result<RepairList,
         }
         for (key, support) in reference_keys(&o) {
             let Some(support) = support else { continue };
-            let Ok(target) = shape(s, support) else {
+            let Ok(target) = shape(s, live_support(s, support)) else {
                 continue;
             };
             let (r, l) = check_key(&o, key, &target).map_err(fail)?;
@@ -350,6 +350,12 @@ fn capture(
         return Err(fail("give `edges` and/or `faces` to select the edges"));
     }
     Ok(out)
+}
+
+/// The body version a reference resolves on: `support`, or the previous version when it
+/// is disabled (a disabled feature is transparent in its body chain).
+fn live_support(s: &Session, support: ObjectId) -> ObjectId {
+    crate::feature::effective_body_feature(&s.doc, support).map_or(support, |(id, _)| id)
 }
 
 fn state_of(s: &Session, id: ObjectId) -> (String, Option<String>) {
@@ -612,7 +618,7 @@ pub(crate) fn register(r: &mut Registry) {
             } else {
                 let support =
                     support.ok_or_else(|| fail(format!("`{}` has no body", p.feature)))?;
-                let target = shape(s, support)?;
+                let target = shape(s, live_support(s, support))?;
                 if key == "vertex" || p.vertex.is_some() {
                     let v = match (&p.vertex, key) {
                         (Some(v), "vertex") if p.edge.is_none() && p.face.is_none() => v,

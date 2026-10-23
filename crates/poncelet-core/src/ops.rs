@@ -1223,6 +1223,7 @@ pub fn register_design_ops(r: &mut Registry) {
     crate::feature_ops::register(r);
     crate::thread_ops::register(r);
     crate::assembly::ops::register(r);
+    crate::sketch_ops::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",
