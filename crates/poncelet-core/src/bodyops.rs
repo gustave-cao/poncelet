@@ -804,6 +804,39 @@ impl Engine {
                     .collect();
             }
             extra.push(("holes".into(), Value::Int(positions.len() as i64)));
+            // Repère du trou : origine au centre du premier trou sur la face, axes x / y
+            // de la face, normale sortante (le perçage descend selon −normale) ; un axe
+            // par trou, orienté vers la matière.
+            let centres: Vec<Point3> = positions
+                .iter()
+                .map(|p| frame.origin + frame.x * p.x + frame.y * p.y)
+                .collect();
+            if let Some(first) = centres.first() {
+                let hole_frame = Frame {
+                    origin: *first,
+                    ..frame
+                };
+                extra.push(("frame".into(), Value::Json(hole_frame.to_json())));
+            }
+            extra.push((
+                "hole_axes".into(),
+                Value::Json(serde_json::Value::Array(
+                    centres
+                        .iter()
+                        .map(|c| {
+                            crate::placement::WorldAxis {
+                                origin: *c,
+                                direction: Vec3::new(
+                                    0.0 - frame.normal.x,
+                                    0.0 - frame.normal.y,
+                                    0.0 - frame.normal.z,
+                                ),
+                            }
+                            .to_json()
+                        })
+                        .collect(),
+                )),
+            ));
             extra.push((
                 "hole_diameter".into(),
                 Value::Quantity(gustave_units::Quantity::from_base(

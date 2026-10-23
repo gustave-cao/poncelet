@@ -379,6 +379,7 @@ fn shell_holes_and_pattern_from_the_command_line() {
         "design.pattern",
         "design.mirror",
         "design.delete",
+        "design.visibility.set",
     ] {
         assert!(ops.contains(op), "{op} missing");
     }
@@ -408,6 +409,11 @@ fn shell_holes_and_pattern_from_the_command_line() {
     );
     assert_eq!(hole["result"]["name"], "Hole1");
     assert_eq!(hole["result"]["details"]["hole_diameter"], "6.6 mm");
+    assert_eq!(
+        hole["result"]["details"]["hole_axes"][0]["direction"],
+        serde_json::json!([0.0, 0.0, 1.0]),
+        "{hole}"
+    );
     run(
         "design.pattern",
         r#"{"seeds":["Hole1"],"direction":"X","count":3,"spacing":"30 mm"}"#,
@@ -443,6 +449,23 @@ fn shell_holes_and_pattern_from_the_command_line() {
         .expect("volume");
     let hole = std::f64::consts::PI * 3.3 * 3.3 * 2.0;
     assert!((v1 - v - 2.0 * hole).abs() < 0.02 * hole, "{v1} {v}");
+    // Visibilité enregistrée dans le document (relue à l'appel suivant).
+    let vis = run(
+        "design.visibility.set",
+        r#"{"objects":["Hole1"],"hidden":true}"#,
+    );
+    assert_eq!(
+        vis["result"]["changed"],
+        serde_json::json!(["Plate"]),
+        "{vis}"
+    );
+    let bodies = run("design.body.list", "{}");
+    assert_eq!(bodies["result"][0]["hidden"], true, "{bodies}");
+    let again = run(
+        "design.visibility.set",
+        r#"{"objects":["Plate"],"hidden":true}"#,
+    );
+    assert_eq!(again["result"]["changed"], serde_json::json!([]));
     poncelet(&["check", "-d", d]);
 }
 

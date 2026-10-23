@@ -899,11 +899,33 @@ fn a_hole_that_no_longer_fits_needs_repair() {
         .find(|t| t["feature"] == "Thread1")
         .expect("thread");
     assert_eq!(t["issues"][0]["code"], "needs_repair");
-    // Réparé en changeant la désignation.
+    // Liste de réparation (API publique) : désignations candidates, la meilleure d'abord.
+    let list = poncelet_core::repair_list(&mut s, Some("Thread1")).expect("repair list");
+    assert_eq!(list.needs_repair, 1);
+    let cands = &list.features[0].designations;
+    assert_eq!(
+        cands.first().map(String::as_str),
+        Some("M12x1.75"),
+        "{cands:?}"
+    );
+    assert_eq!(
+        poncelet_core::designation_candidates(&err),
+        *cands,
+        "same reader as the message"
+    );
+    let all = exec(&mut s, "design.repair.list", json!({}))
+        .expect("repair list")
+        .result;
+    let entry = all["features"]
+        .as_array()
+        .and_then(|l| l.iter().find(|f| f["feature"] == "Thread1"))
+        .expect("thread entry");
+    assert_eq!(entry["designations"][0], "M12x1.75", "{all}");
+    // Réparé en changeant la désignation (correction rapide).
     run(
         &mut s,
         "core.property.set",
-        json!({"object": "Thread1", "key": "designation", "value": "M12"}),
+        json!({"object": "Thread1", "key": "designation", "value": cands[0]}),
     );
     assert_eq!(run(&mut s, "design.check", json!({}))["ok"], true);
     assert_eq!(

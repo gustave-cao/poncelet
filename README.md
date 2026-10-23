@@ -47,8 +47,9 @@ Une pièce vit dans un document Gustave ordinaire, à côté de ses paramètres
 | `design.axis` | Axe de construction : `method` = `two_points` (`points`), `edge` (arête rectiligne + `support`), `planes` (intersection de deux plans), `cylinder` (axe d'une face cylindrique facettée). Sorties `origin`, `direction` |
 | `design.point` | Point de construction : `x`, `y`, `z` (expressions) ou `vertex` (sommet persistant + `support`). Sortie `position` |
 | `design.shell` | `target`, `faces` (sélections persistantes des faces ouvertes, éventuellement aucune = coque fermée), `thickness` |
-| `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` (points isolés d'une esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24` ; taraudé : toute désignation de `design.thread`), `drill_practice` (taraudé : `straight` ou `taper_ream` pour Rc / NPT), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle` |
+| `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` (points isolés d'une esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24` ; taraudé : toute désignation de `design.thread`), `drill_practice` (taraudé : `straight` ou `taper_ream` pour Rc / NPT), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle`. Sorties `frame` (repère de la face d'appui centré sur le premier trou, normale sortante) et `hole_axes` (un axe par trou, dirigé vers la matière) |
 | `design.thread` | `target`, `face` (face cylindrique ou conique, sélection persistante), `designation` (`M10x1.25-6g`, `1/4-20 UNC-2A`, `G 1/2 A`, `Rc 1/2`, `1/2-14 NPT`, `PT 1/2`…) ou `standard` + `size` + `pitch` / `tpi`, `tolerance_class`, `hand`, `starts`, `kind` (`auto`/`internal`/`external`), `extent` (`full`, `length` + `length`, `up_to` + `up_to_face`, `taper_useful`), `start_offset`, `runout`, `chamfer`, `representation` (`cosmetic` par défaut / `modeled`), `profile` (`basic`/`mean`/`print`) + `clearance`, `create_taper`, `reverse`. Sorties `threads`, `thread_check`, `face_measure`, `thread_axis`, `gauge_plane` (coniques) |
+| `hidden` | Propriété commune aux fonctions, à la géométrie de construction et aux esquisses : `true` = masqué dans la vue 3D (absente = visible). Un corps est masqué par la première fonction de sa chaîne. Posée par `design.visibility.set`, enregistrée dans le document ; elle n'entre pas dans les clés de cache (masquer ne recalcule rien) |
 | `design.pattern` | `target`, `pattern` (`linear` par défaut ou `circular`), `seeds` (fonctions répétées ; vide = tout le corps), `direction` / `count` / `spacing`, `direction2` / `count2` / `spacing2`, `axis` / `angle` (circulaire : tour complet réparti si `angle` est omis) |
 | `design.mirror` | `target`, `plane` (`XY`/`XZ`/`YZ` ou plan de construction) ou `face` (face plane), `seeds` (vide = tout le corps) |
 | `design.import` | Corps **non paramétrique** importé d'un STEP : `mesh` (maillage fermé en JSON compact, stocké dans le document : le fichier source n'est plus nécessaire), `source`, `source_format`, `product`, `occurrence` (chemin d'assemblage), `material` ou `density` ; toujours `operation = new` |
@@ -181,6 +182,10 @@ perçage) comment chaque référence se résout — avec la propriété concern�
 perdues, les candidats classés (même lignée d'abord, puis distance) ; `design.repair`
 (paramètre `key` si la fonction a plusieurs propriétés de références) reconnecte une
 référence à une arête ou une face du corps courant (ou la retire). Annuler la réparation rend l'état à réparer.
+La même liste est publique pour les applications : `poncelet_core::repair_list(session, fonction)`
+(types `RepairList` / `FeatureRepair`). Pour un filetage ou un perçage taraudé dont le diamètre
+ne convient plus, elle donne aussi les désignations candidates (`designations`), que
+`core.property.set` sur `designation` (ou `size`) applique.
 
 Les coordonnées de l'esquisse sont recalées sur une grille de 1 nm avant la construction :
 le bruit d'arrondi du solveur ne change ni les solides ni leur `shape_key`
@@ -218,7 +223,7 @@ nommant la dépendance).
 | `design.extrude` | write | Extrusion d'une esquisse (nouveau corps ou booléen sur un corps) |
 | `design.revolve` | write | Révolution autour de X, Y ou d'une ligne de l'esquisse |
 | `design.plane`, `design.axis`, `design.point` | write | Géométrie de construction (plans décalés, par 3 points, inclinés ; axes par 2 points, arête, intersection de plans, axe de cylindre ; points) |
-| `design.shell` | write | Coque d'épaisseur uniforme avec faces ouvertes (faces planes et courbes facettées) ; refusée avec le lieu si les parois se croisent ou si un sommet est trop pointu |
+| `design.shell` | write | Coque d'épaisseur uniforme avec faces ouvertes (faces planes et courbes facettées, y compris faces trouées d'un corps percé : un tube de paroi entoure chaque trou) ; refusée avec le lieu si les parois se croisent ou si un sommet est trop pointu |
 | `design.hole` | write | Perçage : simple, lamé, fraisé (ISO), taraudé (toutes les familles de `design.thread`, perçage droit ou alésage conique), borgne ou débouchant, à des positions ou aux points d'une esquisse ; filetage cosmétique |
 | `design.thread` | write | Filetage normalisé d'une face cylindrique ou conique (ISO métrique, UNC/UNF/UNEF, G, R/Rc/Rp, NPT, alias JIS/GB) : cosmétique ou modélisé (hélice exacte, multi-filets, pas à gauche, sortie, chanfrein), cône 1:16 créé à la demande, plan de jauge ; diamètre incompatible refusé avec candidats |
 | `design.thread.check` | read | Recontrôle des filetages enregistrés et appariement mâle / femelle (étanchéité sur filet ou non, combinaisons refusées) |
@@ -240,7 +245,8 @@ nommant la dépendance).
 | `design.face.list` | read | Faces avec nom persistant, aire, normale, centre |
 | `design.face.resolve` | read | Retrouver une face mémorisée |
 | `design.mass_properties` | read | Volume, aire, masse, centre de gravité, inerties, boîte englobante (surcharge de matériau/densité possible) |
-| `design.check` | read | Fermé / 2-variété / orienté par corps + objets en erreur + contrôles des filetages |
+| `design.check` | read | Fermé / 2-variété / orienté par corps + objets en erreur + contrôles des filetages (fonctions actives) |
+| `design.visibility.set` | write | Masquer ou réafficher des corps, de la géométrie de construction ou des esquisses (`objects`, `hidden`) : propriété `hidden` enregistrée, une étape d'annulation, rien si l'état est déjà celui demandé |
 | `design.profile.check` | read | Pourquoi une esquisse ne fait pas un profil (boucle ouverte localisée, embranchement, sur-contrainte…) |
 | `design.body.list`, `design.material.list` | read | Corps et matériaux |
 | `design.profile_rebuild` | read | Profileur de reconstruction : temps par objet, part, conseils |
@@ -303,6 +309,8 @@ poncelet-cli run design.repair -d plaque.gustaveproj -p '{"feature": "Fillet1", 
 
 ![Assistant de perçage : lamage M6 sur quatre positions, aperçu fantôme](../../docs/captures/poncelet-percage.png)
 
+![Dialogue de filetage : face Ø12 mesurée, désignations filtrées, aperçu d'un taraudage M14×2 modélisé](../../docs/captures/poncelet-filetage.png)
+
 ![Onglet Paramètres : expression, unité, valeur évaluée et nombre d'utilisateurs](../../docs/captures/poncelet-parametres.png)
 
 ```sh
@@ -320,7 +328,8 @@ reste : utile pour capturer un aperçu fantôme),
 `3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;op=<op>{json};exec=<op>{json};params;hide=<objet>`
 (session 3D scriptée : vue standard, sélection d'une face ou d'une arête par son
 `TopoId`, barre de reprise sous une fonction, sélection d'un objet, dialogue d'opération
-ouvert avec aperçu, opération exécutée directement, onglet « Paramètres », objet masqué).
+ouvert avec aperçu, opération exécutée directement, onglet « Paramètres », objet masqué —
+`hide` exécute `design.visibility.set`, donc modifie le document).
 
 ### Vue 3D, arbre et barre de reprise
 
@@ -339,9 +348,11 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   translucides bordés, les axes des segments, les points des marqueurs, dimensionnés sur
   l'emprise des corps. Ils se sélectionnent au clic (points, axes et bords de plan à 7 px
   près ; l'intérieur d'un plan seulement s'il n'y a pas de corps sous le curseur) et
-  apparaissent dans l'arbre avec leur icône et un œil pour les masquer (visibilité de
-  session, non enregistrée).
-- **Barre d'outils** : Extruder, Révolution, Congé, Chanfrein, Coque, Perçage, Répétition,
+  apparaissent dans l'arbre avec leur icône et un œil pour les masquer. Corps, esquisses et
+  géométrie de construction se masquent par l'œil, le menu contextuel ou la case
+  « Masqué » du panneau de propriétés : `design.visibility.set`, enregistré dans le
+  document, une étape d'annulation.
+- **Barre d'outils** : Extruder, Révolution, Congé, Chanfrein, Coque, Perçage, Filetage, Répétition,
   Miroir | Plan, Axe, Point | Supprimer, Importer STEP, Exporter. Plan, axe, point,
   extrusion (étendues, sens, dépouille), coque, perçage, répétitions linéaire/circulaire,
   miroir et suppression ont un **dialogue dédié** (listes de choix, champs d'expression
@@ -352,9 +363,27 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   arêtes seules) et la liste des modifications nomme les objets au lieu de leurs
   identifiants.
 - **Assistant de perçage** : type (simple, lamé, fraisé, taraudé), taille M2 à M24 avec
-  ajustement (serré, normal, large), étendue, profondeur, pointe de forêt ; positions
-  cliquées sur la face (le premier clic choisit la face, les suivants ajoutent des
-  positions) ou points d'une esquisse.
+  ajustement (serré, normal, large) ; taraudé : famille puis désignation parmi toutes les
+  familles de `design.thread.sizes`, et pratique de perçage (droit ou alésage conique)
+  pour Rc / NPT ; étendue, profondeur, pointe de forêt ; positions cliquées sur la face
+  (le premier clic choisit la face, les suivants ajoutent des positions) ou points d'une
+  esquisse.
+- **Dialogue de filetage** : un clic sur une face cylindrique ou conique la choisit et la
+  mesure (diamètre, intérieur / extérieur, conicité) ; la liste des désignations est
+  filtrée par famille et par ce diamètre (zones de diamètre acceptées par le cœur ; une
+  famille conique sur un cylindre propose les tailles proches, à tailler avec
+  « Créer le cône »). Champs classe, sens, nombre de filets, étendue (longueur, jusqu'à
+  une face, longueur utile conique), décalage, dégagement, chanfrein, cosmétique /
+  modélisé, profil et jeu, cases « Créer le cône » et « Inverser ». Le plan de jauge des
+  filetages coniques est tracé dans la vue (cercle au diamètre de jauge) ; le panneau de
+  propriétés d'un filetage liste ses désignations, son plan de jauge et les problèmes de
+  `thread_check` ; un filetage « à réparer » propose ses désignations candidates en
+  boutons (`core.property.set`, une étape d'annulation). Les faces filetées sont
+  nommées par leur rôle (flanc, sommet, fond, sortie, désignation) dans l'infobulle et
+  la sélection.
+- **Contrôle** (`design.check`) : un dialogue dédié liste les filetages enregistrés et
+  leurs problèmes, et apparie un filetage mâle et un femelle (`design.thread.check` avec
+  `pair` : verdict, jeu, étanchéité).
 - **Suppression** : la touche Suppr, le menu contextuel de l'arbre ou l'outil ouvrent un
   dialogue qui liste les objets dépendants et propose de reconnecter les suivants ; le
   dialogue demande une confirmation, un refus du cœur s'affiche en notification.
@@ -448,6 +477,7 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-3d-reprise.png` (`--show '3d:rollback=Plaque'`),
 `poncelet-3d-insertion.png` (`--show '3d:rollback=Plaque;op=design.chamfer{"faces": ["Plaque/end"], "distance": "2 mm"}'`),
 `poncelet-3d-plans.png` (`--show '3d:exec=design.plane{"name":"Plan1","base":"XY","distance":"25 mm"};exec=design.plane{"name":"Plan2","method":"angle","base":"YZ","axis":"Z","angle":"30 deg"};exec=design.axis{"name":"Axe1","method":"two_points","points":[[40,20,0],[40,20,10]]};exec=design.point{"name":"Point1","x":80,"y":40,"z":10};sketch=Plan1'`),
+`poncelet-filetage.png` (`--show '3d:pick=Plaque/side[13:13];op=design.thread{"face":"Plaque/side[13:13]","target":"Conge1","designation":"M14x2","representation":"modeled"}'`),
 `poncelet-percage.png` (`--show '3d:op=design.hole{"face":"Plaque/end","target":"Conge1","hole_type":"counterbore","size":"M6","positions":[[12,8],[68,8],[12,32],[68,32]],"extent":"through_all"}'`),
 `poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`).
 
@@ -524,9 +554,12 @@ construits hors du fil d'interface.
   (pas encore de « passage » de la forme précédente). Réordonner ne raccorde pas les
   chaînes de corps (seule l'insertion à la barre le fait).
 - Application de bureau : picking par lancer de rayons CPU et non par tampon d'identifiants GPU
-  (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; masquer un objet n'est pas
-  enregistré dans le document ; un perçage positionné par esquisse n'affiche pas son
-  repère en 3D (la fonction ne publie pas de `frame`) ; la révolution garde le
+  (identique sous les deux moteurs, 0,01 ms à 1 M triangles) ; un perçage n'affiche pas
+  encore son repère en 3D (le cœur publie `frame` et `hole_axes`, l'application ne les
+  trace pas) ; la mesure de face du dialogue de filetage lit le solide du cache de formes
+  (sans forme en cache, la liste n'est pas filtrée) ; les candidats d'un filetage « à
+  réparer » sont relus depuis le message d'erreur du cœur ; les verdicts d'appairage
+  restent en anglais ; la révolution garde le
   formulaire générique ; pas de matériaux ; les libellés d'historique
   (« Add circle… », « Rollback after… ») et les descriptions d'opérations restent en
   anglais.

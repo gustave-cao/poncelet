@@ -12,14 +12,24 @@
 //! `design.fillet` / `design.chamfer` (cible, `edges`, `faces`) et alimente le dialogue
 //! ouvert : chaque clic met à jour ses paramètres et relance l'aperçu à blanc, dont le
 //! résultat s'affiche en fantôme.
+//!
+//! Visibilité : masquer un corps, une esquisse ou un objet de construction exécute
+//! `design.visibility.set` (propriété `hidden` enregistrée dans le document, une étape
+//! d'annulation) ; la vue et l'arbre relisent cette propriété à chaque révision.
+//! Filetages : les plans de jauge des filetages coniques sont dessinés comme des repères
+//! (cercle du diamètre de jauge), les faces filetées sont nommées dans la sélection et
+//! l'infobulle, et le panneau de propriétés liste les contrôles (`thread_check`) et les
+//! désignations candidates d'un filetage « à réparer » (correction rapide par
+//! `core.property.set`).
 
 use crate::datums::{
     DatumKind, DatumScale, DatumShape, DatumView, datum_lines, datum_views, pick_datum, plane_item,
 };
-use crate::dialogs::{FormCx, PickEvent};
+use crate::dialogs::{FormCx, PickEvent, ThreadFace};
 use crate::model::{
     BodyView, FeatureRow, MeshCache, RowState, bar_index, body_of_feature, body_views,
-    feature_rows, ghost_bodies, part_views, rollback_params, sketch_lines,
+    face_role_label, feature_rows, gauge_lines, ghost_bodies, hidden_bodies, hidden_ids,
+    part_views, recorded_threads, rollback_params, sketch_lines, thread_faces, visibility_params,
 };
 use crate::params_panel::ParamTable;
 use crate::present::PonceletPresenter;
@@ -39,7 +49,7 @@ use gustave_widgets::controls::{self, Button};
 use gustave_widgets::toast::ToastKind;
 use gustave_widgets::{Icon, Msg};
 use serde_json::{Value as Json, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// What the central area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -160,8 +170,18 @@ pub struct PonceletWorkbench {
     script: Option<Vec<Cmd>>,
     /// Construction objects of the current document: (revision, views).
     datums: Option<(u64, Vec<DatumView>)>,
-    /// Objects hidden in the 3D view (construction geometry, sketches).
-    hidden: HashSet<ObjectId>,
+    /// Objects hidden in the 3D view (persistent `hidden` property: construction
+    /// geometry, sketches, every feature of a hidden body) and the hidden bodies, read at
+    /// revision `.0`.
+    hidden: (u64, HashSet<ObjectId>, HashSet<String>),
+    /// Faces carrying a thread → designation, at revision `.0` (selection labels).
+    thread_faces: (u64, HashMap<String, String>),
+    /// Measured face of the thread dialog: (face, shape key) → measurement.
+    thread_face: Option<((String, u64), Result<ThreadFace, String>)>,
+    /// Male / female choice of the pairing section of the check dialog.
+    pair: [String; 2],
+    /// Requests of the dedicated dialogs, sent at the next frame.
+    pending: Vec<ShellRequest>,
     /// Field of the open dedicated dialog receiving the 3D clicks: (operation, field).
     active_field: Option<(String, Option<String>)>,
     /// Draft parameters of the open dedicated dialog, as drawn at the last frame.
@@ -240,9 +260,14 @@ impl PonceletWorkbench {
         self.datums.as_ref().map(|d| d.1.as_slice()).unwrap_or(&[])
     }
 
-    /// Objects hidden in the 3D view.
+    /// Objects hidden in the 3D view (persistent `hidden` property).
     pub fn hidden(&self) -> &HashSet<ObjectId> {
-        &self.hidden
+        &self.hidden.1
+    }
+
+    /// Last measure of the thread dialog's face (diameter, inside / outside, taper).
+    pub fn thread_face_measure(&self) -> Option<&Result<ThreadFace, String>> {
+        self.thread_face.as_ref().map(|m| &m.1)
     }
 
     /// Field of the open dialog receiving the 3D clicks.
@@ -250,11 +275,15 @@ impl PonceletWorkbench {
         self.active_field.as_ref().and_then(|a| a.1.as_deref())
     }
 
-    /// Shows or hides an object in the 3D view.
-    pub fn toggle_hidden(&mut self, id: ObjectId) {
-        if !self.hidden.remove(&id) {
-            self.hidden.insert(id);
-        }
+    /// Shows or hides an object in the 3D view: `design.visibility.set` (saved in the
+    /// document, one undo step), sent at the next frame.
+    pub fn toggle_hidden(&mut self, doc: &Document, id: ObjectId) {
+        let Some(o) = doc.get(id) else { return };
+        let hide = !self.hidden.1.contains(&id);
+        self.pending.push(ShellRequest::Execute {
+            op: "design.visibility.set".into(),
+            params: visibility_params(&o.name, hide),
+        });
     }
 
     fn refresh_datums(&mut self, host: &gustave_shell::DocumentHost) {
@@ -264,11 +293,62 @@ impl PonceletWorkbench {
         }
     }
 
+    /// Hidden objects and bodies, and thread faces, of the current document.
+    fn refresh_hidden(&mut self, host: &gustave_shell::DocumentHost) {
+        let revision = host.revision();
+        if self.hidden.0 != revision || revision == 0 {
+            self.hidden = (revision, hidden_ids(host.doc()), hidden_bodies(host.doc()));
+            self.thread_faces = (revision, thread_faces(host.doc()));
+        }
+    }
+
+    /// Measures the face of the thread dialog on the cached solid of its body (axis,
+    /// diameter, taper, inside / outside), memoised by face name and shape key.
+    fn measure_thread_face(&mut self, params: &Json) -> Option<Result<ThreadFace, String>> {
+        let face = params.get("face").and_then(Json::as_str)?.to_string();
+        let target = params.get("target").and_then(Json::as_str).unwrap_or("");
+        let body = self
+            .bodies()
+            .iter()
+            .find(|b| {
+                b.mesh.face_index(&face).is_some()
+                    && (target.is_empty() || b.name == target || b.tip_name == target)
+            })
+            .or_else(|| {
+                self.bodies()
+                    .iter()
+                    .find(|b| b.mesh.face_index(&face).is_some())
+            })?;
+        let (tip, key) = (body.tip, body.key);
+        let memo = (face.clone(), key);
+        if let Some((m, r)) = &self.thread_face
+            && *m == memo
+        {
+            return Some(r.clone());
+        }
+        let shape = poncelet_core::ShapeCache::global().get(tip, key)?;
+        let id = match poncelet_core::parse_topo_id(&face) {
+            Ok(id) => id,
+            Err(e) => return Some(Err(e)),
+        };
+        let r = poncelet_core::analyse_face(&shape, &[id]).map(|g| ThreadFace::from_geom(&g));
+        self.thread_face = Some((memo, r.clone()));
+        Some(r)
+    }
+
+    /// Selection label of a picked element: its name, and the role of a thread face.
+    fn pick_label(&self, p: &Picked) -> String {
+        match face_role_label(&p.name, &self.thread_faces.1) {
+            Some(role) if p.kind == PickedKind::Face => format!("{} ({role})", p.name),
+            _ => p.name.clone(),
+        }
+    }
+
     /// Visible construction objects.
     fn visible_datums(&self) -> Vec<DatumView> {
         self.datums()
             .iter()
-            .filter(|d| !self.hidden.contains(&d.id))
+            .filter(|d| !self.hidden.1.contains(&d.id))
             .cloned()
             .collect()
     }
@@ -350,11 +430,14 @@ impl PonceletWorkbench {
     fn run_script(&mut self, cx: &mut ViewportContext<'_>, cmds: Vec<Cmd>) {
         // Document changes first, then the view.
         for c in &cmds {
-            if let Cmd::Exec(op, params) = c
-                && let Err(e) = cx.host.execute(op, params.clone(), ExecOptions::default())
-            {
+            let (op, params) = match c {
+                Cmd::Exec(op, params) => (op.as_str(), params.clone()),
+                Cmd::Hide(name) => ("design.visibility.set", visibility_params(name, true)),
+                _ => continue,
+            };
+            if let Err(e) = cx.host.execute(op, params, ExecOptions::default()) {
                 cx.toasts
-                    .push(ToastKind::Error, Msg::OpFailed.fmt(&[op, &e]));
+                    .push(ToastKind::Error, Msg::OpFailed.fmt(&[&op, &e]));
             }
         }
         for c in &cmds {
@@ -398,11 +481,7 @@ impl PonceletWorkbench {
                     preview: true,
                 }),
                 Cmd::Params => self.params_tab = true,
-                Cmd::Hide(name) => {
-                    if let Some(o) = cx.host.doc().by_name(&name) {
-                        self.hidden.insert(o.id);
-                    }
-                }
+                Cmd::Hide(_) => {}
                 Cmd::Rollback(_) | Cmd::Exec(..) => {}
             }
         }
@@ -546,6 +625,7 @@ impl PonceletWorkbench {
         self.view.labels = Self::cube_labels();
         self.view.options.grid = cx.prefs.show_grid;
         self.refresh_bodies(cx.host);
+        self.refresh_hidden(cx.host);
         // Ghost of the open dialog's dry run (meshes computed by the worker with the
         // preview).
         match cx
@@ -569,6 +649,9 @@ impl PonceletWorkbench {
         let mut scene = Scene::default();
         let replaced: &[String] = self.ghost.as_ref().map(|g| g.2.as_slice()).unwrap_or(&[]);
         for b in self.bodies() {
+            if self.hidden.2.contains(&b.name) {
+                continue;
+            }
             let mut it = SceneItem::solid(b.name.clone(), b.mesh.clone());
             if replaced.contains(&b.name) {
                 it.style = ItemStyle::Faded;
@@ -587,8 +670,20 @@ impl PonceletWorkbench {
             cx.selection.object.as_deref(),
             rgba(vp.under_constrained),
             rgba(vp.selection),
-            &self.hidden,
+            &self.hidden.1,
         );
+        // Plans de jauge des filetages coniques (ceux de l'aperçu quand un dialogue de
+        // filetage est ouvert).
+        let gauge_doc = cx
+            .dialog
+            .filter(|d| d.op == "design.thread")
+            .and_then(|d| d.preview)
+            .unwrap_or(cx.host.doc());
+        scene.lines.extend(gauge_lines(
+            gauge_doc,
+            &self.hidden.1,
+            rgba(vp.construction),
+        ));
 
         // Géométrie de construction : plans translucides, axes, points.
         self.refresh_datums(cx.host);
@@ -787,8 +882,22 @@ impl PonceletWorkbench {
         self.mode_buttons(ui, rect, cx);
         let p = cx.theme.palette;
         let painter = ui.painter_at(rect);
+        // Infobulle : nom persistant de la face survolée et rôle d'une face filetée.
+        if let Some(h) = self.view.hovered()
+            && let Element::Face(f) = h.pick.element
+            && let Some(it) = scene.items.get(h.pick.item)
+            && !it.key.starts_with("ghost:")
+        {
+            let name = it.mesh.face_name(f).to_string();
+            if let Some(role) = face_role_label(&name, &self.thread_faces.1) {
+                out.response
+                    .clone()
+                    .on_hover_text_at_pointer(format!("{name}\n{role}"));
+            }
+        }
         if !self.picks.is_empty() {
-            let names: Vec<&str> = self.picks.iter().map(|p| p.name.as_str()).collect();
+            let labels: Vec<String> = self.picks.iter().map(|p| self.pick_label(p)).collect();
+            let names: Vec<&str> = labels.iter().map(String::as_str).collect();
             let text = Msg::Picked3d.fmt(&[&self.picks.len(), &names.join(", ")]);
             let galley = painter.layout(
                 text,
@@ -948,6 +1057,65 @@ fn short(s: &str, n: usize) -> String {
     }
 }
 
+/// Thread section of the properties panel: recorded threads, gauge plane of a taper
+/// thread and the findings of `thread_check`.
+fn thread_properties(ui: &mut egui::Ui, doc: &Document, o: &gustave_document::Object) {
+    let threads = recorded_threads(doc, o.id);
+    if threads.is_empty() {
+        return;
+    }
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        Icon::Thread.show(ui, 16.0, ui.visuals().text_color());
+        controls::section_header(ui, Msg::ThreadSection.text());
+    });
+    for t in &threads {
+        if let Some(d) = t["designation"].as_str() {
+            controls::mono(ui, d);
+        }
+    }
+    let out = |k: &str| match doc.outputs(o.id).and_then(|out| out.get(k)) {
+        Some(gustave_document::Value::Json(j)) => Some(j.clone()),
+        _ => None,
+    };
+    if let Some(g) = out("gauge_plane") {
+        let f = |k: &str| g[k].as_f64().map_or("?".to_string(), |v| format!("{v:.3}"));
+        let turns = g["standoff_turns"]
+            .as_f64()
+            .map_or("?".to_string(), |v| format!("{v:+.2}"));
+        controls::muted(
+            ui,
+            Msg::ThreadGaugePlane.fmt(&[
+                &f("distance_from_start_mm"),
+                &f("gauge_diameter_mm"),
+                &turns,
+            ]),
+        );
+    }
+    let issues = out("thread_check")
+        .and_then(|j| j.as_array().cloned())
+        .unwrap_or_default();
+    if o.kind == poncelet_core::THREAD_KIND {
+        controls::label(ui, Msg::ThreadChecks.text());
+        if issues.is_empty() {
+            controls::muted(ui, Msg::ThreadNoIssue.text());
+        }
+        let p = gustave_widgets::style::theme(ui.ctx()).palette;
+        for i in issues {
+            let color = match i["severity"].as_str() {
+                Some("error") => p.danger,
+                Some("warning") => p.warning,
+                _ => p.text_muted,
+            };
+            controls::colored(
+                ui,
+                format!("• {}", i["message"].as_str().unwrap_or("")),
+                color,
+            );
+        }
+    }
+}
+
 /// `design.repair` parameters reconnecting reference `index` (of the property `key`, if
 /// the feature has several) of `feature` to `id`.
 pub fn repair_params(
@@ -989,6 +1157,8 @@ impl Workbench for PonceletWorkbench {
         if let Some(cmds) = self.script.take() {
             self.run_script(cx, cmds);
         }
+        cx.requests.append(&mut self.pending);
+        self.refresh_hidden(cx.host);
         // Choosing a sketching tool enters the 2D sketch editor.
         if cx.active_tool.is_some() {
             self.mode = Mode::Sketch;
@@ -1091,9 +1261,10 @@ impl Workbench for PonceletWorkbench {
                 }
             });
         }
+        self.refresh_hidden(cx.host);
         let ev = self
             .tree
-            .show(ui, cx.theme, &params, &rows, bar, selected, &self.hidden);
+            .show(ui, cx.theme, &params, &rows, bar, selected, &self.hidden.1);
         let select = |cx: &mut ViewportContext<'_>, id: ObjectId| {
             *cx.selection = Selection {
                 object: Some(id.to_string()),
@@ -1160,7 +1331,13 @@ impl Workbench for PonceletWorkbench {
                     op: "core.object.suppress".into(),
                     params: json!({"object": name, "suppressed": on}),
                 }),
-                TreeAction::ToggleHidden => self.toggle_hidden(id),
+                TreeAction::ToggleHidden => {
+                    let hide = !self.hidden.1.contains(&id);
+                    cx.requests.push(ShellRequest::Execute {
+                        op: "design.visibility.set".into(),
+                        params: visibility_params(&name, hide),
+                    });
+                }
                 TreeAction::EditSketch => {
                     select(cx, id);
                     self.mode = Mode::Sketch;
@@ -1198,11 +1375,53 @@ impl Workbench for PonceletWorkbench {
                 self.mode = Mode::Sketch;
             }
         }
+        // Case « masqué » : propriété `hidden` du document (corps entier pour une
+        // fonction de corps).
+        if crate::tree::hideable(&o.kind) {
+            ui.add_space(6.0);
+            let mut hidden = self.hidden.1.contains(&o.id);
+            if controls::checkbox(ui, &mut hidden, Msg::FieldHidden.text()).changed() {
+                requests.push(ShellRequest::Execute {
+                    op: "design.visibility.set".into(),
+                    params: visibility_params(&o.name, hidden),
+                });
+            }
+        }
+        thread_properties(ui, doc, o);
         let Some((_, id, list)) = self.repair.clone() else {
             return;
         };
         if id != o.id {
             return;
+        }
+        // Filetage dont la taille ne convient plus : désignations candidates.
+        let designations: Vec<String> = list["features"][0]["designations"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .filter_map(|d| d.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !designations.is_empty() {
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                Icon::Repair.show(ui, 16.0, ui.visuals().warn_fg_color);
+                controls::section_header(ui, Msg::RepairTitle.text());
+            });
+            controls::muted(ui, Msg::ThreadRepairHint.text());
+            for d in designations.iter().take(6) {
+                if Button::new(&Msg::ThreadUse.fmt(&[d]))
+                    .height(24.0)
+                    .show(ui)
+                    .clicked()
+                {
+                    requests.push(ShellRequest::Execute {
+                        op: "core.property.set".into(),
+                        params: json!({"object": o.name, "key": "designation", "value": d}),
+                    });
+                }
+            }
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
@@ -1214,7 +1433,9 @@ impl Workbench for PonceletWorkbench {
             .cloned()
             .unwrap_or_default();
         if lost.is_empty() {
-            controls::muted(ui, Msg::RepairOk.text());
+            if designations.is_empty() {
+                controls::muted(ui, Msg::RepairOk.text());
+            }
             return;
         }
         controls::muted(ui, Msg::RepairStillLost.fmt(&[&lost.len()]));
@@ -1361,6 +1582,14 @@ impl Workbench for PonceletWorkbench {
                     params["feature"] = json!(o.name);
                 }
             }
+            "design.thread" => {
+                if let Some(f) = self.picks.iter().find(|p| p.kind == PickedKind::Face) {
+                    params["face"] = json!(f.name);
+                    params["target"] = json!(f.body);
+                } else if let Some(body) = selected.and_then(|o| body_of_feature(doc, o.id)) {
+                    params["target"] = json!(body);
+                }
+            }
             "design.shell" | "design.hole" | "design.pattern" | "design.mirror"
             | "design.plane" | "design.axis" => {
                 let face = self.picks.iter().find(|p| p.kind == PickedKind::Face);
@@ -1457,14 +1686,26 @@ impl Workbench for PonceletWorkbench {
             ));
         }
         let datums = datum_views(doc);
+        let thread_face = if op == "design.thread" {
+            self.measure_thread_face(params)
+        } else {
+            None
+        };
         let mut active = self.active_field.as_ref().and_then(|a| a.1.clone());
+        let mut pair = std::mem::take(&mut self.pair);
+        let mut pending = std::mem::take(&mut self.pending);
         let mut cx = FormCx {
             doc,
             datums: &datums,
             picks: &self.picks,
             active: &mut active,
+            thread_face,
+            pair: &mut pair,
+            requests: &mut pending,
         };
         let r = crate::dialogs::form(ui, op, params, &mut cx);
+        self.pair = pair;
+        self.pending = pending;
         self.active_field = Some((op.to_string(), active));
         self.dialog_draft = Some((op.to_string(), params.clone()));
         r

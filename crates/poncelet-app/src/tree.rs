@@ -117,16 +117,52 @@ fn icon_of(kind: &str) -> Icon {
         "design.hole" => Icon::Hole,
         "design.pattern" => Icon::Pattern,
         "design.mirror" => Icon::Mirror,
+        "design.thread" => Icon::Thread,
         _ => Icon::Object,
     }
 }
 
-/// Kinds that can be hidden in the 3D view.
+/// Label of an object kind (row tooltips).
+pub fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "sketch.sketch" => Msg::ToolSketch,
+        "design.extrude" => Msg::ToolExtrude,
+        "design.revolve" => Msg::ToolRevolve,
+        "design.fillet" => Msg::ToolFillet,
+        "design.chamfer" => Msg::ToolChamfer,
+        "design.import" => Msg::ToolImportStep,
+        "design.plane" => Msg::ToolPlane,
+        "design.axis" => Msg::ToolAxis,
+        "design.point" => Msg::ToolDatumPoint,
+        "design.shell" => Msg::ToolShell,
+        "design.hole" => Msg::ToolHole,
+        "design.pattern" => Msg::ToolPattern,
+        "design.mirror" => Msg::ToolMirror,
+        "design.thread" => Msg::ToolThread,
+        _ => return "",
+    }
+    .text()
+}
+
+/// Kinds that can be hidden in the 3D view (persistent `hidden` property): construction
+/// geometry, sketches and bodies (any of their features hides the whole body).
 pub fn hideable(kind: &str) -> bool {
     matches!(
         kind,
         "design.plane" | "design.axis" | "design.point" | "sketch.sketch"
-    )
+    ) || poncelet_core::is_design_kind(kind)
+}
+
+/// Tooltip of a row: kind, recorded threads, state message.
+fn row_tooltip(row: &FeatureRow) -> String {
+    let mut t = kind_label(&row.kind).to_string();
+    if let Some(d) = &row.detail {
+        if !t.is_empty() {
+            t.push_str(" · ");
+        }
+        t.push_str(d);
+    }
+    t
 }
 
 fn state_icon(state: &RowState, theme: &Theme) -> Option<(Icon, Color32, String)> {
@@ -327,6 +363,12 @@ impl FeatureTree {
                             ev.repair = Some(row.id);
                         }
                     }
+                    let tip = row_tooltip(row);
+                    let resp = if tip.is_empty() || self.row_drag.is_some() {
+                        resp
+                    } else {
+                        resp.on_hover_text(tip)
+                    };
                     if resp.double_clicked() {
                         ev.double_clicked = Some(row.id);
                     } else if resp.clicked() {

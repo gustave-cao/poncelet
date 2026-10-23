@@ -1,7 +1,9 @@
 //! Dedicated parameter widgets of Poncelet's operation dialogs
 //! ([`gustave_shell::Workbench::dialog_form`]): construction planes / axes / points,
-//! extrusion (extents, draft, sketch plane), shell, hole wizard, linear / circular
-//! patterns, mirror and feature deletion.
+//! extrusion (extents, draft, sketch plane), shell, hole wizard (every thread family for
+//! tapped holes), threads (`design.thread`), part check with its thread list and pairing
+//! (`design.check`, `design.thread.check`), linear / circular patterns, mirror and
+//! feature deletion.
 //!
 //! Conception : le dialogue reste celui du shell (aperçu à blanc sur le worker, « le
 //! dernier gagne », fantôme dans la vue 3D, liste des changements, confirmation des
@@ -11,15 +13,24 @@
 //! sélecteur actif (bouton « Cliquer dans la vue 3D ») reçoit le prochain clic dans la
 //! vue 3D (face, arête, plan / axe / point de construction ou point d'un corps). Chaque
 //! modification relance l'aperçu.
+//!
+//! Filetage : la face cliquée est mesurée sur le solide en cache (axe, diamètre,
+//! conicité, intérieure ou extérieure — `poncelet_core::analyse_face`) ; la liste des
+//! désignations vient des tables de `design.thread.sizes` (`poncelet_core::thread_sizes`),
+//! filtrée par famille et par le diamètre mesuré (zones de diamètre acceptées par le
+//! cœur). La famille n'est pas un paramètre : elle se déduit de la désignation.
 
 use crate::datums::{DatumKind, DatumView};
 use crate::workbench::{Picked, PickedKind};
 use egui::Ui;
 use gustave_document::{Document, EvalContext};
+use gustave_shell::ShellRequest;
 use gustave_widgets::Msg;
 use gustave_widgets::controls::{self, Button};
 use gustave_widgets::expr_field::ExprField;
+use poncelet_core::threads::{FAMILIES, Family, PairingVerdict, check::Severity};
 use serde_json::{Value as Json, json};
+use std::sync::OnceLock;
 
 /// Operations with a dedicated form.
 pub const DEDICATED: &[&str] = &[
@@ -32,7 +43,36 @@ pub const DEDICATED: &[&str] = &[
     "design.pattern",
     "design.mirror",
     "design.delete",
+    "design.thread",
+    "design.check",
+    "design.thread.check",
 ];
+
+/// Measured geometry of the face picked for a thread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThreadFace {
+    /// Diameter at the middle of the face (mm).
+    pub diameter_mm: f64,
+    /// The face is a hole (internal thread).
+    pub internal: bool,
+    /// Taper on the diameter (0 for a cylinder, 1/16 for a pipe taper).
+    pub taper: f64,
+}
+
+impl ThreadFace {
+    /// From the face analysis of the core.
+    pub fn from_geom(g: &poncelet_core::FaceGeom) -> ThreadFace {
+        ThreadFace {
+            diameter_mm: 2.0 * g.radius(0.5 * (g.s_min + g.s_max)),
+            internal: g.internal,
+            taper: 2.0 * g.k.abs(),
+        }
+    }
+
+    fn tapered(&self) -> bool {
+        self.taper > 0.004
+    }
+}
 
 /// What the forms need besides the parameters.
 pub struct FormCx<'a> {
@@ -44,6 +84,13 @@ pub struct FormCx<'a> {
     pub picks: &'a [Picked],
     /// Field receiving the next 3D click (`None`: none).
     pub active: &'a mut Option<String>,
+    /// Measurement of the face of the thread dialog (`Err`: why it is not a cylinder or
+    /// a cone), when a face is chosen.
+    pub thread_face: Option<Result<ThreadFace, String>>,
+    /// Male / female features chosen in the pairing section of `design.check`.
+    pub pair: &'a mut [String; 2],
+    /// Requests to the shell (open another dialog…), sent at the next frame.
+    pub requests: &'a mut Vec<ShellRequest>,
 }
 
 /// Field that receives the 3D clicks when the dialog of `op` opens.
@@ -61,6 +108,7 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
             _ => "points",
         },
         "design.shell" => "faces",
+        "design.thread" => "face",
         "design.hole" => {
             if params.get("face").and_then(Json::as_str).is_some() {
                 "positions"
@@ -505,6 +553,9 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
             changed |= seeds_form(ui, params, cx);
         }
         "design.delete" => changed |= delete_form(ui, params, cx),
+        "design.thread" => changed |= thread_form(ui, params, cx),
+        "design.check" => changed |= check_form(ui, params, cx),
+        "design.thread.check" => changed |= pair_form(ui, params, cx),
         _ => {}
     }
     if !changed {
@@ -519,7 +570,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
 }
 
 fn name_field_unless(ui: &mut Ui, op: &str, params: &mut Json) -> bool {
-    if op == "design.delete" {
+    if matches!(op, "design.delete" | "design.check" | "design.thread.check") {
         return false;
     }
     name_field(ui, params)
@@ -784,18 +835,47 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         &types,
         "simple",
     );
-    let sizes: Vec<(&str, &str)> = HOLE_SIZES.iter().map(|s| (*s, *s)).collect();
-    changed |= combo(
-        ui,
-        "hole-size",
-        Msg::FieldSize,
-        params,
-        "size",
-        &sizes,
-        "M6",
-    );
     let kind = text_of(params, "hole_type");
-    if kind != "tapped" {
+    if kind == "tapped" {
+        // Taraudé : toutes les familles qui existent en intérieur.
+        changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
+        let family = family_of_designation(&text_of(params, "size"));
+        if family.is_some_and(Family::tapered) {
+            let practices = [
+                ("straight", Msg::DrillStraight.text()),
+                ("taper_ream", Msg::DrillTaperReam.text()),
+            ];
+            changed |= combo(
+                ui,
+                "hole-practice",
+                Msg::FieldDrillPractice,
+                params,
+                "drill_practice",
+                &practices,
+                "straight",
+            );
+        } else if params.get("drill_practice").is_some_and(|v| !v.is_null()) {
+            remove(params, "drill_practice");
+            changed = true;
+        }
+    } else {
+        let current = text_of(params, "size");
+        if !current.is_empty() && !HOLE_SIZES.contains(&current.as_str()) {
+            // Retour d'un taraudage : taille de vis ISO par défaut.
+            remove(params, "size");
+            remove(params, "drill_practice");
+            changed = true;
+        }
+        let sizes: Vec<(&str, &str)> = HOLE_SIZES.iter().map(|s| (*s, *s)).collect();
+        changed |= combo(
+            ui,
+            "hole-size",
+            Msg::FieldSize,
+            params,
+            "size",
+            &sizes,
+            "M6",
+        );
         let fits = [
             ("close", Msg::FitClose.text()),
             ("normal", Msg::FitNormal.text()),
@@ -864,6 +944,523 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         controls::muted(ui, Msg::PositionsHint.text());
         changed |= list_picker(ui, cx, Msg::FieldPositions, params, "positions");
     }
+    changed
+}
+
+// ------------------------------------------------------------------ threads
+
+/// Label of a thread family in the current language.
+pub fn family_label(f: Family) -> &'static str {
+    match f {
+        Family::MetricCoarse => Msg::FamilyMetricCoarse,
+        Family::MetricFine => Msg::FamilyMetricFine,
+        Family::Unc => Msg::FamilyUnc,
+        Family::Unf => Msg::FamilyUnf,
+        Family::Unef => Msg::FamilyUnef,
+        Family::G => Msg::FamilyG,
+        Family::R => Msg::FamilyR,
+        Family::Rc => Msg::FamilyRc,
+        Family::Rp => Msg::FamilyRp,
+        Family::Npt => Msg::FamilyNpt,
+    }
+    .text()
+}
+
+/// Rows of every thread family (`design.thread.sizes`), read once.
+pub fn thread_sizes() -> &'static [poncelet_core::SizesResult] {
+    static SIZES: OnceLock<Vec<poncelet_core::SizesResult>> = OnceLock::new();
+    SIZES.get_or_init(|| poncelet_core::thread_sizes(None).unwrap_or_default())
+}
+
+/// Family of a designation (`M10x1.5-6g` → metric coarse), if it parses.
+pub fn family_of_designation(text: &str) -> Option<Family> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    poncelet_core::threads::parse_designation(text)
+        .ok()
+        .map(|d| d.spec.family)
+}
+
+/// Table row of a designation (`M10x1.5-6g` → `M10x1.5`).
+fn row_of_designation(text: &str) -> Option<String> {
+    poncelet_core::threads::parse_designation(text)
+        .ok()
+        .map(|d| d.spec.row_name())
+}
+
+/// `true` when the row `row` suits the measured face: its accepted diameters contain
+/// the measured one (zones of the core), or — taper family on a cylinder, whose cone
+/// will be cut (`create_taper`) — its diameter is close.
+pub fn row_fits(row: &str, face: &ThreadFace) -> bool {
+    let Some(spec) = poncelet_core::threads::find_size(row) else {
+        return false;
+    };
+    let f = spec.family;
+    if !f.allows(face.internal) {
+        return false;
+    }
+    let d = face.diameter_mm;
+    if f.tapered() && !face.tapered() {
+        let near = (spec.major_mm - d)
+            .abs()
+            .min((spec.minor_diameter_mm() - d).abs());
+        return near <= 0.05 * d + 0.5;
+    }
+    if f.tapered() != face.tapered() {
+        return false;
+    }
+    let tol = 0.02_f64.max(0.002 * d);
+    poncelet_core::threads::check::diameter_fits(
+        spec,
+        face.internal,
+        f.default_class(face.internal),
+        d,
+        tol,
+    )
+}
+
+/// Family list and designation list of a thread (`design.thread`) or of a tapped hole
+/// (`design.hole`, `key` = `size`). `internal` restricts the families (holes: internal),
+/// `face` filters the rows by the measured diameter.
+pub fn family_and_size(
+    ui: &mut Ui,
+    params: &mut Json,
+    id: &str,
+    key: &str,
+    internal: Option<bool>,
+    face: Option<&ThreadFace>,
+) -> bool {
+    let sizes = thread_sizes();
+    let families: Vec<Family> = FAMILIES
+        .iter()
+        .copied()
+        .filter(|f| internal.is_none_or(|i| f.allows(i)))
+        .collect();
+    let rows_of = |f: Family| -> Vec<&poncelet_core::SizeRow> {
+        sizes
+            .iter()
+            .find(|s| s.family == f.id())
+            .map(|s| s.rows.iter().collect())
+            .unwrap_or_default()
+    };
+    let fitting = |f: Family| -> Vec<&poncelet_core::SizeRow> {
+        let rows = rows_of(f);
+        match face {
+            Some(face) => rows
+                .into_iter()
+                .filter(|r| row_fits(&r.row, face))
+                .collect(),
+            None => rows,
+        }
+    };
+    let current = text_of(params, key);
+    let family = family_of_designation(&current)
+        .filter(|f| families.contains(f))
+        .or_else(|| {
+            // Première famille qui a une taille adaptée à la face.
+            families
+                .iter()
+                .copied()
+                .find(|f| face.is_some() && !fitting(*f).is_empty())
+        })
+        .or_else(|| families.first().copied());
+    let Some(family) = family else {
+        return false;
+    };
+    let mut changed = false;
+    field_label(ui, Msg::FieldFamily.text());
+    let mut chosen = None;
+    controls::dropdown(ui, &format!("{id}-family"), family_label(family), |ui| {
+        for f in &families {
+            if controls::choice_item(ui, *f == family, family_label(*f)) {
+                chosen = Some(*f);
+            }
+        }
+    });
+    let family = match chosen.filter(|f| *f != family) {
+        Some(f) => {
+            // Nouvelle famille : sa première taille adaptée (ou sa première taille).
+            let first = fitting(f)
+                .first()
+                .map(|r| r.row.clone())
+                .or_else(|| rows_of(f).first().map(|r| r.row.clone()));
+            if let Some(r) = first {
+                set(params, key, json!(r));
+                changed = true;
+            }
+            f
+        }
+        None => family,
+    };
+    let mut rows = fitting(family);
+    let none_fit = face.is_some() && rows.is_empty();
+    if none_fit {
+        rows = rows_of(family);
+    }
+    let current = text_of(params, key);
+    let current_row = row_of_designation(&current);
+    field_label(ui, Msg::FieldDesignation.text());
+    let shown = if current.is_empty() {
+        Msg::PickNone.text().to_string()
+    } else {
+        current.clone()
+    };
+    let mut picked = None;
+    controls::dropdown(ui, &format!("{id}-size"), &shown, |ui| {
+        egui::ScrollArea::vertical()
+            .max_height(260.0)
+            .show(ui, |ui| {
+                for r in &rows {
+                    let label = format!("{} · Ø{}", r.row, fmt_mm(r.major_mm));
+                    if controls::choice_item(ui, current_row.as_deref() == Some(&r.row), &label) {
+                        picked = Some(r.row.clone());
+                    }
+                }
+            });
+    });
+    if let Some(r) = picked
+        && current_row.as_deref() != Some(r.as_str())
+    {
+        set(params, key, json!(r));
+        changed = true;
+    }
+    if none_fit {
+        controls::muted(ui, Msg::ThreadNoFit.text());
+    }
+    changed
+}
+
+fn fmt_mm(v: f64) -> String {
+    let t = format!("{v:.3}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let op = "design.thread";
+    let mut changed = element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
+    let face = match &cx.thread_face {
+        Some(Ok(f)) => {
+            let mut what = if f.internal {
+                Msg::ThreadInternal.text().to_string()
+            } else {
+                Msg::ThreadExternal.text().to_string()
+            };
+            if f.tapered() {
+                what = format!(
+                    "{what}, {}",
+                    Msg::ThreadTapered.fmt(&[&format!("{:.1}", 1.0 / f.taper)])
+                );
+            }
+            controls::muted(
+                ui,
+                Msg::ThreadFaceMeasure.fmt(&[&fmt_mm(f.diameter_mm), &what]),
+            );
+            Some(*f)
+        }
+        Some(Err(e)) => {
+            controls::colored(
+                ui,
+                Msg::ThreadFaceNotRound.fmt(&[e]),
+                gustave_widgets::style::theme(ui.ctx()).palette.warning,
+            );
+            None
+        }
+        None => None,
+    };
+    changed |= family_and_size(
+        ui,
+        params,
+        "thread",
+        "designation",
+        face.map(|f| f.internal),
+        face.as_ref(),
+    );
+    let family = family_of_designation(&text_of(params, "designation"));
+    let internal = face.is_some_and(|f| f.internal);
+    if let Some(f) = family {
+        let classes: Vec<&str> = f
+            .classes(internal)
+            .iter()
+            .copied()
+            .filter(|c| !c.is_empty())
+            .collect();
+        if !classes.is_empty() {
+            let opts: Vec<(&str, &str)> = classes.iter().map(|c| (*c, *c)).collect();
+            changed |= combo(
+                ui,
+                "thread-class",
+                Msg::FieldClass,
+                params,
+                "tolerance_class",
+                &opts,
+                f.default_class(internal),
+            );
+        }
+    }
+    let hands = [
+        ("right", Msg::HandRight.text()),
+        ("left", Msg::HandLeft.text()),
+    ];
+    changed |= combo(
+        ui,
+        "thread-hand",
+        Msg::FieldHand,
+        params,
+        "hand",
+        &hands,
+        "right",
+    );
+    changed |= expr(ui, doc, op, "starts", Msg::FieldStarts, params);
+    let tapered = family.is_some_and(Family::tapered);
+    let mut extents = vec![
+        ("full", Msg::ThreadExtentFull.text()),
+        ("length", Msg::ThreadExtentLength.text()),
+        ("up_to", Msg::ThreadExtentUpTo.text()),
+    ];
+    if tapered {
+        extents.push(("taper_useful", Msg::ThreadExtentTaperUseful.text()));
+    }
+    changed |= combo(
+        ui,
+        "thread-extent",
+        Msg::FieldExtent,
+        params,
+        "extent",
+        &extents,
+        "full",
+    );
+    match params
+        .get("extent")
+        .and_then(Json::as_str)
+        .unwrap_or("full")
+    {
+        "length" => changed |= expr(ui, doc, op, "length", Msg::FieldLength, params),
+        "up_to" => {
+            changed |= element_picker(
+                ui,
+                cx,
+                Msg::FieldUpTo,
+                params,
+                "up_to_face",
+                PickedKind::Face,
+            )
+        }
+        _ => {}
+    }
+    changed |= expr(ui, doc, op, "start_offset", Msg::FieldStartOffset, params);
+    changed |= expr(ui, doc, op, "runout", Msg::FieldRunout, params);
+    let reprs = [
+        ("cosmetic", Msg::ReprCosmetic.text()),
+        ("modeled", Msg::ReprModeled.text()),
+    ];
+    changed |= combo(
+        ui,
+        "thread-repr",
+        Msg::FieldRepresentation,
+        params,
+        "representation",
+        &reprs,
+        "cosmetic",
+    );
+    if text_of(params, "representation") == "modeled" {
+        changed |= expr(ui, doc, op, "chamfer", Msg::FieldChamfer, params);
+        let profiles = [
+            ("basic", Msg::ProfileBasic.text()),
+            ("mean", Msg::ProfileMean.text()),
+            ("print", Msg::ProfilePrint.text()),
+        ];
+        changed |= combo(
+            ui,
+            "thread-profile",
+            Msg::FieldThreadProfile,
+            params,
+            "profile",
+            &profiles,
+            "basic",
+        );
+        if text_of(params, "profile") == "print" {
+            changed |= expr(ui, doc, op, "clearance", Msg::FieldClearance, params);
+        }
+    }
+    if tapered && !face.is_some_and(|f| f.tapered()) {
+        changed |= checkbox(ui, Msg::FieldCreateTaper, params, "create_taper", false);
+    }
+    changed |= checkbox(ui, Msg::FieldReverse, params, "reverse", false);
+    changed
+}
+
+fn severity_color(ui: &Ui, s: Severity) -> gustave_design_tokens::Rgba {
+    let p = gustave_widgets::style::theme(ui.ctx()).palette;
+    match s {
+        Severity::Error => p.danger,
+        Severity::Warning => p.warning,
+        Severity::Info => p.text_muted,
+    }
+}
+
+/// Recorded threads of the part with their findings (`thread_check`), as listed by
+/// `design.check` / `design.thread.check`.
+fn thread_list(ui: &mut Ui, doc: &Document) -> Vec<poncelet_core::ThreadCheckEntry> {
+    let entries = poncelet_core::thread_checks(doc, &[]).unwrap_or_default();
+    controls::section_header(ui, Msg::ChecksThreads.text());
+    if entries.is_empty() {
+        controls::muted(ui, Msg::ChecksNoThread.text());
+    }
+    for e in &entries {
+        let kind = match e.kind.as_str() {
+            "internal" => Msg::ThreadInternal.text(),
+            "external" => Msg::ThreadExternal.text(),
+            _ => "",
+        };
+        let title = if e.designation.is_empty() {
+            e.feature.clone()
+        } else {
+            format!("{} — {} ({kind})", e.feature, e.designation)
+        };
+        controls::label(ui, title);
+        if e.issues.is_empty() {
+            controls::muted(ui, format!("  {}", Msg::ThreadNoIssue.text()));
+        }
+        for i in &e.issues {
+            let c = severity_color(ui, i.severity);
+            controls::colored(ui, format!("  • {}", i.message), c);
+        }
+    }
+    entries
+}
+
+/// Verdict of a pairing, inline.
+fn pairing_verdict(ui: &mut Ui, doc: &Document, external: &str, internal: &str) {
+    if external.is_empty() || internal.is_empty() {
+        return;
+    }
+    let p = gustave_widgets::style::theme(ui.ctx()).palette;
+    match poncelet_core::thread_pairing(doc, external, internal) {
+        Ok(v) => {
+            let color = match v.verdict {
+                PairingVerdict::Ok => p.success,
+                PairingVerdict::Warning => p.warning,
+                PairingVerdict::Error => p.danger,
+            };
+            let mut text = v.message.clone();
+            if v.pressure_tight {
+                text = format!("{text} ({})", Msg::PairTight.text());
+            }
+            controls::colored(ui, text, color);
+        }
+        Err(e) => {
+            controls::colored(ui, e, p.danger);
+        }
+    }
+}
+
+/// Feature names offered for a side of a pairing.
+fn pair_options(entries: &[poncelet_core::ThreadCheckEntry], kind: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for e in entries.iter().filter(|e| e.kind == kind) {
+        if !v.contains(&e.feature) {
+            v.push(e.feature.clone());
+        }
+    }
+    v
+}
+
+fn pair_combo(ui: &mut Ui, id: &str, label: Msg, options: &[String], value: &mut String) -> bool {
+    field_label(ui, label.text());
+    let mut changed = false;
+    let shown = if value.is_empty() {
+        Msg::PickNone.text().to_string()
+    } else {
+        value.clone()
+    };
+    controls::dropdown(ui, id, &shown, |ui| {
+        for o in options {
+            if controls::choice_item(ui, o == value, o) {
+                *value = o.clone();
+                changed = true;
+            }
+        }
+    });
+    // Une désignation peut aussi être saisie (`R 1/2`, `Rc 1/2`…).
+    if controls::text_input(ui, value, "R 1/2", f32::INFINITY).changed() {
+        changed = true;
+    }
+    changed
+}
+
+fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let names = body_names(doc);
+    let mut opts: Vec<(&str, &str)> = vec![("", Msg::FieldWholeBody.text())];
+    opts.extend(names.iter().map(|n| (n.as_str(), n.as_str())));
+    let mut b = json!({"b": text_of(params, "body")});
+    let mut changed = false;
+    if combo(ui, "check-body", Msg::FieldTarget, &mut b, "b", &opts, "") {
+        match b["b"].as_str() {
+            Some("") | None => remove(params, "body"),
+            Some(x) => set(params, "body", json!(x)),
+        }
+        changed = true;
+    }
+    let entries = thread_list(ui, doc);
+    ui.add_space(4.0);
+    controls::section_header(ui, Msg::ChecksPairing.text());
+    let ext = pair_options(&entries, "external");
+    let int = pair_options(&entries, "internal");
+    pair_combo(
+        ui,
+        "check-pair-ext",
+        Msg::PairExternal,
+        &ext,
+        &mut cx.pair[0],
+    );
+    pair_combo(
+        ui,
+        "check-pair-int",
+        Msg::PairInternal,
+        &int,
+        &mut cx.pair[1],
+    );
+    let (a, b) = (cx.pair[0].trim().to_string(), cx.pair[1].trim().to_string());
+    pairing_verdict(ui, doc, &a, &b);
+    if !a.is_empty()
+        && !b.is_empty()
+        && Button::new(Msg::PairCheck.text())
+            .ghost()
+            .height(24.0)
+            .show(ui)
+            .clicked()
+    {
+        cx.requests.push(ShellRequest::Invoke {
+            op: "design.thread.check".into(),
+            params: json!({"pair": [a, b]}),
+            preview: true,
+        });
+    }
+    changed
+}
+
+fn pair_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let entries = thread_list(ui, doc);
+    ui.add_space(4.0);
+    controls::section_header(ui, Msg::ChecksPairing.text());
+    let mut pair = str_list(params, "pair");
+    pair.resize(2, String::new());
+    let ext = pair_options(&entries, "external");
+    let int = pair_options(&entries, "internal");
+    let mut changed = pair_combo(ui, "pair-ext", Msg::PairExternal, &ext, &mut pair[0]);
+    changed |= pair_combo(ui, "pair-int", Msg::PairInternal, &int, &mut pair[1]);
+    if changed {
+        if pair.iter().all(|p| p.trim().is_empty()) {
+            set(params, "pair", json!([]));
+        } else {
+            set(params, "pair", json!(pair));
+        }
+    }
+    pairing_verdict(ui, doc, pair[0].trim(), pair[1].trim());
     changed
 }
 
@@ -1086,7 +1683,7 @@ pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> b
         ("face", PickedKind::Face) => {
             set(params, "face", json!(p.name));
             match op {
-                "design.hole" => {
+                "design.hole" | "design.thread" => {
                     set(params, "target", json!(p.body));
                 }
                 "design.mirror" => {

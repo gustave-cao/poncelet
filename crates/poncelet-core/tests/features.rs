@@ -560,6 +560,13 @@ fn hole_wizard_iso_holes() {
     assert_eq!(th["form"]["angle_deg"], 60.0);
     assert_eq!(th["table_ref"]["row"], "M6x1");
     assert_eq!(th["faces"], json!(["Hole1/rev[1:4]", "Hole1/rev[2:4]"]));
+    // Repère du trou (sortie `frame`) et un axe par trou, vers la matière.
+    let f = json_out(&s, "Hole1", "frame");
+    assert_eq!(f["origin"], json!([10.0, 10.0, 20.0]));
+    assert_eq!(f["normal"], json!([0.0, 0.0, 1.0]));
+    let axes = json_out(&s, "Hole1", "hole_axes");
+    assert_eq!(axes[1]["origin"], json!([50.0, 30.0, 20.0]));
+    assert_eq!(axes[1]["direction"], json!([0.0, 0.0, -1.0]));
     let ids = topo_ids(&s, "Hole1");
     assert!(ids.contains(&"Hole1/rev[2:4]".to_string()), "{ids:?}");
     assert!(ids.contains(&"Extrude1/end".to_string()), "{ids:?}");
@@ -802,4 +809,105 @@ fn construction_point_on_a_vertex_follows_and_is_repairable() {
         json!({"vertex": "Extrude1/end & Extrude1/start & Extrude1/side[2:5]"}),
     );
     assert!(e.contains("no vertex"), "{e}");
+}
+
+#[test]
+fn shell_of_a_drilled_body_keeps_a_tube_around_each_hole() {
+    // Coque d'une pièce percée : les faces planes trouées sont retriangulées par le
+    // noyau ; un trou débouchant garde une paroi d'épaisseur autour de lui.
+    for (extent, open) in [
+        ("through_all", "Extrude1/end"),
+        ("through_all", "Extrude1/start"),
+        ("blind", "Extrude1/end"),
+        ("blind", "Extrude1/start"),
+    ] {
+        let mut s = session();
+        block(&mut s);
+        run(
+            &mut s,
+            "design.hole",
+            json!({"face": "Extrude1/end", "positions": [[20, 20]], "size": "M6", "extent": extent, "depth": "10 mm"}),
+        );
+        run(
+            &mut s,
+            "design.shell",
+            json!({"faces": [open], "thickness": 2}),
+        );
+        let v = num(&s, "Shell1", "volume");
+        assert!(v > 0.0, "{extent} {open}");
+        if extent == "through_all" {
+            // Ø6.6 (ISO 273 moyen) agrandi à Ø10.6 dans la cavité de 56 × 36 × 18.
+            let drilled = num(&s, "Hole1", "volume");
+            let cavity = 56.0 * 36.0 * 18.0 - PI * 5.3 * 5.3 * 18.0;
+            assert!(close(v, drilled - cavity, 2e-3), "{open}: {v}");
+        }
+        let ids = topo_ids(&s, "Shell1");
+        assert!(
+            ids.iter()
+                .any(|f| f.starts_with("Shell1/offset(Hole1/rev[1:")),
+            "{ids:?}"
+        );
+    }
+}
+
+#[test]
+fn visibility_is_saved_in_the_document_as_one_undo_step() {
+    let mut s = session();
+    block(&mut s);
+    run(
+        &mut s,
+        "design.plane",
+        json!({"base": "XY", "distance": "30 mm"}),
+    );
+    let key = json_out_text(&s, "Extrude1", "shape_key");
+    let undo = s.doc.undo_labels().len();
+    let r = run(
+        &mut s,
+        "design.visibility.set",
+        json!({"objects": ["Extrude1", "Plane1", "Sketch1"], "hidden": true}),
+    );
+    assert_eq!(r["changed"], json!(["Extrude1", "Plane1", "Sketch1"]));
+    assert_eq!(s.doc.undo_labels().len(), undo + 1, "one undo step");
+    for n in ["Extrude1", "Plane1", "Sketch1"] {
+        assert!(
+            poncelet_core::is_hidden(s.doc.by_name(n).expect("object")),
+            "{n}"
+        );
+    }
+    assert!(poncelet_core::bodies(&s.doc)[0].hidden);
+    assert_eq!(
+        json_out_text(&s, "Extrude1", "shape_key"),
+        key,
+        "same solid"
+    );
+    // Already hidden: nothing to undo.
+    let r = run(
+        &mut s,
+        "design.visibility.set",
+        json!({"objects": ["Extrude1"], "hidden": true}),
+    );
+    assert_eq!(r["changed"], json!([]));
+    assert_eq!(s.doc.undo_labels().len(), undo + 1);
+    // Shown again: the property is removed.
+    run(
+        &mut s,
+        "design.visibility.set",
+        json!({"objects": ["Plane1"], "hidden": false}),
+    );
+    let plane = s.doc.by_name("Plane1").expect("plane");
+    assert!(!plane.props.contains_key(poncelet_core::HIDDEN_KEY));
+    let e = fails(
+        &mut s,
+        "design.visibility.set",
+        json!({"objects": ["h"], "hidden": true}),
+    );
+    assert!(e.contains("parameter"), "{e}");
+}
+
+fn json_out_text(s: &Session, name: &str, key: &str) -> String {
+    let o = s.doc.by_name(name).expect("object");
+    match s.doc.outputs(o.id).and_then(|out| out.get(key)) {
+        Some(Value::Text(t)) => t.clone(),
+        other => panic!("{name}.{key}: {other:?}"),
+    }
 }

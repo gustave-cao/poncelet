@@ -23,8 +23,8 @@ use crate::threads::{
     FAMILIES, Family, Pairing, Source, Status, Thread, ThreadIssue, ThreadKind, check_thread,
     pairing, parse_designation, source, specs,
 };
-use gustave_api::{OpError, Registry, Risk, Session, TypedOp};
-use gustave_document::{Object, ObjectState, Value};
+use gustave_api::{OpError, Registry, Risk, TypedOp};
+use gustave_document::{Document, Object, ObjectState, Value};
 use kernel_api::TopoId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -124,17 +124,17 @@ struct ThreadCheckParams {
     pair: Vec<String>,
 }
 
-/// Check of one recorded thread.
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct ThreadCheckEntry {
+/// Check of one recorded thread ([`thread_checks`]).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct ThreadCheckEntry {
     /// Feature recording it.
-    pub(crate) feature: String,
+    pub feature: String,
     /// Designation (empty when the feature is in error).
-    pub(crate) designation: String,
+    pub designation: String,
     /// `internal` or `external`.
-    pub(crate) kind: String,
+    pub kind: String,
     /// Findings (an `error` makes the part check fail).
-    pub(crate) issues: Vec<ThreadIssue>,
+    pub issues: Vec<ThreadIssue>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -194,36 +194,40 @@ struct ThreadReport {
     geometric_verification: String,
 }
 
-#[derive(Serialize, JsonSchema)]
-struct SizeRow {
+/// A row of a thread family table ([`thread_sizes`]).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SizeRow {
+    /// Table row, usable as `designation` (`M10x1.5`, `1/4-20 UNC`, `G 1/2`).
+    pub row: String,
     /// Designation of the row with its usual classes.
-    designation: String,
+    pub designation: String,
     /// Size as written in designations.
-    size: String,
+    pub size: String,
     /// Major diameter (mm; at the gauge plane for taper threads).
-    major_mm: f64,
+    pub major_mm: f64,
     /// Pitch (mm).
-    pitch_mm: f64,
+    pub pitch_mm: f64,
     /// Threads per inch.
     #[serde(skip_serializing_if = "Option::is_none")]
-    tpi: Option<f64>,
+    pub tpi: Option<f64>,
     /// Usual tap drill (mm) and how it was obtained.
-    tap_drill_mm: f64,
+    pub tap_drill_mm: f64,
     /// Practice behind the tap drill.
-    tap_drill_practice: String,
+    pub tap_drill_practice: String,
     /// Status of the row.
-    status: Status,
+    pub status: Status,
     /// Limits of sizes per class (`6g`, `6H`, `2A`…; `external` / `internal` for
     /// families without classes), when the tables have them.
-    limits: BTreeMap<String, crate::threads::Limits>,
+    pub limits: BTreeMap<String, crate::threads::Limits>,
 }
 
-#[derive(Serialize, JsonSchema)]
-struct SizesResult {
+/// Rows of a thread family ([`thread_sizes`]).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SizesResult {
     /// Family.
-    family: String,
+    pub family: String,
     /// Rows, smallest first.
-    rows: Vec<SizeRow>,
+    pub rows: Vec<SizeRow>,
 }
 
 fn family_of(text: &str) -> Result<Family, OpError> {
@@ -236,8 +240,8 @@ fn family_of(text: &str) -> Result<Family, OpError> {
 }
 
 /// Threads recorded by a feature (thread or tapped hole) and its face measure.
-fn recorded(s: &Session, o: &Object) -> (Vec<Thread>, Option<FaceMeasure>) {
-    let Some(out) = s.doc.outputs(o.id) else {
+fn recorded(doc: &Document, o: &Object) -> (Vec<Thread>, Option<FaceMeasure>) {
+    let Some(out) = doc.outputs(o.id) else {
         return (Vec::new(), None);
     };
     let threads = match out.get("threads") {
@@ -251,25 +255,28 @@ fn recorded(s: &Session, o: &Object) -> (Vec<Thread>, Option<FaceMeasure>) {
     (threads, measure)
 }
 
-/// Checks of every recorded thread (or of the named features).
-pub(crate) fn thread_entries(
-    s: &Session,
-    only: &[String],
-) -> Result<Vec<ThreadCheckEntry>, OpError> {
+/// Checks of every thread recorded in `doc` (or of the named features): thread
+/// features and tapped holes, from their outputs (the document is not recomputed —
+/// cheap enough for an interface thread). A thread feature in error is reported with
+/// the code `needs_repair` or `error`.
+pub fn thread_checks(doc: &Document, only: &[String]) -> Result<Vec<ThreadCheckEntry>, String> {
     for n in only {
-        if s.doc.objects().all(|o| &o.name != n) {
-            return Err(fail(format!("no feature `{n}`")));
+        if doc.objects().all(|o| &o.name != n) {
+            return Err(format!("no feature `{n}`"));
         }
     }
     let mut out = Vec::new();
-    for o in s.doc.objects() {
+    for o in doc.objects() {
         if o.kind != THREAD_KIND && o.kind != HOLE_KIND {
             continue;
         }
         if !only.is_empty() && !only.contains(&o.name) {
             continue;
         }
-        if let ObjectState::Error(m) | ObjectState::Blocked(m) = s.doc.state(o.id) {
+        if doc.is_rolled_back(o.id) || o.suppressed {
+            continue;
+        }
+        if let ObjectState::Error(m) | ObjectState::Blocked(m) = doc.state(o.id) {
             if o.kind == THREAD_KIND {
                 out.push(ThreadCheckEntry {
                     feature: o.name.clone(),
@@ -288,7 +295,7 @@ pub(crate) fn thread_entries(
             }
             continue;
         }
-        let (threads, measure) = recorded(s, o);
+        let (threads, measure) = recorded(doc, o);
         for t in threads {
             out.push(ThreadCheckEntry {
                 feature: o.name.clone(),
@@ -307,15 +314,15 @@ pub(crate) fn thread_entries(
 }
 
 /// A thread of `pair`: the first thread of a feature, or a designation.
-fn pair_thread(s: &Session, text: &str, internal: bool) -> Result<Thread, OpError> {
-    if let Some(o) = s.doc.objects().find(|o| o.name == text) {
-        return recorded(s, o)
+fn pair_thread(doc: &Document, text: &str, internal: bool) -> Result<Thread, String> {
+    if let Some(o) = doc.objects().find(|o| o.name == text) {
+        return recorded(doc, o)
             .0
             .into_iter()
             .next()
-            .ok_or_else(|| fail(format!("`{text}` records no thread")));
+            .ok_or_else(|| format!("`{text}` records no thread"));
     }
-    let d = parse_designation(text).map_err(fail)?;
+    let d = parse_designation(text)?;
     let fam = d.spec.family;
     let internal = if fam.allows(internal) {
         internal
@@ -333,7 +340,26 @@ fn pair_thread(s: &Session, text: &str, internal: bool) -> Result<Thread, OpErro
         d.hand,
         d.starts,
     )
-    .map_err(fail)
+}
+
+/// Verdict of a male / female pairing: `external` and `internal` are feature names
+/// (thread or tapped hole of `doc`, first recorded thread) or designations (`R 1/2`,
+/// `Rc 1/2`, `1/2-14 NPT`…) — the `pair` of `design.thread.check`.
+pub fn thread_pairing(doc: &Document, external: &str, internal: &str) -> Result<Pairing, String> {
+    Ok(pairing(
+        &pair_thread(doc, external, false)?,
+        &pair_thread(doc, internal, true)?,
+    ))
+}
+
+/// Rows of a thread family (or of all families): the data of `design.thread.sizes`,
+/// for the designation lists of the applications.
+pub fn thread_sizes(family: Option<&str>) -> Result<Vec<SizesResult>, String> {
+    let list: Vec<Family> = match family {
+        Some(f) => vec![family_of(f).map_err(|e| e.to_string())?],
+        None => FAMILIES.to_vec(),
+    };
+    Ok(list.into_iter().map(family_sizes).collect())
 }
 
 fn num_or_text(v: &serde_json::Value, what: &str) -> Result<Value, OpError> {
@@ -464,13 +490,10 @@ pub(crate) fn register(r: &mut Registry) {
         ],
         |s, p: ThreadCheckParams| {
             recompute(s);
-            let threads = thread_entries(s, &p.features)?;
+            let threads = thread_checks(&s.doc, &p.features).map_err(fail)?;
             let pairing = match p.pair.as_slice() {
                 [] => None,
-                [a, b] => Some(pairing(
-                    &pair_thread(s, a, false)?,
-                    &pair_thread(s, b, true)?,
-                )),
+                [a, b] => Some(thread_pairing(&s.doc, a, b).map_err(fail)?),
                 _ => return Err(fail("`pair` takes exactly two entries")),
             };
             let ok = threads
@@ -556,60 +579,52 @@ pub(crate) fn register(r: &mut Registry) {
          pitch, TPI, usual tap drill and how it was obtained, status of the row.",
         Risk::Read,
         vec![("Metric coarse", json!({"family": "metric-coarse"}))],
-        |_s, p: FamilyParam| {
-            let list: Vec<Family> = match &p.family {
-                Some(f) => vec![family_of(f)?],
-                None => FAMILIES.to_vec(),
-            };
-            Ok(list
-                .into_iter()
-                .map(|f| SizesResult {
-                    family: f.id().into(),
-                    rows: specs(f)
-                        .map(|sp| SizeRow {
-                            designation: [false, true]
-                                .iter()
-                                .filter(|i| f.allows(**i))
-                                .map(|i| {
-                                    sp.designation(
-                                        *i,
-                                        f.default_class(*i),
-                                        crate::threads::Hand::Right,
-                                        1,
-                                    )
-                                })
-                                .fold(Vec::<String>::new(), |mut v, d| {
-                                    if !v.contains(&d) {
-                                        v.push(d);
-                                    }
-                                    v
-                                })
-                                .join(" / "),
-                            size: sp.size.clone(),
-                            major_mm: sp.major_mm,
-                            pitch_mm: sp.pitch_mm,
-                            tpi: sp.tpi,
-                            tap_drill_mm: sp.tap_drill_mm,
-                            tap_drill_practice: sp.tap_drill_practice.into(),
-                            status: sp.status,
-                            limits: [false, true]
-                                .iter()
-                                .filter(|i| f.allows(**i))
-                                .flat_map(|i| {
-                                    f.classes(*i).iter().filter_map(move |c| {
-                                        let key = if c.is_empty() {
-                                            if *i { "internal" } else { "external" }.to_string()
-                                        } else {
-                                            (*c).to_string()
-                                        };
-                                        sp.limits(*i, c).ok().map(|l| (key, l))
-                                    })
-                                })
-                                .collect(),
-                        })
-                        .collect(),
-                })
-                .collect::<Vec<_>>())
-        },
+        |_s, p: FamilyParam| thread_sizes(p.family.as_deref()).map_err(fail),
     ));
+}
+
+/// Rows of one family.
+fn family_sizes(f: Family) -> SizesResult {
+    SizesResult {
+        family: f.id().into(),
+        rows: specs(f)
+            .map(|sp| SizeRow {
+                row: sp.row_name(),
+                designation: [false, true]
+                    .iter()
+                    .filter(|i| f.allows(**i))
+                    .map(|i| {
+                        sp.designation(*i, f.default_class(*i), crate::threads::Hand::Right, 1)
+                    })
+                    .fold(Vec::<String>::new(), |mut v, d| {
+                        if !v.contains(&d) {
+                            v.push(d);
+                        }
+                        v
+                    })
+                    .join(" / "),
+                size: sp.size.clone(),
+                major_mm: sp.major_mm,
+                pitch_mm: sp.pitch_mm,
+                tpi: sp.tpi,
+                tap_drill_mm: sp.tap_drill_mm,
+                tap_drill_practice: sp.tap_drill_practice.into(),
+                status: sp.status,
+                limits: [false, true]
+                    .iter()
+                    .filter(|i| f.allows(**i))
+                    .flat_map(|i| {
+                        f.classes(*i).iter().filter_map(move |c| {
+                            let key = if c.is_empty() {
+                                if *i { "internal" } else { "external" }.to_string()
+                            } else {
+                                (*c).to_string()
+                            };
+                            sp.limits(*i, c).ok().map(|l| (key, l))
+                        })
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
 }

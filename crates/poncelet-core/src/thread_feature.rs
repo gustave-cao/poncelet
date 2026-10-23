@@ -86,6 +86,24 @@ impl FaceGeom {
     }
 }
 
+/// Candidate designations quoted by the "needs repair" message of a thread whose size
+/// no longer fits its face (` — candidates: M12x1.75, M12x1.5; change …`), best first;
+/// empty for any other message. The quick fix sets one of them as `designation`.
+///
+/// Conception (français) : le message est produit par cette même crate
+/// ([`Engine::evaluate_thread`]) ; ce lecteur et son test fixent le format.
+pub fn designation_candidates(message: &str) -> Vec<String> {
+    let Some(rest) = message.split(" — candidates: ").nth(1) else {
+        return Vec::new();
+    };
+    let list = rest.split("; ").next().unwrap_or_default();
+    list.split(", ")
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(String::from)
+        .collect()
+}
+
 /// Eigenvector of the smallest eigenvalue of a symmetric 3×3 matrix (Jacobi), and the
 /// eigenvalues sorted ascending.
 fn smallest_eigen(m: [[f64; 3]; 3]) -> (Vec3, [f64; 3]) {

@@ -122,6 +122,7 @@ fn config(renderer: String) -> ShellConfig {
             tool(Icon::Chamfer, Msg::ToolChamfer, "design.chamfer"),
             tool(Icon::Shell, Msg::ToolShell, "design.shell"),
             tool(Icon::Hole, Msg::ToolHole, "design.hole"),
+            tool(Icon::Thread, Msg::ToolThread, "design.thread"),
             tool(Icon::Pattern, Msg::ToolPattern, "design.pattern"),
             tool(Icon::Mirror, Msg::ToolMirror, "design.mirror"),
             ToolEntry::Separator,

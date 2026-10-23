@@ -341,6 +341,8 @@ pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCr
             "open_faces",
             "holes",
             "hole_diameter",
+            "frame",
+            "hole_axes",
             "threads",
             "thread_check",
             "gauge_plane",

@@ -373,7 +373,8 @@ fn needs_repair_features_offer_their_candidates() {
     // computed by the worker with the views).
     let row = row_center(&app, "Fillet1");
     let bar = app.wb().tree().last_bar.expect("bar");
-    app.click(pos2(bar.right() - 37.0, row.y));
+    // Bouton de réparation : à gauche de l'œil (fonctions masquables) et de l'icône d'état.
+    app.click(pos2(bar.right() - 59.0, row.y));
     app.frame(Vec::new());
     let list = app.wb().repair_list().expect("repair data").clone();
     let lost = &list["features"][0]["lost"][0];
@@ -487,10 +488,21 @@ fn construction_geometry_is_shown_picked_and_hidden() {
     assert_eq!(app.wb().picks()[0].kind, PickedKind::Point);
     // Masquer le plan : plus de pixels de construction.
     let haut = app.shell.host().doc().by_name("Haut").expect("plane").id;
-    app.shell.workbench_mut().toggle_hidden(haut);
+    // Le masquage est une propriété du document (design.visibility.set), une étape
+    // d'annulation.
+    let doc = app.shell.host().doc().clone();
+    app.shell.workbench_mut().toggle_hidden(&doc, haut);
+    app.frame(Vec::new());
     app.frame(Vec::new());
     assert!(app.wb().hidden().contains(&haut));
+    assert!(poncelet_core::is_hidden(
+        app.shell.host().doc().get(haut).expect("plane")
+    ));
     assert!(count(&app) < before / 2, "{} → {}", before, count(&app));
+    app.shell.run_entry(&app.ctx.clone(), "core.history.undo");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert!(!app.wb().hidden().contains(&haut));
 }
 
 #[test]
@@ -781,4 +793,118 @@ fn dedicated_dialogs_create_datums_shell_pattern_and_mirror() {
     app.shell.run_entry(&app.ctx.clone(), "design.extrude");
     app.frame(Vec::new());
     assert_eq!(app.shell.dialog().expect("d").op_id(), "design.extrude");
+}
+
+/// Host with a shaft Ø12 × 25 (`Shaft`) along Z.
+fn shaft_host() -> DocumentHost {
+    let mut h = crate::demo::new_host(gustave_document::Document::new("t"));
+    for (op, p) in [
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.add_circle",
+            json!({"sketch": "S", "center": [0, 0], "radius": 6}),
+        ),
+        (
+            "design.extrude",
+            json!({"name": "Shaft", "profile": "S", "distance": "25 mm"}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    h
+}
+
+#[test]
+fn thread_dialog_measures_the_face_and_threads_the_shaft() {
+    let mut app = App::new(shaft_host());
+    app.shell.run_entry(&app.ctx.clone(), "design.thread");
+    app.frame(Vec::new());
+    assert_eq!(app.shell.dialog().expect("dialog").op_id(), "design.thread");
+    assert_eq!(app.wb().active_field(), Some("face"));
+    // Clic sur la face cylindrique : face et corps cible, mesure Ø12 extérieur.
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let side = (0..256)
+        .find(|&f| mesh.face_name(f).contains("side"))
+        .expect("side");
+    let spots: Vec<Vec3> = (0..24)
+        .map(|i| {
+            let a = f64::from(i) * std::f64::consts::TAU / 24.0;
+            Vec3::new(6.0 * a.cos(), 6.0 * a.sin(), 12.5)
+        })
+        .collect();
+    let at = app
+        .find_spot(&spots, Element::Face(side))
+        .expect("side face");
+    app.click(at);
+    app.frame(Vec::new());
+    let params = app
+        .shell
+        .dialog()
+        .expect("d")
+        .params_json()
+        .expect("params");
+    assert!(
+        params["face"].as_str().is_some_and(|f| f.contains("side")),
+        "{params}"
+    );
+    assert_eq!(params["target"], "Shaft");
+    let m = app
+        .wb()
+        .thread_face_measure()
+        .expect("measured")
+        .clone()
+        .expect("round");
+    assert!((m.diameter_mm - 12.0).abs() < 0.05 && !m.internal, "{m:?}");
+    // Filtre des désignations : M12 convient, M10 et les taraudages non.
+    assert!(crate::dialogs::row_fits("M12x1.75", &m));
+    assert!(!crate::dialogs::row_fits("M10x1.5", &m));
+    assert!(!crate::dialogs::row_fits("Rc 1/4", &m));
+    // Aperçu puis application : une seule étape d'annulation.
+    app.shell.update_dialog(
+        &json!({"designation": "M12x1.75", "representation": "modeled"}),
+        true,
+    );
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    let undo_before = app.shell.host().doc().undo_labels().len();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(app.wb().bodies()[0].tip_name, "Thread1");
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo_before + 1);
+    // Les faces modélisées portent leur rôle (infobulle, sélection).
+    let faces = crate::model::thread_faces(app.shell.host().doc());
+    let flank = faces
+        .keys()
+        .find(|f| f.contains("flank"))
+        .expect("flank face");
+    let label = crate::model::face_role_label(flank, &faces).expect("role");
+    assert!(label.contains("M12x1.75"), "{label}");
+}
+
+#[test]
+fn hidden_bodies_are_saved_and_left_out_of_the_view() {
+    let mut app = App::new(shaft_host());
+    let shaft = app.shell.host().doc().by_name("Shaft").expect("shaft").id;
+    let doc = app.shell.host().doc().clone();
+    app.shell.workbench_mut().toggle_hidden(&doc, shaft);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert!(poncelet_core::is_hidden(
+        app.shell.host().doc().get(shaft).expect("shaft")
+    ));
+    assert!(app.wb().hidden().contains(&shaft));
+    let labels = app.shell.host().doc().undo_labels();
+    assert!(
+        labels.last().is_some_and(|l| l.contains("Shaft")),
+        "{labels:?}"
+    );
+    // Second basculement : visible de nouveau.
+    let doc = app.shell.host().doc().clone();
+    app.shell.workbench_mut().toggle_hidden(&doc, shaft);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert!(!app.wb().hidden().contains(&shaft));
 }

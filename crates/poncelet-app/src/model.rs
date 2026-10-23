@@ -53,6 +53,9 @@ pub struct FeatureRow {
     pub state: RowState,
     /// Set aside by the rollback bar.
     pub rolled_back: bool,
+    /// Designations of the threads the feature records (thread, tapped hole), for its
+    /// tooltip.
+    pub detail: Option<String>,
 }
 
 /// State of an object for the tree.
@@ -84,8 +87,172 @@ pub fn feature_rows(doc: &Document) -> Vec<FeatureRow> {
             kind: o.kind.clone(),
             state: row_state(doc, o),
             rolled_back: doc.is_rolled_back(o.id),
+            detail: thread_designations(doc, o.id),
         })
         .collect()
+}
+
+/// Threads recorded by a feature (`threads` output of a thread or a tapped hole).
+pub fn recorded_threads(doc: &Document, id: ObjectId) -> Vec<Json> {
+    match doc.outputs(id).and_then(|o| o.get("threads")) {
+        Some(Value::Json(Json::Array(l))) => l.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn thread_designations(doc: &Document, id: ObjectId) -> Option<String> {
+    let d: Vec<String> = recorded_threads(doc, id)
+        .iter()
+        .filter_map(|t| t["designation"].as_str().map(String::from))
+        .collect();
+    (!d.is_empty()).then(|| d.join(", "))
+}
+
+/// Ids shown as hidden in the tree and the 3D view: objects carrying the persistent
+/// `hidden` property, and every feature of a hidden body (`design.visibility.set`).
+pub fn hidden_ids(doc: &Document) -> HashSet<ObjectId> {
+    let mut out: HashSet<ObjectId> = doc
+        .objects()
+        .filter(|o| poncelet_core::is_hidden(o))
+        .map(|o| o.id)
+        .collect();
+    for b in bodies(doc).into_iter().filter(|b| b.hidden) {
+        out.extend(
+            b.features
+                .iter()
+                .filter_map(|n| doc.by_name(n).map(|o| o.id)),
+        );
+    }
+    out
+}
+
+/// Names of the hidden bodies.
+pub fn hidden_bodies(doc: &Document) -> HashSet<String> {
+    bodies(doc)
+        .into_iter()
+        .filter(|b| b.hidden)
+        .map(|b| b.name)
+        .collect()
+}
+
+/// `design.visibility.set` parameters showing or hiding `object` (a body is hidden as a
+/// whole, whichever of its features is named).
+pub fn visibility_params(object: &str, hidden: bool) -> Json {
+    json!({"objects": [object], "hidden": hidden})
+}
+
+// ---------------------------------------------------------------------- threads
+
+/// Face names carrying a thread → its designation (cosmetic threads: the threaded
+/// face; modelled ones: their flank, crest and root faces).
+pub fn thread_faces(doc: &Document) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for o in doc.objects() {
+        for t in recorded_threads(doc, o.id) {
+            let d = t["designation"].as_str().unwrap_or_default().to_string();
+            for f in t["faces"].as_array().into_iter().flatten() {
+                if let Some(f) = f.as_str() {
+                    out.entry(f.to_string()).or_insert_with(|| d.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Human description of a face for the selection overlay and the 3D tooltip: the part
+/// of a modelled thread (`Thread1/flank[+]` → « filetage modélisé : flanc + »), or the
+/// designation of the thread it carries. `None` for other faces.
+pub fn face_role_label(name: &str, threads: &HashMap<String, String>) -> Option<String> {
+    use gustave_widgets::Msg;
+    use poncelet_core::kernel_api::{FaceRole, ThreadPart};
+    let id = poncelet_core::parse_topo_id(name).ok()?;
+    let mut cur = &id;
+    // Le rôle d'origine : on traverse les enveloppes des booléens (`in0(…)`) et les
+    // copies (`i2(…)`) jusqu'à la face génératrice.
+    let part = loop {
+        match &cur.role {
+            FaceRole::Thread { part } => break Some(*part),
+            FaceRole::FromInput { original, .. } | FaceRole::Instance { original, .. } => {
+                cur = original;
+            }
+            _ => break None,
+        }
+    };
+    let designation = threads.get(name).cloned();
+    match part {
+        Some(p) => {
+            let what = match p {
+                ThreadPart::FlankPlus => Msg::ThreadPartFlankPlus,
+                ThreadPart::FlankMinus => Msg::ThreadPartFlankMinus,
+                ThreadPart::Crest => Msg::ThreadPartCrest,
+                ThreadPart::Root => Msg::ThreadPartRoot,
+                ThreadPart::Runout => Msg::ThreadPartRunout,
+            }
+            .text();
+            let text = Msg::RoleThread.fmt(&[&what]);
+            Some(match designation {
+                Some(d) => format!("{text} · {d}"),
+                None => text,
+            })
+        }
+        None => designation.map(|d| Msg::RoleCosmeticThread.fmt(&[&d])),
+    }
+}
+
+/// Gauge planes of the taper threads of `doc` (`gauge_plane` output): a circle of the
+/// gauge diameter in the plane, a square outline around it and a short stretch of the
+/// thread axis, so that the plane reads as a datum in the 3D view.
+pub fn gauge_lines(doc: &Document, hidden: &HashSet<ObjectId>, color: [u8; 4]) -> Vec<SceneLine> {
+    let mut out = Vec::new();
+    for o in doc.objects() {
+        if o.kind != poncelet_core::THREAD_KIND || hidden.contains(&o.id) {
+            continue;
+        }
+        let Some(Value::Json(g)) = doc.outputs(o.id).and_then(|out| out.get("gauge_plane")) else {
+            continue;
+        };
+        let v = |k: &str| -> Option<Vec3> {
+            let a = g[k].as_array()?;
+            Some(Vec3::new(
+                a.first()?.as_f64()?,
+                a.get(1)?.as_f64()?,
+                a.get(2)?.as_f64()?,
+            ))
+        };
+        let (Some(c), Some(n)) = (v("origin"), v("normal")) else {
+            continue;
+        };
+        let Some(n) = n.normalized() else { continue };
+        let r = 0.5 * g["gauge_diameter_mm"].as_f64().unwrap_or(1.0).max(0.1);
+        let u = if n.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+        let Some(a) = (u - n * u.dot(n)).normalized() else {
+            continue;
+        };
+        let b = n.cross(a);
+        let circle: Vec<Vec3> = (0..=72)
+            .map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / 72.0;
+                c + a * (r * t.cos()) + b * (r * t.sin())
+            })
+            .collect();
+        let h = 1.4 * r;
+        let square = vec![
+            c + a * h + b * h,
+            c - a * h + b * h,
+            c - a * h - b * h,
+            c + a * h - b * h,
+            c + a * h + b * h,
+        ];
+        for points in [circle, square, vec![c - n * (0.6 * r), c + n * (0.6 * r)]] {
+            out.push(SceneLine {
+                points,
+                color,
+                on_top: true,
+            });
+        }
+    }
+    out
 }
 
 /// Position of the rollback bar: number of rows above it.
@@ -189,7 +356,8 @@ pub struct PartViews {
     /// Bodies with their display mesh.
     pub bodies: Vec<BodyView>,
     /// `design.repair.list` of the document when a feature needs repair (computed on the
-    /// worker: the repair assistant never runs an operation on the interface thread).
+    /// worker with [`poncelet_core::repair_list`]: the repair assistant never runs an
+    /// operation on the interface thread).
     pub repair: Option<Json>,
 }
 
@@ -199,18 +367,13 @@ pub fn needs_repair(doc: &Document) -> bool {
         .any(|o| matches!(row_state(doc, o), RowState::NeedsRepair(_)))
 }
 
-/// `design.repair.list` of a document (on a copy: nothing is changed).
-pub fn repair_list(registry: &gustave_api::Registry, doc: &Document) -> Option<Json> {
+/// `design.repair.list` of a document (on a copy: nothing is changed), through the
+/// public API of the core ([`poncelet_core::repair_list`]).
+pub fn repair_list(doc: &Document) -> Option<Json> {
     let mut session = poncelet_core::session(doc.clone(), gustave_shell::host::GUI_ORIGIN);
-    registry
-        .execute(
-            &mut session,
-            "design.repair.list",
-            json!({}),
-            gustave_api::ExecOptions::default(),
-        )
+    poncelet_core::repair_list(&mut session, None)
         .ok()
-        .map(|r| r.result)
+        .and_then(|r| serde_json::to_value(r).ok())
 }
 
 /// Builder of [`PartViews`] for [`gustave_shell::DocumentHost::with_views`]: runs on the
@@ -219,14 +382,11 @@ pub fn repair_list(registry: &gustave_api::Registry, doc: &Document) -> Option<J
 /// shared by the current document and the previews (unchanged bodies are not re-meshed).
 pub fn view_builder() -> gustave_shell::ViewBuilder {
     let cache = std::sync::Mutex::new(MeshCache::default());
-    let registry = poncelet_core::registry();
     Arc::new(move |doc: &Document| {
         let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
         let views: gustave_shell::Views = Arc::new(PartViews {
             bodies: body_views(doc, &mut cache),
-            repair: needs_repair(doc)
-                .then(|| repair_list(&registry, doc))
-                .flatten(),
+            repair: needs_repair(doc).then(|| repair_list(doc)).flatten(),
         });
         views
     })

@@ -650,6 +650,26 @@ struct BodyInfo {
     mass_kg: Option<f64>,
     /// Material.
     material: Option<String>,
+    /// Hidden in the 3D view (`design.visibility.set`).
+    hidden: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct VisibilityParams {
+    /// Objects to hide or show: bodies (or any of their features: the whole body),
+    /// sketches, construction planes / axes / points.
+    objects: Vec<String>,
+    /// `true` to hide, `false` to show again.
+    hidden: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct VisibilityResult {
+    /// Objects whose `hidden` property changed (a body is represented by its first
+    /// feature).
+    changed: Vec<String>,
+    /// New visibility.
+    hidden: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1604,7 +1624,7 @@ pub fn register_design_ops(r: &mut Registry) {
                     triangles: sh.solid.mesh().triangle_count(),
                 });
             }
-            let threads = crate::thread_ops::thread_entries(s, &[])?;
+            let threads = crate::thread_ops::thread_checks(&s.doc, &[]).map_err(fail)?;
             let threads_ok = threads.iter().all(|t| {
                 t.issues
                     .iter()
@@ -1759,6 +1779,77 @@ pub fn register_design_ops(r: &mut Registry) {
     ));
 
     r.register(TypedOp::new(
+        "design.visibility.set",
+        "Hide or show bodies and construction geometry",
+        "Hides (or shows again) objects in the 3D view: a body (named by any of its \
+         features), a sketch or construction geometry. The `hidden` property is saved in \
+         the document (on the first feature of a body) and the change is one undo step; \
+         solids and their shape keys do not change. Objects already in the requested \
+         state are left alone (nothing to undo if none changes).",
+        Risk::Write,
+        vec![
+            (
+                "Hide a body",
+                json!({"objects": ["Extrude1"], "hidden": true}),
+            ),
+            (
+                "Show a plane and a sketch",
+                json!({"objects": ["Plane1", "Sketch1"], "hidden": false}),
+            ),
+        ],
+        |s, p: VisibilityParams| {
+            if p.objects.is_empty() {
+                return Err(fail("give the `objects` to hide or show"));
+            }
+            let mut ids: Vec<ObjectId> = Vec::new();
+            for n in &p.objects {
+                let o = s.doc.resolve(n)?;
+                let id = if is_design_kind(&o.kind) {
+                    let b = find_body(&s.doc, &o.name).map_err(fail)?;
+                    s.doc
+                        .by_name(&b.features[0])
+                        .map(|r| r.id)
+                        .ok_or_else(|| fail(format!("body `{}` has no first feature", b.name)))?
+                } else if o.kind == "core.parameter" {
+                    return Err(fail(format!(
+                        "`{n}` is a parameter: it is not shown in the 3D view"
+                    )));
+                } else {
+                    o.id
+                };
+                let already = s.doc.get(id).is_some_and(crate::body::is_hidden) == p.hidden;
+                if !already && !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            let changed: Vec<String> = ids
+                .iter()
+                .filter_map(|id| s.doc.get(*id).map(|o| o.name.clone()))
+                .collect();
+            if !ids.is_empty() {
+                let label = format!(
+                    "{} {}",
+                    if p.hidden { "Hide" } else { "Show" },
+                    changed.join(", ")
+                );
+                let origin = s.origin.clone();
+                let value = p.hidden.then_some(Value::Bool(true));
+                s.doc.transact(label, origin, |t| {
+                    for id in &ids {
+                        t.set(*id, crate::body::HIDDEN_KEY, value.clone())?;
+                    }
+                    Ok::<_, DocError>(())
+                })?;
+                recompute(s);
+            }
+            Ok(VisibilityResult {
+                changed,
+                hidden: p.hidden,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
         "design.body.list",
         "List bodies",
         "Bodies of the part: name, current feature (tip), features in order, state, \
@@ -1776,6 +1867,7 @@ pub fn register_design_ops(r: &mut Registry) {
                         mass_kg: id.and_then(|i| output_base(&s.doc, i, "mass")),
                         material: id.and_then(|i| output_text(&s.doc, i, "material")),
                         state: id.map_or_else(String::new, |i| state_text(&s.doc, i)),
+                        hidden: b.hidden,
                         name: b.name,
                         tip: b.tip,
                         features: b.features,

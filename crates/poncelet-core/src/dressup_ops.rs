@@ -150,29 +150,96 @@ struct RepairListParams {
     feature: Option<String>,
 }
 
-#[derive(Serialize, JsonSchema)]
-struct FeatureRepair {
+/// Repair state of one feature holding persistent references ([`repair_list`]).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct FeatureRepair {
     /// Feature name.
-    feature: String,
+    pub feature: String,
     /// Object kind.
-    kind: String,
-    /// `ok`, `needs repair`, `error` or `blocked`.
-    state: String,
+    pub kind: String,
+    /// `ok`, `needs repair`, `error`, `blocked` or `rolled back`.
+    pub state: String,
     /// Error message, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
+    pub message: Option<String>,
     /// How each stored reference resolves now.
-    resolved: Vec<SelectionStatus>,
+    pub resolved: Vec<SelectionStatus>,
     /// References that need repair, with ranked candidates.
-    lost: Vec<LostReference>,
+    pub lost: Vec<LostReference>,
+    /// Thread features whose size no longer fits the face: candidate designations (best
+    /// first), to set as `designation` (quick fix through `core.property.set`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub designations: Vec<String>,
 }
 
-#[derive(Serialize, JsonSchema)]
-struct RepairList {
+/// Result of `design.repair.list` ([`repair_list`]).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct RepairList {
     /// Number of features that need repair.
-    needs_repair: usize,
-    /// Per fillet / chamfer.
-    features: Vec<FeatureRepair>,
+    pub needs_repair: usize,
+    /// Per feature holding references.
+    pub features: Vec<FeatureRepair>,
+}
+
+/// How every feature holding persistent references (or only `feature`) resolves them on
+/// the current document of `s` (recomputed first): the data of `design.repair.list`,
+/// for applications that compute it off the interface thread (on a copy of the
+/// document: nothing else changes).
+///
+/// Features set aside by the rollback bar are skipped unless named. Fails when
+/// `feature` holds no persistent reference.
+pub fn repair_list(s: &mut Session, feature: Option<&str>) -> Result<RepairList, OpError> {
+    recompute(s);
+    let list: Vec<Object> = s
+        .doc
+        .objects()
+        .filter(|o| !reference_keys(o).is_empty() && !o.suppressed)
+        .filter(|o| feature.is_some() || !s.doc.is_rolled_back(o.id))
+        .filter(|o| feature.is_none_or(|f| o.name == f))
+        .cloned()
+        .collect();
+    if let Some(f) = feature
+        && list.is_empty()
+    {
+        return Err(fail(format!(
+            "`{f}` holds no persistent reference to repair"
+        )));
+    }
+    let mut out = Vec::new();
+    for o in list {
+        let (state, message) = state_of(s, o.id);
+        let (mut resolved, mut lost) = (Vec::new(), Vec::new());
+        for (key, support) in reference_keys(&o) {
+            let Some(support) = support else { continue };
+            let Ok(target) = shape(s, support) else {
+                continue;
+            };
+            let (r, l) = check_key(&o, key, &target).map_err(fail)?;
+            resolved.extend(r);
+            lost.extend(l);
+        }
+        let designations = if o.kind == crate::thread_feature::THREAD_KIND {
+            message
+                .as_deref()
+                .map(crate::thread_feature::designation_candidates)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        out.push(FeatureRepair {
+            feature: o.name.clone(),
+            kind: o.kind.clone(),
+            state,
+            message,
+            resolved,
+            lost,
+            designations,
+        });
+    }
+    Ok(RepairList {
+        needs_repair: out.iter().filter(|f| f.state == "needs repair").count(),
+        features: out,
+    })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -465,50 +532,7 @@ pub(crate) fn register(r: &mut Registry) {
             ("Every feature", json!({})),
             ("One feature", json!({"feature": "Fillet1"})),
         ],
-        |s, p: RepairListParams| {
-            recompute(s);
-            let list: Vec<Object> = s
-                .doc
-                .objects()
-                .filter(|o| !reference_keys(o).is_empty() && !o.suppressed)
-                .filter(|o| p.feature.is_some() || !s.doc.is_rolled_back(o.id))
-                .filter(|o| p.feature.as_ref().is_none_or(|f| &o.name == f))
-                .cloned()
-                .collect();
-            if let Some(f) = &p.feature
-                && list.is_empty()
-            {
-                return Err(fail(format!(
-                    "`{f}` holds no persistent reference to repair"
-                )));
-            }
-            let mut out = Vec::new();
-            for o in list {
-                let (state, message) = state_of(s, o.id);
-                let (mut resolved, mut lost) = (Vec::new(), Vec::new());
-                for (key, support) in reference_keys(&o) {
-                    let Some(support) = support else { continue };
-                    let Ok(target) = shape(s, support) else {
-                        continue;
-                    };
-                    let (r, l) = check_key(&o, key, &target).map_err(fail)?;
-                    resolved.extend(r);
-                    lost.extend(l);
-                }
-                out.push(FeatureRepair {
-                    feature: o.name.clone(),
-                    kind: o.kind.clone(),
-                    state,
-                    message,
-                    resolved,
-                    lost,
-                });
-            }
-            Ok(RepairList {
-                needs_repair: out.iter().filter(|f| f.state == "needs repair").count(),
-                features: out,
-            })
-        },
+        |s, p: RepairListParams| repair_list(s, p.feature.as_deref()),
     ));
 
     r.register(TypedOp::new(

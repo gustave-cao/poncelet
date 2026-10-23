@@ -45,7 +45,8 @@ mod thread_ops;
 pub mod threads;
 
 pub use body::{
-    Body, bodies, feature_shape, find_body, last_body_tip, parse_topo_id, splice_into_chain,
+    Body, HIDDEN_KEY, bodies, feature_shape, find_body, is_hidden, last_body_tip, parse_topo_id,
+    splice_into_chain,
 };
 pub use bodyops::{
     BodyOpFeature, HOLE_KIND, MIRROR_KIND, PATTERN_KIND, SHELL_KIND, is_body_op_kind,
@@ -56,6 +57,7 @@ pub use dressup::{
     CHAMFER_KIND, ChamferFeature, EdgeSelection, FILLET_KIND, FilletFeature, SelectKind,
     is_dressup_kind,
 };
+pub use dressup_ops::{FeatureRepair, RepairList, repair_list};
 pub use feature::{
     EXTRUDE_KIND, ExtrudeFeature, Operation, REVOLVE_KIND, RevolveFeature, SKETCH_KIND,
     always_modifies, is_design_kind,
@@ -68,7 +70,10 @@ pub use profile::{
     Diagnosis, PROFILE_TOLERANCE, ProfileSummary, SNAP, SketchCurves, SketchPlane, build_profiles,
     diagnose, diagnose_curves, sketch_curves,
 };
-pub use thread_feature::{FaceGeom, THREAD_KIND, analyse_face};
+pub use thread_feature::{FaceGeom, THREAD_KIND, analyse_face, designation_candidates};
+pub use thread_ops::{
+    SizeRow, SizesResult, ThreadCheckEntry, thread_checks, thread_pairing, thread_sizes,
+};
 
 /// Re-export of the kernel interface used in the public API.
 pub use kernel_api;

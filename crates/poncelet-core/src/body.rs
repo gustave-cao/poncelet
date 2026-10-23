@@ -22,6 +22,21 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// Property hiding an object in the 3D view (`true`; absent = shown): on the first
+/// feature of a body (the whole body is hidden), on a sketch or on construction
+/// geometry. Saved in the document; set by `design.visibility.set` (one undo step).
+///
+/// Conception (français) : la visibilité est une propriété ordinaire du document (elle
+/// voyage avec le fichier et s'annule), mais aucune fonction ne la lit : les empreintes
+/// des formes ne la contiennent pas, si bien que masquer un corps ne change ni ses
+/// solides ni leur `shape_key` (le recalcul déclenché retrouve tout dans le cache).
+pub const HIDDEN_KEY: &str = "hidden";
+
+/// `true` when the object carries `hidden = true` ([`HIDDEN_KEY`]).
+pub fn is_hidden(o: &Object) -> bool {
+    matches!(o.props.get(HIDDEN_KEY), Some(Value::Bool(true)))
+}
+
 /// A body of the part.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct Body {
@@ -31,6 +46,8 @@ pub struct Body {
     pub tip: String,
     /// Features of the body, first to last.
     pub features: Vec<String>,
+    /// Hidden in the 3D view (its first feature carries [`HIDDEN_KEY`]).
+    pub hidden: bool,
     #[serde(skip)]
     #[schemars(skip)]
     pub(crate) tip_id: Option<ObjectId>,
@@ -73,7 +90,9 @@ pub fn bodies(doc: &Document) -> Vec<Body> {
         } else {
             root
         };
+        let hidden = doc.by_name(&chain[0]).is_some_and(is_hidden);
         out.push(Body {
+            hidden,
             name,
             tip: tip.name.clone(),
             features: chain,
