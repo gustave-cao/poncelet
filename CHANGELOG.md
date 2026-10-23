@@ -1,0 +1,117 @@
+# Journal des modifications
+
+Toutes les modifications notables de Poncelet sont consignées ici. Le format suit
+[Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le projet adopte le
+[versionnage sémantique](https://semver.org/lang/fr/) à partir de la version 1.0.0.
+
+## [Non publié]
+
+## [1.0.0-rc.1] — 2026-10-23
+
+Première version candidate de **Poncelet V1** : pièces paramétriques et assemblages
+simples, conformément à la liste « MVP » de Poncelet (`docs/04-APPLICATIONS.md` du dépôt
+méta). Les notes de version, avec les limites connues, figurent sous la liste des ajouts.
+
+### Ajouté
+
+- **Esquisses** : esquisses 2D contraintes (solveur de `gustave-sketch`), diagnostic des
+  degrés de liberté en couleurs (sous-contrainte, complète, sur-contrainte) dans la vue 2D
+  et dans le panneau de propriétés, **suggestions de contraintes manquantes** (points
+  presque confondus, lignes presque horizontales ou verticales, ancrage, longueurs,
+  diamètres et rayons, positions) avec boutons « Ajouter » et « Tout ajouter » (une étape
+  d'annulation) ; sortie `suggestions` de `sketch.status`. Tracé à la souris (point,
+  polyligne, rectangle, cercle, arc) avec accrochage, inférence et aperçu fantôme.
+- **Fonctions** : extrusion (borne, symétrique, à travers tout, jusqu'à, jusqu'à la
+  suivante, dépouille ; nouveau corps, jonction, enlèvement de matière, intersection),
+  révolution, congés et chanfreins sur arêtes nommées, coque (y compris faces trouées),
+  assistant de perçage ISO (simple, lamé, fraisé, taraudé, toutes familles de filetage),
+  répétitions linéaires et circulaires, symétrie, plans / axes / points de construction,
+  esquisse sur plan de construction ou face plane.
+- **Filetages** (doc 16) : métrique ISO pas gros et fin, UNC / UNF / UNEF, G (ISO 228),
+  R / Rc / Rp (ISO 7) et NPT, alias JIS / GB ; cosmétiques ou modélisés (hélice exacte,
+  multi-filets, pas à gauche), cône 1:16 créé à la demande, plan de jauge, contrôles
+  d'appariement mâle / femelle, rapport de conformité des tables (`design.thread.report`).
+- **Arbre de construction** : barre de reprise glissable, insertion au milieu de l'arbre,
+  suppression avec raccord, réordonnancement par glisser-déposer, désactivation, masquage
+  persistant, état « à réparer » explicite avec assistant graphique de reconnexion.
+- **Paramètres** : expressions avec unités, table de paramètres (une étape d'annulation
+  par modification).
+- **Propriétés physiques** : volume, aire, masse, centre de gravité, inerties, boîte
+  englobante ; table de matériaux et densité personnalisée ; section « Matériau et
+  propriétés physiques » du panneau de propriétés (choix du matériau, valeurs calculées
+  par le fil de calcul).
+- **Échanges** : export STEP AP214 / AP242, STL binaire et ASCII, OBJ, GLB, 3MF ; import
+  STEP et, nouveau, **import de maillages STL, OBJ, 3MF et glTF** (`.glb`, `.gltf`) en
+  corps non paramétriques (unités 3MF et glTF converties, `unit` pour STL et OBJ, faces
+  planes reconstituées à partir des triangles coplanaires, maillages non fermés refusés
+  avec la raison). Lecteurs OBJ / 3MF / glTF dans `kernel-api` (limites de taille, jamais
+  de panique sur données malformées).
+- **Assemblages simples** (ADR-0018) : insertion de pièces `.gustave` / `.gustaveproj`
+  en occurrences, liaisons fixe, pivot, glissière, rotule, plan sur plan et coaxiale,
+  solveur déterministe avec degrés de liberté, redondances et conflits, glisser d'une
+  occurrence selon ses ddl restants, détection d'interférences, export STEP des
+  occurrences.
+- **Application de bureau** `poncelet` : vue 3D (wgpu ou OpenGL), dialogues dédiés,
+  aperçus « le dernier gagne » calculés hors du fil d'interface (ADR-0017), palette de
+  commandes, thèmes clair / sombre / contraste élevé, interface en français et en anglais.
+- **Ligne de commande** `poncelet-cli` : toutes les opérations `design.*`, `sketch.*` et
+  `core.*`, aperçus à blanc, transactions `core.batch`.
+- **Publication Linux** : entrée de menu freedesktop, icônes hicolor, métadonnées
+  AppStream et script d'installation utilisateur `packaging/linux/install.sh`
+  (installation et désinstallation dans `~/.local`, sans droits administrateur).
+- Test de fumée « parcours V1 » (`poncelet-core/tests/v1_parcours.rs`) : esquisse,
+  extrusion, perçage taraudé, filetage, congés, coque, exports STEP / STL, réimport,
+  assemblage coaxial, interférences, sauvegarde / chargement, exécuté deux fois avec
+  comparaison octet par octet des exports.
+
+### Modifié
+
+- Versions des crates `poncelet-core`, `poncelet-cli` et `poncelet-app` : 1.0.0-rc.1.
+- Outil « Importer » de la barre d'outils : STEP et maillages.
+
+## Notes de version V1 (1.0.0-rc.1)
+
+### Installer
+
+Voir « Installer / construire » dans le `README.md` : `cargo build --release -p
+poncelet-app`, puis `packaging/linux/install.sh`. Linux est la première plateforme
+publiée ; les autres systèmes se construisent depuis les sources sans paquet dédié.
+
+### Limites connues
+
+- **Tables de filetage en attente de revue humaine** : chaque ligne a le statut
+  `brouillon` (une seule source ou valeurs non recoupées : UNEF, petits pas fins, classes
+  3A / 3B, 1/16 et Rp…) ou `recoupé` (au moins deux sources publiques) ; aucune n'est
+  encore `revu` contre les normes primaires (voir `crates/poncelet-core/src/threads/
+  PROVENANCE.md` et `design.thread.report`). Les avant-trous sont des pratiques d'atelier.
+- **Perçages** : les lamages (série DIN 974-1 pour ISO 4762) et les fraisures (ISO 15065)
+  de `hole_std.rs` restent à revoir par un humain contre les normes.
+- **Noyau polyédrique** : pas de B-rep exact ; surfaces courbes facettées (écart
+  ≤ 0,01 mm), STEP exporté à faces planes (un cylindre devient un prisme de facettes),
+  booléens fragiles sur les contacts presque dégénérés (un filetage modélisé peut échouer :
+  la représentation cosmétique reste disponible), coque refusée aux sommets où plus de
+  trois plans se rejoignent, congés facettés à rayon constant.
+- **Corps importés** (STEP ou maillages) : non paramétriques, sans arbre ; seuls
+  matériau et densité se modifient ; un maillage importé n'a de faces que planes (une
+  surface courbe reste une face par facette) ; glTF : primitives triangulaires seulement,
+  accesseurs épars non pris en charge, tampons externes d'un `.gltf` lus seulement dans
+  le même dossier.
+- **Assemblages** : pas de sous-assemblages, de composants flexibles, de motifs ni de vues
+  éclatées ; les pièces insérées sont des copies figées (rechargement explicite).
+- **Pas de mises en plan** (vues, cotes, nomenclatures) ni de tôlerie, de mécano-soudé, de
+  balayage / lissage ou de fonctions surfaciques : prévus après la V1.
+- **Esquisses** : les suggestions portent sur les contraintes simples (coïncidence,
+  horizontale / verticale, ancrage, cotes) ; pas encore de suggestions de tangence, de
+  parallélisme ni d'égalité, ni d'outil graphique de cotation à la souris (les contraintes
+  se posent par les suggestions, l'outil « Contrainte » ou la palette).
+- Une fonction désactivée qui est la cible d'une autre la bloque ; réordonner ne raccorde
+  pas les chaînes de corps ; renommer une fonction renomme ses faces.
+- **Application** : un perçage n'affiche pas son repère en 3D ; pas d'association des
+  fichiers `.gustave` dans le gestionnaire de fichiers (type MIME commun à la suite à
+  définir) ; pas encore de paquet Flatpak, AppImage, Windows ni macOS.
+- Les fichiers `.gustave` portent des identifiants d'objets horodatés : deux sauvegardes
+  d'un même modèle diffèrent octet par octet, alors que la géométrie recalculée et les
+  exports sont identiques (hors horodatage de l'en-tête STEP).
+
+[Non publié]: https://github.com/gustave-cad/poncelet/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/gustave-cad/poncelet/releases/tag/v1.0.0-rc.1

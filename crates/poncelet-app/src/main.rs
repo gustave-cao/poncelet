@@ -17,6 +17,7 @@ mod dialogs;
 mod model;
 mod params_panel;
 mod present;
+mod properties;
 mod renderer;
 #[cfg(test)]
 mod session_tests;

@@ -209,6 +209,10 @@ pub struct PonceletWorkbench {
     hide_interferences: bool,
     /// Occurrence being dragged.
     drag: Option<OccurrenceDrag>,
+    /// Document revision seen at the last frame (caches of the properties panel).
+    revision: u64,
+    /// Suggested constraints of the selected sketch.
+    suggestions: crate::properties::SketchSuggestions,
 }
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
@@ -1398,6 +1402,8 @@ impl Workbench for PonceletWorkbench {
             self.run_script(cx, cmds);
         }
         cx.requests.append(&mut self.pending);
+        self.revision = cx.host.revision();
+        self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
         // Choosing a sketching tool enters the 2D sketch editor.
         if cx.active_tool.is_some() {
@@ -1617,6 +1623,16 @@ impl Workbench for PonceletWorkbench {
             {
                 self.mode = Mode::Sketch;
             }
+            let list = self.suggestions.get(doc, o, self.revision).to_vec();
+            crate::properties::sketch_section(ui, doc, o, &list, requests);
+        }
+        // Matériau et propriétés physiques du corps de la fonction sélectionnée.
+        if let Some(body) = crate::model::body_of_feature(doc, o.id) {
+            let view = self
+                .bodies()
+                .iter()
+                .find(|b| b.name == body && b.unit_mass.is_some());
+            crate::properties::material_section(ui, doc, &body, view, requests);
         }
         // Case « masqué » : propriété `hidden` du document (corps entier pour une
         // fonction de corps).

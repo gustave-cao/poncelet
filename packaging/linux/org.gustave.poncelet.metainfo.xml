@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Métadonnées AppStream minimales de Poncelet (installées dans share/metainfo). -->
+<component type="desktop-application">
+  <id>org.gustave.poncelet</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Poncelet</name>
+  <summary>Parametric 3D modeller of the Gustave CAD suite</summary>
+  <summary xml:lang="fr">Modeleur 3D paramétrique de la suite CAO Gustave</summary>
+  <developer id="org.gustave">
+    <name>Gustave contributors</name>
+  </developer>
+  <description>
+    <p>
+      Poncelet designs mechanical parts and simple assemblies: constrained sketches with
+      degree-of-freedom diagnosis, extrusions, revolutions, fillets, chamfers, shells,
+      ISO hole wizard, standard threads, patterns and construction geometry, in a
+      construction tree with a rollback bar and an explicit "needs repair" state.
+    </p>
+    <p xml:lang="fr">
+      Poncelet conçoit des pièces mécaniques et des assemblages simples : esquisses
+      contraintes avec diagnostic des degrés de liberté, extrusions, révolutions, congés,
+      chanfreins, coques, assistant de perçage ISO, filetages normalisés, répétitions et
+      géométrie de construction, dans un arbre de construction avec barre de reprise et
+      état « à réparer » explicite.
+    </p>
+    <p>
+      Parts exchange with other software through STEP, STL, 3MF, OBJ and glTF; every
+      feature is also an operation of the command line and of scripts.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.gustave.poncelet.desktop</launchable>
+  <url type="homepage">https://github.com/gustave-cad/poncelet</url>
+  <url type="bugtracker">https://github.com/gustave-cad/poncelet/issues</url>
+  <categories>
+    <category>Graphics</category>
+    <category>Engineering</category>
+  </categories>
+  <keywords>
+    <keyword>CAD</keyword>
+    <keyword>3D</keyword>
+    <keyword>STEP</keyword>
+  </keywords>
+  <provides>
+    <binary>poncelet</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0~rc.1" date="2026-10-23" type="development">
+      <description>
+        <p>First release candidate of Poncelet V1: parts, simple assemblies, threads, STEP and mesh exchange.</p>
+      </description>
+    </release>
+  </releases>
+</component>

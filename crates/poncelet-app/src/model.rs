@@ -328,10 +328,28 @@ fn shape_key(doc: &Document, id: ObjectId) -> Option<u64> {
     }
 }
 
+/// Mass properties of a body shape for a unit density (mm, mm², mm³; multiply mass and
+/// inertia by the density in kg/mm³).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnitMass {
+    /// Volume (mm³).
+    pub volume: f64,
+    /// Boundary area (mm²).
+    pub area: f64,
+    /// Centre of mass (mm).
+    pub centroid: [f64; 3],
+    /// Inertia tensor about the centre of mass, for a unit density (mm⁵).
+    pub inertia: [[f64; 3]; 3],
+    /// Bounding box `[min, max]` (mm).
+    pub bbox: [[f64; 3]; 2],
+}
+
 /// Display meshes of feature shapes, keyed by `(feature, shape key)`.
 #[derive(Default)]
 pub struct MeshCache {
     map: HashMap<(ObjectId, u64), Arc<ViewMesh>>,
+    /// Unit-density mass properties of the same shapes.
+    mass: HashMap<(ObjectId, u64), UnitMass>,
     /// Placed bodies of occurrences, keyed by `(occurrence, part body, placement key)`.
     placed: HashMap<(ObjectId, String, u64), Arc<ViewMesh>>,
 }
@@ -354,9 +372,29 @@ impl MeshCache {
         let m = Arc::new(view_mesh(&shape));
         if self.map.len() > 256 {
             self.map.clear();
+            self.mass.clear();
         }
         self.map.insert((id, key), m.clone());
+        let u = &shape.unit_mass;
+        self.mass.insert(
+            (id, key),
+            UnitMass {
+                volume: u.volume,
+                area: u.area,
+                centroid: [u.centroid.x, u.centroid.y, u.centroid.z],
+                inertia: u.inertia,
+                bbox: [
+                    [u.bbox.min.x, u.bbox.min.y, u.bbox.min.z],
+                    [u.bbox.max.x, u.bbox.max.y, u.bbox.max.z],
+                ],
+            },
+        );
         Some((key, m))
+    }
+
+    /// Unit-density mass properties of a shape meshed by [`MeshCache::mesh`].
+    pub fn unit_mass(&self, id: ObjectId, key: u64) -> Option<UnitMass> {
+        self.mass.get(&(id, key)).copied()
     }
 }
 
@@ -427,6 +465,8 @@ pub struct BodyView {
     pub key: u64,
     /// Display mesh.
     pub mesh: Arc<ViewMesh>,
+    /// Unit-density mass properties (part bodies; `None` for placed occurrences).
+    pub unit_mass: Option<UnitMass>,
 }
 
 /// Bodies of a document with their display mesh. A body whose tip is in error (needs
@@ -460,6 +500,7 @@ fn part_body_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
                 tip_name: doc.get(shown).map(|o| o.name.clone()).unwrap_or(b.tip),
                 key,
                 mesh,
+                unit_mass: cache.unit_mass(shown, key),
             })
         })
         .collect()
@@ -550,6 +591,7 @@ pub fn occurrence_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> 
                 tip_name: o.name.clone(),
                 key,
                 mesh,
+                unit_mass: None,
             });
         }
     }

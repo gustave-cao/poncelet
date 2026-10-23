@@ -175,6 +175,48 @@ fn step_export_and_import_from_the_command_line() {
 }
 
 #[test]
+fn mesh_export_and_import_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("plate.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    poncelet(&["new", d]);
+    poncelet(&[
+        "run",
+        "design.plate",
+        "-d",
+        d,
+        "-p",
+        r#"{"width":60,"height":40,"thickness":5,"hole_diameter":5}"#,
+    ]);
+    let orig = json(&["run", "design.mass_properties", "-d", d]);
+    let v0 = orig["result"]["bodies"][0]["volume_mm3"]
+        .as_f64()
+        .expect("v0");
+    for ext in ["stl", "obj", "3mf", "glb"] {
+        let file = dir.path().join(format!("plate.{ext}"));
+        json(&[
+            "run",
+            "design.export",
+            "-d",
+            d,
+            "-p",
+            &format!(r#"{{"path":{:?}}}"#, file),
+        ]);
+        let doc2 = dir.path().join(format!("imported-{ext}.gustaveproj"));
+        let d2 = doc2.to_str().expect("utf8");
+        poncelet(&["new", d2]);
+        let imp = format!(r#"{{"path":{:?},"name":"Copy"}}"#, file);
+        json(&["run", "design.import", "-d", d2, "-p", &imp]);
+        let mass = json(&["run", "design.mass_properties", "-d", d2]);
+        let b = &mass["result"]["bodies"][0];
+        assert_eq!(b["body"], "Copy", "{ext}");
+        let v1 = b["volume_mm3"].as_f64().expect("v1");
+        assert!((v0 - v1).abs() < 1e-4 * v0, "{ext}: {v0} vs {v1}");
+        poncelet(&["check", "-d", d2]);
+    }
+}
+
+#[test]
 fn fillet_chamfer_and_repair_from_the_command_line() {
     let dir = tempfile::tempdir().expect("tmp");
     let doc = dir.path().join("rounded.gustaveproj");

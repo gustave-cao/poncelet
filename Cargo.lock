@@ -2841,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "poncelet-app"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "eframe",
  "egui",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "poncelet-cli"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "divan",
  "gustave-api",
@@ -2877,7 +2877,7 @@ dependencies = [
 
 [[package]]
 name = "poncelet-core"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "gustave-api",
  "gustave-document",

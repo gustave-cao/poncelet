@@ -11,10 +11,15 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
 - Licence : Apache-2.0
 - Spécification : `docs/04-APPLICATIONS.md` (Poncelet), `docs/01-ARCHITECTURE.md` §2–§4,
   `docs/12-IA.md`, `docs/13-FONCTIONNALITES-DIFFERENCIANTES.md` §1.2 du dépôt méta.
-- Statut : premières fonctions de pièce (extrusion, révolution, booléens, congés et
-  chanfreins sur arêtes nommées, état « à réparer » et reconnexion, matériaux, propriétés
-  de masse, exports maillés et STEP, import STEP, profileur de reconstruction) et
-  assemblages simples (occurrences de pièces `.gustave`, liaisons, degrés de liberté,
+- Version : **1.0.0-rc.1**, première version candidate de la V1 (liste « MVP » de
+  Poncelet dans `docs/04-APPLICATIONS.md`) ; nouveautés et limites connues dans
+  [`CHANGELOG.md`](CHANGELOG.md).
+- Statut : pièces paramétriques (esquisses contraintes avec diagnostic des degrés de
+  liberté et suggestions de contraintes, extrusion, révolution, booléens, congés et
+  chanfreins, coque, perçages ISO, filetages normalisés, répétitions, géométrie de
+  construction, état « à réparer » et reconnexion, paramètres, matériaux, propriétés de
+  masse, exports maillés et STEP, import STEP et maillages, profileur de reconstruction)
+  et assemblages simples (occurrences de pièces `.gustave`, liaisons, degrés de liberté,
   interférences).
 
 ## Crates
@@ -284,7 +289,7 @@ nommant la dépendance).
 | `design.material.set` | write | Matériau ou densité d'un corps |
 | `design.plate` | write | Paramètres + esquisse rectangulaire entièrement contrainte + 4 trous + extrusion, en un appel |
 | `design.export` | write | STL binaire/ASCII, OBJ, GLB, 3MF, STEP (`.step`/`.stp` AP214, `step-ap242`, option `faceted`) — un corps ou tous ; rien n'est écrit en aperçu à blanc |
-| `design.import` | write | STEP → un corps `design.import` par solide placé (unités converties, occurrences d'assemblage, surfaces courbes maillées à `tolerance`), entités non prises en charge et solides non fermés signalés |
+| `design.import` | write | STEP → un corps `design.import` par solide placé (unités converties, occurrences d'assemblage, surfaces courbes maillées à `tolerance`), entités non prises en charge et solides non fermés signalés ; STL / OBJ / 3MF / glTF (`.glb`, `.gltf`) → un corps par fichier STL, objet OBJ, élément 3MF ou instance glTF (unités 3MF / glTF converties, `unit` pour STL / OBJ, triangles coplanaires regroupés en faces planes, maillage non fermé refusé avec la raison) |
 | `design.fillet` | write | Congé de rayon constant sur des arêtes nommées ou toutes les arêtes de faces (chaînes tangentes, coins sphériques) ; refusé sans rien créer si le congé échoue |
 | `design.chamfer` | write | Chanfrein exact (distances égales, ou distance + angle depuis une face) ; refusé sans rien créer s'il échoue |
 | `design.edge.list` | read | Arêtes avec nom persistant, longueur, milieu, direction, convexité (filtre par face) |
@@ -322,7 +327,11 @@ fusionnées, une face latérale d'extrusion reste une seule face ; plusieurs cor
 assemblage), via `kernel-step`. `design.import` relit un STEP (AP203/AP214/AP242) : les faces
 planes sont reprises exactement, les surfaces courbes maillées à la tolérance demandée ; les
 faces du corps importé s'appellent `<corps>/imported[i]` et le corps peut ensuite être
-percé, assemblé ou intersecté par des fonctions ordinaires (`target`).
+percé, assemblé ou intersecté par des fonctions ordinaires (`target`). Les maillages STL,
+OBJ, 3MF et glTF s'importent de la même façon (lecteurs de `kernel-api`, bornés en taille
+et en nombre de triangles) : sommets identiques fusionnés, orientation rendue sortante,
+triangles adjacents coplanaires regroupés en faces planes `<corps>/imported[i]`, si bien
+qu'une face plane d'un STL se perce, se lie ou sert de plan d'esquisse.
 
 Les erreurs sont attachées aux objets et formulées pour l'utilisateur, par exemple :
 `profile `Sketch2` is not a valid region: open loop near (12.0, 4.5) mm: the end of line
@@ -346,6 +355,8 @@ poncelet-cli --json run design.mass_properties -d plaque.gustaveproj
 poncelet-cli run design.export -d plaque.gustaveproj -p '{"path": "plaque.3mf"}'
 poncelet-cli run design.export -d plaque.gustaveproj -p '{"path": "plaque.step"}'
 poncelet-cli run design.import -d autre.gustaveproj -p '{"path": "plaque.step", "name": "Copie"}' --dry-run
+poncelet-cli run design.import -d autre.gustaveproj -p '{"path": "support.3mf", "material": "pla"}'
+poncelet-cli run design.import -d autre.gustaveproj -p '{"path": "bouton.stl", "unit": "in"}'
 poncelet-cli run design.profile_rebuild -d plaque.gustaveproj
 
 # Congés et chanfreins (arêtes nommées, ou toutes les arêtes d'une face)
@@ -369,6 +380,35 @@ poncelet-cli --json run design.assembly.status -d assemblage.gustaveproj
 poncelet-cli --json run design.interference -d assemblage.gustaveproj
 ```
 
+## Installer / construire
+
+Poncelet se construit depuis les sources avec Rust ≥ 1.95 (`rust-toolchain.toml`). Tant
+que le dépôt méta incube les dépôts, les dépendances `gustave-*` sont des chemins vers
+les dossiers voisins (`../gustave-core`, `../gustave-kernel`, `../gustave-ui`) : cloner le
+dépôt méta entier.
+
+**Linux** (première plateforme publiée) — dépendances système : `libxkbcommon-x11-0`,
+`libxcb-xkb1`, `libGL` et, pour le rendu wgpu, `libegl1` / Vulkan ou Mesa.
+
+```sh
+cd repos/poncelet
+cargo build --release -p poncelet-app -p poncelet-cli   # LTO complète : plusieurs minutes
+packaging/linux/install.sh                              # binaires, menu, icônes dans ~/.local
+poncelet                                                # ou depuis le menu des applications
+packaging/linux/install.sh --uninstall                  # désinstallation
+```
+
+`install.sh` n'a pas besoin de droits administrateur : il copie `poncelet` (et
+`poncelet-cli` s'il a été construit) dans `~/.local/bin`, l'entrée de menu
+`org.gustave.poncelet.desktop` dans `~/.local/share/applications` (chemin absolu du
+binaire), les icônes dans `~/.local/share/icons/hicolor` et les métadonnées AppStream
+dans `~/.local/share/metainfo`. Options : `--prefix DIR`, `--binary FICHIER` (défaut :
+`$CARGO_TARGET_DIR/release/poncelet`, sinon `target/release/poncelet`), `--dry-run`. Les
+fichiers installés sont dans [`packaging/linux/`](packaging/linux/).
+
+Autres systèmes : `cargo run --release -p poncelet-app` fonctionne là où eframe
+fonctionne (Windows, macOS), sans paquet ni entrée de menu pour l'instant.
+
 ## Lancer Poncelet
 
 ![Poncelet, thème clair](../../docs/captures/poncelet-demo-light.png)
@@ -382,6 +422,10 @@ poncelet-cli --json run design.interference -d assemblage.gustaveproj
 ![Dialogue de filetage : face Ø12 mesurée, désignations filtrées, aperçu d'un taraudage M14×2 modélisé](../../docs/captures/poncelet-filetage.png)
 
 ![Onglet Paramètres : expression, unité, valeur évaluée et nombre d'utilisateurs](../../docs/captures/poncelet-parametres.png)
+
+![Esquisse sous-contrainte : diagnostic coloré et contraintes suggérées dans le panneau de propriétés](../../docs/captures/poncelet-esquisse-suggestions.png)
+
+![Matériau et propriétés physiques du corps de la fonction sélectionnée](../../docs/captures/poncelet-masse.png)
 
 ```sh
 cargo run -p poncelet-app -- --demo                      # document de démonstration en mémoire
@@ -423,7 +467,7 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   « Masqué » du panneau de propriétés : `design.visibility.set`, enregistré dans le
   document, une étape d'annulation.
 - **Barre d'outils** : Extruder, Révolution, Congé, Chanfrein, Coque, Perçage, Filetage, Répétition,
-  Miroir | Plan, Axe, Point | Supprimer, Importer STEP, Exporter. Plan, axe, point,
+  Miroir | Plan, Axe, Point | Supprimer, Importer (STEP, STL, 3MF, OBJ, glTF), Exporter. Plan, axe, point,
   extrusion (étendues, sens, dépouille), coque, perçage, répétitions linéaire/circulaire,
   miroir et suppression ont un **dialogue dédié** (listes de choix, champs d'expression
   évalués en direct, champ « Cliquer dans la vue 3D » qui se remplit au clic d'une face,
@@ -463,6 +507,19 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   (aussi F2, en place), supprimer, désactiver / réactiver, masquer, éditer l'esquisse,
   placer la barre de reprise ici. Quand la dernière fonction d'un corps est en erreur, la
   vue montre la dernière version valide du corps.
+- **Esquisse sélectionnée** : le panneau de propriétés affiche son état en couleur
+  (sous-contrainte avec le nombre de ddl, complète, sur-contrainte) et, si elle est
+  sous-contrainte, les **contraintes suggérées** (`Sketch::suggest_constraints` de
+  `gustave-sketch` : points presque confondus, lignes presque horizontales ou verticales,
+  ancrage d'un point si rien n'est fixé, longueurs, diamètres, rayons, positions depuis
+  l'ancrage ; cotes à la valeur mesurée). « Ajouter » exécute `sketch.add_constraint`,
+  « Tout ajouter » un `core.batch` (une étape d'annulation) ; les suggestions retenues
+  sont compatibles entre elles et retirent chacune au moins un ddl.
+- **Matériau et propriétés physiques** : pour toute fonction d'un corps, le panneau de
+  propriétés propose le matériau (`design.material.set`, une étape d'annulation) et
+  affiche masse, densité, volume, aire, centre de gravité, inerties principales du
+  repère et encombrement (masse unitaire du solide calculée par le fil de calcul,
+  multipliée par la densité : rien n'est recalculé sur le fil d'interface).
 - **Onglet « Paramètres »** : liste des paramètres (nom, expression, unité, valeur ou
   erreur, nombre d'utilisateurs) ; renommer, changer l'expression ou l'unité, ajouter ou
   supprimer un paramètre est **une** étape d'annulation.
@@ -550,7 +607,9 @@ clics). Les touches simples sont ignorées pendant la saisie dans un champ.
   pour tout le glisser) et appliqué une fois au relâchement (sa propre entrée). Les points totalement contraints ne bougent pas.
 - **Couleurs** : chaque entité est colorée selon ses propres degrés de liberté (sortie
   `freedom` du solveur) : contrainte (noir / blanc), sous-contrainte (bleu) ; toute
-  l'esquisse passe en orange si elle est sur-contrainte.
+  l'esquisse passe en orange si elle est sur-contrainte. Les contraintes manquantes sont
+  suggérées dans le panneau de propriétés (voir « Esquisse sélectionnée » ci-dessus) et
+  par `sketch.status` (champ `suggestions`).
 - **Sans souris** : tout passe par les opérations du registre (`sketch.draw`,
   `sketch.drag_point`, et les opérations élémentaires `sketch.add_*`), utilisables depuis
   la palette, un script ou tout client du registre ; par exemple, paramètres de
@@ -580,7 +639,12 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-filetage.png` (`--show '3d:pick=Plaque/side[13:13];op=design.thread{"face":"Plaque/side[13:13]","target":"Conge1","designation":"M14x2","representation":"modeled"}'`),
 `poncelet-percage.png` (`--show '3d:op=design.hole{"face":"Plaque/end","target":"Conge1","hole_type":"counterbore","size":"M6","positions":[[12,8],[68,8],[12,32],[68,32]],"extent":"through_all"}'`),
 `poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`),
-`poncelet-assemblage.png` (`--demo-assembly --show '3d:sketch=Axe1'`).
+`poncelet-assemblage.png` (`--demo-assembly --show '3d:sketch=Axe1'`),
+`poncelet-esquisse-suggestions.png` (`--show '3d:exec=sketch.create{"name":"Esquisse2"};exec=sketch.add_line{"sketch":"Esquisse2","start":[0,60],"end":[40,60.4]};exec=sketch.add_line{"sketch":"Esquisse2","start":[40,60.4],"end":[40.2,80]};sketch=Esquisse2'`),
+`poncelet-masse.png` (`--show '3d:sketch=Conge1'`). Toutes avec `--demo --size 1280x800`
+sauf mention contraire, `--screenshot <fichier>` sous `xvfb-run` ;
+`poncelet-apercu-operation.png` : `--show 'sketch.add_circle{"sketch":"Profil","center":[62,20],"radius":"4 mm"}!preview'`,
+`poncelet-palette-dark.png` : `--theme dark --show palette`.
 
 Dépendances système sous Linux/X11 : `libxkbcommon-x11-0` et `libxcb-xkb1` (winit),
 `libGL` (glow) et, pour wgpu sans GPU, `libegl1` + `libegl-mesa0` ; `xvfb` pour les tests
@@ -619,6 +683,8 @@ pendant ce temps, les aperçus de glissement sont « le dernier gagne » et les 
 construits hors du fil d'interface.
 
 ## Limites connues
+
+Liste complète pour la V1 : section « Limites connues » de [`CHANGELOG.md`](CHANGELOG.md).
 
 - Noyau polyédrique : géométrie facettée (écart ≤ 0,01 mm) ; la coque déplace chaque
   sommet (solution de norme minimale des décalages de ses faces) et refuse un sommet où

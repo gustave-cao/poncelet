@@ -278,3 +278,72 @@ fn imported_bodies_survive_save_and_load() {
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(num(&t, "roller", "volume"), v);
 }
+
+#[test]
+fn export_meshes_then_import_them_back() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = session();
+    plate(&mut s);
+    let volume = num(&s, "Plate", "volume");
+    for file in ["p.stl", "p.obj", "p.3mf", "p.glb"] {
+        let path = dir.path().join(file);
+        run(&mut s, "design.export", json!({"path": path}));
+        let mut t = session();
+        let r = run(
+            &mut t,
+            "design.import",
+            json!({"path": path, "material": "pla"}),
+        );
+        let bodies = r["bodies"].as_array().expect("bodies");
+        assert_eq!(bodies.len(), 1, "{file}: {r}");
+        let name = bodies[0]["name"].as_str().expect("name").to_string();
+        let v = num(&t, &name, "volume");
+        assert!(
+            (v - volume).abs() < 1e-5 * volume,
+            "{file}: {v} vs {volume}"
+        );
+        // Faces planes regroupées : la grande face de la plaque est une seule face.
+        let faces = run(&mut t, "design.face.list", json!({"body": name}));
+        let list = faces["faces"].as_array().expect("faces");
+        let biggest = list
+            .iter()
+            .filter_map(|f| f["area"].as_f64())
+            .fold(0.0, f64::max);
+        assert!(biggest > 4500.0, "{file}: biggest face {biggest} mm²");
+        assert!(
+            (list.len() as u64) < r["bodies"][0]["triangles"].as_u64().expect("tris"),
+            "{file}"
+        );
+        let check = run(&mut t, "design.check", json!({}));
+        assert_eq!(check["ok"], true, "{file}: {check}");
+        let mass = run(&mut t, "design.mass_properties", json!({}));
+        assert_eq!(mass["bodies"][0]["material"], "pla", "{mass}");
+    }
+    // STL sans unité : lu en centimètres sur demande.
+    let stl = dir.path().join("p.stl");
+    let mut t = session();
+    let r = run(&mut t, "design.import", json!({"path": stl, "unit": "cm"}));
+    let v = r["bodies"][0]["volume_mm3"].as_f64().expect("volume");
+    assert!((v - 1000.0 * volume).abs() < 1e-3 * volume, "{v}");
+    // Maillage ouvert : refusé avec la raison.
+    let open = dir.path().join("open.obj");
+    std::fs::write(&open, "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").expect("write");
+    let e = poncelet_core::registry()
+        .execute(
+            &mut t,
+            "design.import",
+            json!({"path": open}),
+            ExecOptions::default(),
+        )
+        .expect_err("open");
+    assert!(e.to_string().contains("not a closed solid"), "{e}");
+    let e = poncelet_core::registry()
+        .execute(
+            &mut t,
+            "design.import",
+            json!({"path": dir.path().join("p.3mf"), "unit": "cm"}),
+            ExecOptions::default(),
+        )
+        .expect_err("unit");
+    assert!(e.to_string().contains("carries its unit"), "{e}");
+}

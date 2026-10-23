@@ -1,6 +1,7 @@
 //! Imported, non-parametric bodies: `design.import` objects.
 //!
-//! Conception (français) : un corps importé (STEP aujourd'hui) n'a pas d'arbre de
+//! Conception (français) : un corps importé (STEP, ou maillage STL / OBJ / 3MF / glTF) n'a
+//! pas d'arbre de
 //! construction ; l'objet `design.import` du document porte directement son maillage
 //! fermé (propriété `mesh`, JSON compact : positions à plat, triangles, numéro de face
 //! STEP par triangle), si bien que le document reste autonome (le fichier source peut
@@ -8,6 +9,11 @@
 //! `<objet>/imported[<i>]`, `i` étant l'ordre de la face dans le fichier. Le corps se
 //! combine ensuite comme les autres (`join`, `cut`, `intersect` d'une fonction qui le
 //! vise) ; seuls son matériau ou sa densité sont modifiables.
+//!
+//! Un maillage importé n'a pas de faces au sens B-rep : les triangles adjacents
+//! coplanaires sont regroupés en faces planes (`imported[i]`, numérotées dans l'ordre du
+//! premier triangle), si bien qu'une face plane d'un STL se sélectionne, se perce ou se
+//! lie comme celle d'un STEP ; une surface courbe reste une face par facette.
 
 use crate::cache::{BuiltShape, StableHasher};
 use crate::feature::{Engine, Evaluated, Operation, kernel_error, material_of, operation_of};
@@ -82,6 +88,124 @@ pub fn mesh_from_json(v: &serde_json::Value, feature: &str) -> Result<Mesh, Stri
         .map(|index| TopoId::new(feature, FaceRole::Imported { index }))
         .collect();
     Mesh::new(positions, triangles, face_ids, faces).map_err(|e| bad(&e.to_string()))
+}
+
+/// Builds the closed mesh of an imported triangle soup: positions scaled by `scale`,
+/// identical vertices merged, degenerate triangles dropped, orientation made outward,
+/// adjacent coplanar triangles grouped into planar faces named `<feature>/imported[i]`.
+/// Fails (with the reason) if the result is not a closed 2-manifold.
+pub fn mesh_from_part(
+    part: &kernel_api::io::MeshPart,
+    scale: f64,
+    feature: &str,
+) -> Result<Mesh, String> {
+    let positions: Vec<Point3> = part
+        .positions
+        .iter()
+        .map(|p| Point3::new(p.x * scale, p.y * scale, p.z * scale))
+        .collect();
+    let n = part.triangles.len();
+    let mut mesh = Mesh::new(
+        positions,
+        part.triangles.clone(),
+        vec![0; n],
+        vec![TopoId::new(feature, FaceRole::Imported { index: 0 })],
+    )
+    .map_err(|e| e.to_string())?;
+    mesh.merge_vertices(0.0);
+    // Triangles dégénérés (sommets confondus après fusion) retirés.
+    let mut tris: Vec<[u32; 3]> = mesh
+        .triangles
+        .iter()
+        .copied()
+        .filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2])
+        .collect();
+    let mut probe = Mesh::new(
+        mesh.positions.clone(),
+        tris.clone(),
+        vec![0; tris.len()],
+        mesh.faces.clone(),
+    )
+    .map_err(|e| e.to_string())?;
+    let stats = probe.edge_stats();
+    if tris.is_empty() || !stats.is_closed_manifold() {
+        return Err(format!(
+            "not a closed solid ({} open, {} non-manifold, {} inconsistently oriented edges)",
+            stats.boundary, stats.non_manifold, stats.inconsistent
+        ));
+    }
+    if probe.volume() < 0.0 {
+        for t in &mut tris {
+            t.swap(1, 2);
+        }
+    }
+    let face_ids = planar_regions(&probe.positions, &tris);
+    let nfaces = face_ids.iter().max().map_or(0, |m| m + 1);
+    let faces = (0..nfaces)
+        .map(|index| TopoId::new(feature, FaceRole::Imported { index }))
+        .collect();
+    probe = Mesh::new(std::mem::take(&mut probe.positions), tris, face_ids, faces)
+        .map_err(|e| e.to_string())?;
+    Ok(probe)
+}
+
+/// Face number of every triangle: edge-adjacent triangles with the same plane share a
+/// face (numbered in order of their first triangle).
+fn planar_regions(positions: &[Point3], tris: &[[u32; 3]]) -> Vec<u32> {
+    use std::collections::HashMap;
+    let plane = |t: &[u32; 3]| {
+        let [a, b, c] = t.map(|i| positions[i as usize]);
+        let n = (b - a).cross(c - a);
+        let len = n.length();
+        let n = if len > 0.0 { n / len } else { n };
+        (n, n.dot(a - Point3::ORIGIN))
+    };
+    let planes: Vec<_> = tris.iter().map(plane).collect();
+    let mut edges: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+    for (i, t) in tris.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            edges.entry((a.min(b), a.max(b))).or_default().push(i);
+        }
+    }
+    let scale = positions
+        .iter()
+        .fold(0.0f64, |m, p| {
+            m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs())
+        })
+        .max(1.0);
+    let mut face = vec![u32::MAX; tris.len()];
+    let mut next = 0u32;
+    let mut stack = Vec::new();
+    for seed in 0..tris.len() {
+        if face[seed] != u32::MAX {
+            continue;
+        }
+        face[seed] = next;
+        stack.push(seed);
+        let (n0, d0) = planes[seed];
+        while let Some(i) = stack.pop() {
+            let t = tris[i];
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                for &j in edges
+                    .get(&(a.min(b), a.max(b)))
+                    .map_or(&[][..], Vec::as_slice)
+                {
+                    let (n, d) = planes[j];
+                    if face[j] == u32::MAX
+                        && n.dot(n0) > 1.0 - 1e-9
+                        && (d - d0).abs() <= 1e-9 * scale
+                    {
+                        face[j] = next;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        next += 1;
+    }
+    face
 }
 
 impl Engine {

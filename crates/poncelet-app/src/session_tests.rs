@@ -989,3 +989,85 @@ fn assembly_occurrences_are_shown_and_dragged_within_their_freedom() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sketch_suggestions_and_body_mass_reach_the_properties_panel() {
+    let mut host = plate_host();
+    // Esquisse tracée « à la main » : une ligne presque horizontale, non cotée.
+    host.execute(
+        "sketch.create",
+        json!({"name": "Libre"}),
+        ExecOptions::default(),
+    )
+    .expect("sketch");
+    host.execute(
+        "sketch.add_line",
+        json!({"sketch": "Libre", "start": [0, 0], "end": [30, 0.2]}),
+        ExecOptions::default(),
+    )
+    .expect("line");
+    let mut app = App::new(host);
+    // Masse de la plaque calculée par le worker (acier par défaut).
+    let plate = app
+        .wb()
+        .bodies()
+        .iter()
+        .find(|b| b.name == "Plate")
+        .and_then(|b| b.unit_mass)
+        .expect("unit mass of the plate");
+    let hole = std::f64::consts::PI * 9.0 * 8.0;
+    assert!(
+        (plate.volume - (60.0 * 40.0 * 8.0 - 4.0 * hole)).abs() < 0.02 * plate.volume,
+        "{plate:?}"
+    );
+    let (grams, _) = crate::properties::scaled_mass(&plate, 7.85e-6);
+    assert!(grams > 100.0 && grams < 160.0, "{grams}");
+
+    let doc = app.shell.host().doc().clone();
+    let libre = doc.by_name("Libre").expect("sketch");
+    assert!(matches!(
+        crate::properties::sketch_status(&doc, libre),
+        gustave_canvas2d::ConstraintStatus::Under(4)
+    ));
+    let list = crate::properties::suggestions_of(&doc, libre.id);
+    assert_eq!(list.iter().map(|s| s.removes).sum::<usize>(), 4, "{list:?}");
+    // « Tout ajouter » : un core.batch, une seule étape d'annulation.
+    let undo = doc.undo_labels().len();
+    let steps: Vec<serde_json::Value> = list
+        .iter()
+        .map(|s| json!({"op": "sketch.add_constraint", "params": crate::properties::suggestion_params("Libre", s)}))
+        .collect();
+    app.shell.request(gustave_shell::ShellRequest::Execute {
+        op: "core.batch".into(),
+        params: json!({"steps": steps}),
+    });
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let doc = app.shell.host().doc();
+    assert_eq!(doc.undo_labels().len(), undo + 1);
+    let libre = doc.by_name("Libre").expect("sketch");
+    assert_eq!(
+        crate::properties::sketch_status(doc, libre),
+        gustave_canvas2d::ConstraintStatus::Fully
+    );
+    assert!(crate::properties::suggestions_of(doc, libre.id).is_empty());
+
+    // Matériau changé : la masse suit (même masse unitaire, densité de l'aluminium).
+    app.shell.request(gustave_shell::ShellRequest::Execute {
+        op: "design.material.set".into(),
+        params: json!({"body": "Plate", "material": "aluminium-6061"}),
+    });
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let tip = app
+        .wb()
+        .bodies()
+        .iter()
+        .find(|b| b.name == "Plate")
+        .expect("plate")
+        .tip;
+    let out = app.shell.host().doc().outputs(tip).expect("outputs");
+    assert!(
+        matches!(out.get("material"), Some(gustave_document::Value::Text(t)) if t == "aluminium-6061")
+    );
+}

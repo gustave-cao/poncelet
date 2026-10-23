@@ -495,11 +495,17 @@ struct ExportResult {
 
 #[derive(Deserialize, JsonSchema)]
 struct ImportParams {
-    /// STEP file to read (`.step` / `.stp`, AP203/AP214/AP242).
+    /// File to read: STEP (`.step` / `.stp`, AP203/AP214/AP242) or mesh (`.stl`, `.obj`,
+    /// `.3mf`, `.glb`, `.gltf`).
     path: String,
-    /// Format (`step`); inferred from the extension when omitted.
+    /// Format (`step`, `stl`, `obj`, `3mf`, `glb`, `gltf`); inferred from the extension
+    /// when omitted.
     #[serde(default)]
     format: Option<String>,
+    /// Length unit of STL and OBJ files, which have none: `mm` (default), `cm`, `m`,
+    /// `in` or `um`. 3MF, glTF and STEP carry their unit.
+    #[serde(default)]
+    unit: Option<String>,
     /// Name of the created body (with several solids: base name, numbered); default:
     /// the product names of the file.
     #[serde(default)]
@@ -527,6 +533,173 @@ struct ImportedBody {
     triangles: usize,
     /// Volume (mm³).
     volume_mm3: f64,
+}
+
+/// Geometry of a solid read from a file: a finished STEP mesh, or a mesh-format part to
+/// close and segment once its object name is known.
+enum SolidMesh {
+    Ready(kernel_api::Mesh),
+    Part(kernel_api::io::MeshPart, f64),
+}
+
+struct ImportedSolid {
+    name: String,
+    occurrence: String,
+    faces: usize,
+    mesh: SolidMesh,
+}
+
+struct ReadOut {
+    solids: Vec<ImportedSolid>,
+    skipped: Vec<String>,
+    schemas: Vec<String>,
+    length_unit_mm: f64,
+    unsupported: std::collections::BTreeMap<String, usize>,
+    issues: Vec<String>,
+}
+
+struct ReadSummary {
+    schemas: Vec<String>,
+    length_unit_mm: f64,
+    unsupported: std::collections::BTreeMap<String, usize>,
+    issues: Vec<String>,
+}
+
+/// Closed solids of a STEP file (others reported in `skipped`).
+fn read_step_solids(bytes: &[u8], tolerance: f64) -> Result<ReadOut, String> {
+    let rep = read_step(
+        bytes,
+        &ImportOptions {
+            chordal_tolerance: tolerance,
+            ..ImportOptions::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let mut skipped = Vec::new();
+    let mut solids = Vec::new();
+    for sol in rep.solids {
+        if sol.closed {
+            solids.push(ImportedSolid {
+                name: sol.name,
+                occurrence: sol.occurrence,
+                faces: sol.faces,
+                mesh: SolidMesh::Ready(sol.mesh),
+            });
+        } else {
+            skipped.push(format!(
+                "{} (#{}): not a closed solid after tessellation ({} of {} faces failed)",
+                sol.name, sol.step_id, sol.failed_faces, sol.faces
+            ));
+        }
+    }
+    Ok(ReadOut {
+        solids,
+        skipped,
+        schemas: rep.schemas,
+        length_unit_mm: rep.length_unit_mm,
+        unsupported: rep.unsupported,
+        issues: rep.issues,
+    })
+}
+
+/// Parts of a mesh file (STL, OBJ, 3MF, glTF), in mm.
+fn read_mesh_solids(
+    path: &str,
+    bytes: &[u8],
+    format: &str,
+    unit: Option<&str>,
+) -> Result<ReadOut, String> {
+    use kernel_api::io::{MeshPart, StlLimits, read_3mf, read_gltf, read_obj, read_stl};
+    let limits = StlLimits::default();
+    let stem = std::path::Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Import".into());
+    let unitless = matches!(format, "stl" | "obj");
+    let scale = match (unit.map(|u| u.trim().to_ascii_lowercase()), unitless) {
+        (None, _) => 1.0,
+        (Some(_), false) => {
+            return Err(format!(
+                "`unit` is only for STL and OBJ files ({format} carries its unit)"
+            ));
+        }
+        (Some(u), true) => match u.as_str() {
+            "mm" => 1.0,
+            "cm" => 10.0,
+            "m" => 1000.0,
+            "in" | "inch" => 25.4,
+            "um" | "µm" => 0.001,
+            _ => return Err(format!("unknown unit `{u}` (mm, cm, m, in or um)")),
+        },
+    };
+    let parts: Vec<MeshPart> = match format {
+        "stl" => {
+            let m = read_stl(bytes, "stl", &limits).map_err(|e| e.to_string())?;
+            vec![MeshPart {
+                name: stem.clone(),
+                positions: m.positions.clone(),
+                triangles: m.triangles.clone(),
+            }]
+        }
+        "obj" => read_obj(bytes, &limits).map_err(|e| e.to_string())?,
+        "3mf" => read_3mf(bytes, &limits).map_err(|e| e.to_string())?,
+        _ => {
+            // Tampons externes d'un .gltf : fichiers du même dossier seulement.
+            let dir = std::path::Path::new(path)
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default();
+            let mut resolve = |uri: &str| -> kernel_api::KResult<Vec<u8>> {
+                let ok = !uri.is_empty()
+                    && !uri.contains("..")
+                    && !uri.contains(':')
+                    && !uri.starts_with('/')
+                    && !uri.contains('\\');
+                if !ok {
+                    return Err(kernel_api::KernelError::Format(format!(
+                        "glTF buffer `{uri}` must be a file next to the .gltf"
+                    )));
+                }
+                let target = dir.join(uri);
+                let len = std::fs::metadata(&target)
+                    .map_err(|e| kernel_api::KernelError::Io(format!("{uri}: {e}")))?
+                    .len();
+                if len > limits.max_bytes as u64 {
+                    return Err(kernel_api::KernelError::LimitExceeded(format!(
+                        "glTF buffer `{uri}` is {len} bytes"
+                    )));
+                }
+                std::fs::read(&target)
+                    .map_err(|e| kernel_api::KernelError::Io(format!("{uri}: {e}")))
+            };
+            read_gltf(bytes, &mut resolve, &limits).map_err(|e| e.to_string())?
+        }
+    };
+    let solids = parts
+        .into_iter()
+        .enumerate()
+        .map(|(i, part)| {
+            let name = if part.name.trim().is_empty() {
+                format!("{stem}{}", i + 1)
+            } else {
+                part.name.clone()
+            };
+            ImportedSolid {
+                name,
+                occurrence: String::new(),
+                faces: 0,
+                mesh: SolidMesh::Part(part, scale),
+            }
+        })
+        .collect();
+    Ok(ReadOut {
+        solids,
+        skipped: Vec::new(),
+        schemas: Vec::new(),
+        length_unit_mm: scale,
+        unsupported: std::collections::BTreeMap::new(),
+        issues: Vec::new(),
+    })
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1480,20 +1653,29 @@ pub fn register_design_ops(r: &mut Registry) {
 
     r.register(TypedOp::new(
         "design.import",
-        "Import a STEP file as bodies",
-        "Reads a STEP file (.step/.stp, AP203/AP214/AP242) and creates one non-parametric \
-         body (`design.import` object) per placed solid: planar faces are kept exactly, \
-         cylindrical, conical, spherical, toroidal and B-spline faces are tessellated within \
-         `tolerance` (mm, default 0.01); units are converted to mm and assembly instances \
-         are placed. The geometry is stored in the document (the file is no longer needed). \
-         Solids that cannot be closed and unsupported entities are reported. Imported bodies \
-         can be cut, joined or intersected by later features.",
+        "Import a STEP or mesh file as bodies",
+        "Reads a STEP file (.step/.stp, AP203/AP214/AP242) or a mesh file (.stl, .obj, .3mf, \
+         .glb, .gltf) and creates one non-parametric body (`design.import` object) per \
+         placed solid. STEP: planar faces are kept exactly, cylindrical, conical, spherical, \
+         toroidal and B-spline faces are tessellated within `tolerance` (mm, default 0.01); \
+         units are converted to mm and assembly instances are placed. Meshes: one body per \
+         STL file, OBJ object, 3MF build item or glTF mesh instance; identical vertices are \
+         merged, adjacent coplanar triangles form one planar face; 3MF and glTF units are \
+         converted, STL and OBJ are read in `unit` (default mm); a part that is not a \
+         closed solid is skipped with the reason. The geometry is stored in the document \
+         (the file is no longer needed). Imported bodies can be cut, joined or intersected \
+         by later features.",
         Risk::Write,
         vec![
             ("Import a part", json!({"path": "bracket.step"})),
             (
                 "Import as aluminium, finer tessellation",
                 json!({"path": "housing.stp", "name": "Housing", "tolerance": 0.002, "material": "aluminium-6061"}),
+            ),
+            ("Import a mesh", json!({"path": "bracket.3mf"})),
+            (
+                "STL drawn in inches, as PLA",
+                json!({"path": "knob.stl", "unit": "in", "material": "pla"}),
             ),
         ],
         |s, p: ImportParams| {
@@ -1504,67 +1686,84 @@ pub fn register_design_ops(r: &mut Registry) {
                     .map(|e| e.to_string_lossy().to_ascii_lowercase())
                     .unwrap_or_default(),
             };
-            if !matches!(format.as_str(), "step" | "stp" | "p21") {
-                return Err(fail(format!(
-                    "unknown import format `{format}` (expected step: .step or .stp)"
-                )));
-            }
+            let format = match format.as_str() {
+                "step" | "stp" | "p21" => "step",
+                "stl" => "stl",
+                "obj" => "obj",
+                "3mf" => "3mf",
+                "glb" | "gltf" => "gltf",
+                _ => {
+                    return Err(fail(format!(
+                        "unknown import format `{format}` (expected .step/.stp, .stl, .obj, \
+                         .3mf, .glb or .gltf)"
+                    )));
+                }
+            };
             check_material(&p.material)?;
             let tolerance = p.tolerance.unwrap_or(0.01);
             if !(tolerance.is_finite() && tolerance > 0.0) {
                 return Err(fail("`tolerance` must be a positive length in mm"));
             }
             let bytes = std::fs::read(&p.path).map_err(|e| fail(format!("{}: {e}", p.path)))?;
-            let rep = read_step(
-                &bytes,
-                &ImportOptions {
-                    chordal_tolerance: tolerance,
-                    ..ImportOptions::default()
-                },
-            )
-            .map_err(|e| fail(format!("{}: {e}", p.path)))?;
-            let mut skipped = Vec::new();
+            let read = if format == "step" {
+                if p.unit.is_some() {
+                    return Err(fail("`unit` is only for STL and OBJ files (STEP carries its unit)"));
+                }
+                read_step_solids(&bytes, tolerance).map_err(|e| fail(format!("{}: {e}", p.path)))?
+            } else {
+                read_mesh_solids(&p.path, &bytes, format, p.unit.as_deref())
+                    .map_err(|e| fail(format!("{}: {e}", p.path)))?
+            };
+            let mut skipped = read.skipped;
             let mut objects = Vec::new();
             let mut bodies_out = Vec::new();
             let mut taken: Vec<String> = Vec::new();
-            let closed: Vec<_> = rep.solids.iter().filter(|x| x.closed).collect();
-            for sol in &rep.solids {
-                if !sol.closed {
-                    skipped.push(format!(
-                        "{} (#{}): not a closed solid after tessellation ({} of {} faces failed)",
-                        sol.name, sol.step_id, sol.failed_faces, sol.faces
-                    ));
-                }
-            }
-            if closed.is_empty() {
+            if read.solids.is_empty() {
                 return Err(fail(format!(
                     "{}: no closed solid could be imported ({})",
                     p.path,
                     skipped
                         .iter()
-                        .chain(rep.issues.iter())
+                        .chain(read.issues.iter())
                         .take(5)
                         .cloned()
                         .collect::<Vec<_>>()
                         .join("; ")
                 )));
             }
-            for sol in closed {
-                let wanted = match (&p.name, rep.solids.len()) {
-                    (Some(n), 1) => n.clone(),
-                    (Some(n), _) => format!("{n}1"),
+            let several = read.solids.len() + skipped.len() > 1;
+            for sol in read.solids {
+                let wanted = match (&p.name, several) {
+                    (Some(n), false) => n.clone(),
+                    (Some(n), true) => format!("{n}1"),
                     (None, _) => sol.name.clone(),
                 };
                 if let Some(n) = &p.name
-                    && rep.solids.len() == 1 && s.doc.by_name(n).is_some() {
-                        return Err(fail(format!("an object named `{n}` already exists")));
-                    }
+                    && !several
+                    && s.doc.by_name(n).is_some()
+                {
+                    return Err(fail(format!("an object named `{n}` already exists")));
+                }
                 let name = crate::import::object_name(&s.doc, &wanted, &taken);
                 taken.push(name.clone());
+                // Les noms de face suivent le nom de l'objet (`<objet>/imported[i]`).
+                let mesh = match &sol.mesh {
+                    SolidMesh::Ready(m) => m.clone(),
+                    SolidMesh::Part(part, scale) => {
+                        match crate::import::mesh_from_part(part, *scale, &name) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                skipped.push(format!("{}: {e}", sol.name));
+                                taken.pop();
+                                continue;
+                            }
+                        }
+                    }
+                };
                 let mut o = Object::new(crate::import::IMPORT_KIND, name.clone())
-                    .with("mesh", Value::Json(crate::import::mesh_to_json(&sol.mesh)))
+                    .with("mesh", Value::Json(crate::import::mesh_to_json(&mesh)))
                     .with("source", Value::Text(p.path.clone()))
-                    .with("source_format", Value::Text("step".into()))
+                    .with("source_format", Value::Text(format.into()))
                     .with("product", Value::Text(sol.name.clone()))
                     .with("operation", Value::Text(Operation::New.as_str().into()));
                 if !sol.occurrence.is_empty() {
@@ -1577,12 +1776,29 @@ pub fn register_design_ops(r: &mut Registry) {
                     name,
                     product: sol.name.clone(),
                     occurrence: sol.occurrence.clone(),
-                    faces: sol.faces,
-                    triangles: sol.mesh.triangle_count(),
-                    volume_mm3: sol.mesh.volume(),
+                    faces: if matches!(sol.mesh, SolidMesh::Ready(_)) {
+                        sol.faces
+                    } else {
+                        mesh.faces.len()
+                    },
+                    triangles: mesh.triangle_count(),
+                    volume_mm3: mesh.volume(),
                 });
                 objects.push(o);
             }
+            if objects.is_empty() {
+                return Err(fail(format!(
+                    "{}: no closed solid could be imported ({})",
+                    p.path,
+                    skipped.iter().take(5).cloned().collect::<Vec<_>>().join("; ")
+                )));
+            }
+            let rep = ReadSummary {
+                schemas: read.schemas,
+                length_unit_mm: read.length_unit_mm,
+                unsupported: read.unsupported,
+                issues: read.issues,
+            };
             let created: Vec<Created> = objects.iter().map(Created::object).collect();
             let origin = s.origin.clone();
             let label = format!("Import {}", p.path);

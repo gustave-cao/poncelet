@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Poncelet
+GenericName=Parametric 3D modeller
+GenericName[fr]=Modeleur 3D paramétrique
+Comment=Design parts and simple assemblies: sketches, features, threads, STEP and mesh exchange
+Comment[fr]=Concevoir des pièces et des assemblages simples : esquisses, fonctions, filetages, échanges STEP et maillages
+Icon=org.gustave.poncelet
+Exec=poncelet %f
+TryExec=poncelet
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.gustave.poncelet
+Categories=Graphics;3DGraphics;Engineering;Science;
+Keywords=CAD;3D;parametric;part;assembly;STEP;STL;3MF;mechanical;CAO;pièce;assemblage;
