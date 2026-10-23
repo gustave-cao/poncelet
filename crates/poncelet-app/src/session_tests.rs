@@ -714,10 +714,14 @@ fn parameter_table_edits_are_single_undo_steps() {
     let e = crate::params_panel::param_entries(app.shell.host().doc(), Some(&list));
     let hauteur = e.iter().find(|p| p.name == "hauteur").expect("hauteur");
     assert!(hauteur.value.contains("50"), "{}", hauteur.value);
-    // « Utilisé par » vient du cœur, à la propriété près.
+    // « Utilisé par » vient du cœur, à la propriété près, en langage métier.
     let largeur = e.iter().find(|p| p.name == "largeur").expect("largeur");
+    let cote = gustave_widgets::Msg::ParamUserDimension.fmt(&[&"Profil", &""]);
     assert!(
-        largeur.users.iter().any(|u| u.label.contains('.')),
+        largeur
+            .users
+            .iter()
+            .any(|u| u.label.starts_with(cote.as_str())),
         "{:?}",
         largeur.users
     );
@@ -1533,4 +1537,373 @@ fn new_sketch_on_a_picked_face_or_after_choosing_the_support() {
     app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
     app.frame(Vec::new());
     assert_eq!(app.wb().support_choice(), None);
+}
+
+/// Plate with a sketch `Trous` on its top face holding two isolated points.
+fn plate_with_hole_points() -> DocumentHost {
+    let mut h = plate_host();
+    h.execute(
+        "design.sketch.create",
+        json!({"name": "Trous", "face": "Plate/end", "body": "Plate"}),
+        ExecOptions::default(),
+    )
+    .expect("sketch");
+    for at in [[20.0, 20.0], [40.0, 20.0]] {
+        h.execute(
+            "sketch.draw",
+            json!({"sketch": "Trous", "shape": {"point": {"at": at}}}),
+            ExecOptions::default(),
+        )
+        .expect("point");
+    }
+    h
+}
+
+#[test]
+fn hole_on_sketch_points_clicked_in_the_view() {
+    let mut app = App::new(plate_with_hole_points());
+    let doc = app.shell.host().doc().clone();
+    let sketch = doc.by_name("Trous").expect("sketch").id;
+    let points = poncelet_core::sketch_points(&doc, sketch).expect("points");
+    assert_eq!(points.len(), 2);
+    app.shell.run_entry(&app.ctx.clone(), "design.hole");
+    app.frame(Vec::new());
+    assert_eq!(app.wb().active_field(), Some("face"));
+    // Clic sur un point d'esquisse (E-15) : la face vient du support de l'esquisse, les
+    // clics suivants ajoutent des points.
+    for (i, p) in points.iter().enumerate() {
+        let at = app.screen_of(Vec3::new(p.position[0], p.position[1], p.position[2]));
+        app.click(at);
+        let params = app
+            .shell
+            .dialog()
+            .expect("dialog")
+            .params_json()
+            .expect("params");
+        assert_eq!(
+            params["points"].as_array().map(Vec::len),
+            Some(i + 1),
+            "{params}"
+        );
+        assert_eq!(params["face"], "Plate/end", "{params}");
+        assert_eq!(params["target"], "Plate", "{params}");
+        assert_eq!(app.wb().active_field(), Some("points"));
+    }
+    app.shell.update_dialog(
+        &json!({"hole_type": "tapped", "size": "M6", "depth": "10 mm"}),
+        true,
+    );
+    app.frame(Vec::new());
+    let undo = app.shell.host().doc().undo_labels().len();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(app.wb().bodies()[0].tip_name, "Hole1");
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    let hole = app
+        .shell
+        .host()
+        .doc()
+        .by_name("Hole1")
+        .expect("hole")
+        .clone();
+    assert_eq!(
+        hole.props.get("sketch"),
+        Some(&gustave_document::Value::Ref(sketch))
+    );
+}
+
+#[test]
+fn readable_names_of_picked_elements() {
+    use crate::model::{readable_element, readable_list};
+    use gustave_widgets::Msg;
+    let end = readable_element("Plate/end");
+    assert_eq!(end, Msg::FaceOf.fmt(&[&Msg::FaceEnd.text(), &"Plate"]));
+    let edge = readable_element("Plate/end & Plate/side[1:3]");
+    assert!(edge.contains("Plate") && !edge.contains('['), "{edge}");
+    assert!(readable_element("Trous/P3").contains('3'));
+    assert_eq!(readable_element("Plan1"), "Plan1");
+    let four: Vec<(bool, String, String)> = (0..4)
+        .map(|i| {
+            (
+                true,
+                "Plate".to_string(),
+                format!("Plate/end & Plate/side[1:{i}]"),
+            )
+        })
+        .collect();
+    assert_eq!(readable_list(&four), Msg::EdgesOf.fmt(&[&4, &"Plate"]));
+}
+
+// ------------------------------------------------------------------ premier utilisateur
+
+/// Sketch coordinates of the model point `p` in the frame of the sketch `name`.
+fn sketch_uv(app: &App, name: &str, p: [f64; 3]) -> (f64, f64) {
+    let doc = app.shell.host().doc();
+    let id = doc.by_name(name).expect("sketch").id;
+    let f = poncelet_core::sketch_frame(doc, id).expect("frame");
+    let d = [p[0] - f.origin.x, p[1] - f.origin.y, p[2] - f.origin.z];
+    (
+        d[0] * f.x.x + d[1] * f.x.y + d[2] * f.x.z,
+        d[0] * f.y.x + d[1] * f.y.y + d[2] * f.y.z,
+    )
+}
+
+/// Revue « premier utilisateur » (doc 17) : plaque 80 × 50 cotée par saisie dynamique,
+/// extrusion, esquisse sur la face supérieure (deux cercles à `entraxe`), perçage taraudé
+/// sur les centres cliqués en 3D, congé sur des arêtes prises au rectangle, paramètre
+/// modifié, cercle utilisé supprimé avec reconstruction. Chaque opération : une étape.
+#[test]
+fn first_user_session_from_an_empty_part() {
+    let mut h = crate::demo::new_host(gustave_document::Document::new("premier"));
+    h.execute(
+        "core.parameter.set",
+        json!({"name": "entraxe", "value": "40 mm"}),
+        ExecOptions::default(),
+    )
+    .expect("parameter");
+    let mut app = App::new(h);
+    let steps = |app: &App| app.shell.host().doc().undo_labels().len();
+
+    // 1. « Esquisse » (S) sans sélection : choix du support ; clic dans le plan XY.
+    app.frame(vec![key(egui::Key::S, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(app.wb().support_choice().is_some());
+    let at = app.screen_of(Vec3::new(20.0, -20.0, 0.0));
+    app.click(at);
+    assert!(app.wb().in_sketch(), "{:?}", toast_texts(&app));
+    let (plate_sketch, info) = last_sketch(&mut app);
+    assert_eq!(info["kind"], "base_plane", "{info}");
+
+    // 2. Rectangle tapé : 80 Tab 50 Entrée (cotes pilotantes, une étape).
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.rectangle");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let o = app.wb().sketch_editor().screen_of(0.0, 0.0);
+    app.click(o);
+    let to = app.wb().sketch_editor().screen_of(30.0, 15.0);
+    app.frame(vec![Event::PointerMoved(to)]);
+    app.frame(vec![Event::Text("80".into())]);
+    app.frame(vec![key(egui::Key::Tab, Modifiers::NONE)]);
+    app.frame(vec![Event::Text("50".into())]);
+    let before = steps(&app);
+    app.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(
+        steps(&app),
+        before + 1,
+        "{:?}",
+        app.shell.host().doc().undo_labels()
+    );
+    let s = gustave_sketch_tools::sketch_of(app.shell.host().doc(), &plate_sketch).expect("s");
+    let lines = s
+        .entities()
+        .filter(|(_, e)| matches!(e.kind, gustave_sketch::EntityKind::Line { .. }))
+        .count();
+    assert_eq!(lines, 4, "a rectangle");
+
+    // 3. Terminer (Ctrl+Entrée), extrusion de 10 mm (E, dialogue, Entrée).
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    app.frame(vec![key(egui::Key::Enter, Modifiers::COMMAND)]);
+    app.frame(Vec::new());
+    assert!(!app.wb().in_sketch());
+    app.frame(vec![key(egui::Key::E, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(app.shell.open_operation(), Some("design.extrude"));
+    // Le profil est pré-rempli par l'esquisse qu'on vient de terminer.
+    let draft = app.shell.dialog().expect("dialog").draft_params();
+    assert_eq!(draft["profile"], plate_sketch.as_str(), "{draft}");
+    app.shell.update_dialog(&json!({"distance": "10 mm"}), true);
+    app.frame(Vec::new());
+    let before = steps(&app);
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(steps(&app), before + 1);
+    let body = app.wb().bodies()[0].clone();
+    let top = body
+        .mesh
+        .face_names
+        .iter()
+        .position(|f| f.ends_with("/end"))
+        .expect("top face") as u32;
+    let top_name = body.mesh.face_name(top).to_string();
+
+    // 4. Clic sur la face supérieure puis S : l'esquisse est créée dessus.
+    let spots: Vec<Vec3> = (0..30)
+        .map(|i| {
+            Vec3::new(
+                10.0 + (i % 6) as f64 * 12.0,
+                8.0 + (i / 6) as f64 * 8.0,
+                10.0,
+            )
+        })
+        .collect();
+    let at = app.find_spot(&spots, Element::Face(top)).expect("top face");
+    app.click(at);
+    app.frame(vec![key(egui::Key::S, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(app.wb().in_sketch());
+    let (holes_sketch, info) = last_sketch(&mut app);
+    assert_eq!(info["support"], top_name.as_str(), "{info}");
+
+    // 5. Deux cercles (outil Cercle : centre puis rayon), entraxe coté par le paramètre.
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.circle");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    for x in [20.0, 60.0] {
+        let (u, v) = sketch_uv(&app, &holes_sketch, [x, 25.0, 10.0]);
+        let (ru, rv) = sketch_uv(&app, &holes_sketch, [x + 4.0, 25.0, 10.0]);
+        let c = app.wb().sketch_editor().screen_of(u, v);
+        app.click(c);
+        let r = app.wb().sketch_editor().screen_of(ru, rv);
+        app.click(r);
+    }
+    let doc = app.shell.host().doc().clone();
+    let sk = doc.by_name(&holes_sketch).expect("sketch").id;
+    let centers: Vec<poncelet_core::SketchPoint> = poncelet_core::sketch_points(&doc, sk)
+        .expect("points")
+        .into_iter()
+        .filter(|p| p.roles.contains(&poncelet_core::PointRole::Center))
+        .collect();
+    assert_eq!(centers.len(), 2, "two circles");
+    let before = steps(&app);
+    app.shell.request(gustave_shell::ShellRequest::Execute {
+        op: "sketch.dimension".into(),
+        params: json!({"sketch": holes_sketch, "entities": [centers[0].id, centers[1].id],
+                       "kind": "horizontal", "value": "entraxe"}),
+    });
+    app.frame(Vec::new());
+    assert_eq!(steps(&app), before + 1, "{:?}", toast_texts(&app));
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    app.frame(vec![key(egui::Key::Enter, Modifiers::COMMAND)]);
+    app.frame(Vec::new());
+    assert!(!app.wb().in_sketch());
+
+    // 6. Perçage taraudé M6 sur les deux centres cliqués dans la vue 3D (E-15). Le
+    // dialogue couvre la droite de la vue : panoramique (Maj + milieu) vers la gauche.
+    let rect = app.wb().view().last_rect().expect("rect");
+    app.modifiers = Modifiers::SHIFT;
+    app.drag_with(
+        PointerButton::Middle,
+        rect.center(),
+        rect.center() - vec2(200.0, 0.0),
+    );
+    app.modifiers = Modifiers::NONE;
+    app.shell.run_entry(&app.ctx.clone(), "design.hole");
+    app.frame(Vec::new());
+    let doc = app.shell.host().doc().clone();
+    let centers: Vec<poncelet_core::SketchPoint> = poncelet_core::sketch_points(&doc, sk)
+        .expect("points")
+        .into_iter()
+        .filter(|p| p.roles.contains(&poncelet_core::PointRole::Center))
+        .collect();
+    for p in &centers {
+        let at = app.screen_of(Vec3::new(p.position[0], p.position[1], p.position[2]));
+        app.click(at);
+    }
+    app.shell.update_dialog(
+        &json!({"hole_type": "tapped", "size": "M6", "depth": "8 mm"}),
+        true,
+    );
+    app.frame(Vec::new());
+    let params = app
+        .shell
+        .dialog()
+        .expect("dialog")
+        .params_json()
+        .expect("params");
+    assert_eq!(
+        params["points"].as_array().map(Vec::len),
+        Some(2),
+        "{params}"
+    );
+    assert_eq!(params["face"], top_name.as_str());
+    let before = steps(&app);
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(steps(&app), before + 1);
+    assert_eq!(app.wb().bodies()[0].tip_name, "Hole1");
+
+    // 7. Congé sur les arêtes d'un coin prises par une capture (filtre Arêtes), F, Entrée.
+    app.shell
+        .workbench_mut()
+        .set_filter(crate::workbench::SelFilter::Edges);
+    app.frame(Vec::new());
+    let corner = app.screen_of(Vec3::new(80.0, 0.0, 5.0));
+    app.drag(corner + vec2(12.0, 12.0), corner - vec2(12.0, 12.0));
+    assert!(!app.wb().picks().is_empty());
+    app.frame(vec![key(egui::Key::F, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    app.shell.update_dialog(&json!({"radius": "2 mm"}), true);
+    app.frame(Vec::new());
+    let before = steps(&app);
+    app.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(steps(&app), before + 1);
+    app.shell
+        .workbench_mut()
+        .set_filter(crate::workbench::SelFilter::All);
+
+    // 8. Paramètre modifié (une étape) : les trous suivent l'esquisse.
+    let before = steps(&app);
+    app.shell.request(gustave_shell::ShellRequest::Execute {
+        op: "core.parameter.set".into(),
+        params: json!({"name": "entraxe", "value": "50 mm"}),
+    });
+    app.frame(Vec::new());
+    assert_eq!(steps(&app), before + 1);
+    let doc = app.shell.host().doc().clone();
+    let c: Vec<[f64; 3]> = poncelet_core::sketch_points(&doc, sk)
+        .expect("points")
+        .into_iter()
+        .filter(|p| p.roles.contains(&poncelet_core::PointRole::Center))
+        .map(|p| p.position)
+        .collect();
+    assert!(((c[0][0] - c[1][0]).abs() - 50.0).abs() < 1e-6, "{c:?}");
+    assert!(app.shell.host().doc().by_name("Hole1").is_some());
+
+    // 9. Suppression d'un cercle utilisé : boîte d'impact, Entrée = reconstruire.
+    let circle = gustave_sketch_tools::sketch_of(&doc, &holes_sketch)
+        .expect("sketch")
+        .entities()
+        .find(|(_, e)| matches!(e.kind, gustave_sketch::EntityKind::Circle { .. }))
+        .map(|(id, _)| id.0)
+        .expect("circle");
+    app.shell.request(gustave_shell::ShellRequest::Select(
+        gustave_shell::Selection {
+            object: Some(sk.to_string()),
+            entity: Some(circle),
+        },
+    ));
+    app.frame(Vec::new());
+    // Entrée en esquisse par un outil, Échap : retour à la sélection (le cercle reste
+    // sélectionné).
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.line");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert!(app.wb().in_sketch());
+    press(&mut app, egui::Key::Escape);
+    press(&mut app, egui::Key::Delete);
+    app.frame(Vec::new());
+    let d = app.wb().remove_dialog().expect("impact dialog");
+    assert_eq!(d.target.entities, [circle]);
+    let before = steps(&app);
+    app.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(
+        app.wb().remove_dialog().is_none(),
+        "{:?}",
+        toast_texts(&app)
+    );
+    assert_eq!(steps(&app), before + 1);
+    let doc = app.shell.host().doc();
+    assert!(
+        doc.by_name("Hole1").is_some(),
+        "the hole is rebuilt, not deleted"
+    );
+    let s = gustave_sketch_tools::sketch_of(doc, &holes_sketch).expect("sketch");
+    assert!(s.entity(gustave_sketch::EntityId(circle)).is_none());
 }

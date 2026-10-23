@@ -1025,6 +1025,13 @@ impl SketchEditor {
 }
 
 impl SketchEditor {
+    /// Screen position of the sketch point `(x, y)` in the 2D view (tests).
+    #[cfg(test)]
+    pub fn screen_of(&self, x: f64, y: f64) -> egui::Pos2 {
+        let p = self.view.transform.to_screen(Point2::new(x, y));
+        egui::pos2(p.x, p.y)
+    }
+
     /// Scripted tool session (`draw:<tool>:x,y;…[:v1|v2]`); returns `true` if `spec` is
     /// one.
     pub fn initial(&mut self, spec: &str) -> bool {

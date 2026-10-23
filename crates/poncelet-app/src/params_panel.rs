@@ -48,6 +48,25 @@ pub struct ParamEntry {
     pub users: Vec<ParamUser>,
 }
 
+/// Business label of a use (`used_by` of `core.parameter.list`): « Profil · cote C8 »,
+/// « Plaque · Distance », or the name of the parameter using it.
+fn usage_label(u: &Json) -> String {
+    let object = u["object"].as_str().unwrap_or_default();
+    let property = u["property"].as_str().unwrap_or_default();
+    match u["role"].as_str() {
+        Some("parameter") => object.to_string(),
+        Some("dimension") => match property.strip_prefix("dim_") {
+            Some(n) => Msg::ParamUserDimension.fmt(&[&object, &n]),
+            None => format!("{object} · {property}"),
+        },
+        Some(_) => {
+            let field = crate::present::field_label(property).map_or(property, |m| m.text());
+            format!("{object} · {field}")
+        }
+        None => u["label"].as_str().unwrap_or(object).to_string(),
+    }
+}
+
 /// A use of a parameter (`used_by` of `core.parameter.list`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParamUser {
@@ -135,7 +154,7 @@ pub fn param_entries(doc: &Document, list: Option<&Json>) -> Vec<ParamEntry> {
                     .iter()
                     .map(|u| ParamUser {
                         object: u["object"].as_str().unwrap_or_default().to_string(),
-                        label: u["label"].as_str().unwrap_or_default().to_string(),
+                        label: usage_label(u),
                     })
                     .collect(),
                 None => parameter_users(doc, o.id)

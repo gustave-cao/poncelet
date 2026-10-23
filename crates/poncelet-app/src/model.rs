@@ -215,6 +215,150 @@ pub fn face_role_label(name: &str, threads: &HashMap<String, String>) -> Option<
     }
 }
 
+// ------------------------------------------------------------------ noms lisibles
+
+/// Business words of a face role, without the feature: « Face d'extrémité » (or, `short`,
+/// « extrémité » for edge names). The feature is the one that created the face (boolean
+/// wrappers are crossed).
+fn face_parts(id: &poncelet_core::kernel_api::TopoId, short: bool) -> (String, String) {
+    use gustave_widgets::Msg;
+    use poncelet_core::kernel_api::FaceRole;
+    let pick = |long: Msg, brief: Msg| if short { brief } else { long };
+    let role = match &id.role {
+        FaceRole::StartCap => pick(Msg::FaceStart, Msg::ShortStart).text().to_string(),
+        FaceRole::EndCap => pick(Msg::FaceEnd, Msg::ShortEnd).text().to_string(),
+        FaceRole::Side { segment_index, .. } => {
+            pick(Msg::FaceSide, Msg::ShortSide).fmt(&[segment_index])
+        }
+        FaceRole::Revolved { segment_index, .. } => {
+            pick(Msg::FaceRevolved, Msg::ShortRevolved).fmt(&[segment_index])
+        }
+        FaceRole::FromInput { original, .. } => return face_parts(original, short),
+        FaceRole::Imported { index } => Msg::FaceImported.fmt(&[index]),
+        FaceRole::Fillet { .. } => pick(Msg::FaceFillet, Msg::ShortFillet).text().to_string(),
+        FaceRole::Chamfer { .. } => pick(Msg::FaceChamfer, Msg::ShortChamfer).text().to_string(),
+        FaceRole::Corner { .. } => pick(Msg::FaceCorner, Msg::ShortCorner).text().to_string(),
+        FaceRole::Instance { index, original } => {
+            let (f, r) = face_parts(original, short);
+            return (f, Msg::FaceCopy.fmt(&[&r, index]));
+        }
+        FaceRole::Offset { .. } => pick(Msg::FaceOffset, Msg::ShortOffset).text().to_string(),
+        FaceRole::Thread { .. } => pick(Msg::FaceThread, Msg::ShortThread).text().to_string(),
+    };
+    (id.feature.clone(), role)
+}
+
+/// Readable name of a face, an edge (`A & B`), a sketch point (`Sketch/P3`) or a
+/// construction object, in the interface language: « Face d'extrémité de Plaque »,
+/// « Arête extrémité / latérale 3 (Plaque) », « Point 3 de Esquisse2 ». Unknown names
+/// are returned as they are (the persistent name stays in the tooltips).
+pub fn readable_element(name: &str) -> String {
+    use gustave_widgets::Msg;
+    let face = |n: &str, short: bool| {
+        poncelet_core::parse_topo_id(n.trim())
+            .ok()
+            .map(|id| face_parts(&id, short))
+    };
+    if name.contains(" & ") {
+        let base = name.split(" #").next().unwrap_or(name);
+        let parts: Vec<_> = base.split(" & ").map(|n| face(n, true)).collect();
+        if parts.len() == 2
+            && let (Some((fa, ra)), Some((fb, rb))) = (&parts[0], &parts[1])
+        {
+            return if fa == fb {
+                Msg::EdgeBetween.fmt(&[ra, rb, fa])
+            } else {
+                Msg::EdgeBetweenFeatures.fmt(&[ra, fa, rb, fb])
+            };
+        }
+        return name.to_string();
+    }
+    if let Some((sketch, p)) = name.rsplit_once("/P")
+        && let Ok(n) = p.parse::<u32>()
+    {
+        return Msg::SketchPointName.fmt(&[&n, &sketch]);
+    }
+    match face(name, false) {
+        Some((f, r)) => Msg::FaceOf.fmt(&[&r, &f]),
+        None => name.to_string(),
+    }
+}
+
+/// Readable summary of several picked elements: « 4 arêtes de Plaque » when they are all
+/// edges (or faces) of one body, the readable names otherwise.
+pub fn readable_list(items: &[(bool, String, String)]) -> String {
+    use gustave_widgets::Msg;
+    let same_body = items.windows(2).all(|w| w[0].1 == w[1].1);
+    if items.len() > 2 && same_body && !items[0].1.is_empty() {
+        if items.iter().all(|i| i.0) {
+            return Msg::EdgesOf.fmt(&[&items.len(), &items[0].1]);
+        }
+        if items.iter().all(|i| !i.0) {
+            return Msg::FacesOf.fmt(&[&items.len(), &items[0].1]);
+        }
+    }
+    items
+        .iter()
+        .map(|i| readable_element(&i.2))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// ------------------------------------------------------------------ points d'esquisse
+
+/// A point of a sketch shown in the 3D view (doc 17 E-15).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SketchPoint3 {
+    /// Sketch name.
+    pub sketch: String,
+    /// Persistent reference `<sketch>/P<id>` (design.hole `points`).
+    pub name: String,
+    /// Position in the part (mm).
+    pub position: Vec3,
+    /// Construction point (or only on construction geometry).
+    pub construction: bool,
+}
+
+/// Points of the sketches of `doc` (`design.sketch.points`), hidden sketches excepted.
+pub fn sketch_points_3d(doc: &Document, hidden: &HashSet<ObjectId>) -> Vec<SketchPoint3> {
+    let mut out = Vec::new();
+    for o in doc.objects() {
+        if o.kind != poncelet_core::SKETCH_KIND || hidden.contains(&o.id) {
+            continue;
+        }
+        let Ok(points) = poncelet_core::sketch_points(doc, o.id) else {
+            continue;
+        };
+        for p in points {
+            out.push(SketchPoint3 {
+                sketch: o.name.clone(),
+                name: p.name,
+                position: Vec3::new(p.position[0], p.position[1], p.position[2]),
+                construction: p.construction,
+            });
+        }
+    }
+    out
+}
+
+/// Planar face and body carrying a sketch placed on a face (props `face` and
+/// `support`), for a hole drilled at its points.
+pub fn sketch_face_support(doc: &Document, sketch: &str) -> Option<(String, String)> {
+    let o = doc.by_name(sketch)?;
+    let face = match o.props.get("face") {
+        Some(Value::Json(j)) => j.get(0)?.get("id")?.as_str()?.to_string(),
+        _ => return None,
+    };
+    let body = match o.props.get("support") {
+        Some(Value::Ref(b)) => {
+            let n = doc.get(*b)?.name.clone();
+            poncelet_core::find_body(doc, &n).map_or(n, |b| b.name)
+        }
+        _ => return None,
+    };
+    Some((face, body))
+}
+
 /// Gauge planes of the taper threads of `doc` (`gauge_plane` output): a circle of the
 /// gauge diameter in the plane, a square outline around it and a short stretch of the
 /// thread axis, so that the plane reads as a datum in the 3D view.

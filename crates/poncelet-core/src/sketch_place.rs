@@ -210,7 +210,9 @@ impl PointRule {
         }
     }
 
-    fn keeps(&self, id: u32, roles: &[PointRole]) -> bool {
+    /// Whether the rule keeps the point `id` with these roles (before coincident points
+    /// are merged).
+    pub fn keeps(&self, id: u32, roles: &[PointRole]) -> bool {
         let isolated = roles.contains(&PointRole::Isolated);
         let center = roles.contains(&PointRole::Center);
         match self {

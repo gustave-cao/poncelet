@@ -52,6 +52,16 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "material" => Msg::FieldMaterial,
         "vertex" => Msg::FieldVertex,
         "edge" => Msg::FieldEdge,
+        // Assemblages : occurrence, composant, liaison (doc 17 E-42).
+        "component" => Msg::FieldComponent,
+        "placement" => Msg::FieldPlacement,
+        "fixed" => Msg::FieldFixed,
+        "path" => Msg::FieldPartFile,
+        "snapshot" => Msg::FieldSnapshot,
+        "mate" => Msg::FieldMateKind,
+        "occurrence1" => Msg::FieldFirstOccurrence,
+        "occurrence2" => Msg::FieldSecondOccurrence,
+        "offset" => Msg::FieldOffset,
         _ => return None,
     })
 }
@@ -88,6 +98,25 @@ impl ObjectPresenter for PonceletPresenter {
                     PropValue::Text(format!("{tris} triangles")),
                 )])
             }
+            // Position d'une occurrence : origine et rotation, pas le repère brut.
+            ("placement", Value::Json(j)) => Some(vec![PropRow::read_only(
+                key,
+                label,
+                PropValue::Text(placement_text(j)),
+            )]),
+            // Copie de la pièce insérée : un résumé (le contenu reste dans le fichier).
+            ("snapshot", Value::Json(_)) => Some(vec![PropRow::read_only(
+                key,
+                label,
+                PropValue::Text(Msg::SnapshotText.text().to_string()),
+            )]),
+            // Pose relative mémorisée d'une liaison : interne, non affichée.
+            ("relative", Value::Json(_)) => Some(Vec::new()),
+            ("mate", Value::Text(t)) => Some(vec![PropRow::read_only(
+                key,
+                label,
+                PropValue::Text(crate::model::mate_label(t).to_string()),
+            )]),
             // Sélection d'arêtes : un résumé, les noms persistants restent dans l'arbre
             // de réparation et l'infobulle de la vue (pas d'identifiant interne affiché).
             ("edges", Value::Json(serde_json::Value::Array(list))) => {
@@ -105,6 +134,44 @@ impl ObjectPresenter for PonceletPresenter {
             _ => None,
         }
     }
+}
+
+/// « Origine (10, 0, 5) mm · rotation 90° » for a `placement` pose (`origin`, `x`, `y`).
+fn placement_text(j: &serde_json::Value) -> String {
+    let v = |k: &str| -> Option<[f64; 3]> {
+        let a = j.get(k)?.as_array()?;
+        Some([
+            a.first()?.as_f64()?,
+            a.get(1)?.as_f64()?,
+            a.get(2)?.as_f64()?,
+        ])
+    };
+    let (Some(o), Some(x), Some(y)) = (v("origin"), v("x"), v("y")) else {
+        return j.to_string();
+    };
+    let n = |a: [f64; 3]| {
+        let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-12);
+        [a[0] / l, a[1] / l, a[2] / l]
+    };
+    let (x, y) = (n(x), n(y));
+    let z = [
+        x[1] * y[2] - x[2] * y[1],
+        x[2] * y[0] - x[0] * y[2],
+        x[0] * y[1] - x[1] * y[0],
+    ];
+    // Angle de la rotation : trace de la matrice (colonnes x, y, z).
+    let c = ((x[0] + y[1] + z[2] - 1.0) / 2.0).clamp(-1.0, 1.0);
+    let deg = c.acos().to_degrees();
+    let f = |v: f64| {
+        let t = format!("{:.3}", if v.abs() < 5e-4 { 0.0 } else { v });
+        t.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    let rot = if deg < 0.01 {
+        Msg::PlacementNoRotation.text().to_string()
+    } else {
+        Msg::PlacementRotation.fmt(&[&f(deg)])
+    };
+    Msg::PlacementText.fmt(&[&f(o[0]), &f(o[1]), &f(o[2]), &rot])
 }
 
 #[cfg(test)]
@@ -136,5 +203,15 @@ mod tests {
         assert_eq!(radius.label, Msg::FieldRadius.text());
         let edges = rows.iter().find(|r| r.key == "edges").expect("edges");
         assert_eq!(edges.value, PropValue::Text(Msg::EdgesCount.fmt(&[&4])));
+    }
+
+    #[test]
+    fn occurrence_placement_reads_as_origin_and_rotation() {
+        let j = serde_json::json!({"origin": [10, 0, 5], "x": [0, 1, 0], "y": [-1, 0, 0]});
+        let t = placement_text(&j);
+        assert!(t.contains("10, 0, 5"), "{t}");
+        assert!(t.contains("90"), "{t}");
+        let j = serde_json::json!({"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]});
+        assert!(placement_text(&j).contains(Msg::PlacementNoRotation.text()));
     }
 }

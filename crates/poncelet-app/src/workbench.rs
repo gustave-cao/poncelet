@@ -27,10 +27,11 @@ use crate::datums::{
 };
 use crate::dialogs::{FormCx, PickEvent, ThreadFace};
 use crate::model::{
-    AssemblyView, BodyView, FeatureRow, MeshCache, RowState, assembly_rows, bar_index,
-    body_of_feature, body_views, face_role_label, feature_rows, gauge_lines, ghost_bodies,
-    hidden_bodies, hidden_ids, occurrence_of_key, part_views, recorded_threads, rollback_params,
-    sketch_lines, thread_faces, visibility_params,
+    AssemblyView, BodyView, FeatureRow, MeshCache, RowState, SketchPoint3, assembly_rows,
+    bar_index, body_of_feature, body_views, face_role_label, feature_rows, gauge_lines,
+    ghost_bodies, hidden_bodies, hidden_ids, occurrence_of_key, part_views, readable_element,
+    readable_list, recorded_threads, rollback_params, sketch_face_support, sketch_lines,
+    sketch_placement, sketch_points_3d, thread_faces, visibility_params,
 };
 use crate::params_panel::ParamTable;
 use crate::present::PonceletPresenter;
@@ -104,6 +105,9 @@ pub enum PickedKind {
     Point,
     /// A whole body (selection filter « Bodies »).
     Body,
+    /// A point of a sketch (`body` holds the sketch name, `name` the reference
+    /// `<sketch>/P<id>`), pickable when a dialog asks for points (doc 17 E-15).
+    SketchPoint,
 }
 
 /// Selection filter of the 3D view (doc 17 E-31): what clicks and rectangles take.
@@ -195,8 +199,13 @@ enum Cmd {
     Table,
     /// Hide an object in the 3D view.
     Hide(String),
-    /// Edit a sketch in the 2D sketch mode.
-    Edit(String),
+    /// Edit a sketch in the 2D sketch mode (`edit=Name` or `edit=Name:entity`, the entity
+    /// selected).
+    Edit(String, Option<u32>),
+    /// Wait for the support of a new sketch (E-10).
+    Support,
+    /// Open the deletion dialog of an object, with its impact (E-50).
+    Remove(String),
 }
 
 fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
@@ -223,7 +232,12 @@ fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
                 "params" => Cmd::Params,
                 "table" => Cmd::Table,
                 "hide" => Cmd::Hide(v.to_string()),
-                "edit" => Cmd::Edit(v.to_string()),
+                "edit" => match v.split_once(':') {
+                    Some((n, e)) => Cmd::Edit(n.to_string(), Some(e.parse().ok()?)),
+                    None => Cmd::Edit(v.to_string(), None),
+                },
+                "support" => Cmd::Support,
+                "remove" => Cmd::Remove(v.to_string()),
                 _ => return None,
             })
         })
@@ -300,6 +314,11 @@ pub struct PonceletWorkbench {
     support_choice: Option<SupportChoice>,
     /// Base planes XY, XZ, YZ shown while choosing a sketch support.
     base_planes: Vec<DatumView>,
+    /// Points of the sketches (E-15) at revision `.0`, with the sketches drawn in 3D
+    /// (not used by a feature).
+    sketch_pts: (u64, Vec<SketchPoint3>, HashSet<String>),
+    /// Sketch point under the cursor (reference `<sketch>/P<id>`).
+    hovered_sketch_point: Option<String>,
 }
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
@@ -424,6 +443,85 @@ impl PonceletWorkbench {
         }
     }
 
+    /// Points of the visible sketches, recomputed at every revision (E-15).
+    fn refresh_sketch_points(&mut self, host: &gustave_shell::DocumentHost) {
+        let revision = host.revision();
+        if self.sketch_pts.0 != revision || revision == 0 {
+            let doc = host.doc();
+            let points = sketch_points_3d(doc, &self.hidden.1);
+            let drawn = doc
+                .objects()
+                .filter(|o| o.kind == poncelet_core::SKETCH_KIND)
+                .filter(|o| !sketch_placement(doc, o.id).1)
+                .map(|o| o.name.clone())
+                .collect();
+            self.sketch_pts = (revision, points, drawn);
+        }
+    }
+
+    /// The open dialog's active field takes sketch points (hole positions, points of a
+    /// plane or an axis, coordinates of a point).
+    fn wants_sketch_points(&self, cx: &ViewportContext<'_>) -> bool {
+        let Some(d) = cx.dialog else {
+            return false;
+        };
+        match &self.active_field {
+            Some((op, Some(f))) if *op == d.op => matches!(
+                (op.as_str(), f.as_str()),
+                ("design.hole", "face" | "positions" | "points")
+                    | ("design.plane" | "design.axis", "points")
+                    | ("design.point", "xyz")
+            ),
+            _ => false,
+        }
+    }
+
+    /// Sketch points offered in the 3D view: every point when a dialog asks for them,
+    /// else those of the sketches drawn (free or selected) for the hover.
+    fn sketch_point_candidates(
+        &self,
+        cx: &ViewportContext<'_>,
+        wanted: bool,
+    ) -> Vec<&SketchPoint3> {
+        let selected = cx
+            .selection
+            .object
+            .as_ref()
+            .and_then(|s| s.parse::<ObjectId>().ok())
+            .and_then(|id| cx.host.doc().get(id))
+            .map(|o| o.name.clone());
+        // Un perçage ne propose pas les points des profils déjà consommés (coins d'une
+        // extrusion…) : esquisses libres, sélectionnée ou déjà choisie seulement.
+        let hole = wanted
+            && self
+                .active_field
+                .as_ref()
+                .is_some_and(|(op, _)| op == "design.hole");
+        let chosen: Option<String> = self.dialog_draft.as_ref().and_then(|(_, p)| {
+            p.get("sketch")
+                .and_then(Json::as_str)
+                .map(String::from)
+                .or_else(|| {
+                    p.get("points")
+                        .and_then(Json::as_array)
+                        .and_then(|l| l.first())
+                        .and_then(Json::as_str)
+                        .and_then(|n| n.rsplit_once("/P"))
+                        .map(|(s, _)| s.to_string())
+                })
+        });
+        self.sketch_pts
+            .1
+            .iter()
+            .filter(|p| {
+                (wanted && !hole)
+                    || self.sketch_pts.2.contains(&p.sketch)
+                    || selected.as_ref() == Some(&p.sketch)
+                    || (hole && chosen.as_ref() == Some(&p.sketch))
+            })
+            .collect()
+    }
+
     /// Hidden objects and bodies, and thread faces, of the current document.
     fn refresh_hidden(&mut self, host: &gustave_shell::DocumentHost) {
         let revision = host.revision();
@@ -469,9 +567,13 @@ impl PonceletWorkbench {
 
     /// Selection label of a picked element: its name, and the role of a thread face.
     fn pick_label(&self, p: &Picked) -> String {
+        let name = match p.kind {
+            PickedKind::Body => p.name.clone(),
+            _ => readable_element(&p.name),
+        };
         match face_role_label(&p.name, &self.thread_faces.1) {
-            Some(role) if p.kind == PickedKind::Face => format!("{} ({role})", p.name),
-            _ => p.name.clone(),
+            Some(role) if p.kind == PickedKind::Face => format!("{name} ({role})"),
+            _ => name,
         }
     }
 
@@ -606,11 +708,11 @@ impl PonceletWorkbench {
                         };
                     }
                 }
-                Cmd::Edit(name) => {
+                Cmd::Edit(name, entity) => {
                     if let Some(o) = cx.host.doc().by_name(&name) {
                         *cx.selection = Selection {
                             object: Some(o.id.to_string()),
-                            entity: None,
+                            entity,
                         };
                         self.mode = Mode::Sketch;
                     }
@@ -622,6 +724,8 @@ impl PonceletWorkbench {
                 }),
                 Cmd::Params => self.params_tab = true,
                 Cmd::Table => self.params.window = true,
+                Cmd::Support => self.support_choice = Some(SupportChoice::New),
+                Cmd::Remove(name) => self.open_remove(cx, RemoveTarget::objects(vec![name])),
                 Cmd::Hide(_) => {}
                 Cmd::Rollback(_) | Cmd::Exec(..) => {}
             }
@@ -648,8 +752,10 @@ impl PonceletWorkbench {
         if !crate::dialogs::apply_pick(&op, &field, ev, &mut params) {
             return false;
         }
-        // La face d'un perçage choisie, les clics suivants placent les trous.
-        if op == "design.hole" && field == "face" {
+        // Un point d'esquisse choisi dans un perçage : les clics suivants en ajoutent.
+        if op == "design.hole" && ev.picked.kind == PickedKind::SketchPoint {
+            self.active_field = Some((op.clone(), Some("points".into())));
+        } else if op == "design.hole" && field == "face" {
             self.active_field = Some((op.clone(), Some("positions".into())));
         }
         // Première entité d'une liaison choisie : le clic suivant donne la seconde.
@@ -911,6 +1017,7 @@ impl PonceletWorkbench {
                     picked: p.clone(),
                     point: None,
                     face_uv: None,
+                    support: None,
                 };
                 used |= self.route_pick(cx, &ev);
             }
@@ -1088,6 +1195,7 @@ impl PonceletWorkbench {
 
         // Géométrie de construction : plans translucides, axes, points.
         self.refresh_datums(cx.host);
+        self.refresh_sketch_points(cx.host);
         let mut datums = self.visible_datums();
         // Choix du support d'une esquisse (E-10) : les plans de base sont montrés et
         // cliquables, comme des plans de construction.
@@ -1205,6 +1313,21 @@ impl PonceletWorkbench {
             self.hovered_datum = hovered;
             ui.ctx().request_repaint();
         }
+        let wants_points = self.wants_sketch_points(cx);
+        let hovered_point = out.response.hover_pos().and_then(|p| {
+            let (sx, sy) = local(p);
+            nearest_sketch_point(
+                &self.sketch_point_candidates(cx, wants_points),
+                &out.frame,
+                sx,
+                sy,
+            )
+            .map(|sp| sp.name.clone())
+        });
+        if hovered_point != self.hovered_sketch_point {
+            self.hovered_sketch_point = hovered_point;
+            ui.ctx().request_repaint();
+        }
 
         // Clicks: pick faces, edges and construction objects (Shift or Ctrl adds /
         // removes).
@@ -1215,7 +1338,30 @@ impl PonceletWorkbench {
                 pick_datum(&datums, &dscale, &out.frame, sx, sy, click.is_some())
             });
             let mut event = None;
-            let picked = if let Some(id) = datum {
+            let sketch_point = match (pointer, self.wants_sketch_points(cx)) {
+                (Some((sx, sy)), true) => nearest_sketch_point(
+                    &self.sketch_point_candidates(cx, true),
+                    &out.frame,
+                    sx,
+                    sy,
+                )
+                .cloned(),
+                _ => None,
+            };
+            let picked = if let Some(sp) = sketch_point {
+                let p = Picked {
+                    body: sp.sketch.clone(),
+                    kind: PickedKind::SketchPoint,
+                    name: sp.name.clone(),
+                };
+                event = Some(PickEvent {
+                    picked: p.clone(),
+                    point: Some([sp.position.x, sp.position.y, sp.position.z]),
+                    face_uv: None,
+                    support: sketch_face_support(cx.host.doc(), &sp.sketch),
+                });
+                Some(p)
+            } else if let Some(id) = datum {
                 datums.iter().find(|d| d.id == id).map(|d| Picked {
                     body: String::new(),
                     kind: PickedKind::of_datum(d.shape.kind()),
@@ -1245,6 +1391,7 @@ impl PonceletWorkbench {
                         picked: p.clone(),
                         point: Some([h.point.x, h.point.y, h.point.z]),
                         face_uv,
+                        support: None,
                     });
                     Some(p)
                 })
@@ -1255,6 +1402,7 @@ impl PonceletWorkbench {
                         picked: p.clone(),
                         point: None,
                         face_uv: None,
+                        support: None,
                     });
                     if let Some(choice) = self.support_choice.clone() {
                         // Choix du support d'une esquisse : face plane ou plan cliqué.
@@ -1315,6 +1463,10 @@ impl PonceletWorkbench {
             self.picks.clear();
         }
 
+        // Points d'esquisse (E-15) : tous quand un dialogue les demande, sinon celui
+        // qui est survolé.
+        self.paint_sketch_points(ui, rect, &out.frame, cx, wants_points);
+
         // Overlays.
         self.mode_buttons(ui, rect, cx);
         self.filter_bar(ui, rect);
@@ -1335,9 +1487,24 @@ impl PonceletWorkbench {
             }
         }
         if !self.picks.is_empty() {
-            let labels: Vec<String> = self.picks.iter().map(|p| self.pick_label(p)).collect();
-            let names: Vec<&str> = labels.iter().map(String::as_str).collect();
-            let text = Msg::Picked3d.fmt(&[&self.picks.len(), &names.join(", ")]);
+            // Noms lisibles ; plusieurs arêtes (ou faces) d'un corps : « 4 arêtes de Plaque ».
+            let names = if self.picks.len() > 2
+                && self
+                    .picks
+                    .iter()
+                    .all(|p| matches!(p.kind, PickedKind::Face | PickedKind::Edge))
+            {
+                let items: Vec<(bool, String, String)> = self
+                    .picks
+                    .iter()
+                    .map(|p| (p.kind == PickedKind::Edge, p.body.clone(), p.name.clone()))
+                    .collect();
+                readable_list(&items)
+            } else {
+                let labels: Vec<String> = self.picks.iter().map(|p| self.pick_label(p)).collect();
+                labels.join(", ")
+            };
+            let text = Msg::Picked3d.fmt(&[&self.picks.len(), &names]);
             let galley = painter.layout(
                 text,
                 FontId::proportional(typography::SMALL),
@@ -1395,6 +1562,74 @@ impl PonceletWorkbench {
             FontId::proportional(typography::CAPTION),
             p.text_muted.to_egui(),
         );
+    }
+
+    /// Draws the sketch points over the 3D view: discs (the dialog's chosen points in
+    /// the selection colour) when a dialog asks for points, a ring and the readable name
+    /// on the hovered one.
+    fn paint_sketch_points(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        frame: &gustave_viewport::ViewFrame,
+        cx: &ViewportContext<'_>,
+        wanted: bool,
+    ) {
+        let vp = &cx.theme.viewport;
+        let painter = ui.painter_at(rect);
+        let chosen: Vec<String> = match &self.dialog_draft {
+            Some((_, params)) => params
+                .get("points")
+                .and_then(Json::as_array)
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let to_screen = |q: Vec3| {
+            frame
+                .project(q)
+                .map(|s| pos2(rect.left() + s.x as f32, rect.top() + s.y as f32))
+        };
+        for sp in self.sketch_point_candidates(cx, wanted) {
+            let hovered = self.hovered_sketch_point.as_deref() == Some(sp.name.as_str());
+            if !wanted && !hovered {
+                continue;
+            }
+            let Some(at) = to_screen(sp.position) else {
+                continue;
+            };
+            let picked = chosen.contains(&sp.name);
+            let fill = if picked {
+                vp.selection
+            } else if sp.construction {
+                vp.construction
+            } else {
+                vp.under_constrained
+            };
+            painter.circle_filled(at, if picked { 5.0 } else { 3.5 }, fill.to_egui());
+            painter.circle_stroke(
+                at,
+                if picked { 5.0 } else { 3.5 },
+                egui::Stroke::new(1.0, cx.theme.palette.bg_surface.to_egui()),
+            );
+            if hovered {
+                painter.circle_stroke(at, 8.0, egui::Stroke::new(2.0, vp.hover.to_egui()));
+                let text = readable_element(&sp.name);
+                let galley = painter.layout_no_wrap(
+                    text,
+                    FontId::proportional(typography::SMALL),
+                    cx.theme.palette.text.to_egui(),
+                );
+                let pos = at + vec2(10.0, -10.0 - galley.size().y);
+                let bg = Rect::from_min_size(pos, galley.size()).expand(3.0);
+                painter.rect_filled(bg, 3.0, cx.theme.palette.bg_elevated.to_egui());
+                painter.galley(pos, galley, cx.theme.palette.text.to_egui());
+            }
+        }
     }
 
     /// Repair data of the selected feature (refreshed at every revision).
@@ -1661,6 +1896,29 @@ fn push_param_edits(cx: &mut ViewportContext<'_>, edits: Vec<crate::params_panel
     }
 }
 
+/// Tolerance of the sketch point pick, in pixels.
+const SKETCH_POINT_TOLERANCE_PX: f64 = 9.0;
+
+/// The sketch point nearest to the screen position `(sx, sy)` within the tolerance.
+fn nearest_sketch_point<'a>(
+    points: &[&'a SketchPoint3],
+    frame: &gustave_viewport::ViewFrame,
+    sx: f64,
+    sy: f64,
+) -> Option<&'a SketchPoint3> {
+    let mut best: Option<(f64, &SketchPoint3)> = None;
+    for p in points {
+        let Some(q) = frame.project(p.position) else {
+            continue;
+        };
+        let d = (q.x - sx).hypot(q.y - sy);
+        if d <= SKETCH_POINT_TOLERANCE_PX && best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, p));
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// `design.repair` parameters reconnecting reference `index` (of the property `key`, if
 /// the feature has several) of `feature` to `id`.
 pub fn repair_params(
@@ -1673,7 +1931,7 @@ pub fn repair_params(
     let kind_key = match kind {
         PickedKind::Face | PickedKind::Plane | PickedKind::Body => "face",
         PickedKind::Edge | PickedKind::Axis => "edge",
-        PickedKind::Point => "vertex",
+        PickedKind::Point | PickedKind::SketchPoint => "vertex",
     };
     let mut p = json!({"feature": feature, "reference": index});
     p[kind_key] = json!(id);
@@ -1692,7 +1950,7 @@ impl PonceletWorkbench {
             let name = match p.kind {
                 PickedKind::Plane | PickedKind::Axis | PickedKind::Point => Some(p.name.clone()),
                 PickedKind::Face | PickedKind::Edge => feature_of_element(doc, &p.name),
-                PickedKind::Body => None,
+                PickedKind::Body | PickedKind::SketchPoint => None,
             };
             if let Some(n) = name
                 && !names.contains(&n)
@@ -1925,6 +2183,12 @@ impl PonceletWorkbench {
 
     /// `true` while the 2D sketch editor is shown (hook for the contextual toolbar: its
     /// « Terminer l'esquisse » button calls [`PonceletWorkbench::finish_sketch`]).
+    /// The 2D sketch editor (tests).
+    #[cfg(test)]
+    pub fn sketch_editor(&self) -> &SketchEditor {
+        &self.sketch
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn in_sketch(&self) -> bool {
         self.mode == Mode::Sketch

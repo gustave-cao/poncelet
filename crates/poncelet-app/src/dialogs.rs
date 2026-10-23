@@ -30,6 +30,7 @@
 //! Chaque frappe valide relance l'aperçu (E-40).
 
 use crate::datums::{DatumKind, DatumView};
+use crate::model::readable_element;
 use crate::workbench::{Picked, PickedKind};
 use egui::Ui;
 use gustave_document::{Document, EvalContext};
@@ -37,7 +38,7 @@ use gustave_shell::ShellRequest;
 use gustave_shell::doc_view::value_text;
 use gustave_widgets::Msg;
 use gustave_widgets::controls::{self, Button};
-use gustave_widgets::form_layout::{self, group_title, selection_box};
+use gustave_widgets::form_layout::{self, group_title, selection_box_with_tips};
 use gustave_widgets::value_field::{ParamInfo, ValueField};
 use poncelet_core::threads::{FAMILIES, Family, PairingVerdict, check::Severity};
 use serde_json::{Value as Json, json};
@@ -132,13 +133,20 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
         "design.fillet" | "design.chamfer" => "edges",
         "design.thread" => "face",
         "design.hole" => {
-            if params.get("face").and_then(Json::as_str).is_some() {
+            if params
+                .get("points")
+                .and_then(Json::as_array)
+                .is_some_and(|l| !l.is_empty())
+            {
+                "points"
+            } else if params.get("face").and_then(Json::as_str).is_some() {
                 "positions"
             } else {
                 "face"
             }
         }
         "design.mirror" => "plane",
+        "design.point" if params.get("vertex").is_none() => "xyz",
         "design.mate" => {
             if params["first"]["occurrence"].is_string() {
                 "second"
@@ -490,7 +498,16 @@ fn element_picker(
         PickedKind::Edge => Msg::PickHint.text(),
         _ => Msg::PickFaceHint.text(),
     };
-    let r = selection_box(ui, ("pick", key), label.text(), &items, active, hint);
+    let shown: Vec<String> = items.iter().map(|n| readable_element(n)).collect();
+    let r = selection_box_with_tips(
+        ui,
+        ("pick", key),
+        label.text(),
+        &shown,
+        &items,
+        active,
+        hint,
+    );
     let mut changed = false;
     if r.activated {
         *cx.active = Some(key.to_string());
@@ -516,10 +533,10 @@ fn element_picker(
     changed
 }
 
-/// Display text of an item of a picked list (name, or coordinates).
+/// Display text of an item of a picked list (readable name, or coordinates).
 fn item_text(it: &Json) -> String {
     match it {
-        Json::String(s) => s.clone(),
+        Json::String(s) => readable_element(s),
         Json::Array(a) => format!(
             "({})",
             a.iter()
@@ -557,8 +574,12 @@ fn list_box(
         .cloned()
         .unwrap_or_default();
     let texts: Vec<String> = items.iter().map(item_text).collect();
+    let tips: Vec<String> = items
+        .iter()
+        .map(|it| it.as_str().map_or_else(|| item_text(it), String::from))
+        .collect();
     let active = cx.active.as_deref() == Some(key);
-    let r = selection_box(ui, ("list", key), label, &texts, active, hint);
+    let r = selection_box_with_tips(ui, ("list", key), label, &texts, &tips, active, hint);
     if r.activated {
         *cx.active = Some(key.to_string());
     }
@@ -1105,6 +1126,155 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed | plane.unwrap_or(false)
 }
 
+/// Where the holes go (doc 17 E-15): clicks on the face, sketch points clicked in the
+/// 3D view (`points`), or every point of a sketch following a rule (`sketch` +
+/// `sketch_points`). The face of a sketch placed on a face fills the empty `face`.
+fn hole_positions(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let has = |k: &str| match params.get(k) {
+        Some(Json::Array(a)) => !a.is_empty(),
+        Some(Json::String(t)) => !t.is_empty(),
+        _ => false,
+    };
+    let mode = if has("sketch") {
+        "sketch"
+    } else if has("points") || cx.active.as_deref() == Some("points") {
+        "points"
+    } else {
+        "positions"
+    };
+    field_label(ui, Msg::HoleSource.text());
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (m, label, tip) in [
+            ("positions", Msg::HoleSourceClicks, Msg::HoleSourceClicksTip),
+            ("points", Msg::HoleSourcePoints, Msg::HoleSourcePointsTip),
+            ("sketch", Msg::HoleSourceSketch, Msg::HoleSourceSketchTip),
+        ] {
+            if controls::choice(ui, mode == m, label.text())
+                .on_hover_text(tip.text())
+                .clicked()
+                && mode != m
+            {
+                picked = Some(m);
+            }
+        }
+    });
+    let mut changed = false;
+    let mode = match picked {
+        Some(m) => {
+            for k in ["positions", "points", "sketch", "sketch_points"] {
+                remove(params, k);
+            }
+            match m {
+                "sketch" => {
+                    // L'esquisse la plus récente qui a des points.
+                    let last = sketch_names(doc).into_iter().rev().find(|n| {
+                        doc.by_name(n)
+                            .and_then(|o| poncelet_core::sketch_points(doc, o.id).ok())
+                            .is_some_and(|l| !l.is_empty())
+                    });
+                    if let Some(n) = last {
+                        set(params, "sketch", json!(n));
+                    }
+                    *cx.active = None;
+                }
+                other => *cx.active = Some(other.to_string()),
+            }
+            changed = true;
+            m
+        }
+        None => mode,
+    };
+    match mode {
+        "points" => {
+            changed |= list_box(
+                ui,
+                cx,
+                Msg::FieldSketchPoints.text(),
+                Msg::HoleSourcePointsHint.text(),
+                params,
+                "points",
+            );
+        }
+        "sketch" => {
+            let sketches = sketch_names(doc);
+            let opts: Vec<(&str, &str)> =
+                sketches.iter().map(|n| (n.as_str(), n.as_str())).collect();
+            changed |= combo(
+                ui,
+                "hole-src",
+                Msg::FieldFromSketch,
+                params,
+                "sketch",
+                &opts,
+                "",
+            );
+            let rules = [
+                ("isolated", Msg::RuleIsolated.text()),
+                ("centers", Msg::RuleCenters.text()),
+                ("isolated_and_centers", Msg::RuleIsolatedCenters.text()),
+                ("all", Msg::RuleAll.text()),
+            ];
+            changed |= combo(
+                ui,
+                "hole-rule",
+                Msg::FieldPointRule,
+                params,
+                "sketch_points",
+                &rules,
+                "isolated",
+            );
+            let sketch = text_of(params, "sketch");
+            if let Some(o) = doc.by_name(&sketch)
+                && let Ok(points) = poncelet_core::sketch_points(doc, o.id)
+            {
+                let rule = poncelet_core::PointRule::parse(&text_of(params, "sketch_points"))
+                    .unwrap_or(poncelet_core::PointRule::Isolated);
+                let n = rule_count(&rule, &points);
+                controls::muted(ui, Msg::HolePointCount.fmt(&[&n, &points.len()]));
+            }
+        }
+        _ => changed |= list_picker(ui, cx, Msg::FieldPositions, params, "positions"),
+    }
+    // La face portant l'esquisse choisie remplit la face vide.
+    let sketch = match mode {
+        "sketch" => Some(text_of(params, "sketch")),
+        "points" => params
+            .get("points")
+            .and_then(Json::as_array)
+            .and_then(|l| l.first())
+            .and_then(Json::as_str)
+            .and_then(|n| n.rsplit_once("/P"))
+            .map(|(s, _)| s.to_string()),
+        _ => None,
+    };
+    if text_of(params, "face").is_empty()
+        && let Some(sk) = sketch
+        && let Some((face, body)) = crate::model::sketch_face_support(doc, &sk)
+    {
+        set(params, "face", json!(face));
+        set(params, "target", json!(body));
+        changed = true;
+    }
+    changed
+}
+
+/// Number of sketch points a hole rule keeps (coincident points once, as the core).
+fn rule_count(rule: &poncelet_core::PointRule, points: &[poncelet_core::SketchPoint]) -> usize {
+    let mut kept: Vec<[f64; 2]> = Vec::new();
+    for p in points {
+        if rule.keeps(p.id, &p.roles)
+            && !kept
+                .iter()
+                .any(|q| (q[0] - p.uv[0]).hypot(q[1] - p.uv[1]) <= 1e-6)
+        {
+            kept.push(p.uv);
+        }
+    }
+    kept.len()
+}
+
 /// ISO metric sizes of the hole wizard (`design.hole`).
 pub const HOLE_SIZES: &[&str] = &[
     "M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M18", "M20", "M22",
@@ -1117,28 +1287,7 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     // Sélections : la face, puis les positions (clics sur la face ou points d'esquisse).
     group_title(ui, Msg::GroupSelections.text());
     let mut changed = element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
-    let sketches = sketch_names(doc);
-    let mut opts: Vec<(&str, &str)> = vec![("", Msg::FieldPositions.text())];
-    opts.extend(sketches.iter().map(|n| (n.as_str(), n.as_str())));
-    let mut src = json!({"s": text_of(params, "sketch")});
-    if combo(
-        ui,
-        "hole-src",
-        Msg::FieldFromSketch,
-        &mut src,
-        "s",
-        &opts,
-        "",
-    ) {
-        match src["s"].as_str() {
-            Some("") | None => remove(params, "sketch"),
-            Some(s) => set(params, "sketch", json!(s)),
-        }
-        changed = true;
-    }
-    if text_of(params, "sketch").is_empty() {
-        changed |= list_picker(ui, cx, Msg::FieldPositions, params, "positions");
-    }
+    changed |= hole_positions(ui, params, cx);
     group_title(ui, Msg::GroupParameters.text());
     let types = [
         ("simple", Msg::HoleSimple.text()),
@@ -1324,11 +1473,21 @@ pub fn family_and_size(
     face: Option<&ThreadFace>,
 ) -> bool {
     let sizes = thread_sizes();
-    let families: Vec<Family> = FAMILIES
+    let mut families: Vec<Family> = FAMILIES
         .iter()
         .copied()
         .filter(|f| internal.is_none_or(|i| f.allows(i)))
         .collect();
+    // Taraudage gaz (E-60) : Rp, cylindrique, est le défaut du cœur ; Rc au choix après.
+    if internal == Some(true)
+        && let (Some(rc), Some(rp)) = (
+            families.iter().position(|f| *f == Family::Rc),
+            families.iter().position(|f| *f == Family::Rp),
+        )
+        && rp > rc
+    {
+        families.swap(rc, rp);
+    }
     let rows_of = |f: Family| -> Vec<&poncelet_core::SizeRow> {
         sizes
             .iter()
@@ -1420,7 +1579,31 @@ pub fn family_and_size(
     if none_fit {
         controls::muted(ui, Msg::ThreadNoFit.text());
     }
+    // Note d'aide du cœur pour les filetages gaz (`help` de design.thread.sizes, E-60).
+    if sizes
+        .iter()
+        .find(|s| s.family == family.id())
+        .is_some_and(|s| s.help.is_some())
+    {
+        pipe_thread_help(ui);
+    }
     changed
+}
+
+/// Help note of the pipe threads (R, Rp, Rc, G, NPT), translated from
+/// `poncelet_core::threads::PIPE_THREAD_HELP`.
+fn pipe_thread_help(ui: &mut Ui) {
+    ui.add_space(4.0);
+    controls::card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let c = gustave_widgets::style::theme(ui.ctx())
+                .palette
+                .info
+                .to_egui();
+            gustave_widgets::Icon::Info.show(ui, 14.0, c);
+            controls::muted(ui, Msg::PipeThreadHelp.text());
+        });
+    });
 }
 
 fn fmt_mm(v: f64) -> String {
@@ -2069,6 +2252,9 @@ pub struct PickEvent {
     pub point: Option<[f64; 3]>,
     /// Coordinates of the point in the canonical frame of the picked planar face.
     pub face_uv: Option<[f64; 2]>,
+    /// Planar face and body carrying the sketch of a picked sketch point (fills the
+    /// empty face of a hole).
+    pub support: Option<(String, String)>,
 }
 
 fn round3(v: f64) -> f64 {
@@ -2183,6 +2369,49 @@ pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> b
             ),
             None => return false,
         },
+        // Points d'esquisse (E-15) : un perçage les prend comme références persistantes
+        // (`points`, une seule esquisse) ; les autres dialogues prennent leur position.
+        ("face" | "positions" | "points", PickedKind::SketchPoint) if op == "design.hole" => {
+            for k in ["positions", "sketch", "sketch_points"] {
+                remove(params, k);
+            }
+            let prefix = format!("{}/", p.body);
+            let mut l: Vec<Json> = params
+                .get("points")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default();
+            l.retain(|v| v.as_str().is_some_and(|n| n.starts_with(&prefix)));
+            let v = json!(p.name);
+            if l.contains(&v) {
+                l.retain(|x| x != &v);
+            } else {
+                l.push(v);
+            }
+            set(params, "points", Json::Array(l));
+            if text_of(params, "face").is_empty()
+                && let Some((face, body)) = &ev.support
+            {
+                set(params, "face", json!(face));
+                set(params, "target", json!(body));
+            }
+        }
+        ("points", PickedKind::SketchPoint) => match ev.point {
+            Some(q) => push(
+                params,
+                json!([round3(q[0]), round3(q[1]), round3(q[2])]),
+                if op == "design.axis" { 2 } else { 3 },
+            ),
+            None => return false,
+        },
+        ("xyz", PickedKind::SketchPoint) => match ev.point {
+            Some(q) => {
+                set(params, "x", json!(round3(q[0])));
+                set(params, "y", json!(round3(q[1])));
+                set(params, "z", json!(round3(q[2])));
+            }
+            None => return false,
+        },
         ("positions", PickedKind::Face) => {
             let face = text_of(params, "face");
             if face.is_empty() {
@@ -2218,7 +2447,55 @@ mod tests {
             },
             point: Some([1.0, 2.0, 8.0]),
             face_uv: Some([1.0, 2.0]),
+            support: None,
         }
+    }
+
+    #[test]
+    fn sketch_points_feed_holes_and_point_lists() {
+        let sp = |name: &str| {
+            let mut ev = pick(PickedKind::SketchPoint, name);
+            ev.picked.body = name.split('/').next().unwrap_or("").into();
+            ev.face_uv = None;
+            ev.support = Some(("Plate/end".into(), "Plate".into()));
+            ev
+        };
+        // Perçage : références persistantes, face et corps depuis le support de l'esquisse.
+        let mut p = json!({"positions": [[1, 2]]});
+        assert!(apply_pick(
+            "design.hole",
+            "positions",
+            &sp("Trous/P1"),
+            &mut p
+        ));
+        assert_eq!(p["points"], json!(["Trous/P1"]));
+        assert_eq!(p["face"], "Plate/end");
+        assert_eq!(p["target"], "Plate");
+        assert!(p.get("positions").is_none_or(Json::is_null), "{p}");
+        assert!(apply_pick("design.hole", "points", &sp("Trous/P2"), &mut p));
+        assert_eq!(p["points"], json!(["Trous/P1", "Trous/P2"]));
+        // Un second clic retire le point ; une autre esquisse repart de zéro.
+        assert!(apply_pick("design.hole", "points", &sp("Trous/P1"), &mut p));
+        assert_eq!(p["points"], json!(["Trous/P2"]));
+        assert!(apply_pick("design.hole", "points", &sp("Autre/P0"), &mut p));
+        assert_eq!(p["points"], json!(["Autre/P0"]));
+        // Plan par trois points, point 3D : la position du point d'esquisse.
+        let mut q = json!({"method": "three_points"});
+        assert!(apply_pick(
+            "design.plane",
+            "points",
+            &sp("Trous/P1"),
+            &mut q
+        ));
+        assert_eq!(q["points"], json!([[1.0, 2.0, 8.0]]));
+        let mut r = json!({});
+        assert!(apply_pick("design.point", "xyz", &sp("Trous/P1"), &mut r));
+        assert_eq!((r["x"].clone(), r["z"].clone()), (json!(1.0), json!(8.0)));
+        assert_eq!(default_active("design.point", &json!({})), Some("xyz"));
+        assert_eq!(
+            default_active("design.hole", &json!({"face": "F", "points": ["S/P1"]})),
+            Some("points")
+        );
     }
 
     #[test]
