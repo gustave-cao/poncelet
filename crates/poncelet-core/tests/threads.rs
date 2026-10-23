@@ -933,3 +933,64 @@ fn a_hole_that_no_longer_fits_needs_repair() {
         "M12x1.75-6H"
     );
 }
+
+/// Doc 17, E-60: an ISO 7 gas tapping is Rp by default, Rc when asked (or when the
+/// designation says taper on both sides); help sentence and default in the sizes.
+#[test]
+fn iso7_gas_tapping_defaults_to_rp() {
+    let mut s = session();
+    let z = run(&mut s, "design.thread.sizes", json!({"family": "r"}));
+    assert_eq!(z[0]["internal_default"], "rp", "{z}");
+    let help = z[0]["help"].as_str().expect("help");
+    assert!(help.contains("Rp") && help.contains("EN 10226-1") && help.contains("NPT"));
+    let z = run(
+        &mut s,
+        "design.thread.sizes",
+        json!({"family": "metric-coarse"}),
+    );
+    assert!(z[0].get("help").is_none(), "{z}");
+
+    // Tapped holes: `R 1/2` → Rp 1/2 (with a note), `R2 1/2` → Rc 1/2, `Rc 1/2` stays.
+    holed_block(&mut s, 3.0);
+    let h = run(
+        &mut s,
+        "design.hole",
+        json!({"face": "Extrude1/end", "positions": [[8, 8]], "hole_type": "tapped", "size": "R 1/2", "depth": "15 mm"}),
+    );
+    assert_eq!(h["details"]["threads"][0]["designation"], "Rp 1/2", "{h}");
+    let note = h["details"]["note"].as_str().expect("note");
+    assert!(note.contains("Rp 1/2") && note.contains("Rc"), "{note}");
+    let h = run(
+        &mut s,
+        "design.hole",
+        json!({"face": "Extrude1/end", "positions": [[32, 8]], "hole_type": "tapped", "size": "R2 1/2", "depth": "15 mm"}),
+    );
+    assert_eq!(h["details"]["threads"][0]["designation"], "Rc 1/2", "{h}");
+    let h = run(
+        &mut s,
+        "design.hole",
+        json!({"face": "Extrude1/end", "positions": [[8, 32]], "hole_type": "tapped", "size": "Rc 1/2", "depth": "15 mm"}),
+    );
+    assert_eq!(h["details"]["threads"][0]["designation"], "Rc 1/2", "{h}");
+    assert!(h["details"].get("note").is_none(), "{h}");
+    // Checks and pairings agree: an R plug goes into both tappings.
+    for tap in ["Hole2", "Hole3", "Hole4", "R 1/2"] {
+        let c = run(
+            &mut s,
+            "design.thread.check",
+            json!({"pair": ["R 1/2", tap]}),
+        );
+        assert_eq!(c["pairing"]["verdict"], "ok", "{tap}: {c}");
+    }
+
+    // Internal design.thread given as `R 1/2`: an Rp thread.
+    let mut s = session();
+    let wall = holed_block(&mut s, 19.1);
+    let r = run(
+        &mut s,
+        "design.thread",
+        json!({"face": wall, "designation": "R 1/2"}),
+    );
+    assert_eq!(r["details"]["threads"][0]["designation"], "Rp 1/2", "{r}");
+    assert!(r["details"]["note"].as_str().is_some(), "{r}");
+}

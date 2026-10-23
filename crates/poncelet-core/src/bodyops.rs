@@ -39,7 +39,7 @@ use crate::feature::{
 };
 use crate::hole_std::{Fit, screw_holes, size_names};
 use crate::placement::{Frame, axis_value, face_frame, plane_value, resolve_faces, selections_at};
-use crate::threads::{Hand, Thread, ThreadKind, parse_designation};
+use crate::threads::{Hand, Thread, ThreadKind};
 use gustave_document::{EvalContext, Feature, Object, ObjectId, Outputs, Value};
 use gustave_geom::{Curve2, Line2};
 use gustave_math::{Point2, Tolerance};
@@ -400,14 +400,12 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             let s = size
                 .as_deref()
                 .ok_or("a tapped hole needs a `size` (e.g. `M6`, `1/4-20 UNC`, `Rc 1/2`)")?;
-            let d = parse_designation(s).map_err(|e| format!("tapped hole: {e}"))?;
+            // R (extérieur) : le taraudage est Rp par défaut (EN 10226-1), Rc si demandé.
+            let (d, _) =
+                crate::threads::internal_designation(s).map_err(|e| format!("tapped hole: {e}"))?;
             if !d.spec.family.allows(true) {
                 return Err(format!(
-                    "`{s}` is an external thread: tap {} instead",
-                    match d.spec.family {
-                        crate::threads::Family::R => "Rc (taper) or Rp (parallel)",
-                        _ => "the matching internal thread",
-                    }
+                    "`{s}` is an external thread: tap the matching internal thread instead"
                 ));
             }
             let hand = match text_prop(o, "hand")? {

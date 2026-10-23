@@ -194,7 +194,8 @@ pub fn repair_list(s: &mut Session, feature: Option<&str>) -> Result<RepairList,
         .doc
         .objects()
         .filter(|o| {
-            (!reference_keys(o).is_empty() || o.kind == crate::assembly::MATE_KIND) && !o.suppressed
+            (!reference_keys(o).is_empty() || o.kind == crate::assembly::MATE_KIND)
+                && (!o.suppressed || disabled_reason(o).is_some())
         })
         .filter(|o| feature.is_some() || !s.doc.is_rolled_back(o.id))
         .filter(|o| feature.is_none_or(|f| o.name == f))
@@ -358,7 +359,24 @@ fn live_support(s: &Session, support: ObjectId) -> ObjectId {
     crate::feature::effective_body_feature(&s.doc, support).map_or(support, |(id, _)| id)
 }
 
+/// Why `design.remove` disabled a feature (`None` when it is not disabled that way).
+fn disabled_reason(o: &Object) -> Option<&str> {
+    match o.props.get(crate::rebuild::DISABLED_REASON) {
+        Some(Value::Text(t)) if o.suppressed => Some(t),
+        _ => None,
+    }
+}
+
 fn state_of(s: &Session, id: ObjectId) -> (String, Option<String>) {
+    if let Some(r) = s.doc.get(id).and_then(disabled_reason) {
+        // Désactivée par une suppression : « à réparer » si une référence est perdue.
+        let state = if is_repair_message(r) {
+            "needs repair"
+        } else {
+            "disabled"
+        };
+        return (state.into(), Some(r.to_string()));
+    }
     if s.doc.is_rolled_back(id) {
         return ("rolled back".into(), None);
     }
@@ -653,9 +671,27 @@ pub(crate) fn register(r: &mut Registry) {
             let id = o.id;
             let origin = s.origin.clone();
             let json = serde_json::to_value(&sels).map_err(fail)?;
+            // Désactivée par design.remove : réparer la réactive, avec les fonctions
+            // désactivées seulement parce qu'elles l'utilisaient.
+            let mut reenable: Vec<ObjectId> = Vec::new();
+            if disabled_reason(&o).is_some() {
+                reenable.push(id);
+                let because = crate::rebuild::uses_disabled(&o.name);
+                reenable.extend(
+                    s.doc
+                        .objects()
+                        .filter(|x| disabled_reason(x) == Some(because.as_str()))
+                        .map(|x| x.id),
+                );
+            }
             s.doc
                 .transact(format!("Repair {}", p.feature), origin, |t| {
-                    t.set(id, key, Some(Value::Json(json)))
+                    t.set(id, key, Some(Value::Json(json)))?;
+                    for x in &reenable {
+                        t.set_suppressed(*x, false)?;
+                        t.set(*x, crate::rebuild::DISABLED_REASON, None)?;
+                    }
+                    Ok::<_, gustave_document::DocError>(())
                 })?;
             recompute(s);
             let (state, message) = state_of(s, id);
@@ -824,4 +860,92 @@ fn check_key(
         Err(SelectionError::Lost(l)) => Ok((Vec::new(), l.into_iter().map(tag).collect())),
         Err(SelectionError::Invalid(m)) => Err(m),
     }
+}
+
+/// Outcome of [`auto_repair`].
+#[derive(Debug, Default)]
+pub(crate) struct AutoRepair {
+    /// New values of the reference properties.
+    pub edits: Vec<(&'static str, Value)>,
+    /// `lost → new` reconnections (unique related candidate).
+    pub reconnected: Vec<String>,
+    /// Lost references dropped (others of the same property still resolve).
+    pub dropped: Vec<String>,
+    /// Lost references left to the user (none or several candidates).
+    pub unresolved: Vec<String>,
+}
+
+/// Repairs what can be repaired without asking after a deletion: in `edges` (fillets,
+/// chamfers) and `faces` (shells), lost references are dropped while others still
+/// resolve; any other lost reference (or the last ones of `edges` / `faces`) is
+/// reconnected when exactly one candidate shares its lineage. Nothing is written: the
+/// caller stores [`AutoRepair::edits`].
+pub(crate) fn auto_repair(s: &mut Session, o: &Object) -> Result<AutoRepair, String> {
+    let mut out = AutoRepair::default();
+    for (key, support) in reference_keys(o) {
+        let Some(support) = support else { continue };
+        let Ok(target) = shape(s, live_support(s, support)) else {
+            continue;
+        };
+        let (_, lost) = check_key(o, key, &target)?;
+        if lost.is_empty() {
+            continue;
+        }
+        let mut sels = if key == "edges" {
+            selections_of(o)?
+        } else {
+            selections_at(o, key)?
+        };
+        // Congés, chanfreins, coques : on garde les références qui se résolvent encore.
+        let multi = matches!(key, "edges" | "faces");
+        let mut drop: Vec<usize> = Vec::new();
+        let mut unresolved = Vec::new();
+        for l in &lost {
+            if multi && sels.len() > lost.len() {
+                drop.push(l.index);
+                out.dropped.push(l.id.clone());
+                continue;
+            }
+            let want = if matches!(key, "edges" | "edge") {
+                "edge"
+            } else {
+                "face"
+            };
+            let related: Vec<_> = l.candidates.iter().filter(|c| c.related).collect();
+            let fixed = match related.as_slice() {
+                [c] if key != "vertex" && c.kind == want => {
+                    let (edges, faces) = if want == "edge" {
+                        (vec![c.id.clone()], Vec::new())
+                    } else {
+                        (Vec::new(), vec![c.id.clone()])
+                    };
+                    capture(&target, &o.name, &edges, &faces)
+                        .ok()
+                        .and_then(|mut v| (!v.is_empty()).then(|| v.remove(0)))
+                        .map(|sel| (sel, c.id.clone()))
+                }
+                _ => None,
+            };
+            match fixed {
+                Some((sel, id)) if l.index < sels.len() => {
+                    sels[l.index] = sel;
+                    out.reconnected.push(format!("`{}` → `{id}`", l.id));
+                }
+                _ => unresolved.push(format!("`{}`", l.id)),
+            }
+        }
+        if !unresolved.is_empty() {
+            out.unresolved.extend(unresolved);
+            continue;
+        }
+        drop.sort_unstable();
+        for i in drop.into_iter().rev() {
+            if i < sels.len() {
+                sels.remove(i);
+            }
+        }
+        let json = serde_json::to_value(&sels).map_err(|e| e.to_string())?;
+        out.edits.push((key, Value::Json(json)));
+    }
+    Ok(out)
 }

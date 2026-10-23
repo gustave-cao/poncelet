@@ -658,3 +658,202 @@ fn simple_assembly_from_the_command_line() {
     );
     poncelet(&["check", "-d", d]);
 }
+
+/// Runs an operation that must fail; returns its error output.
+fn refused(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_poncelet-cli"))
+        .args(args)
+        .output()
+        .expect("run");
+    assert!(!out.status.success(), "{args:?} should fail");
+    String::from_utf8_lossy(&out.stderr).to_string()
+}
+
+#[test]
+fn parameters_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("params.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    poncelet(&["new", d]);
+    let run = |op: &str, p: &str| json(&["run", op, "-d", d, "-p", p])["result"].clone();
+    run(
+        "core.parameter.set",
+        r#"{"name":"w","value":"30 mm","unit":"mm"}"#,
+    );
+    run("sketch.create", r#"{"name":"S"}"#);
+    run(
+        "sketch.rectangle",
+        r#"{"sketch":"S","corner":[0,0],"width":"w","height":"20 mm"}"#,
+    );
+    run("design.extrude", r#"{"profile":"S","distance":5}"#);
+    // « Utilisé par » : la cote de l'esquisse.
+    let list = run("core.parameter.list", "{}");
+    let w = list["parameters"]
+        .as_array()
+        .expect("parameters")
+        .iter()
+        .find(|p| p["name"] == "w")
+        .expect("w");
+    assert_eq!(w["used_by"][0]["object"], "S", "{list}");
+    // Créer un paramètre depuis la profondeur de l'extrusion.
+    let c = run(
+        "core.parameter.create_from",
+        r#"{"object":"Extrude1","key":"distance"}"#,
+    );
+    assert_eq!(c["parameter"], "Length1", "{c}");
+    // Renommer réécrit les expressions.
+    let r = run(
+        "core.parameter.rename",
+        r#"{"name":"w","new_name":"width"}"#,
+    );
+    assert_eq!(r["rewritten"][0]["expression"], "width", "{r}");
+    // Supprimer un paramètre utilisé : refusé avec la liste, sauf remplacement explicite.
+    let err = refused(&[
+        "run",
+        "core.parameter.delete",
+        "-d",
+        d,
+        "--yes",
+        "-p",
+        r#"{"name":"width"}"#,
+    ]);
+    assert!(err.contains("S.dim_"), "{err}");
+    let del = json(&[
+        "run",
+        "core.parameter.delete",
+        "-d",
+        d,
+        "--yes",
+        "-p",
+        r#"{"name":"width","replace_with_value":true}"#,
+    ]);
+    assert_eq!(del["result"]["deleted"], "width", "{del}");
+    poncelet(&["check", "-d", d]);
+}
+
+#[test]
+fn sketch_support_points_and_remove_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("support.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    poncelet(&["new", d]);
+    let run = |op: &str, p: &str| json(&["run", op, "-d", d, "-p", p])["result"].clone();
+    let ops = poncelet(&["ops", "list"]);
+    for op in [
+        "design.sketch.create",
+        "design.sketch.place",
+        "design.sketch.support",
+        "design.sketch.points",
+        "design.remove",
+        "design.remove.impact",
+        "core.parameter.list",
+    ] {
+        assert!(ops.contains(op), "{op} missing");
+    }
+    run("sketch.create", r#"{"name":"Base"}"#);
+    run(
+        "sketch.rectangle",
+        r#"{"sketch":"Base","corner":[0,0],"width":"60 mm","height":"40 mm"}"#,
+    );
+    run("design.extrude", r#"{"profile":"Base","distance":20}"#);
+    // Esquisse sur la face du dessus : support valide, repère, sens de vue.
+    let q = run("design.sketch.support", r#"{"face":"Extrude1/end"}"#);
+    assert_eq!(q["valid"], true, "{q}");
+    assert_eq!(q["frame"]["origin"], serde_json::json!([0.0, 0.0, 20.0]));
+    let c = run(
+        "design.sketch.create",
+        r#"{"name":"Holes","face":"Extrude1/end"}"#,
+    );
+    assert_eq!(c["support"]["kind"], "face", "{c}");
+    let mut ids = Vec::new();
+    for x in [10, 30, 50] {
+        let p = run(
+            "sketch.add_point",
+            &format!(r#"{{"sketch":"Holes","x":{x},"y":20,"fixed":true}}"#),
+        );
+        ids.push(p["entity"].as_u64().expect("id"));
+    }
+    let pts = run("design.sketch.points", r#"{"sketch":"Holes"}"#);
+    let p1 = &pts["points"][1]["position"];
+    for (i, want) in [30.0, 20.0, 20.0].iter().enumerate() {
+        assert!(
+            (p1[i].as_f64().expect("coordinate") - want).abs() < 1e-9,
+            "{pts}"
+        );
+    }
+    // Perçages sur les points, un point de construction sur le dernier.
+    run(
+        "design.hole",
+        r#"{"face":"Extrude1/end","sketch":"Holes","size":"M4","depth":6}"#,
+    );
+    run(
+        "design.hole",
+        &format!(
+            r#"{{"face":"Extrude1/end","points":["Holes/P{}"],"hole_type":"tapped","size":"R 1/8","depth":8}}"#,
+            ids[0]
+        ),
+    );
+    run(
+        "design.point",
+        &format!(r#"{{"name":"Pin","sketch_point":"Holes/P{}"}}"#, ids[2]),
+    );
+    let place = run(
+        "design.sketch.place",
+        r#"{"sketch":"Holes","face":"Extrude1/end"}"#,
+    );
+    assert_eq!(place["support"]["valid"], true, "{place}");
+    // Requête d'impact (rien ne change), puis suppression d'un point.
+    let imp = run(
+        "design.remove.impact",
+        &format!(r#"{{"sketch":"Holes","entities":["P{}"]}}"#, ids[0]),
+    );
+    let outcome = |r: &serde_json::Value, name: &str| {
+        r["impacts"]
+            .as_array()
+            .expect("impacts")
+            .iter()
+            .find(|i| i["name"] == name)
+            .map(|i| i["outcome"].clone())
+    };
+    assert_eq!(
+        outcome(&imp["rebuild"], "Hole1"),
+        Some(serde_json::json!("references_dropped"))
+    );
+    assert_eq!(
+        outcome(&imp["rebuild"], "Hole2"),
+        Some(serde_json::json!("disabled"))
+    );
+    assert!(
+        imp["cascade"]["removed"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|n| n == "Hole2"))
+    );
+    let r = json(&[
+        "run",
+        "design.remove",
+        "-d",
+        d,
+        "--yes",
+        "-p",
+        &format!(r#"{{"sketch":"Holes","entities":["P{}"]}}"#, ids[0]),
+    ]);
+    assert_eq!(r["result"]["impacts"], imp["rebuild"]["impacts"]);
+    // Supprimer l'esquisse entière, en cascade : perçages et point partent avec.
+    let r = json(&[
+        "run",
+        "design.remove",
+        "-d",
+        d,
+        "--yes",
+        "-p",
+        r#"{"feature":"Holes","mode":"cascade"}"#,
+    ]);
+    let removed = r["result"]["removed"].as_array().expect("removed");
+    for n in ["Holes", "Hole1", "Hole2", "Pin"] {
+        assert!(removed.iter().any(|x| x == n), "{n}: {r}");
+    }
+    poncelet(&["check", "-d", d]);
+    // Le taraudage gaz par défaut est Rp.
+    let z = run("design.thread.sizes", r#"{"family":"r"}"#);
+    assert_eq!(z[0]["internal_default"], "rp", "{z}");
+}

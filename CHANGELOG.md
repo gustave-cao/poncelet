@@ -6,6 +6,27 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Ajouté
+
+- **Suppression avec reconstruction** (doc 17, E-50 ; ADR 0019) : `design.remove`
+  (modes `rebuild` et `cascade`, une étape d'annulation) et la requête à blanc
+  `design.remove.impact` ; suppression d'entités d'esquisse ; fonctions désactivées
+  transparentes dans leur corps (`disabled_reason`), réparées et réactivées par
+  `design.repair`.
+- **Esquisse sur un support** (E-10) : `design.sketch.create`, `design.sketch.place`,
+  `design.sketch.support` (support valide, repère, sens de vue) ; l'esquisse suit sa face.
+- **Points d'esquisse comme références** (E-15) : `design.sketch.points`, perçages sur
+  des points d'esquisse (`points`, règle `sketch_points`), point de construction
+  `sketch_point`.
+- **Paramètres** (E-21 à E-23) : table « utilisé par », renommage, suppression gardée,
+  création depuis une valeur, erreurs d'expression en clair (`gustave-api`).
+
+### Modifié
+
+- **Taraudage gaz ISO 7** (E-60) : une désignation `R …` pour un perçage taraudé ou un
+  taraudage donne **Rp** par défaut (EN 10226-1), Rc sur demande (`Rc`, `R2`, `BSPT`,
+  `PT`) ; phrase d'aide et taraudage par défaut dans `design.thread.sizes`.
+
 ## [1.0.0-rc.1] — 2026-10-23
 
 Première version candidate de **Poncelet V1** : pièces paramétriques et assemblages

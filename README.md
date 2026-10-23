@@ -47,14 +47,16 @@ Une pièce vit dans un document Gustave ordinaire, à côté de ses paramètres
 |---|---|
 | `design.extrude` | `profile` (référence à une esquisse), `distance` (expression de longueur), `symmetric`, `direction` (`normal`/`reverse`), `extent` (`blind` par défaut, `through_all`, `up_to`, `up_to_next`), `up_to` (référence à un plan de construction) ou `up_to_face` (sélection de face persistante), `draft` (angle de dépouille, positif = vers l'intérieur) |
 | `design.revolve` | `profile`, `axis` (`X`, `Y`, identifiant d'une ligne de l'esquisse, ex. `E5`, ou référence à un axe de construction), `angle` (expression d'angle, 360 deg par défaut) |
-| communes | `plane` (`XY` par défaut, `XZ`, `YZ`, ou référence à un plan de construction), `face` + `support` (esquisse posée sur une face plane : sélection persistante + version du corps qui la porte), `plane_offset`, `operation` (`new`, `join`, `cut`, `intersect`), `target` (référence au corps visé), `material` ou `density` |
+| communes | `plane` (`XY` par défaut, `XZ`, `YZ`, ou référence à un plan de construction), `face` + `support` (esquisse posée sur une face plane : sélection persistante + version du corps qui la porte), `plane_offset`, `operation` (`new`, `join`, `cut`, `intersect`), `target` (référence au corps visé), `material` ou `density`, `contours` (`closed` : garder les contours fermés du profil et ignorer ses courbes ouvertes, posé par `design.remove`) ; sans placement propre, une fonction prend celui de son esquisse |
+| `sketch.sketch` (support) | Une esquisse peut porter son propre support : `plane` (+ `plane_offset`) ou `face` + `support` (face plane d'un corps, sélection persistante : l'esquisse suit la face ; face perdue → « à réparer » avec candidats). Sortie `frame` (repère canonique déterministe). Points de l'esquisse nommés `<esquisse>/P<id>` |
+| toutes (désactivée) | `disabled_reason` : pourquoi `design.remove` a désactivé la fonction (lu tant qu'elle est supprimée). Une fonction désactivée est **transparente** dans la chaîne de son corps : la suivante s'appuie sur la version précédente |
 | `design.fillet` | `target` (référence à la version précédente du corps), `edges` (sélections persistantes, JSON : `{"select": "edge", "id": "Extrude1/end & Extrude1/side[2:5]", "at", "dir", "size"}` ou `{"select": "face", "id": "Extrude1/end", …}` = toutes les arêtes de la face), `radius` (expression de longueur), `tolerance` (écart cordal, 0,01 mm par défaut) |
 | `design.chamfer` | `target`, `edges` (comme ci-dessus), `distance` (expression de longueur), `angle` (expression d'angle, facultatif : distance sur `reference_face` + angle depuis cette face), `reference_face` (nom de face) |
 | `design.plane` | Plan de construction : `method` = `offset` (`base` `XY`/`XZ`/`YZ` ou `face` + `support`, `distance`, `flip`), `three_points` (`points`), `angle` (`base`, `axis` = arête/axe du plan de base, `angle`). Sorties `frame`, `origin`, `normal` |
 | `design.axis` | Axe de construction : `method` = `two_points` (`points`), `edge` (arête rectiligne + `support`), `planes` (intersection de deux plans), `cylinder` (axe d'une face cylindrique facettée). Sorties `origin`, `direction` |
-| `design.point` | Point de construction : `x`, `y`, `z` (expressions) ou `vertex` (sommet persistant + `support`). Sortie `position` |
+| `design.point` | Point de construction : `x`, `y`, `z` (expressions), `vertex` (sommet persistant + `support`) ou `sketch_point` (`sketch` + `point` : point d'esquisse dans le repère de son support, il suit l'esquisse). Sortie `position` |
 | `design.shell` | `target`, `faces` (sélections persistantes des faces ouvertes, éventuellement aucune = coque fermée), `thickness` |
-| `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` (points isolés d'une esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24` ; taraudé : toute désignation de `design.thread`), `drill_practice` (taraudé : `straight` ou `taper_ream` pour Rc / NPT), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle`. Sorties `frame` (repère de la face d'appui centré sur le premier trou, normale sortante) et `hole_axes` (un axe par trou, dirigé vers la matière) |
+| `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` + `sketch_points` (règle `isolated` par défaut, `centers`, `isolated_and_centers`, `all` — points confondus une fois —, ou liste d'identifiants de points ; une esquisse à support propre est projetée sur la face, les perçages suivent l'esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24` ; taraudé : toute désignation de `design.thread` ; `R …`, extérieur, donne un taraudage **Rp** par défaut — `R2`, `BSPT`, `PT` : Rc), `drill_practice` (taraudé : `straight` ou `taper_ream` pour Rc / NPT), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle`. Sorties `frame` (repère de la face d'appui centré sur le premier trou, normale sortante) et `hole_axes` (un axe par trou, dirigé vers la matière) |
 | `design.thread` | `target`, `face` (face cylindrique ou conique, sélection persistante), `designation` (`M10x1.25-6g`, `1/4-20 UNC-2A`, `G 1/2 A`, `Rc 1/2`, `1/2-14 NPT`, `PT 1/2`…) ou `standard` + `size` + `pitch` / `tpi`, `tolerance_class`, `hand`, `starts`, `kind` (`auto`/`internal`/`external`), `extent` (`full`, `length` + `length`, `up_to` + `up_to_face`, `taper_useful`), `start_offset`, `runout`, `chamfer`, `representation` (`cosmetic` par défaut / `modeled`), `profile` (`basic`/`mean`/`print`) + `clearance`, `create_taper`, `reverse`. Sorties `threads`, `thread_check`, `face_measure`, `thread_axis`, `gauge_plane` (coniques) |
 | `hidden` | Propriété commune aux fonctions, à la géométrie de construction, aux esquisses et aux occurrences d'assemblage : `true` = masqué dans la vue 3D (absente = visible). Un corps est masqué par la première fonction de sa chaîne. Posée par `design.visibility.set`, enregistrée dans le document ; elle n'entre pas dans les clés de cache (masquer ne recalcule rien) |
 | `design.pattern` | `target`, `pattern` (`linear` par défaut ou `circular`), `seeds` (fonctions répétées ; vide = tout le corps), `direction` / `count` / `spacing`, `direction2` / `count2` / `spacing2`, `axis` / `angle` (circulaire : tour complet réparti si `angle` est omis) |
@@ -146,7 +148,15 @@ Contrôles et rapport :
   femelle : R dans Rc ou Rp, G dans G ou Rp, NPT × R refusé… ;
 - `design.check` inclut ces contrôles ;
 - `design.thread.report` donne la conformité par famille ; `design.thread.sizes`
-  liste les tailles.
+  liste les tailles, avec une phrase d'aide pour les familles gaz (`help`) et le
+  taraudage par défaut de R (`internal_default` : `rp`).
+
+Filetages gaz (doc 17, E-60) : R (extérieur) est toujours conique ; un taraudage ISO 7
+est **Rp** (cylindrique, EN 10226-1) par défaut ou Rc (conique) sur demande ; NPT est
+conique des deux côtés, G cylindrique des deux côtés. Un perçage taraudé ou un
+taraudage `design.thread` désigné `R 1/2` devient donc `Rp 1/2` (note dans le résultat ;
+`R2 1/2`, `BSPT 1/2`, `PT 1/2` donnent `Rc 1/2`), et l'appariement juge `R 1/2` côté
+femelle comme `Rp 1/2`.
 
 **Matériaux intégrés** (g/cm³) : acier 7,85 (par défaut), aluminium 6061 2,70, ABS 1,04,
 PLA 1,24, chêne 0,75, laiton 8,50. Un corps hérite du matériau de sa première fonction.
@@ -235,6 +245,10 @@ perçage) comment chaque référence se résout — avec la propriété concern�
 perdues, les candidats classés (même lignée d'abord, puis distance) ; `design.repair`
 (paramètre `key` si la fonction a plusieurs propriétés de références) reconnecte une
 référence à une arête ou une face du corps courant (ou la retire). Annuler la réparation rend l'état à réparer.
+Une fonction désactivée par `design.remove` parce qu'une référence est perdue figure aussi
+dans la liste (état `needs repair`, ou `disabled` avec `disabled_reason`) ; `design.repair`
+la répare **et la réactive** dans la même étape, avec les fonctions désactivées seulement
+parce qu'elles l'utilisaient.
 La même liste est publique pour les applications : `poncelet_core::repair_list(session, fonction)`
 (types `RepairList` / `FeatureRepair`). Pour un filetage ou un perçage taraudé dont le diamètre
 ne convient plus, elle donne aussi les désignations candidates (`designations`), que
@@ -285,6 +299,12 @@ nommant la dépendance).
 | `design.pattern` | write | Répétition linéaire (1 ou 2 directions) ou circulaire de fonctions ou du corps entier |
 | `design.mirror` | write | Symétrie de fonctions ou du corps par rapport à un plan ou une face plane |
 | `design.delete` | destructive | Supprimer une fonction : la suivante de la chaîne du corps est raccordée à la précédente (`reconnect`, par défaut) ; refusé en nommant les dépendants sinon |
+| `design.remove` | destructive | Suppression **toujours possible** (doc 17, E-50 ; ADR 0019), une étape d'annulation : `feature` / `features`, ou `sketch` + `entities` (`3`, `E3`, `P3` ; courbes utilisant un point supprimé et points orphelins avec). `mode` `rebuild` (défaut) : suivante de chaîne raccordée (la première extrusion `join` commence le corps si sa première fonction part), contours fermés gardés, arêtes encore résolues gardées, référence perdue reconnectée s'il n'y a qu'un candidat, perçages limités aux positions restantes, expressions figées à leur valeur, sinon fonction désactivée (`disabled_reason`) ; `cascade` : ce qui serait désactivé ou amputé est supprimé aussi. Résultat : `removed`, `entities`, `impacts` (`name`, `kind`, `outcome`, `detail`), `to_repair`, `disabled`, `summary` |
+| `design.remove.impact` | read | Même calcul à blanc, dans les deux modes (`rebuild`, `cascade`) : par objet touché `rebuilt`, `value_inlined`, `reconnected`, `references_dropped`, `to_repair`, `disabled` ou `deleted`, et une phrase de résumé pour la boîte de confirmation |
+| `design.sketch.create` | write | Esquisse vide sur un support : plan de base, plan de construction ou face plane d'un corps (`face` [+ `body`]), `plane_offset` ; repère déterministe |
+| `design.sketch.place` | write | Changer le support d'une esquisse (une étape) ; la face est prise sur la dernière version du corps qui n'utilise pas l'esquisse ; `overridden_by` liste les fonctions à placement propre |
+| `design.sketch.support` | read | Support valide ? et repère (`origin`, `x`, `y`, `normal`), `view_direction` / `view_up` pour orienter la vue ; pour une esquisse existante ou un candidat (`plane` / `face`) |
+| `design.sketch.points` | read | Points d'une esquisse : nom stable `<esquisse>/P<id>`, rôles (`isolated`, `center`, `endpoint`), position 3D dans le repère du support |
 | `design.set_operation` | write | Changer `operation` / `target` d'une fonction |
 | `design.material.set` | write | Matériau ou densité d'un corps |
 | `design.plate` | write | Paramètres + esquisse rectangulaire entièrement contrainte + 4 trous + extrusion, en un appel |
@@ -320,6 +340,13 @@ la liste uniforme `created` (`{kind, id, name}` pour chaque objet : paramètres,
 fonction). Une esquisse se trace aussi en une seule opération (`sketch.draw`, une entité et
 ses contraintes inférées en un pas d'annulation), et plusieurs opérations se regroupent en
 une transaction annulable d'un coup avec `core.batch`.
+
+**Paramètres** (opérations de `gustave-api`, doc 17 E-21 à E-23) : `core.parameter.list`
+(table : nom, expression, valeur, unité, commentaire, « utilisé par » avec la propriété de
+chaque utilisateur, erreur en clair), `core.parameter.rename` (réécrit les expressions,
+une étape), `core.parameter.delete` (refusé en listant les utilisateurs, sauf
+`replace_with_value`), `core.parameter.create_from` (crée un paramètre depuis la valeur
+d'une propriété — cote d'esquisse, profondeur… — et relie le champ).
 
 **STEP.** `design.export` écrit chaque corps comme un solide B-rep (`MANIFOLD_SOLID_BREP`
 à faces planes `ADVANCED_FACE` : les facettes coplanaires d'une même face nommée sont

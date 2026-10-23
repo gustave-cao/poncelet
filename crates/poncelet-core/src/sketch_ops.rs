@@ -171,8 +171,15 @@ struct PointsResult {
     points: Vec<SketchPoint>,
 }
 
-/// Placement properties of a support (`plane: XY` when nothing is given).
-fn support_object(s: &mut Session, o: Object, a: &SupportArgs) -> Result<Object, OpError> {
+/// Placement properties of a support (`plane: XY` when nothing is given). `avoid`: the
+/// sketch being placed — a face is then taken on the latest body version that does not
+/// depend on it (a hole made from the sketch cannot hold it: that would be a cycle).
+fn support_object(
+    s: &mut Session,
+    o: Object,
+    a: &SupportArgs,
+    avoid: Option<ObjectId>,
+) -> Result<Object, OpError> {
     let plane = if a.plane.is_none() && a.face.is_none() {
         Some("XY".to_string())
     } else {
@@ -184,7 +191,59 @@ fn support_object(s: &mut Session, o: Object, a: &SupportArgs) -> Result<Object,
         face: &a.face,
         body: &a.body,
     };
-    placement_props(s, o, &place, None)
+    let (Some(sketch), Some(face)) = (avoid, a.face.as_deref()) else {
+        return placement_props(s, o, &place, None);
+    };
+    let users = dependants_of(&s.doc, sketch);
+    let tips: Vec<ObjectId> = match a.body.as_deref() {
+        Some(b) => vec![crate::feature_ops::body_tip(s, b)?],
+        None => crate::body::bodies(&s.doc)
+            .iter()
+            .rev()
+            .filter_map(|b| b.tip_id())
+            .collect(),
+    };
+    let mut last = None;
+    for tip in tips {
+        // Version du corps la plus récente qui n'utilise pas l'esquisse.
+        let mut cur = Some(tip);
+        while let Some(c) = cur.filter(|c| users.contains(c)) {
+            cur = s.doc.get(c).and_then(crate::feature::chain_target);
+        }
+        let Some(cur) = cur else { continue };
+        let unplaced = PlacementArgs {
+            body: &None,
+            ..place
+        };
+        match capture_face(s, None, Some(cur), face) {
+            Ok(_) => return placement_props(s, o, &unplaced, Some(cur)),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| {
+        fail(format!(
+            "no body version without `{}` has the face `{face}`",
+            s.doc
+                .get(sketch)
+                .map(|x| x.name.clone())
+                .unwrap_or_default()
+        ))
+    }))
+}
+
+/// Every object depending, directly or not, on `id`.
+fn dependants_of(doc: &gustave_document::Document, id: ObjectId) -> Vec<ObjectId> {
+    let mut out: Vec<ObjectId> = Vec::new();
+    let mut queue = vec![id];
+    while let Some(x) = queue.pop() {
+        for u in doc.dependants(x) {
+            if !out.contains(&u) {
+                out.push(u);
+                queue.push(u);
+            }
+        }
+    }
+    out
 }
 
 /// Support of a sketch object after recompute.
@@ -386,7 +445,7 @@ pub(crate) fn register(r: &mut Registry) {
                 "sketch",
                 Value::Json(serde_json::to_value(gustave_sketch::Sketch::new()).map_err(fail)?),
             );
-            o = support_object(s, o, &p.support)?;
+            o = support_object(s, o, &p.support, None)?;
             let created = vec![Created::object(&o)];
             let id = add_checked(s, o, format!("Create sketch {name}"))?;
             Ok(SketchPlaced {
@@ -413,7 +472,7 @@ pub(crate) fn register(r: &mut Registry) {
         |s, p: PlaceParams| {
             recompute(s);
             let id = sketch_id(s, &p.sketch)?;
-            let probe = support_object(s, Object::new(SKETCH_KIND, "probe"), &p.support)?;
+            let probe = support_object(s, Object::new(SKETCH_KIND, "probe"), &p.support, Some(id))?;
             let origin = s.origin.clone();
             let features = &s.features;
             let label = format!("Place sketch {}", p.sketch);

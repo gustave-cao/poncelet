@@ -226,6 +226,13 @@ pub struct SizeRow {
 pub struct SizesResult {
     /// Family.
     pub family: String,
+    /// Family used for a tapping or an internal thread when this one is external only
+    /// (`rp` for `r`: Rp, parallel, EN 10226-1; `rc` stays available).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub internal_default: Option<String>,
+    /// One-sentence help for pipe-thread families (G, R, Rc, Rp, NPT).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
     /// Rows, smallest first.
     pub rows: Vec<SizeRow>,
 }
@@ -322,7 +329,13 @@ fn pair_thread(doc: &Document, text: &str, internal: bool) -> Result<Thread, Str
             .next()
             .ok_or_else(|| format!("`{text}` records no thread"));
     }
-    let d = parse_designation(text)?;
+    // Côté femelle donné comme `R 1/2` : le taraudage ISO 7 par défaut (Rp), comme pour
+    // un perçage taraudé.
+    let d = if internal {
+        crate::threads::internal_designation(text)?.0
+    } else {
+        parse_designation(text)?
+    };
     let fam = d.spec.family;
     let internal = if fam.allows(internal) {
         internal
@@ -576,7 +589,10 @@ pub(crate) fn register(r: &mut Registry) {
         "design.thread.sizes",
         "Thread sizes of a family",
         "Lists the rows of a thread family (or of all): designation, major diameter, \
-         pitch, TPI, usual tap drill and how it was obtained, status of the row.",
+         pitch, TPI, usual tap drill and how it was obtained, status of the row. Pipe \
+         families carry a one-sentence `help`; `r` (external only) names its \
+         `internal_default` (`rp`: a tapping given as `R 1/2` is Rp, parallel, \
+         EN 10226-1; ask `Rc` for a tapered one).",
         Risk::Read,
         vec![("Metric coarse", json!({"family": "metric-coarse"}))],
         |_s, p: FamilyParam| thread_sizes(p.family.as_deref()).map_err(fail),
@@ -585,8 +601,14 @@ pub(crate) fn register(r: &mut Registry) {
 
 /// Rows of one family.
 fn family_sizes(f: Family) -> SizesResult {
+    let pipe = matches!(
+        f,
+        Family::G | Family::R | Family::Rc | Family::Rp | Family::Npt
+    );
     SizesResult {
         family: f.id().into(),
+        internal_default: (f == Family::R).then(|| Family::Rp.id().to_string()),
+        help: pipe.then(|| crate::threads::PIPE_THREAD_HELP.to_string()),
         rows: specs(f)
             .map(|sp| SizeRow {
                 row: sp.row_name(),

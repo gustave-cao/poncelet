@@ -388,6 +388,15 @@ fn sketch_points_are_references_for_holes_and_construction_points() {
         [30.0, 10.0, 20.0]
     ));
     assert!(near(&json_out(&s, "Pin", "position"), [30.0, 10.0, 20.0]));
+    // Placing the sketch again on the top face: the face is taken on a body version
+    // that does not use the sketch (the holes made from it would be a cycle).
+    let r = run(
+        &mut s,
+        "design.sketch.place",
+        json!({"sketch": "Holes", "face": "Extrude1/end"}),
+    );
+    assert_eq!(r["support"]["valid"], true, "{r}");
+    assert_eq!(r["support"]["body"], "Extrude1", "{r}");
     // Wrong references are refused.
     assert!(
         exec(

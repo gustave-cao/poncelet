@@ -367,3 +367,19 @@ fn threads_survive_a_json_round_trip() {
         assert_eq!(back, t, "{text}");
     }
 }
+
+#[test]
+fn iso7_internal_default_is_rp_and_rc_on_request() {
+    let fam = |t: &str| internal_designation(t).expect(t).0.spec.family;
+    for t in ["R 1/2", "R1 1/2", "R1/2"] {
+        assert_eq!(fam(t), Family::Rp, "{t}");
+        assert!(internal_designation(t).expect(t).1.is_some());
+    }
+    for t in ["R2 1/2", "BSPT 1/2", "PT 1/2", "Rc 1/2"] {
+        assert_eq!(fam(t), Family::Rc, "{t}");
+    }
+    assert_eq!(fam("G 1/2"), Family::G);
+    assert!(internal_designation("Rp 3/4").expect("Rp").1.is_none());
+    let rp = internal_designation("R 3/4 LH").expect("LH").0;
+    assert_eq!((rp.spec.size.as_str(), rp.hand), ("3/4", Hand::Left));
+}

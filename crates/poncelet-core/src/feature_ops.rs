@@ -447,6 +447,9 @@ pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCr
             }
         }
     }
+    if let Some(note) = o.and_then(|o| iso7_tapping_note(s, o)) {
+        details.insert("note".into(), json!(note));
+    }
     BodyOpCreated {
         name: o.map(|o| o.name.clone()).unwrap_or_default(),
         body: body_name(s, id),
@@ -454,6 +457,30 @@ pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCr
         details: serde_json::Value::Object(details),
         created: o.map(Created::object).into_iter().collect(),
     }
+}
+
+/// Note when an external-only ISO 7 designation (`R 1/2`) was given for a tapped hole
+/// or an internal thread: the tapping made is Rp (default) or Rc (doc 17, E-60).
+fn iso7_tapping_note(s: &Session, o: &Object) -> Option<String> {
+    let text = |k: &str| match o.props.get(k) {
+        Some(Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let designation = if o.kind == crate::bodyops::HOLE_KIND {
+        (text("hole_type").as_deref() == Some("tapped")).then(|| text("size"))??
+    } else if o.kind == crate::thread_feature::THREAD_KIND {
+        let threads: Vec<crate::threads::Thread> = match s.doc.outputs(o.id)?.get("threads")? {
+            Value::Json(j) => serde_json::from_value(j.clone()).ok()?,
+            _ => return None,
+        };
+        if !threads.first()?.is_internal() {
+            return None;
+        }
+        text("designation")?
+    } else {
+        return None;
+    };
+    crate::threads::internal_designation(&designation).ok()?.1
 }
 
 /// Target tip of a new body feature: `target`, else the latest body.

@@ -733,6 +733,9 @@ struct Prepared {
     target: Option<TargetInput>,
     material: (String, f64),
     key: u64,
+    /// `contours = "closed"`: keep the closed loops of the profile and ignore its open
+    /// curves (set by `design.remove` when a deletion opens one contour of several).
+    closed_only: bool,
 }
 
 /// User-facing message of a failed boolean with a target body.
@@ -916,6 +919,7 @@ impl Engine {
             target,
             material,
             key: h.finish(),
+            closed_only: matches!(o.props.get("contours"), Some(Value::Text(t)) if t == "closed"),
         })
     }
 
@@ -948,6 +952,10 @@ impl Engine {
 
     fn profiles(&self, p: &Prepared) -> Result<Vec<Profile>, String> {
         let d = diagnose_curves(&p.sketch.curves, p.frame.transform());
+        if p.closed_only && !d.profiles.is_empty() {
+            // Contours ouverts par une suppression : on garde les contours fermés.
+            return Ok(d.profiles);
+        }
         if !d.issues.is_empty() {
             return Err(format!(
                 "profile `{}` is not a valid region: {}",

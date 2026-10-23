@@ -449,7 +449,7 @@ impl Engine {
         target: gustave_document::ObjectId,
         depth: usize,
     ) -> Result<(Plan, FaceGeom), String> {
-        let (spec, class, hand, starts) = thread_spec(o)?;
+        let (mut spec, mut class, hand, starts) = thread_spec(o)?;
         let sels = selections_at(o, "face")?;
         let sel = match sels.as_slice() {
             [one] => one,
@@ -485,6 +485,18 @@ impl Engine {
                 ));
             }
         };
+        if internal && spec.family == Family::R {
+            // Taraudage gaz ISO 7 : Rp par défaut (EN 10226-1), Rc si la désignation
+            // dit conique des deux côtés (R2, BSPT, PT).
+            let text = text_prop(o, "designation")?.unwrap_or_default();
+            spec = lookup(
+                crate::threads::iso7_internal_family(&text),
+                &spec.size,
+                None,
+                None,
+            )?;
+            class.clear();
+        }
         if !spec.family.allows(internal) {
             return Err(format!(
                 "{} is an {} thread only: this face needs {}",

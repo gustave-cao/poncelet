@@ -44,6 +44,7 @@ mod material;
 mod ops;
 pub mod placement;
 mod profile;
+pub mod rebuild;
 mod sketch_ops;
 pub mod sketch_place;
 pub mod thread_feature;
@@ -76,6 +77,7 @@ pub use profile::{
     Diagnosis, PROFILE_TOLERANCE, ProfileSummary, SNAP, SketchCurves, SketchPlane, build_profiles,
     diagnose, diagnose_curves, sketch_curves,
 };
+pub use rebuild::{DISABLED_REASON, Impact, Outcome, RemoveMode, RemoveReport};
 pub use sketch_ops::{FrameInfo, SupportInfo};
 pub use sketch_place::{
     PlacedSketchFeature, PointRole, PointRule, SketchPoint, display_frame, has_placement,

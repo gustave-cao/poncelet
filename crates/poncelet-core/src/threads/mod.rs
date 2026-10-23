@@ -539,6 +539,52 @@ pub struct Designation {
     pub starts: u32,
 }
 
+/// One-sentence help on pipe threads, for the thread and hole dialogs (doc 17, E-60).
+pub const PIPE_THREAD_HELP: &str = "R (external) is always tapered; an internal ISO 7 \
+     thread is Rp, parallel (EN 10226-1, the default), or Rc, tapered; NPT is tapered \
+     inside and out; G is parallel inside and out (not pressure-tight on the threads).";
+
+/// Internal family used when a designation of an external-only ISO 7 thread (`R 1/2`,
+/// `R1 1/2`, `R2 1/2`, `BSPT 1/2`, `PT 1/2`) is given for a tapped hole or an internal
+/// thread: Rp (parallel, EN 10226-1) by default; Rc (tapered) when the designation
+/// says taper on both sides (`R2`, EN 10226-2; `BSPT`, `PT`).
+pub fn iso7_internal_family(text: &str) -> Family {
+    let t = text.trim().to_ascii_uppercase();
+    let tapered = t.starts_with("R2") || t.starts_with("BSPT") || t.starts_with("PT");
+    if tapered { Family::Rc } else { Family::Rp }
+}
+
+/// Designation for an internal thread: as parsed, except an external-only ISO 7
+/// designation, replaced by its internal counterpart ([`iso7_internal_family`], same
+/// size and hand). The second value says what was substituted (`None` otherwise).
+pub fn internal_designation(text: &str) -> Result<(Designation, Option<String>), String> {
+    let d = parse_designation(text)?;
+    if d.spec.family != Family::R {
+        return Ok((d, None));
+    }
+    let fam = iso7_internal_family(text);
+    let spec = lookup(fam, &d.spec.size, None, None)?;
+    let note = format!(
+        "`{}` is an external thread: the tapping is {} ({})",
+        text.trim(),
+        spec.row_name(),
+        if fam == Family::Rp {
+            "parallel, EN 10226-1, the default; give `Rc …` for a tapered one"
+        } else {
+            "tapered, as the designation says"
+        }
+    );
+    Ok((
+        Designation {
+            spec,
+            class: String::new(),
+            hand: d.hand,
+            starts: d.starts,
+        },
+        Some(note),
+    ))
+}
+
 /// Parses a designation: `M10`, `M10x1.25-6g`, `M16xPh3P1.5-6H-LH`, `1/4-20 UNC-2A`,
 /// `#10-32 UNF`, `G 1/2 A`, `G1/2`, `R 1/2`, `Rc 1 1/2`, `Rp 3/4`, `1/2-14 NPT`,
 /// `NPT 1/2`, aliases `BSPP 1/2`, `BSPT 1/2`, `R1 1/2`, `PT 1/2`, `PS 1/2`, `PF 1/2`.
