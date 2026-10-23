@@ -95,6 +95,9 @@ pub struct FeatureTree {
     pub rows_top: Option<f32>,
     /// Rectangles of the feature rows at the last frame (tests, scripted sessions).
     pub row_rects: Vec<(ObjectId, Rect)>,
+    /// Suppr is left to the 2D sketch editor (it deletes the selected sketch entities,
+    /// not the sketch).
+    pub ignore_delete: bool,
 }
 
 /// Gap (0..=n) nearest to the height `y`, rows starting at `top` (bar excluded).
@@ -425,6 +428,7 @@ impl FeatureTree {
                 let typing = ui.ctx().memory(|m| m.focused().is_some());
                 if !typing
                     && self.renaming.is_none()
+                    && !self.ignore_delete
                     && ui.input(|i| i.key_pressed(Key::Delete))
                     && let Some(sel) = selected.filter(|s| rows.iter().any(|r| r.id == *s))
                 {

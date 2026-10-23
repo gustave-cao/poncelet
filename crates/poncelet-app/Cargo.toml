@@ -23,6 +23,7 @@ gustave-features = { workspace = true }
 gustave-sketch = { workspace = true }
 gustave-sketch-tools = { workspace = true }
 gustave-math = { workspace = true }
+gustave-units = { workspace = true }
 gustave-viewport = { workspace = true }
 poncelet-core = { workspace = true }
 egui = { workspace = true }

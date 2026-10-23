@@ -436,10 +436,11 @@ cargo run -p poncelet-app -- --help
 
 Options : `--theme light|dark|high-contrast`, `--lang fr|en`, `--size 1280x800`,
 `--renderer wgpu|glow`,
-`--show palette|palette:<requête>|preferences|<op>[{json}][!preview]|draw:<outil>:x,y;x,y;…`
+`--show palette|palette:<requête>|preferences|<op>[{json}][!preview]|draw:<outil>:x,y;x,y;…[:v1|v2]`
 (`draw:` rejoue des clics aux positions données en mm, sauf la dernière où le curseur
-reste : utile pour capturer un aperçu fantôme),
-`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;op=<op>{json};exec=<op>{json};params;hide=<objet>`
+reste : utile pour capturer un aperçu fantôme ; les valeurs facultatives sont tapées dans
+les champs de saisie dynamique),
+`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;edit=<esquisse>;op=<op>{json};exec=<op>{json};params;hide=<objet>`
 (session 3D scriptée : vue standard, sélection d'une face ou d'une arête par son
 `TopoId`, barre de reprise sous une fonction, sélection d'un objet, dialogue d'opération
 ouvert avec aperçu, opération exécutée directement, onglet « Paramètres », objet masqué —
@@ -584,9 +585,43 @@ crée une par `sketch.create`).
 | Rectangle | R | deux coins opposés (4 lignes, coins coïncidents, côtés horizontaux/verticaux, sans cote) |
 | Cercle | C | centre puis un point du cercle |
 | Arc | A | centre, départ (fixe le rayon), arrivée — sens trigonométrique |
+| Cote | D | cliquer une ligne (longueur), un cercle / arc (diamètre / rayon), deux points, point + ligne, deux lignes (distance si parallèles, sinon angle) ; la cote suit le curseur en fantôme (au-dessus / au-dessous : horizontale, à côté : verticale, ailleurs : alignée) ; un clic dans le vide la pose et ouvre son champ de valeur |
 
 Appuyer-glisser-relâcher fonctionne aussi (l'appui et le relâchement comptent comme deux
 clics). Les touches simples sont ignorées pendant la saisie dans un champ.
+
+Ergonomie de l'esquisse (doc 17) :
+
+- **Création immédiate, « Terminer l'esquisse »** (E-13) : chaque forme est créée dès
+  qu'elle est complète (une étape d'annulation). Le bouton « Terminer l'esquisse » (en haut
+  à droite du mode esquisse), **Entrée** hors saisie, ou **Échap** quand plus rien n'est en
+  cours ramènent à la vue 3D. Échap agit en cascade : valeur en cours → forme en cours →
+  outil → sélection → esquisse.
+- **Saisie dynamique** (E-11) : pendant un tracé, des champs suivent le curseur — longueur
+  et angle (ligne), largeur et hauteur (rectangle), diamètre (cercle), rayon puis ouverture
+  (arc). Taper un chiffre remplit le premier champ, Tab passe au suivant, Entrée valide. Une
+  valeur tapée verrouille la forme (le fantôme la montre) et devient une **cote pilotante**
+  dans la même transaction : `25` (mm, ou degrés pour un angle), `25 mm`, `1 in`, une
+  expression ou un nom de paramètre (cote liée). Un angle de 0° / 90° donne une contrainte
+  horizontale / verticale plutôt qu'une cote d'angle.
+- **Cotation** (E-12) : outil Cote ci-dessus ; le champ de valeur accepte nombre, quantité,
+  expression ou paramètre ; Entrée crée la cote pilotante (`sketch.dimension`, une étape) et
+  la géométrie suit. Une cote déjà déterminée par les autres contraintes n'échoue pas :
+  l'éditeur propose une **cote de référence** (pilotée, affichée entre parenthèses, en
+  tirets ; Entrée ou bouton). **Double-clic** sur une cote : modification en place
+  (`sketch.set_dimension`, ou `sketch.set_driven` pour rendre pilotante une cote de
+  référence) ; **glisser son texte** la déplace (`sketch.dimension.place`) ; une cote
+  liée s'affiche `fx Longueur = 30 mm`.
+- **Sélection multiple** (E-31/E-32 en 2D) : Maj/Ctrl+clic ajoute ou retire ; glisser dans
+  le vide trace une boîte — de gauche à droite **fenêtre** (entités entièrement dedans,
+  contour plein), de droite à gauche **capture** (entités touchées, contour en tirets). Une
+  barre d'actions sous la vue propose les contraintes applicables à la sélection
+  (`sketch.constrain` : horizontal sur plusieurs lignes, égal, parallèle, perpendiculaire,
+  coïncident, tangent, milieu, symétrique, fixe), « Coter » et « Supprimer » ; **Suppr**
+  efface la sélection (`sketch.delete`, entités et cotes, une étape ; l'arbre ne supprime
+  pas l'esquisse en mode esquisse).
+- **Diagnostic** (E-14) : couleurs par degrés de liberté inchangées ; les suggestions de
+  contraintes sont repliées dans le panneau de propriétés.
 
 - **Accrochage**, par priorité : point existant de l'esquisse (extrémité ▢, centre ⊕, point
   isolé ◇) à moins de ~10 px → contrainte `Coincident` ; sinon nœud de la grille mineure
@@ -610,8 +645,10 @@ clics). Les touches simples sont ignorées pendant la saisie dans un champ.
   l'esquisse passe en orange si elle est sur-contrainte. Les contraintes manquantes sont
   suggérées dans le panneau de propriétés (voir « Esquisse sélectionnée » ci-dessus) et
   par `sketch.status` (champ `suggestions`).
-- **Sans souris** : tout passe par les opérations du registre (`sketch.draw`,
-  `sketch.drag_point`, et les opérations élémentaires `sketch.add_*`), utilisables depuis
+- **Sans souris** : tout passe par les opérations du registre (`sketch.draw` — avec
+  `dimensions` pour les valeurs tapées —, `sketch.drag_point`, `sketch.dimension`,
+  `sketch.dimension.place`, `sketch.set_driven`, `sketch.constrain`, `sketch.delete`, et
+  les opérations élémentaires `sketch.add_*`), utilisables depuis
   la palette, un script ou tout client du registre ; par exemple, paramètres de
   `sketch.draw` pour le premier segment de la capture ci-dessus (le point 6 est le coin
   supérieur droit du rectangle de démonstration) :
@@ -641,7 +678,10 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`),
 `poncelet-assemblage.png` (`--demo-assembly --show '3d:sketch=Axe1'`),
 `poncelet-esquisse-suggestions.png` (`--show '3d:exec=sketch.create{"name":"Esquisse2"};exec=sketch.add_line{"sketch":"Esquisse2","start":[0,60],"end":[40,60.4]};exec=sketch.add_line{"sketch":"Esquisse2","start":[40,60.4],"end":[40.2,80]};sketch=Esquisse2'`),
-`poncelet-masse.png` (`--show '3d:sketch=Conge1'`). Toutes avec `--demo --size 1280x800`
+`poncelet-masse.png` (`--show '3d:sketch=Conge1'`),
+`poncelet-saisie-dynamique.png` (`--show 'draw:rectangle:-34,-12;-8,-26:28|14'`),
+`poncelet-esquisse-cotee.png` (sans `--demo` : `--show '3d:exec=core.parameter.set{"name":"entraxe","value":"50 mm"};exec=sketch.create{"name":"Plaque"};exec=sketch.draw{"sketch":"Plaque","shape":{"rectangle":{"corner":[0,0],"opposite":[80,50]}},"dimensions":[{"kind":"width","value":"80"},{"kind":"height","value":"50"}]};exec=sketch.constrain{"sketch":"Plaque","kind":"fix","entities":[0]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[15,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[65,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"horizontal","value":"15","at":[7,12]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"vertical","value":"25","at":[8,8]};exec=sketch.dimension{"sketch":"Plaque","entities":[12,14],"kind":"horizontal","value":"entraxe","at":[40,40]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,14],"kind":"vertical","value":"25","at":[58,10]};exec=sketch.dimension{"sketch":"Plaque","entities":[14,5],"driven":true,"at":[73,12]};edit=Plaque'`).
+Toutes avec `--demo --size 1280x800`
 sauf mention contraire, `--screenshot <fichier>` sous `xvfb-run` ;
 `poncelet-apercu-operation.png` : `--show 'sketch.add_circle{"sketch":"Profil","center":[62,20],"radius":"4 mm"}!preview'`,
 `poncelet-palette-dark.png` : `--theme dark --show palette`.
@@ -661,7 +701,12 @@ GUSTAVE_SKIP_GUI_TESTS=1 cargo test          # sans les tests sous Xvfb
 
 - `poncelet` (tests du binaire) : l'atelier dans un contexte egui sans fenêtre, piloté par
   des événements souris/clavier synthétiques (clics, clic droit, Échap, glisser d'un point)
-  sur un vrai hôte de document.
+  sur un vrai hôte de document ; esquisse : rectangle 40 × 20 tapé au clavier → deux cotes
+  pilotantes en une étape, double-clic sur une cote → géométrie déplacée en une étape,
+  cote liée au paramètre `Longueur` qui suit sa modification, cote sur-contraignante
+  proposée en cote de référence, sélection par fenêtre / capture, Maj+clic, Suppr
+  multiple en une étape, Entrée / Échap → « Terminer l'esquisse », sessions identiques
+  octet pour octet.
 - `poncelet-app/tests/screenshot.rs` : lance `poncelet --screenshot` sous `xvfb-run`
   (ignoré si absent), en wgpu puis en glow, et vérifie que le PNG existe, n'est pas uniforme
   et que le thème sombre est plus sombre que le clair ; un second test rend un tracé scripté

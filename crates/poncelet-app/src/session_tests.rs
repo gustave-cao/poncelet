@@ -1071,3 +1071,65 @@ fn sketch_suggestions_and_body_mass_reach_the_properties_panel() {
         matches!(out.get("material"), Some(gustave_document::Value::Text(t)) if t == "aluminium-6061")
     );
 }
+
+fn press(app: &mut App, key: egui::Key) {
+    app.frame(vec![Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    app.frame(Vec::new());
+}
+
+#[test]
+fn sketch_mode_deletes_entities_not_the_sketch_and_finishes_from_the_keyboard() {
+    let mut host = plate_host();
+    host.execute(
+        "sketch.create",
+        json!({"name": "Croquis"}),
+        ExecOptions::default(),
+    )
+    .expect("sketch");
+    let r = host
+        .execute(
+            "sketch.draw",
+            json!({"sketch": "Croquis", "shape": {"rectangle": {"corner": [0, 0], "opposite": [30, 20]}}}),
+            ExecOptions::default(),
+        )
+        .expect("draw")
+        .result;
+    let line = r["entities"][0].as_u64().expect("line") as u32;
+    let mut app = App::new(host);
+    let id = app
+        .shell
+        .host()
+        .doc()
+        .by_name("Croquis")
+        .expect("sketch")
+        .id;
+    app.shell.request(gustave_shell::ShellRequest::Select(
+        gustave_shell::Selection {
+            object: Some(id.to_string()),
+            entity: Some(line),
+        },
+    ));
+    app.frame(Vec::new());
+    // L : outil Ligne, mode esquisse ; Échap : retour à la sélection, toujours en esquisse.
+    press(&mut app, egui::Key::L);
+    assert!(app.wb().in_sketch());
+    press(&mut app, egui::Key::Escape);
+    assert!(app.wb().in_sketch());
+    // Suppr : la ligne sélectionnée est supprimée (une étape), pas l'esquisse.
+    let undo = app.shell.host().doc().undo_labels().len();
+    press(&mut app, egui::Key::Delete);
+    let doc = app.shell.host().doc();
+    assert!(doc.by_name("Croquis").is_some(), "the sketch is kept");
+    assert_eq!(doc.undo_labels().len(), undo + 1, "{:?}", doc.undo_labels());
+    let s = gustave_sketch_tools::sketch_of(doc, "Croquis").expect("sketch");
+    assert!(s.entity(gustave_sketch::EntityId(line)).is_none());
+    // Échap sans rien en cours : « Terminer l'esquisse », retour à la vue 3D.
+    press(&mut app, egui::Key::Escape);
+    assert!(!app.wb().in_sketch());
+}
