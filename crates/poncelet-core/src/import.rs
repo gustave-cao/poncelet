@@ -142,7 +142,7 @@ impl Engine {
     }
 }
 
-fn hash_json(h: &mut StableHasher, v: &serde_json::Value) {
+pub(crate) fn hash_json(h: &mut StableHasher, v: &serde_json::Value) {
     match v {
         serde_json::Value::Null => {
             h.str("n");

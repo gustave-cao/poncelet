@@ -2,8 +2,8 @@
 //! ([`gustave_shell::Workbench::dialog_form`]): construction planes / axes / points,
 //! extrusion (extents, draft, sketch plane), shell, hole wizard (every thread family for
 //! tapped holes), threads (`design.thread`), part check with its thread list and pairing
-//! (`design.check`, `design.thread.check`), linear / circular patterns, mirror and
-//! feature deletion.
+//! (`design.check`, `design.thread.check`), linear / circular patterns, mirror, feature
+//! deletion, and the assembly dialogs (part insertion, mates picked in the 3D view).
 //!
 //! Conception : le dialogue reste celui du shell (aperçu à blanc sur le worker, « le
 //! dernier gagne », fantôme dans la vue 3D, liste des changements, confirmation des
@@ -46,6 +46,8 @@ pub const DEDICATED: &[&str] = &[
     "design.thread",
     "design.check",
     "design.thread.check",
+    "design.mate",
+    "design.occurrence.insert",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -91,6 +93,9 @@ pub struct FormCx<'a> {
     pub pair: &'a mut [String; 2],
     /// Requests to the shell (open another dialog…), sent at the next frame.
     pub requests: &'a mut Vec<ShellRequest>,
+    /// Folder whose part files the insertion dialog lists (the document's folder, or
+    /// the current folder).
+    pub dir: Option<&'a std::path::Path>,
 }
 
 /// Field that receives the 3D clicks when the dialog of `op` opens.
@@ -117,6 +122,13 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
             }
         }
         "design.mirror" => "plane",
+        "design.mate" => {
+            if params["first"]["occurrence"].is_string() {
+                "second"
+            } else {
+                "first"
+            }
+        }
         "design.pattern" => match params.get("pattern").and_then(Json::as_str) {
             Some("circular") => "axis",
             _ => "direction",
@@ -556,6 +568,8 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.thread" => changed |= thread_form(ui, params, cx),
         "design.check" => changed |= check_form(ui, params, cx),
         "design.thread.check" => changed |= pair_form(ui, params, cx),
+        "design.mate" => changed |= mate_form(ui, params, cx),
+        "design.occurrence.insert" => changed |= insert_form(ui, params, cx),
         _ => {}
     }
     if !changed {
@@ -1614,6 +1628,158 @@ fn delete_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed
 }
 
+// ------------------------------------------------------------------ assemblies
+
+/// Datums of the part of an occurrence (construction geometry, hole frames and axes,
+/// thread axes), from the `datums` output of its component.
+fn part_datums(doc: &Document, occurrence: &str) -> Vec<String> {
+    use gustave_document::Value;
+    let Some(Value::Ref(c)) = doc
+        .by_name(occurrence)
+        .and_then(|o| o.props.get("component"))
+    else {
+        return Vec::new();
+    };
+    match doc.outputs(*c).and_then(|o| o.get("datums")) {
+        Some(Value::List(l)) => l
+            .iter()
+            .filter_map(|v| match v {
+                Value::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// One side of a mate: occurrence and face (picked in the 3D view) or datum of the part.
+fn mate_side(ui: &mut Ui, cx: &mut FormCx<'_>, label: Msg, params: &mut Json, key: &str) -> bool {
+    field_label(ui, label.text());
+    let side = params.get(key).cloned().unwrap_or(Json::Null);
+    let occ = side["occurrence"].as_str().unwrap_or("").to_string();
+    let entity = side["face"]
+        .as_str()
+        .or_else(|| side["datum"].as_str())
+        .unwrap_or("");
+    ui.horizontal_wrapped(|ui| {
+        if occ.is_empty() {
+            controls::muted(ui, Msg::PickNone.text());
+        } else {
+            let text = format!("{occ} · {entity}");
+            controls::mono(ui, short(&text, 40)).on_hover_text(&text);
+        }
+    });
+    let mut changed = false;
+    picker_toggle(ui, key, cx.active);
+    if !occ.is_empty() {
+        let datums = part_datums(cx.doc, &occ);
+        if !datums.is_empty() {
+            let mut opts: Vec<(&str, &str)> = vec![("", "—")];
+            opts.extend(datums.iter().map(|d| (d.as_str(), d.as_str())));
+            let mut v = json!({"d": side["datum"].as_str().unwrap_or("")});
+            if combo(
+                ui,
+                &format!("mate-datum-{key}"),
+                Msg::FieldDatum,
+                &mut v,
+                "d",
+                &opts,
+                "",
+            ) {
+                let d = v["d"].as_str().unwrap_or("");
+                if !d.is_empty() {
+                    set(params, key, json!({"occurrence": occ, "datum": d}));
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
+fn mate_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    use crate::model::{MATE_KINDS, mate_label};
+    let opts: Vec<(&str, &str)> = MATE_KINDS.iter().map(|k| (*k, mate_label(k))).collect();
+    let mut changed = combo(
+        ui,
+        "mate-kind",
+        Msg::FieldMateKind,
+        params,
+        "mate",
+        &opts,
+        "planar",
+    );
+    changed |= mate_side(ui, cx, Msg::FieldFirstEntity, params, "first");
+    changed |= mate_side(ui, cx, Msg::FieldSecondEntity, params, "second");
+    let kind = params
+        .get("mate")
+        .and_then(Json::as_str)
+        .unwrap_or("planar")
+        .to_string();
+    if matches!(kind.as_str(), "planar" | "revolute") {
+        changed |= expr(
+            ui,
+            cx.doc,
+            "design.mate",
+            "offset",
+            Msg::FieldOffset,
+            params,
+        );
+    }
+    if !matches!(kind.as_str(), "ball" | "fixed") {
+        changed |= checkbox(ui, Msg::FieldFlip, params, "flip", false);
+    }
+    controls::muted(ui, Msg::MatePickHint.text());
+    changed
+}
+
+/// Part files (`.gustave`, `.gustaveproj`) of a folder, sorted.
+pub fn part_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|it| {
+            it.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .is_some_and(|e| e == "gustave" || e == "gustaveproj")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let mut changed = false;
+    field_label(ui, Msg::FieldPartPath.text());
+    let mut t = text_of(params, "path");
+    if controls::text_input(ui, &mut t, "/chemin/vers/piece.gustave", f32::INFINITY).changed() {
+        set(params, "path", json!(t.trim()));
+        changed = true;
+    }
+    controls::muted(ui, Msg::PartPathHint.text());
+    if let Some(dir) = cx.dir {
+        let files = part_files(dir);
+        if !files.is_empty() {
+            field_label(ui, Msg::PartFilesNearby.text());
+            for f in files.iter().take(12) {
+                let name = f
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let path = f.display().to_string();
+                if controls::choice_item(ui, t == path, &name) {
+                    set(params, "path", json!(path));
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed |= checkbox(ui, Msg::FieldFixed, params, "fixed", false);
+    changed
+}
+
 // ------------------------------------------------------------------ 3D picks
 
 /// A click in the 3D view while a dialog is open: what was hit.
@@ -1698,6 +1864,11 @@ pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> b
                 set(params, "target", json!(p.body));
             }
         }
+        // Liaisons : une face d'une occurrence (clé d'affichage `<occurrence>/<corps>`).
+        ("first" | "second", PickedKind::Face) => match p.body.split_once('/') {
+            Some((occ, _)) => set(params, field, json!({"occurrence": occ, "face": p.name})),
+            None => return false,
+        },
         ("planes", PickedKind::Plane) => push(params, json!(p.name), 2),
         ("points", PickedKind::Point) => push(params, json!(p.name), 3),
         ("points", PickedKind::Face | PickedKind::Edge) => match ev.point {
@@ -1744,6 +1915,22 @@ mod tests {
             point: Some([1.0, 2.0, 8.0]),
             face_uv: Some([1.0, 2.0]),
         }
+    }
+
+    #[test]
+    fn mate_sides_take_faces_of_occurrences() {
+        let mut params = json!({"mate": "coaxial"});
+        let mut ev = pick(PickedKind::Face, "Axe/side[1:1]");
+        ev.picked.body = "Axe1/Axe".into();
+        assert!(apply_pick("design.mate", "first", &ev, &mut params));
+        assert_eq!(
+            params["first"],
+            json!({"occurrence": "Axe1", "face": "Axe/side[1:1]"})
+        );
+        assert_eq!(default_active("design.mate", &params), Some("second"));
+        // A face of a body of the assembly document itself is not an occurrence face.
+        ev.picked.body = "Plaque".into();
+        assert!(!apply_pick("design.mate", "second", &ev, &mut params));
     }
 
     #[test]

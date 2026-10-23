@@ -118,6 +118,8 @@ fn icon_of(kind: &str) -> Icon {
         "design.pattern" => Icon::Pattern,
         "design.mirror" => Icon::Mirror,
         "design.thread" => Icon::Thread,
+        "design.component" | "design.occurrence" => Icon::Component,
+        "design.mate" => Icon::Mate,
         _ => Icon::Object,
     }
 }
@@ -139,17 +141,21 @@ pub fn kind_label(kind: &str) -> &'static str {
         "design.pattern" => Msg::ToolPattern,
         "design.mirror" => Msg::ToolMirror,
         "design.thread" => Msg::ToolThread,
+        "design.component" => Msg::KindComponent,
+        "design.occurrence" => Msg::KindOccurrence,
+        "design.mate" => Msg::ToolMate,
         _ => return "",
     }
     .text()
 }
 
 /// Kinds that can be hidden in the 3D view (persistent `hidden` property): construction
-/// geometry, sketches and bodies (any of their features hides the whole body).
+/// geometry, sketches, assembly occurrences and bodies (any of their features hides the
+/// whole body).
 pub fn hideable(kind: &str) -> bool {
     matches!(
         kind,
-        "design.plane" | "design.axis" | "design.point" | "sketch.sketch"
+        "design.plane" | "design.axis" | "design.point" | "sketch.sketch" | "design.occurrence"
     ) || poncelet_core::is_design_kind(kind)
 }
 

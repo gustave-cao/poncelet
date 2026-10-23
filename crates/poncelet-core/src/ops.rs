@@ -587,6 +587,10 @@ struct CheckResult {
     /// Recorded threads (`design.thread`, tapped holes) and their findings (see
     /// design.thread.check); an `error` makes `ok` false.
     threads: Vec<crate::thread_ops::ThreadCheckEntry>,
+    /// Assembly problems (conflicting or redundant mates, references to repair,
+    /// refused thread pairings — see design.assembly.status); any makes `ok` false.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    assembly: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -873,15 +877,6 @@ fn state_text(doc: &Document, id: ObjectId) -> String {
     }
 }
 
-/// Merged mesh of several shapes.
-fn merged_mesh(shapes: &[(String, ObjectId, Arc<BuiltShape>)]) -> Mesh {
-    let mut mesh = Mesh::default();
-    for (_, _, sh) in shapes {
-        mesh.append(sh.solid.mesh());
-    }
-    mesh
-}
-
 fn export_format(p: &ExportParams) -> Result<&'static str, OpError> {
     let f = match &p.format {
         Some(f) => f.trim().to_ascii_lowercase(),
@@ -1054,6 +1049,7 @@ pub fn register_design_ops(r: &mut Registry) {
     crate::dressup_ops::register(r);
     crate::feature_ops::register(r);
     crate::thread_ops::register(r);
+    crate::assembly::ops::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",
@@ -1379,7 +1375,9 @@ pub fn register_design_ops(r: &mut Registry) {
          OBJ (one group per named face), binary glTF (.glb, scaled to metres), 3MF or STEP \
          (.step/.stp: AP214 by default, `step-ap242` for AP242; one B-rep solid per body, \
          planar faces rebuilt from the named faces, several bodies as an assembly; \
-         `faceted` writes FACETED_BREP). The format is inferred from the extension when \
+         `faceted` writes FACETED_BREP). In an assembly, every visible occurrence is \
+         written too (bodies placed, named `<occurrence>/<body>`; STEP: one solid each \
+         under the assembly product). The format is inferred from the extension when \
          `format` is omitted. Units: mm. Nothing is written during a dry run.",
         Risk::Write,
         vec![
@@ -1396,8 +1394,34 @@ pub fn register_design_ops(r: &mut Registry) {
         ],
         |s, p: ExportParams| {
             let format = export_format(&p)?;
-            let shapes = selected_bodies(s, p.body.as_deref())?;
-            let mesh = merged_mesh(&shapes);
+            // Corps de la pièce, puis (sans `body`) les corps des occurrences visibles
+            // d'un assemblage, placés dans le repère de l'assemblage.
+            recompute(s);
+            let occs: Vec<ObjectId> = crate::assembly::occurrences(&s.doc)
+                .into_iter()
+                .filter(|o| !crate::body::is_hidden(o) && s.doc.state(o.id) == ObjectState::Ok)
+                .map(|o| o.id)
+                .collect();
+            let mut items: Vec<(String, Mesh)> = Vec::new();
+            if p.body.is_some() || !bodies(&s.doc).is_empty() || occs.is_empty() {
+                for (b, _, sh) in selected_bodies(s, p.body.as_deref())? {
+                    items.push((b, sh.solid.mesh().clone()));
+                }
+            }
+            if p.body.is_none() {
+                for id in occs {
+                    let Some(o) = s.doc.get(id) else { continue };
+                    let data = crate::assembly::component_of(&s.doc, id).map_err(fail)?;
+                    let pose = crate::assembly::occurrence_pose(o).map_err(fail)?;
+                    for (b, m) in data.world_meshes(&pose) {
+                        items.push((format!("{}/{b}", o.name), m));
+                    }
+                }
+            }
+            let mut mesh = Mesh::default();
+            for (_, m) in &items {
+                mesh.append(m);
+            }
             let name = match &p.body {
                 Some(b) => b.clone(),
                 None => s.doc.meta.title.clone(),
@@ -1408,11 +1432,11 @@ pub fn register_design_ops(r: &mut Registry) {
                 name
             };
             let (bytes, brep_faces) = if format.starts_with("step") {
-                let solids: Vec<ExportSolid<'_>> = shapes
+                let solids: Vec<ExportSolid<'_>> = items
                     .iter()
-                    .map(|(b, _, sh)| ExportSolid {
+                    .map(|(b, m)| ExportSolid {
                         name: b,
-                        mesh: sh.solid.mesh(),
+                        mesh: m,
                         colour: None,
                     })
                     .collect();
@@ -1448,7 +1472,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 format: format.into(),
                 bytes: bytes.len(),
                 triangles: mesh.triangle_count(),
-                bodies: shapes.iter().map(|(b, _, _)| b.clone()).collect(),
+                bodies: items.iter().map(|(b, _)| b.clone()).collect(),
                 brep_faces,
             })
         },
@@ -1630,11 +1654,16 @@ pub fn register_design_ops(r: &mut Registry) {
                     .iter()
                     .all(|i| i.severity != crate::threads::check::Severity::Error)
             });
+            let assembly = crate::assembly::assembly_status(&s.doc).problems;
             Ok(CheckResult {
-                ok: errors.is_empty() && out.iter().all(|b| b.valid) && threads_ok,
+                ok: errors.is_empty()
+                    && out.iter().all(|b| b.valid)
+                    && threads_ok
+                    && assembly.is_empty(),
                 bodies: out,
                 errors,
                 threads,
+                assembly,
             })
         },
     ));

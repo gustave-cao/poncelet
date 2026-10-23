@@ -15,6 +15,9 @@
 //! - `design.plane`, `design.axis` and `design.point` objects are construction geometry
 //!   (see [`datum`]); sketches can be placed on a construction plane or on a planar face
 //!   (see [`placement`]).
+//! - `design.component`, `design.occurrence` and `design.mate` objects make a simple
+//!   assembly: parts inserted by reference, placed occurrences and mates solved by a
+//!   deterministic positioning solver, with interference detection (see [`assembly`]).
 //!
 //! Recompute converts the solved sketch geometry into kernel profiles whose segment tags
 //! are the sketch entity ids, so persistent face names such as `Extrude1/side[2:5]` do
@@ -26,6 +29,7 @@
 //! Every user-facing function is a `design.*` operation registered by
 //! [`register_design_ops`] (see [`registry`]).
 
+pub mod assembly;
 mod body;
 pub mod bodyops;
 mod cache;
@@ -108,6 +112,9 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(DatumFeature::plane());
     f.register(DatumFeature::axis());
     f.register(DatumFeature::point());
+    f.register(assembly::ComponentFeature);
+    f.register(assembly::OccurrenceFeature);
+    f.register(assembly::MateFeature);
     f.add_insert_hook("poncelet.chain", splice_into_chain);
     f
 }

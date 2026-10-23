@@ -13,6 +13,8 @@ Arguments:
 
 Options:
   --demo                 open an in-memory demo document
+  --demo-assembly        open a demo assembly (its parts are written to a temporary
+                         folder)
   --screenshot <PNG>     render a few frames, save a PNG of the window and exit
   --theme <THEME>        light | dark | high-contrast
   --lang <LANG>          fr | en
@@ -31,6 +33,8 @@ pub struct Args {
     pub path: Option<PathBuf>,
     /// Demo mode.
     pub demo: bool,
+    /// Demo assembly.
+    pub demo_assembly: bool,
     /// Screenshot output.
     pub screenshot: Option<PathBuf>,
     /// Theme override.
@@ -62,6 +66,7 @@ impl Args {
             let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} expects a value"));
             match arg.as_str() {
                 "--demo" => a.demo = true,
+                "--demo-assembly" => a.demo_assembly = true,
                 "-h" | "--help" => a.help = true,
                 "--screenshot" => a.screenshot = Some(PathBuf::from(value("--screenshot")?)),
                 "--theme" => {
@@ -94,8 +99,8 @@ impl Args {
                 }
             }
         }
-        if a.demo && a.path.is_some() {
-            return Err("--demo and PATH are mutually exclusive".into());
+        if u8::from(a.demo) + u8::from(a.demo_assembly) + u8::from(a.path.is_some()) > 1 {
+            return Err("--demo, --demo-assembly and PATH are mutually exclusive".into());
         }
         Ok(a)
     }

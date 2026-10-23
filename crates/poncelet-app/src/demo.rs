@@ -1,6 +1,7 @@
 //! In-memory demo document, built with registry operations exactly as a user (or the CLI)
 //! would: parameters, a parametric profile with a centred hole, its extrusion, a fillet
-//! of the four vertical edges, plus a free circle (under-constrained sketch).
+//! of the four vertical edges, plus a free circle (under-constrained sketch); and a demo
+//! assembly built from it (`--demo-assembly`).
 
 use gustave_api::ExecOptions;
 use gustave_document::Document;
@@ -126,6 +127,106 @@ pub fn demo_host() -> DocumentHost {
         json!({"sketch": "Fixation", "center": [-22, 20], "radius": "4 mm"}),
     );
     h
+}
+
+/// Hole face of an occurrence of the demo support: the cylindrical face whose axis
+/// passes through the centre of the plate (40, 20).
+fn hole_face(h: &mut DocumentHost, occurrence: &str, centre: [f64; 2]) -> Option<String> {
+    let r = run(
+        h,
+        "design.occurrence.entities",
+        json!({"occurrence": occurrence}),
+    );
+    r["entities"].as_array()?.iter().find_map(|e| {
+        let p = e["point"].as_array()?;
+        let (x, y) = (p.first()?.as_f64()?, p.get(1)?.as_f64()?);
+        (e["select"] == "face" && e["kind"] == "axis" && (x - centre[0]).hypot(y - centre[1]) < 0.5)
+            .then(|| e["name"].as_str().map(String::from))
+            .flatten()
+    })
+}
+
+/// Builds the demo assembly: writes the demo support and a pin (Ø12.4, slightly larger
+/// than the Ø12 holes) in `dir`, then inserts the support twice and the pin, with mates
+/// on their persistent faces: the pin coaxial in the hole of the fixed support, the
+/// second support plane on plane and coaxial on the first one (one rotation left),
+/// turned by 30°. The pin crosses the upper support: an interference.
+pub fn assembly_host(dir: &std::path::Path) -> Result<DocumentHost, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let support = dir.join("support.gustave");
+    gustave_shell::host::save(demo_host().doc(), &support)?;
+    let mut pin = new_host(Document::new("axe"));
+    run(&mut pin, "sketch.create", json!({"name": "Section"}));
+    run(
+        &mut pin,
+        "sketch.add_circle",
+        json!({"sketch": "Section", "center": [0, 0], "radius": "6.2 mm"}),
+    );
+    run(
+        &mut pin,
+        "design.extrude",
+        json!({"name": "Axe", "profile": "Section", "distance": "28 mm"}),
+    );
+    let pin_path = dir.join("axe.gustave");
+    gustave_shell::host::save(pin.doc(), &pin_path)?;
+
+    let mut h = new_host(Document::new("assemblage-demo"));
+    let path = |p: &std::path::Path| p.display().to_string();
+    run(
+        &mut h,
+        "design.occurrence.insert",
+        json!({"path": path(&support), "name": "Support1",
+               "placement": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]}}),
+    );
+    run(
+        &mut h,
+        "design.occurrence.insert",
+        json!({"path": path(&pin_path), "name": "Axe1",
+               "placement": {"origin": [40, 20, 12], "x": [1, 0, 0], "y": [0, 1, 0]}}),
+    );
+    run(
+        &mut h,
+        "design.occurrence.insert",
+        json!({"component": "support", "name": "Support2",
+               "placement": {"origin": [0, 0, 10], "x": [1, 0, 0], "y": [0, 1, 0]},
+               "rotate": {"axis": [0, 0, 1], "angle": 30, "point": [40, 20, 0]}}),
+    );
+    let hole1 = hole_face(&mut h, "Support1", [40.0, 20.0]).ok_or("no hole in Support1")?;
+    let hole2 = hole_face(&mut h, "Support2", [40.0, 20.0]).ok_or("no hole in Support2")?;
+    let pin_face = run(
+        &mut h,
+        "design.occurrence.entities",
+        json!({"occurrence": "Axe1"}),
+    )["entities"]
+        .as_array()
+        .and_then(|l| {
+            l.iter()
+                .find(|e| e["select"] == "face" && e["kind"] == "axis")
+                .and_then(|e| e["name"].as_str().map(String::from))
+        })
+        .ok_or("no cylindrical face on the pin")?;
+    run(
+        &mut h,
+        "design.mate",
+        json!({"name": "Coaxiale1", "mate": "coaxial",
+               "first": {"occurrence": "Axe1", "face": pin_face},
+               "second": {"occurrence": "Support1", "face": hole1}}),
+    );
+    run(
+        &mut h,
+        "design.mate",
+        json!({"name": "Appui1", "mate": "planar",
+               "first": {"occurrence": "Support2", "face": "Plaque/start"},
+               "second": {"occurrence": "Support1", "face": "Plaque/end"}}),
+    );
+    run(
+        &mut h,
+        "design.mate",
+        json!({"name": "Pivot1", "mate": "coaxial",
+               "first": {"occurrence": "Support2", "face": hole2},
+               "second": {"occurrence": "Support1", "face": hole1}}),
+    );
+    Ok(h)
 }
 
 #[cfg(test)]

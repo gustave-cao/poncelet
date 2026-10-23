@@ -1146,7 +1146,13 @@ pub(crate) fn register(r: &mut Registry) {
             };
             let mut reconnect = Vec::new();
             let mut blocking = Vec::new();
+            // Objets supprimés avec lui (liaisons d'une occurrence, occurrences d'un
+            // composant) : ils ne bloquent pas.
+            let plan = s.features.plan_delete(&s.doc, id)?;
             for u in s.doc.dependants(id) {
+                if plan.removed().contains(&u) {
+                    continue;
+                }
                 let Some(uo) = s.doc.get(u) else { continue };
                 let chained = is_design_kind(&uo.kind) && chain_target(uo) == Some(id);
                 // Another reference to the deleted feature (support, seeds…) blocks.
@@ -1179,7 +1185,6 @@ pub(crate) fn register(r: &mut Registry) {
                         .join(", ")
                 )));
             }
-            let plan = s.features.plan_delete(&s.doc, id)?;
             let origin = s.origin.clone();
             let mut reconnected = Vec::new();
             let prev = previous;

@@ -2,8 +2,8 @@
 
 # poncelet
 
-Poncelet, l'application de modélisation 3D paramétrique de la suite Gustave : pièces
-(aujourd'hui), assemblages et mises en plan (plus tard). Ce dépôt contient le **cœur sans
+Poncelet, l'application de modélisation 3D paramétrique de la suite Gustave : pièces et
+assemblages simples (aujourd'hui), mises en plan (plus tard). Ce dépôt contient le **cœur sans
 interface**, la **ligne de commande** et l'**application de bureau** `poncelet` (crate
 `poncelet-app`, construite sur le shell commun et le viewport 3D de `gustave-ui`, voir
 « Lancer Poncelet »).
@@ -13,15 +13,17 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
   `docs/12-IA.md`, `docs/13-FONCTIONNALITES-DIFFERENCIANTES.md` §1.2 du dépôt méta.
 - Statut : premières fonctions de pièce (extrusion, révolution, booléens, congés et
   chanfreins sur arêtes nommées, état « à réparer » et reconnexion, matériaux, propriétés
-  de masse, exports maillés et STEP, import STEP, profileur de reconstruction).
+  de masse, exports maillés et STEP, import STEP, profileur de reconstruction) et
+  assemblages simples (occurrences de pièces `.gustave`, liaisons, degrés de liberté,
+  interférences).
 
 ## Crates
 
 | Crate | Rôle |
 |---|---|
-| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, congés / chanfreins `design.fillet` / `design.chamfer` (sélections d'arêtes persistantes, état « à réparer »), géométrie de construction (`design.plane` / `design.axis` / `design.point`), coque `design.shell`, perçages normalisés `design.hole`, filetages `design.thread` (tables ISO / UN / G / R / NPT citées, cosmétiques ou modélisés), répétitions `design.pattern` / `design.mirror`, corps importés `design.import`, conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
+| `poncelet-core` | Fonctions `design.extrude` / `design.revolve` sur le document Gustave, congés / chanfreins `design.fillet` / `design.chamfer` (sélections d'arêtes persistantes, état « à réparer »), géométrie de construction (`design.plane` / `design.axis` / `design.point`), coque `design.shell`, perçages normalisés `design.hole`, filetages `design.thread` (tables ISO / UN / G / R / NPT citées, cosmétiques ou modélisés), répétitions `design.pattern` / `design.mirror`, corps importés `design.import`, assemblages simples (`design.component` / `design.occurrence` / `design.mate`, solveur de liaisons, interférences), conversion esquisse → profils, cache de formes, matériaux, opérations `design.*`. |
 | `poncelet-cli` | Binaire `poncelet-cli` : la CLI Gustave (`gustave_cli::main_with`, nom affiché `poncelet`) avec les opérations `design.*`. |
-| `poncelet-app` | Binaire `poncelet` : application de bureau — vue 3D des corps, arbre de construction avec barre de reprise, fonctions `design.*`, éditeur d'esquisses 2D. |
+| `poncelet-app` | Binaire `poncelet` : application de bureau — vue 3D des corps et des occurrences, arbre de construction avec barre de reprise, fonctions `design.*`, liaisons et glisser d'assemblage, éditeur d'esquisses 2D. |
 
 Dépendances : `gustave-core` (document, API, esquisses, CLI) et `gustave-kernel`
 (`kernel-api`, `kernel-mesh`, `kernel-step`) par chemin + version ; `serde`, `serde_json`, `schemars` —
@@ -49,9 +51,12 @@ Une pièce vit dans un document Gustave ordinaire, à côté de ses paramètres
 | `design.shell` | `target`, `faces` (sélections persistantes des faces ouvertes, éventuellement aucune = coque fermée), `thickness` |
 | `design.hole` | `target`, `face` + `support` (face plane de départ), `positions` (JSON, coordonnées dans le repère canonique de la face) ou `sketch` (points isolés d'une esquisse), `hole_type` (`simple`, `counterbore`, `countersink`, `tapped`), `size` (`M2`…`M24` ; taraudé : toute désignation de `design.thread`), `drill_practice` (taraudé : `straight` ou `taper_ream` pour Rc / NPT), `fit` (`close`/`normal`/`loose`, ISO 273), `diameter`, `extent` (`blind`/`through_all`), `depth`, `drill_point` (118° par défaut), `thread_depth`, `tolerance_class`, `hand`, `cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle`. Sorties `frame` (repère de la face d'appui centré sur le premier trou, normale sortante) et `hole_axes` (un axe par trou, dirigé vers la matière) |
 | `design.thread` | `target`, `face` (face cylindrique ou conique, sélection persistante), `designation` (`M10x1.25-6g`, `1/4-20 UNC-2A`, `G 1/2 A`, `Rc 1/2`, `1/2-14 NPT`, `PT 1/2`…) ou `standard` + `size` + `pitch` / `tpi`, `tolerance_class`, `hand`, `starts`, `kind` (`auto`/`internal`/`external`), `extent` (`full`, `length` + `length`, `up_to` + `up_to_face`, `taper_useful`), `start_offset`, `runout`, `chamfer`, `representation` (`cosmetic` par défaut / `modeled`), `profile` (`basic`/`mean`/`print`) + `clearance`, `create_taper`, `reverse`. Sorties `threads`, `thread_check`, `face_measure`, `thread_axis`, `gauge_plane` (coniques) |
-| `hidden` | Propriété commune aux fonctions, à la géométrie de construction et aux esquisses : `true` = masqué dans la vue 3D (absente = visible). Un corps est masqué par la première fonction de sa chaîne. Posée par `design.visibility.set`, enregistrée dans le document ; elle n'entre pas dans les clés de cache (masquer ne recalcule rien) |
+| `hidden` | Propriété commune aux fonctions, à la géométrie de construction, aux esquisses et aux occurrences d'assemblage : `true` = masqué dans la vue 3D (absente = visible). Un corps est masqué par la première fonction de sa chaîne. Posée par `design.visibility.set`, enregistrée dans le document ; elle n'entre pas dans les clés de cache (masquer ne recalcule rien) |
 | `design.pattern` | `target`, `pattern` (`linear` par défaut ou `circular`), `seeds` (fonctions répétées ; vide = tout le corps), `direction` / `count` / `spacing`, `direction2` / `count2` / `spacing2`, `axis` / `angle` (circulaire : tour complet réparti si `angle` est omis) |
 | `design.mirror` | `target`, `plane` (`XY`/`XZ`/`YZ` ou plan de construction) ou `face` (face plane), `seeds` (vide = tout le corps) |
+| `design.component` | Pièce insérée dans un assemblage, **par référence + copie figée** : `path` (fichier `.gustave` ou dossier `.gustaveproj`, tel que donné), `snapshot` (maillages nommés des corps, matériaux, géométrie de construction, `frame` / `hole_axes` des perçages, `thread_axis` et filetages enregistrés). Relue seulement par `design.component.reload`. Sorties `snapshot_key`, `title`, `bodies`, `datums`, `threads`, `bbox` |
+| `design.occurrence` | Une instance placée d'un composant : `component` (référence), `placement` (`{"origin": [x, y, z], "x": [..], "y": [..]}`, repère orthonormé direct), `fixed`, `hidden`. Sorties `transform`, `bbox` (monde), `volume`, `mass`, `fixed` |
+| `design.mate` | Liaison entre deux occurrences : `mate` (`fixed`, `revolute`, `slider`, `ball`, `planar`, `coaxial`), `occurrence1` / `occurrence2` (références), `entity1` / `entity2` (sélections persistantes : `{"select": "face", "id": "Plaque/end", …}` ou `{"select": "datum", "id": "Hole1.hole_axes[0]"}`), `offset` (expression), `flip`, `relative` (`fixed`, `slider`). Sorties `geometry1` / `geometry2`, `residual`, `satisfied`, `removes`, `thread_pairing` |
 | `design.import` | Corps **non paramétrique** importé d'un STEP : `mesh` (maillage fermé en JSON compact, stocké dans le document : le fichier source n'est plus nécessaire), `source`, `source_format`, `product`, `occurrence` (chemin d'assemblage), `material` ou `density` ; toujours `operation = new` |
 
 **Corps** : une fonction `new` crée un corps (qui porte son nom) ; chaque `join`, `cut`,
@@ -140,6 +145,49 @@ Contrôles et rapport :
 
 **Matériaux intégrés** (g/cm³) : acier 7,85 (par défaut), aluminium 6061 2,70, ABS 1,04,
 PLA 1,24, chêne 0,75, laiton 8,50. Un corps hérite du matériau de sa première fonction.
+
+## Assemblages simples
+
+Choix et justification : ADR-0018 du dépôt méta (`docs/adr/0018-assemblages-simples.md`).
+Un assemblage est un **document Gustave ordinaire** (enregistrement `.gustave` /
+`.gustaveproj`, diff, fusion, annulation, audit inchangés) qui contient des composants,
+des occurrences et des liaisons, éventuellement à côté de corps propres.
+
+- **Insertion** (`design.occurrence.insert`) : la pièce est chargée et recalculée, sa copie
+  figée est rangée dans un `design.component` (réutilisé si le même fichier est inséré à
+  nouveau : plusieurs occurrences partagent un composant). La première occurrence est
+  fixée. Le recalcul ne lit jamais de fichier (pur, déterministe, assemblage ouvrable sans
+  ses pièces) ; `design.component.reload` relit les fichiers en une étape d'annulation.
+- **Liaisons** : fixe (encastrement), pivot (`revolute`, axe + butée axiale), glissière
+  (`slider`, axe + orientation), rotule (`ball`, point), plan sur plan (`planar`, avec
+  `offset`), coaxiale (pivot glissant). Une entité est une **face** de la pièce par nom
+  topologique persistant (face plane → plan, cylindrique ou conique → axe) ou une
+  **référence** de la pièce : plan / axe / point de construction, `Hole1.frame`,
+  `Hole1.hole_axes[k]`, `Thread1.thread_axis`. Une référence qui disparaît après un
+  rechargement passe « à réparer » : `design.repair.list` la liste, `design.repair`
+  (clé `entity1` / `entity2`, `face` ou `datum`) la reconnecte et résout.
+- **Solveur** (`assembly::solver`, sans dépendance) : six inconnues par occurrence libre,
+  jacobien exact (nombres duaux), Levenberg–Marquardt à pas de norme minimale (ce que les
+  liaisons laissent libre ne bouge pas), pré-alignement à la création d'une liaison. Il
+  tourne **dans les opérations** (`design.mate`, `design.mate.set`,
+  `design.occurrence.move` / `drag`, `design.component.reload`, `design.repair`,
+  `design.assembly.solve`) qui écrivent les placements dans le même groupe : une
+  opération = une étape d'annulation. Déterministe au bit près (calcul séquentiel).
+- **Degrés de liberté** : `design.assembly.status` donne les ddl restants de chaque
+  occurrence (rotations / translations et leurs directions), l'état global (`fully
+  constrained`, `under-constrained`, `over-constrained`), les liaisons redondantes (qui
+  ne retirent aucun ddl) et en conflit. Une liaison incompatible avec les autres est
+  **refusée sans rien créer**, en nommant les liaisons en cause ; `design.check` reprend
+  ces problèmes.
+- **Interférences** (`design.interference`) : boîtes englobantes, puis intersection
+  booléenne exacte du noyau ; volume et épaisseur moyenne de chaque paire, contact
+  sous la tolérance (0,01 mm par défaut). Le recouvrement des filets d'une liaison qui
+  apparie deux filetages compatibles est marqué `threaded`.
+- **Filetages** : une liaison coaxiale, pivot ou glissière entre deux entités filetées
+  appelle le contrôle d'appariement (`thread_pairing` : M10 dans M10 accepté, R dans G
+  refusé…) ; un appariement refusé est un problème de l'assemblage.
+- **Export** : `design.export` écrit aussi les corps des occurrences visibles, placés et
+  nommés `<occurrence>/<corps>` (STEP : solides sous un produit d'assemblage).
 
 ## Nommage topologique persistant
 
@@ -245,8 +293,19 @@ nommant la dépendance).
 | `design.face.list` | read | Faces avec nom persistant, aire, normale, centre |
 | `design.face.resolve` | read | Retrouver une face mémorisée |
 | `design.mass_properties` | read | Volume, aire, masse, centre de gravité, inerties, boîte englobante (surcharge de matériau/densité possible) |
-| `design.check` | read | Fermé / 2-variété / orienté par corps + objets en erreur + contrôles des filetages (fonctions actives) |
-| `design.visibility.set` | write | Masquer ou réafficher des corps, de la géométrie de construction ou des esquisses (`objects`, `hidden`) : propriété `hidden` enregistrée, une étape d'annulation, rien si l'état est déjà celui demandé |
+| `design.check` | read | Fermé / 2-variété / orienté par corps + objets en erreur + contrôles des filetages (fonctions actives) + problèmes de l'assemblage |
+| `design.visibility.set` | write | Masquer ou réafficher des corps, de la géométrie de construction, des esquisses ou des occurrences (`objects`, `hidden`) : propriété `hidden` enregistrée, une étape d'annulation, rien si l'état est déjà celui demandé |
+| `design.occurrence.insert` | write | Insérer une pièce `.gustave` / `.gustaveproj` (ou une nouvelle occurrence d'un composant) : `path` ou `component`, `name`, `fixed`, `placement`, `translate`, `rotate` |
+| `design.mate` | write | Créer une liaison (`mate`, `first` / `second` = `{occurrence, face}` ou `{occurrence, datum}`, `offset`, `flip`) et résoudre ; refusée sans rien créer si elle contredit les autres |
+| `design.mate.set` | write | Changer `offset` / `flip` d'une liaison et résoudre |
+| `design.occurrence.move` | write | Nouveau placement, translation ou rotation d'une occurrence, puis résolution des liaisons |
+| `design.occurrence.drag` | write | Tirer un point saisi vers une cible : l'occurrence suit ses ddl restants (glisser de l'interface, aperçu « le dernier gagne ») |
+| `design.occurrence.fix` | write | Fixer / libérer des occurrences |
+| `design.assembly.solve` | write | Résoudre toutes les liaisons (sans effet ni historique si tout est déjà satisfait) |
+| `design.assembly.status` | read | Ddl par occurrence, état global, liaisons redondantes / en conflit / à réparer, appariements |
+| `design.component.reload` | write | Relire les pièces insérées (toutes ou une) ; références perdues « à réparer » |
+| `design.interference` | read | Paires d'occurrences en interférence (volume, épaisseur, boîte), contacts, tolérance |
+| `design.occurrence.entities` | read | Faces (nom persistant, plan / axe) et références d'une occurrence, en coordonnées monde |
 | `design.profile.check` | read | Pourquoi une esquisse ne fait pas un profil (boucle ouverte localisée, embranchement, sur-contrainte…) |
 | `design.body.list`, `design.material.list` | read | Corps et matériaux |
 | `design.profile_rebuild` | read | Profileur de reconstruction : temps par objet, part, conseils |
@@ -297,6 +356,17 @@ poncelet-cli run design.chamfer -d plaque.gustaveproj \
   -p '{"edges": ["Plate/start & Plate/side[2:2]"], "distance": 2, "angle": 30, "reference_face": "Plate/start"}'
 poncelet-cli run design.repair.list -d plaque.gustaveproj
 poncelet-cli run design.repair -d plaque.gustaveproj -p '{"feature": "Fillet1", "reference": 0, "face": "Plate/end"}'
+
+# Assemblage simple : deux plaques, plan sur plan
+poncelet-cli new assemblage.gustaveproj
+poncelet-cli run design.occurrence.insert -d assemblage.gustaveproj -p '{"path": "/chemin/plaque.gustaveproj"}'
+poncelet-cli run design.occurrence.insert -d assemblage.gustaveproj -p '{"component": "plaque"}'
+poncelet-cli run design.occurrence.entities -d assemblage.gustaveproj -p '{"occurrence": "plaque2"}'
+poncelet-cli run design.mate -d assemblage.gustaveproj -p '{"mate": "plan",
+  "first": {"occurrence": "plaque2", "face": "Plate/start"},
+  "second": {"occurrence": "plaque1", "face": "Plate/end"}}'
+poncelet-cli --json run design.assembly.status -d assemblage.gustaveproj
+poncelet-cli --json run design.interference -d assemblage.gustaveproj
 ```
 
 ## Lancer Poncelet
@@ -410,6 +480,36 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   redescendant la barre, les fonctions suivantes se recalculent par-dessus (ou passent « à
   réparer » si leurs références ont disparu).
 
+### Assemblages
+
+![Assemblage de démonstration : deux supports (plan sur plan + coaxiale, une rotation libre) et un axe trop gros, interférence en surbrillance](../../docs/captures/poncelet-assemblage.png)
+
+- **Arbre** : composants, occurrences et liaisons (icônes dédiées) ; l'infobulle d'une
+  occurrence donne « fixée » ou ses degrés de liberté restants, celle d'une liaison son
+  type, son écart et le verdict d'appariement des filetages ; une liaison en conflit est
+  en erreur, une liaison redondante en avertissement. L'œil masque une occurrence.
+- **Vue 3D** : les corps des occurrences visibles sont placés (`<occurrence>/<corps>`,
+  maillés par le fil de calcul depuis la copie figée) ; un clic sur une face donne
+  l'occurrence et le nom persistant de la face. Un bandeau résume l'état de l'assemblage
+  (contraint, ddl, problèmes, interférences).
+- **Insérer une pièce** (barre d'outils) : chemin de la pièce et liste des pièces du
+  dossier du document ; aperçu fantôme avant validation.
+- **Liaison** : type, puis deux clics sur des faces d'occurrences dans la vue (le premier
+  clic remplit la première entité, le second la seconde ; une référence de la pièce —
+  axe de perçage, axe de filetage… — se choisit dans une liste), décalage et inversion ;
+  l'aperçu fantôme montre l'occurrence déplacée par le solveur. Deux faces sélectionnées
+  avant d'ouvrir le dialogue le pré-remplissent.
+- **Déplacer** (bouton du viewport) : glisser une occurrence libre ; le point saisi suit
+  le pointeur dans le plan face à l'écran et l'occurrence suit ses ddl restants (un pivot
+  tourne, une glissière glisse). Chaque mouvement est un aperçu à blanc sur le fil de
+  calcul (« le dernier gagne », ADR-0017), le relâchement exécute
+  `design.occurrence.drag` (une étape d'annulation). Une occurrence fixée ne se glisse
+  pas (case « Fixée dans l'espace » du panneau de propriétés, qui propose aussi
+  « Recharger les pièces »).
+- **Interférences** : le volume commun des paires en interférence est dessiné en couleur
+  d'erreur, les corps concernés en arêtes (bouton « Interférences » pour l'éteindre).
+- Démonstration : `poncelet --demo-assembly` (pièces écrites dans un dossier temporaire).
+
 ### Esquisse à la souris
 
 Le comportement ci-dessous vient de `gustave-sketch-tools` (accrochage, inférence, outils)
@@ -479,7 +579,8 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-3d-plans.png` (`--show '3d:exec=design.plane{"name":"Plan1","base":"XY","distance":"25 mm"};exec=design.plane{"name":"Plan2","method":"angle","base":"YZ","axis":"Z","angle":"30 deg"};exec=design.axis{"name":"Axe1","method":"two_points","points":[[40,20,0],[40,20,10]]};exec=design.point{"name":"Point1","x":80,"y":40,"z":10};sketch=Plan1'`),
 `poncelet-filetage.png` (`--show '3d:pick=Plaque/side[13:13];op=design.thread{"face":"Plaque/side[13:13]","target":"Conge1","designation":"M14x2","representation":"modeled"}'`),
 `poncelet-percage.png` (`--show '3d:op=design.hole{"face":"Plaque/end","target":"Conge1","hole_type":"counterbore","size":"M6","positions":[[12,8],[68,8],[12,32],[68,32]],"extent":"through_all"}'`),
-`poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`).
+`poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`),
+`poncelet-assemblage.png` (`--demo-assembly --show '3d:sketch=Axe1'`).
 
 Dépendances système sous Linux/X11 : `libxkbcommon-x11-0` et `libxcb-xkb1` (winit),
 `libGL` (glow) et, pour wgpu sans GPU, `libegl1` + `libegl-mesa0` ; `xvfb` pour les tests
@@ -563,5 +664,15 @@ construits hors du fil d'interface.
   formulaire générique ; pas de matériaux ; les libellés d'historique
   (« Add circle… », « Rollback after… ») et les descriptions d'opérations restent en
   anglais.
+- Assemblages : pas de sous-assemblages (une pièce insérée ne peut pas contenir
+  d'occurrences), pas de liaisons d'engrenage / came ni de butées ; le STEP exporté ne
+  partage pas la géométrie entre occurrences (un solide placé par occurrence) ; les
+  chemins des pièces sont enregistrés tels que donnés ; une pièce modifiée n'est vue
+  qu'après `design.component.reload` ; un `core.property.set` direct sur une liaison ne
+  résout pas (`satisfied = false` jusqu'à `design.assembly.solve`). Dans l'interface,
+  les références de construction d'une pièce insérée ne sont pas dessinées (liste du
+  dialogue de liaison), le glisser ne propose pas de rotation libre explicite (il tire un
+  point) et le calcul des interférences est refait par le fil de calcul à chaque
+  changement de placement (aperçus compris).
 - Les opérations lisent le cache global : une session doit utiliser
   `poncelet_core::features()` (c'est le cas de `poncelet-cli`).

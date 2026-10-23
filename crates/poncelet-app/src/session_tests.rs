@@ -908,3 +908,84 @@ fn hidden_bodies_are_saved_and_left_out_of_the_view() {
     app.frame(Vec::new());
     assert!(!app.wb().hidden().contains(&shaft));
 }
+
+#[test]
+fn assembly_occurrences_are_shown_and_dragged_within_their_freedom() {
+    use poncelet_core::kernel_api::gustave_math::Point3;
+    let dir = std::env::temp_dir().join(format!("poncelet-asm-session-{}", std::process::id()));
+    let mut app = App::new(crate::demo::assembly_host(&dir).expect("demo assembly"));
+    // Corps placés des occurrences, nommés `<occurrence>/<corps>`.
+    let names: Vec<String> = app.wb().bodies().iter().map(|b| b.name.clone()).collect();
+    assert_eq!(names, ["Support1/Plaque", "Axe1/Axe", "Support2/Plaque"]);
+    let rows = feature_rows(app.shell.host().doc());
+    for m in ["Coaxiale1", "Appui1", "Pivot1"] {
+        assert!(
+            rows.iter()
+                .any(|r| r.name == m && r.kind == "design.mate" && r.state == RowState::Ok),
+            "{rows:?}"
+        );
+    }
+    // État et interférences calculés par le worker.
+    let a = crate::model::part_views(app.shell.host().views())
+        .and_then(|v| v.assembly.clone())
+        .expect("assembly view");
+    assert_eq!(a.status.dof, 3, "{:?}", a.status);
+    assert_eq!(a.interferences.len(), 1);
+    assert_eq!(
+        (a.interferences[0].a.as_str(), a.interferences[0].b.as_str()),
+        ("Axe1", "Support2")
+    );
+    assert_eq!(a.meshes.len(), 1);
+    assert!(a.summary().contains("Axe1"), "{}", a.summary());
+
+    // Glisser le support libre : il tourne autour de son pivot (une étape d'annulation).
+    app.shell.workbench_mut().set_move_mode(true);
+    let doc = app.shell.host().doc();
+    let s2 = doc.by_name("Support2").expect("occurrence");
+    let before = s2.props.get("placement").cloned();
+    let pose = poncelet_core::assembly::occurrence_pose(s2).expect("pose");
+    let s1_before = doc
+        .by_name("Support1")
+        .and_then(|o| o.props.get("placement").cloned());
+    let world = |x: f64, y: f64| {
+        let p = pose.apply_point(Point3::new(x, y, 10.0));
+        Vec3::new(p.x, p.y, p.z)
+    };
+    let mesh = app.wb().bodies()[2].mesh.clone();
+    let top = mesh.face_index("Plaque/end").expect("top face");
+    let spots: Vec<Vec3> = (0..16)
+        .map(|i| world(60.0 + i as f64, 8.0 + f64::from(i % 4) * 7.0))
+        .collect();
+    let from = app
+        .find_spot(&spots, Element::Face(top))
+        .expect("visible top face of Support2");
+    let undo = app.shell.host().doc().undo_labels().len();
+    let yaw = app.wb().view().camera.yaw;
+    app.drag(from, from + vec2(-70.0, 90.0));
+    assert_eq!(
+        app.wb().view().camera.yaw,
+        yaw,
+        "the drag moved the occurrence, not the camera"
+    );
+    let doc = app.shell.host().doc();
+    assert_eq!(doc.undo_labels().len(), undo + 1, "{:?}", toast_texts(&app));
+    let s2 = doc.by_name("Support2").expect("occurrence");
+    assert_ne!(s2.props.get("placement").cloned(), before);
+    assert_eq!(
+        doc.by_name("Support1")
+            .and_then(|o| o.props.get("placement").cloned()),
+        s1_before,
+        "the fixed support does not move"
+    );
+    // Toujours sur son pivot : les liaisons restent satisfaites.
+    let status = poncelet_core::assembly::assembly_status(doc);
+    assert!(
+        status
+            .mates
+            .iter()
+            .all(|m| m.state == "ok" && m.residual_mm < 1e-6),
+        "{:?}",
+        status.mates
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

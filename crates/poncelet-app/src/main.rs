@@ -135,6 +135,14 @@ fn config(renderer: String) -> ShellConfig {
             tool(Icon::Import, Msg::ToolImportStep, "design.import"),
             tool(Icon::Export, Msg::ToolExport, "design.export"),
             ToolEntry::Separator,
+            tool(
+                Icon::Component,
+                Msg::ToolInsertPart,
+                "design.occurrence.insert",
+            ),
+            tool(Icon::Mate, Msg::ToolMate, "design.mate"),
+            tool(Icon::Check, Msg::ToolInterference, "design.interference"),
+            ToolEntry::Separator,
             tool(Icon::Parameter, Msg::ToolParameter, "core.parameter.set"),
             tool(Icon::Check, Msg::ToolCheck, "design.check"),
         ],
@@ -163,6 +171,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         h
+    } else if args.demo_assembly {
+        let dir = std::env::temp_dir().join(format!("poncelet-assemblage-{}", std::process::id()));
+        match demo::assembly_host(&dir) {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("poncelet: demo assembly: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
     } else if args.demo {
         demo::demo_host()
     } else {

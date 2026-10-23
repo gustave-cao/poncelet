@@ -27,11 +27,16 @@ fn skip() -> bool {
 
 /// Runs poncelet in screenshot mode and returns the decoded image.
 fn screenshot(out: &Path, extra: &[&str]) -> image::RgbaImage {
+    screenshot_of("--demo", out, extra)
+}
+
+/// Runs poncelet in screenshot mode on a demo (`--demo`, `--demo-assembly`).
+fn screenshot_of(demo: &str, out: &Path, extra: &[&str]) -> image::RgbaImage {
     let _ = std::fs::remove_file(out);
     let mut cmd = Command::new("xvfb-run");
     cmd.args(["-a", "-s", "-screen 0 1280x800x24"])
         .arg(env!("CARGO_BIN_EXE_poncelet"))
-        .args(["--demo", "--size", "1024x700", "--screenshot"])
+        .args([demo, "--size", "1024x700", "--screenshot"])
         .arg(out)
         .args(extra)
         .stdout(Stdio::piped())
@@ -135,6 +140,39 @@ fn ghost_preview_is_rendered() {
     assert!(
         after > before + 150,
         "ghost colour pixels: {before} without, {after} with the tool"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Strongly red pixels (interference highlight).
+fn count_red(img: &image::RgbaImage) -> usize {
+    img.pixels()
+        .filter(|p| p[0] > 120 && (p[1] as i32) < 90 && (p[2] as i32) < 90)
+        .count()
+}
+
+#[test]
+fn assembly_interference_is_highlighted() {
+    if skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("poncelet-asm-shot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let shown = screenshot_of(
+        "--demo-assembly",
+        &dir.join("asm.png"),
+        &["--theme", "light"],
+    );
+    // Sans l'axe (masqué), plus d'interférence à surligner.
+    let hidden = screenshot_of(
+        "--demo-assembly",
+        &dir.join("asm-hidden.png"),
+        &["--theme", "light", "--show", "3d:hide=Axe1"],
+    );
+    let (with, without) = (count_red(&shown), count_red(&hidden));
+    assert!(
+        with > without + 800,
+        "red pixels: {with} with the interference, {without} without"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

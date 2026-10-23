@@ -193,7 +193,9 @@ pub fn repair_list(s: &mut Session, feature: Option<&str>) -> Result<RepairList,
     let list: Vec<Object> = s
         .doc
         .objects()
-        .filter(|o| !reference_keys(o).is_empty() && !o.suppressed)
+        .filter(|o| {
+            (!reference_keys(o).is_empty() || o.kind == crate::assembly::MATE_KIND) && !o.suppressed
+        })
         .filter(|o| feature.is_some() || !s.doc.is_rolled_back(o.id))
         .filter(|o| feature.is_none_or(|f| o.name == f))
         .cloned()
@@ -209,6 +211,13 @@ pub fn repair_list(s: &mut Session, feature: Option<&str>) -> Result<RepairList,
     for o in list {
         let (state, message) = state_of(s, o.id);
         let (mut resolved, mut lost) = (Vec::new(), Vec::new());
+        if o.kind == crate::assembly::MATE_KIND {
+            // Références d'une liaison : faces ou repères des pièces insérées.
+            if let Ok((r, l)) = crate::assembly::mate::mate_references(&s.doc, &o) {
+                resolved = r;
+                lost = l;
+            }
+        }
         for (key, support) in reference_keys(&o) {
             let Some(support) = support else { continue };
             let Ok(target) = shape(s, support) else {
@@ -261,6 +270,9 @@ struct RepairParams {
     /// New vertex (persistent name), for a `vertex` reference.
     #[serde(default)]
     vertex: Option<String>,
+    /// New datum of the part (mates: construction geometry, `Hole1.hole_axes[0]`…).
+    #[serde(default)]
+    datum: Option<String>,
     /// Remove the reference instead of replacing it.
     #[serde(default)]
     remove: bool,
@@ -561,6 +573,9 @@ pub(crate) fn register(r: &mut Registry) {
         |s, p: RepairParams| {
             recompute(s);
             let o = s.doc.resolve(&p.feature)?.clone();
+            if o.kind == crate::assembly::MATE_KIND {
+                return repair_mate(s, &o, &p);
+            }
             let keys = reference_keys(&o);
             if keys.is_empty() {
                 return Err(fail(format!(
@@ -646,6 +661,72 @@ pub(crate) fn register(r: &mut Registry) {
             })
         },
     ));
+}
+
+/// `design.repair` on a mate: the reference of `entity1` / `entity2` is replaced by a
+/// face or a datum of the occurrence's part, then the placements are solved again (one
+/// undo step).
+fn repair_mate(s: &mut Session, o: &Object, p: &RepairParams) -> Result<RepairResult, OpError> {
+    let key = match p.key.as_deref() {
+        Some(k @ ("entity1" | "entity2")) => k.to_string(),
+        Some(k) => {
+            return Err(fail(format!(
+                "`{}` has no reference property `{k}` (a mate has `entity1` and `entity2`)",
+                o.name
+            )));
+        }
+        None => {
+            let (_, lost) = crate::assembly::mate::mate_references(&s.doc, o).map_err(fail)?;
+            lost.first()
+                .map_or_else(|| "entity1".to_string(), |l| l.key.clone())
+        }
+    };
+    if p.remove || p.edge.is_some() || p.vertex.is_some() {
+        return Err(fail(
+            "a mate reference is a face or a datum of the part: give `face` or `datum`",
+        ));
+    }
+    let occ_key = if key == "entity1" {
+        "occurrence1"
+    } else {
+        "occurrence2"
+    };
+    let occ = match o.props.get(occ_key) {
+        Some(Value::Ref(id)) => *id,
+        _ => return Err(fail(format!("`{}` has no `{occ_key}`", o.name))),
+    };
+    let data = crate::assembly::component_of(&s.doc, occ).map_err(fail)?;
+    let sel = crate::assembly::mate::capture_entity(&data, p.face.as_deref(), p.datum.as_deref())
+        .map_err(fail)?;
+    let json = serde_json::to_value(vec![&sel]).map_err(fail)?;
+    let id = o.id;
+    let origin = s.origin.clone();
+    let features = &s.features;
+    let label = format!("Repair {}", o.name);
+    s.doc.group(label.clone(), origin.clone(), |doc| {
+        doc.transact(label.clone(), origin.clone(), |t| {
+            t.set(id, &key, Some(Value::Json(json)))
+        })?;
+        doc.recompute(features);
+        let sol = crate::assembly::solve_document(doc, None);
+        if !sol.moved.is_empty() {
+            doc.transact(label, origin, |t| {
+                for (oid, pose) in &sol.moved {
+                    t.set(*oid, "placement", Some(Value::Json(pose.to_json())))?;
+                }
+                Ok::<_, gustave_document::DocError>(())
+            })?;
+            doc.recompute(features);
+        }
+        Ok::<_, OpError>(())
+    })?;
+    let (state, message) = state_of(s, id);
+    Ok(RepairResult {
+        feature: o.name.clone(),
+        references: vec![sel],
+        state,
+        message,
+    })
 }
 
 /// Properties of a feature holding persistent references, with the body feature they

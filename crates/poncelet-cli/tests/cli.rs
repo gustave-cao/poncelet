@@ -534,3 +534,85 @@ fn threads_from_the_command_line() {
     assert_eq!(report["result"]["families"][0]["id"], "g");
     poncelet(&["check", "-d", d]);
 }
+
+#[test]
+fn simple_assembly_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let part = dir.path().join("plaque.gustave");
+    let p = part.to_str().expect("utf8");
+    poncelet(&["new", p]);
+    poncelet(&[
+        "run",
+        "design.plate",
+        "-d",
+        p,
+        "-p",
+        r#"{"width":60,"height":40,"thickness":"8 mm","hole_diameter":"6.5 mm"}"#,
+    ]);
+    let asm = dir.path().join("assemblage.gustaveproj");
+    let d = asm.to_str().expect("utf8");
+    let run = |op: &str, params: &str| json(&["run", op, "-d", d, "-p", params]);
+    poncelet(&["new", d]);
+    let ops = poncelet(&["ops", "list"]);
+    for op in [
+        "design.occurrence.insert",
+        "design.mate",
+        "design.assembly.status",
+        "design.interference",
+        "design.component.reload",
+    ] {
+        assert!(ops.contains(op), "{op} missing");
+    }
+    let path_json = serde_json::to_string(p).expect("json");
+    run(
+        "design.occurrence.insert",
+        &format!(r#"{{"path":{path_json}}}"#),
+    );
+    run(
+        "design.occurrence.insert",
+        r#"{"component":"plaque","translate":[0,0,30]}"#,
+    );
+    let ents = run("design.occurrence.entities", r#"{"occurrence":"plaque2"}"#);
+    assert!(
+        ents["result"]["entities"]
+            .as_array()
+            .expect("entities")
+            .iter()
+            .any(|e| e["name"] == "Plate/end" && e["kind"] == "plane"),
+        "{ents}"
+    );
+    let m = run(
+        "design.mate",
+        r#"{"mate":"plan","first":{"occurrence":"plaque1","face":"Plate/end"},"second":{"occurrence":"plaque2","face":"Plate/start"}}"#,
+    );
+    assert_eq!(m["result"]["mate"], "planar", "{m}");
+    let st = run("design.assembly.status", "{}");
+    let occ = &st["result"]["occurrences"][1];
+    assert_eq!(occ["name"], "plaque2");
+    assert_eq!(occ["dof"], 3, "{st}");
+    let itf = run("design.interference", "{}");
+    assert!(
+        itf["result"]["interferences"]
+            .as_array()
+            .expect("list")
+            .is_empty(),
+        "{itf}"
+    );
+    // The plates rest on each other: the second one starts at the top of the first.
+    let ents = run("design.occurrence.entities", r#"{"occurrence":"plaque2"}"#);
+    let start = ents["result"]["entities"]
+        .as_array()
+        .expect("entities")
+        .iter()
+        .find(|e| e["name"] == "Plate/start")
+        .expect("start face");
+    assert!(
+        (start["point"][2].as_f64().expect("z") - 8.0).abs() < 1e-9,
+        "{start}"
+    );
+    assert!(
+        (start["direction"][2].as_f64().expect("z") + 1.0).abs() < 1e-9,
+        "{start}"
+    );
+    poncelet(&["check", "-d", d]);
+}

@@ -60,6 +60,10 @@ pub enum SelectKind {
     Face,
     /// A vertex (`id` = its faces joined by `&`), for construction points.
     Vertex,
+    /// Construction geometry or a geometric output of a part inserted in an assembly
+    /// (`id` = `Axis1`, `Plane2`, `Hole1.frame`, `Hole1.hole_axes[0]`,
+    /// `Thread1.thread_axis`), referenced by a mate.
+    Datum,
 }
 
 /// A persistent edge selection stored in the `edges` property of a fillet / chamfer.
@@ -239,6 +243,7 @@ impl SelectionError {
                                 SelectKind::Edge => "edge",
                                 SelectKind::Face => "face",
                                 SelectKind::Vertex => "vertex",
+                                SelectKind::Datum => "datum",
                             },
                             l.index,
                             l.id,
@@ -258,6 +263,7 @@ impl SelectionError {
                             SelectKind::Edge => "edge",
                             SelectKind::Face => "face",
                             SelectKind::Vertex => "vertex",
+                            SelectKind::Datum => "datum",
                         },
                     )
                 });
@@ -290,9 +296,9 @@ pub fn resolve_selections(
     let mut lost = Vec::new();
     for (i, sel) in selections.iter().enumerate() {
         let r = match sel.select {
-            SelectKind::Vertex => {
+            SelectKind::Vertex | SelectKind::Datum => {
                 return Err(SelectionError::Invalid(format!(
-                    "reference #{i} `{}` is a vertex, not an edge or a face",
+                    "reference #{i} `{}` is a vertex or a datum, not an edge or a face",
                     sel.id
                 )));
             }

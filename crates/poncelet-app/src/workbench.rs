@@ -27,9 +27,10 @@ use crate::datums::{
 };
 use crate::dialogs::{FormCx, PickEvent, ThreadFace};
 use crate::model::{
-    BodyView, FeatureRow, MeshCache, RowState, bar_index, body_of_feature, body_views,
-    face_role_label, feature_rows, gauge_lines, ghost_bodies, hidden_bodies, hidden_ids,
-    part_views, recorded_threads, rollback_params, sketch_lines, thread_faces, visibility_params,
+    AssemblyView, BodyView, FeatureRow, MeshCache, RowState, assembly_rows, bar_index,
+    body_of_feature, body_views, face_role_label, feature_rows, gauge_lines, ghost_bodies,
+    hidden_bodies, hidden_ids, occurrence_of_key, part_views, recorded_threads, rollback_params,
+    sketch_lines, thread_faces, visibility_params,
 };
 use crate::params_panel::ParamTable;
 use crate::present::PonceletPresenter;
@@ -40,7 +41,9 @@ use gustave_api::ExecOptions;
 use gustave_design_tokens::typography;
 use gustave_document::{Document, ObjectId};
 use gustave_shell::doc_view::value_text;
-use gustave_shell::{ObjectPresenter, Selection, ShellRequest, ViewportContext, Workbench};
+use gustave_shell::{
+    ObjectPresenter, PreviewKind, Selection, ShellRequest, ViewportContext, Workbench,
+};
 use gustave_viewport::{
     CubeLabels, Element, Highlight, ItemStyle, Pick, Projection, Scene, SceneItem, StandardView,
     Vec3, ViewStyle, Viewport3d,
@@ -198,6 +201,28 @@ pub struct PonceletWorkbench {
     params_tab: bool,
     /// Parameter table.
     params: ParamTable,
+    /// Folder of the document (part files listed by the insertion dialog).
+    doc_dir: Option<std::path::PathBuf>,
+    /// « Move » mode: a primary drag on a free occurrence drags it.
+    move_mode: bool,
+    /// Interferences of the assembly not drawn.
+    hide_interferences: bool,
+    /// Occurrence being dragged.
+    drag: Option<OccurrenceDrag>,
+}
+
+/// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
+/// worker at every move — the last request wins — and executed once on release).
+#[derive(Debug, Clone)]
+struct OccurrenceDrag {
+    /// Occurrence.
+    occurrence: String,
+    /// Grabbed point (world).
+    grab: Vec3,
+    /// Normal of the drag plane (towards the eye at the press).
+    normal: Vec3,
+    /// Last requested parameters.
+    last: Option<Json>,
 }
 
 fn rgba(c: gustave_design_tokens::Rgba) -> [u8; 4] {
@@ -225,6 +250,11 @@ impl PonceletWorkbench {
     /// Shows the parameter table instead of the tree.
     pub fn show_parameters(&mut self, on: bool) {
         self.params_tab = on;
+    }
+
+    /// « Move » mode of the assembly (a drag on a free occurrence moves it).
+    pub fn set_move_mode(&mut self, on: bool) {
+        self.move_mode = on;
     }
 
     /// The 3D viewport (camera, renderer).
@@ -511,6 +541,10 @@ impl PonceletWorkbench {
         if op == "design.hole" && field == "face" {
             self.active_field = Some((op.clone(), Some("positions".into())));
         }
+        // Première entité d'une liaison choisie : le clic suivant donne la seconde.
+        if op == "design.mate" && field == "first" {
+            self.active_field = Some((op.clone(), Some("second".into())));
+        }
         self.dialog_draft = Some((op.clone(), params.clone()));
         cx.requests.push(ShellRequest::UpdateDialog {
             params,
@@ -545,6 +579,75 @@ impl PonceletWorkbench {
             right: Msg::CubeRight.text().into(),
             top: Msg::CubeTop.text().into(),
             bottom: Msg::CubeBottom.text().into(),
+        }
+    }
+
+    /// Drag of a free occurrence in « Move » mode: the grabbed point follows the pointer
+    /// on the plane facing the eye; every move previews `design.occurrence.drag` on the
+    /// worker (the last request wins), the release executes it (one undo step).
+    fn drag_occurrence(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        out: &gustave_viewport::ViewportOutput,
+        hovered: Option<String>,
+        local: impl Fn(egui::Pos2) -> (f64, f64),
+    ) {
+        const OP: &str = "design.occurrence.drag";
+        if self.view.grab
+            && self.drag.is_none()
+            && out.response.drag_started()
+            && !out.modifiers.shift
+            && let (Some(occ), Some(h)) = (hovered, self.view.hovered())
+        {
+            if cx
+                .host
+                .doc()
+                .by_name(&occ)
+                .is_some_and(poncelet_core::assembly::is_fixed)
+            {
+                cx.toasts
+                    .push(ToastKind::Warning, Msg::OccurrenceIsFixed.fmt(&[&occ]));
+            } else {
+                self.drag = Some(OccurrenceDrag {
+                    occurrence: occ,
+                    grab: h.point,
+                    normal: out.frame.back,
+                    last: None,
+                });
+            }
+        }
+        let Some(d) = self.drag.as_mut() else {
+            return;
+        };
+        if out.response.dragged()
+            && let Some(p) = out.response.interact_pointer_pos()
+        {
+            let (sx, sy) = local(p);
+            let ray = out.frame.ray(sx, sy);
+            if let Some(t) = ray.hit_plane(d.grab, d.normal) {
+                let q = ray.at(t);
+                let r = |v: f64| (v * 1000.0).round() / 1000.0;
+                let params = json!({
+                    "occurrence": d.occurrence,
+                    "grab": [d.grab.x, d.grab.y, d.grab.z],
+                    "target": [r(q.x), r(q.y), r(q.z)],
+                });
+                if d.last.as_ref() != Some(&params) {
+                    cx.host
+                        .request_preview(OP, params.clone(), PreviewKind::Interactive);
+                    d.last = Some(params);
+                }
+            }
+        }
+        if out.response.drag_stopped() || !out.response.dragged() && !out.response.drag_started() {
+            cx.host.cancel_preview();
+            if let Some(params) = d.last.take() {
+                cx.requests.push(ShellRequest::Execute {
+                    op: OP.into(),
+                    params,
+                });
+            }
+            self.drag = None;
         }
     }
 
@@ -603,6 +706,31 @@ impl PonceletWorkbench {
         {
             self.view.options.edges = !self.view.options.edges;
         }
+        // Assemblage : déplacer une occurrence, afficher les interférences.
+        if part_views(cx.host.views()).is_some_and(|v| v.assembly.is_some()) {
+            controls::vseparator(&mut child, 18.0);
+            if Button::new(Msg::MoveOccurrence.text())
+                .icon(Icon::Move)
+                .ghost()
+                .selected(self.move_mode)
+                .height(26.0)
+                .tooltip(Msg::MoveOccurrenceHint.text())
+                .show(&mut child)
+                .clicked()
+            {
+                self.move_mode = !self.move_mode;
+            }
+            if Button::new(Msg::ShowInterferences.text())
+                .ghost()
+                .selected(!self.hide_interferences)
+                .height(26.0)
+                .show(&mut child)
+                .clicked()
+            {
+                self.hide_interferences = !self.hide_interferences;
+            }
+            controls::vseparator(&mut child, 18.0);
+        }
         for (v, label) in [
             (StandardView::Iso, "Iso"),
             (StandardView::Front, Msg::CubeFront.text()),
@@ -626,6 +754,39 @@ impl PonceletWorkbench {
         self.view.options.grid = cx.prefs.show_grid;
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
+        self.doc_dir = cx
+            .host
+            .path()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .or_else(|| std::env::current_dir().ok());
+        let assembly: Option<std::sync::Arc<AssemblyView>> =
+            part_views(cx.host.views()).and_then(|v| v.assembly.clone());
+        // Glisser d'une occurrence : les corps viennent de l'aperçu à blanc du worker
+        // (« le dernier gagne »), sinon de l'état courant.
+        let dragged: Option<Vec<BodyView>> = self.drag.as_ref().and_then(|_| {
+            let o = cx.host.preview_outcome()?;
+            if o.op != "design.occurrence.drag" || o.result.is_err() {
+                return None;
+            }
+            part_views(o.views.as_ref()).map(|v| v.bodies.clone())
+        });
+        let shown: Vec<BodyView> = dragged.unwrap_or_else(|| self.bodies().to_vec());
+        // Interférences en surbrillance : corps concernés en arêtes, volumes communs en
+        // couleur d'erreur.
+        let clashing: Vec<String> = match &assembly {
+            Some(a) if !self.hide_interferences && self.drag.is_none() => a
+                .interferences
+                .iter()
+                .filter(|i| !i.threaded)
+                .flat_map(|i| {
+                    [
+                        format!("{}/{}", i.a, i.body_a),
+                        format!("{}/{}", i.b, i.body_b),
+                    ]
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         // Ghost of the open dialog's dry run (meshes computed by the worker with the
         // preview).
         match cx
@@ -648,15 +809,23 @@ impl PonceletWorkbench {
         let style = ViewStyle::from_theme(cx.theme);
         let mut scene = Scene::default();
         let replaced: &[String] = self.ghost.as_ref().map(|g| g.2.as_slice()).unwrap_or(&[]);
-        for b in self.bodies() {
+        for b in &shown {
             if self.hidden.2.contains(&b.name) {
                 continue;
             }
             let mut it = SceneItem::solid(b.name.clone(), b.mesh.clone());
-            if replaced.contains(&b.name) {
+            if replaced.contains(&b.name) || clashing.contains(&b.name) {
                 it.style = ItemStyle::Faded;
             }
             scene.items.push(it);
+        }
+        if let Some(a) = assembly.as_ref().filter(|_| !clashing.is_empty()) {
+            for (i, m) in a.meshes.iter().enumerate() {
+                let mut it = SceneItem::solid(format!("interference:{i}"), m.clone());
+                it.pickable = false;
+                it.color = Some(rgba(cx.theme.palette.danger));
+                scene.items.push(it);
+            }
         }
         for b in self.ghosts() {
             scene.items.push(SceneItem::ghost(
@@ -757,9 +926,18 @@ impl PonceletWorkbench {
         if cx.fit_requested {
             self.view.request_fit();
         }
+        // Mode « Déplacer » : un glisser sur une occurrence la déplace au lieu d'orbiter.
+        let hovered_occ = self
+            .view
+            .hovered()
+            .and_then(|h| scene.items.get(h.pick.item))
+            .and_then(|it| occurrence_of_key(cx.host.doc(), &it.key))
+            .map(String::from);
+        self.view.grab = self.move_mode && (self.drag.is_some() || hovered_occ.is_some());
         let out = self.view.show(ui, &scene, &style, &hl);
         let rect = out.rect;
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
+        self.drag_occurrence(cx, &out, hovered_occ, local);
 
         // Échap abandonne la reconnexion graphique en cours.
         if self.repair_pick.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -926,10 +1104,32 @@ impl PonceletWorkbench {
                 p.text_faint.to_egui(),
             );
         }
+        if let Some(a) = &assembly {
+            let clash = a.interferences.iter().any(|i| !i.threaded);
+            let color = if clash || !a.status.problems.is_empty() {
+                p.danger.to_egui()
+            } else {
+                p.text_muted.to_egui()
+            };
+            let galley = painter.layout(
+                a.summary(),
+                FontId::proportional(typography::SMALL),
+                color,
+                (rect.width() - 24.0).max(100.0),
+            );
+            let at = pos2(rect.left() + 12.0, rect.bottom() - 30.0 - galley.size().y);
+            let bg = Rect::from_min_size(at, galley.size()).expand(5.0);
+            painter.rect_filled(bg, 4.0, p.bg_elevated.to_egui().gamma_multiply(0.92));
+            painter.galley(at, galley, color);
+        }
         painter.text(
             pos2(rect.center().x, rect.bottom() - 12.0),
             Align2::CENTER_BOTTOM,
-            Msg::Hint3d.text(),
+            if self.move_mode {
+                Msg::MoveOccurrenceHint.text()
+            } else {
+                Msg::Hint3d.text()
+            },
             FontId::proportional(typography::CAPTION),
             p.text_muted.to_egui(),
         );
@@ -1019,6 +1219,46 @@ impl PonceletWorkbench {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn repair_list(&self) -> Option<&Json> {
         self.repair.as_ref().map(|r| &r.2)
+    }
+}
+
+/// Properties of an assembly object: « fixed » box and remaining degrees of freedom of
+/// an occurrence, reload of the part of an occurrence or a component.
+fn assembly_properties(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    o: &gustave_document::Object,
+    requests: &mut Vec<ShellRequest>,
+) {
+    use poncelet_core::assembly::{COMPONENT_KIND, OCCURRENCE_KIND, is_fixed};
+    if o.kind != OCCURRENCE_KIND && o.kind != COMPONENT_KIND {
+        return;
+    }
+    ui.add_space(6.0);
+    if o.kind == OCCURRENCE_KIND {
+        let mut fixed = is_fixed(o);
+        if controls::checkbox(ui, &mut fixed, Msg::FieldFixed.text()).changed() {
+            requests.push(ShellRequest::Execute {
+                op: "design.occurrence.fix".into(),
+                params: json!({"occurrences": [o.name], "fixed": fixed}),
+            });
+        }
+    }
+    let component = match o.props.get("component") {
+        Some(gustave_document::Value::Ref(c)) => doc.get(*c).map(|c| c.name.clone()),
+        _ => Some(o.name.clone()),
+    };
+    if let Some(c) = component
+        && Button::new(Msg::AssemblyReload.text())
+            .icon(Icon::Import)
+            .height(24.0)
+            .show(ui)
+            .clicked()
+    {
+        requests.push(ShellRequest::Execute {
+            op: "design.component.reload".into(),
+            params: json!({"component": c}),
+        });
     }
 }
 
@@ -1240,7 +1480,10 @@ impl Workbench for PonceletWorkbench {
             }
             return true;
         }
-        let rows = feature_rows(doc);
+        let mut rows = feature_rows(doc);
+        if let Some(a) = part_views(cx.host.views()).and_then(|v| v.assembly.as_ref()) {
+            assembly_rows(&mut rows, a);
+        }
         let bar = bar_index(&rows);
         let selected = cx
             .selection
@@ -1388,6 +1631,7 @@ impl Workbench for PonceletWorkbench {
             }
         }
         thread_properties(ui, doc, o);
+        assembly_properties(ui, doc, o, requests);
         let Some((_, id, list)) = self.repair.clone() else {
             return;
         };
@@ -1541,6 +1785,27 @@ impl Workbench for PonceletWorkbench {
     fn prefill(&self, op: &str, params: &mut Json, doc: &Document) -> Result<(), String> {
         let selected = gustave_shell::doc_view::selected_object(doc, &self.selection);
         match op {
+            // Liaison : type par défaut, puis les faces d'occurrences déjà sélectionnées.
+            "design.mate" => {
+                if params.get("mate").is_none() {
+                    params["mate"] = json!("planar");
+                }
+                let faces: Vec<Json> = self
+                    .picks
+                    .iter()
+                    .filter(|p| p.kind == PickedKind::Face)
+                    .filter_map(|p| {
+                        occurrence_of_key(doc, &p.body)
+                            .map(|occ| json!({"occurrence": occ, "face": p.name}))
+                    })
+                    .take(2)
+                    .collect();
+                for (key, side) in ["first", "second"].iter().zip(faces) {
+                    if params.get(*key).is_none() {
+                        params[*key] = side;
+                    }
+                }
+            }
             "design.extrude" | "design.revolve" if params.get("profile").is_none() => {
                 let sketch = selected
                     .filter(|o| o.kind == "sketch.sketch")
@@ -1702,6 +1967,7 @@ impl Workbench for PonceletWorkbench {
             thread_face,
             pair: &mut pair,
             requests: &mut pending,
+            dir: self.doc_dir.as_deref(),
         };
         let r = crate::dialogs::form(ui, op, params, &mut cx);
         self.pair = pair;

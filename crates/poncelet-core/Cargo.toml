@@ -19,13 +19,14 @@ gustave-features = { workspace = true }
 kernel-api = { workspace = true }
 kernel-mesh = { workspace = true }
 kernel-step = { workspace = true }
+# Lecture des pièces insérées dans un assemblage (`.gustave` et `.gustaveproj`).
+gustave-storage = { workspace = true }
+gustave-vcs = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
 
 [dev-dependencies]
-gustave-vcs = { workspace = true }
-gustave-storage = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

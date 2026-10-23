@@ -11,6 +11,11 @@
 
 use gustave_document::{Document, EvalContext, Object, ObjectId, ObjectState, Value};
 use gustave_viewport::{SceneLine, Vec3, ViewEdge, ViewMesh};
+use poncelet_core::assembly::{
+    AssemblyStatus, Interference, InterferenceOptions, MATE_KIND, OCCURRENCE_KIND, assembly_status,
+    component_of, interferences, occurrence_pose, occurrences,
+};
+use poncelet_core::kernel_api::Mesh;
 use poncelet_core::{
     BuiltShape, Frame, ShapeCache, SketchPlane, bodies, is_design_kind, key_from_text,
 };
@@ -283,7 +288,11 @@ pub fn rollback_params(doc: &Document, k: usize) -> Option<Json> {
 /// Display mesh of a built shape: render buffers (vertices split per face), face names
 /// and named edges (polylines of the B-rep topology the mesh approximates).
 pub fn view_mesh(shape: &BuiltShape) -> ViewMesh {
-    let mesh = shape.solid.mesh();
+    view_mesh_of(shape.solid.mesh())
+}
+
+/// Display mesh of a named kernel mesh (render buffers, face names, named edges).
+pub fn view_mesh_of(mesh: &Mesh) -> ViewMesh {
     let rb = mesh.render_buffers();
     let names: Vec<String> = mesh.faces.iter().map(ToString::to_string).collect();
     let topo = mesh.topology();
@@ -323,6 +332,8 @@ fn shape_key(doc: &Document, id: ObjectId) -> Option<u64> {
 #[derive(Default)]
 pub struct MeshCache {
     map: HashMap<(ObjectId, u64), Arc<ViewMesh>>,
+    /// Placed bodies of occurrences, keyed by `(occurrence, part body, placement key)`.
+    placed: HashMap<(ObjectId, String, u64), Arc<ViewMesh>>,
 }
 
 impl MeshCache {
@@ -353,8 +364,10 @@ impl MeshCache {
 /// ([`view_builder`]): the display meshes of its bodies.
 #[derive(Debug, Clone, Default)]
 pub struct PartViews {
-    /// Bodies with their display mesh.
+    /// Bodies with their display mesh (then the placed bodies of the occurrences).
     pub bodies: Vec<BodyView>,
+    /// Assembly state and interferences, when the document has occurrences.
+    pub assembly: Option<Arc<AssemblyView>>,
     /// `design.repair.list` of the document when a feature needs repair (computed on the
     /// worker with [`poncelet_core::repair_list`]: the repair assistant never runs an
     /// operation on the interface thread).
@@ -382,10 +395,13 @@ pub fn repair_list(doc: &Document) -> Option<Json> {
 /// shared by the current document and the previews (unchanged bodies are not re-meshed).
 pub fn view_builder() -> gustave_shell::ViewBuilder {
     let cache = std::sync::Mutex::new(MeshCache::default());
+    let assembly = std::sync::Mutex::new(AssemblyCache::default());
     Arc::new(move |doc: &Document| {
         let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+        let mut assembly = assembly.lock().unwrap_or_else(|p| p.into_inner());
         let views: gustave_shell::Views = Arc::new(PartViews {
             bodies: body_views(doc, &mut cache),
+            assembly: assembly.view(doc),
             repair: needs_repair(doc).then(|| repair_list(doc)).flatten(),
         });
         views
@@ -417,6 +433,12 @@ pub struct BodyView {
 /// repair…) shows its last valid version, so that the part stays visible while it is
 /// repaired.
 pub fn body_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
+    let mut out = part_body_views(doc, cache);
+    out.extend(occurrence_views(doc, cache));
+    out
+}
+
+fn part_body_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
     bodies(doc)
         .into_iter()
         .filter_map(|b| {
@@ -463,6 +485,253 @@ pub fn ghost_bodies(current: &[BodyView], preview: &[BodyView]) -> (Vec<BodyView
 pub fn body_of_feature(doc: &Document, id: ObjectId) -> Option<String> {
     let name = &doc.get(id)?.name;
     poncelet_core::find_body(doc, name).ok().map(|b| b.name)
+}
+
+// ---------------------------------------------------------------------- assemblies
+
+/// Separator between an occurrence and a body of its part in display keys
+/// (`Axe1/Axe`): occurrence names never contain it.
+pub const OCCURRENCE_SEP: char = '/';
+
+/// Occurrence of a display key `<occurrence>/<body>` whose occurrence exists in `doc`.
+pub fn occurrence_of_key<'a>(doc: &Document, key: &'a str) -> Option<&'a str> {
+    let (occ, _) = key.split_once(OCCURRENCE_SEP)?;
+    doc.by_name(occ)
+        .is_some_and(|o| o.kind == OCCURRENCE_KIND)
+        .then_some(occ)
+}
+
+fn hash_of(parts: &[&[u8]]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    // Clé d'affichage seulement (jamais enregistrée) : le hacheur de la bibliothèque
+    // standard suffit.
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in parts {
+        p.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Placed bodies of the visible occurrences (`<occurrence>/<body>`, tip = occurrence),
+/// meshed from the frozen copy of their part: the persistent face names of the part are
+/// kept, so a pick gives the occurrence and the face to mate.
+pub fn occurrence_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
+    let mut out = Vec::new();
+    for o in occurrences(doc) {
+        if !matches!(doc.state(o.id), ObjectState::Ok) || poncelet_core::is_hidden(o) {
+            continue;
+        }
+        let (Ok(data), Ok(pose)) = (component_of(doc, o.id), occurrence_pose(o)) else {
+            continue;
+        };
+        let placement = pose.to_json().to_string();
+        let t = pose.transform();
+        for b in data.bodies.iter().filter(|b| !b.hidden) {
+            let key = hash_of(&[
+                &data.key.to_le_bytes(),
+                placement.as_bytes(),
+                b.name.as_bytes(),
+            ]);
+            let slot = (o.id, b.name.clone(), key);
+            let mesh = match cache.placed.get(&slot) {
+                Some(m) => m.clone(),
+                None => {
+                    let m = Arc::new(view_mesh_of(&b.shape.solid.mesh().transformed(&t)));
+                    if cache.placed.len() > 256 {
+                        cache.placed.clear();
+                    }
+                    cache.placed.insert(slot, m.clone());
+                    m
+                }
+            };
+            out.push(BodyView {
+                name: format!("{}{OCCURRENCE_SEP}{}", o.name, b.name),
+                tip: o.id,
+                tip_name: o.name.clone(),
+                key,
+                mesh,
+            });
+        }
+    }
+    out
+}
+
+/// Assembly state of a document for the interface (computed on the worker).
+#[derive(Debug, Clone)]
+pub struct AssemblyView {
+    /// `design.assembly.status`.
+    pub status: AssemblyStatus,
+    /// Interfering pairs (`design.interference`), with their intersection mesh.
+    pub interferences: Vec<Interference>,
+    /// Display meshes of the intersections.
+    pub meshes: Vec<Arc<ViewMesh>>,
+}
+
+impl AssemblyView {
+    /// One-line summary for the status of the view.
+    pub fn summary(&self) -> String {
+        use gustave_widgets::Msg;
+        let s = &self.status;
+        let word = match s.status.split(':').next().unwrap_or("") {
+            "empty" => Msg::AssemblyEmpty,
+            "fully constrained" => Msg::AssemblyFullyConstrained,
+            "over-constrained" => Msg::AssemblyOverConstrained,
+            _ => Msg::AssemblyUnderConstrained,
+        };
+        let mut state = word.text().to_string();
+        if s.dof > 0 {
+            state.push_str(&format!(" · {}", Msg::AssemblyDof.fmt(&[&s.dof])));
+        }
+        if !s.problems.is_empty() {
+            state.push_str(&format!(
+                " · {}",
+                Msg::AssemblyProblems.fmt(&[&s.problems.len()])
+            ));
+        }
+        let mut text = Msg::AssemblyStatus.fmt(&[&state]);
+        let real: Vec<&Interference> = self.interferences.iter().filter(|i| !i.threaded).collect();
+        text.push_str(" · ");
+        if real.is_empty() {
+            text.push_str(Msg::AssemblyNoInterference.text());
+        } else {
+            let pairs: Vec<String> = real
+                .iter()
+                .map(|i| format!("{} ∩ {} ({:.0} mm³)", i.a, i.b, i.volume_mm3))
+                .collect();
+            text.push_str(&Msg::AssemblyInterferences.fmt(&[&real.len(), &pairs.join(", ")]));
+        }
+        text
+    }
+
+    /// Remaining degrees of freedom of an occurrence (`None`: unknown occurrence).
+    pub fn occurrence_dof(&self, name: &str) -> Option<(bool, usize)> {
+        self.status
+            .occurrences
+            .iter()
+            .find(|o| o.name == name)
+            .map(|o| (o.fixed, o.dof))
+    }
+}
+
+/// Last assembly view of the worker, reused while the occurrences, their parts and their
+/// placements do not change (interference booleans are not redone for a rename…).
+#[derive(Default)]
+pub struct AssemblyCache {
+    last: Option<(u64, Arc<AssemblyView>)>,
+}
+
+impl AssemblyCache {
+    /// Assembly view of `doc` (`None` without occurrence).
+    pub fn view(&mut self, doc: &Document) -> Option<Arc<AssemblyView>> {
+        let occs = occurrences(doc);
+        if occs.is_empty() {
+            return None;
+        }
+        // Empreinte : objets d'assemblage (propriétés, état) et clés des composants.
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        for o in doc
+            .objects()
+            .filter(|o| poncelet_core::assembly::is_assembly_kind(&o.kind))
+        {
+            parts.push(o.name.as_bytes().to_vec());
+            parts.push(format!("{:?}{:?}", o.props, doc.state(o.id)).into_bytes());
+            if let Some(out) = doc.outputs(o.id) {
+                parts.push(format!("{:?}", out.get("snapshot_key")).into_bytes());
+            }
+            parts.push(vec![
+                u8::from(doc.is_rolled_back(o.id)),
+                u8::from(o.suppressed),
+            ]);
+        }
+        let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        let key = hash_of(&refs);
+        if let Some((k, v)) = &self.last
+            && *k == key
+        {
+            return Some(v.clone());
+        }
+        let status = assembly_status(doc);
+        let report = interferences(
+            doc,
+            &InterferenceOptions {
+                visible_only: true,
+                with_meshes: true,
+                ..InterferenceOptions::default()
+            },
+        );
+        let list = report.map(|r| r.interferences).unwrap_or_default();
+        let meshes = list
+            .iter()
+            .filter(|i| !i.threaded)
+            .filter_map(|i| i.mesh.as_ref())
+            .map(|m| Arc::new(view_mesh_of(m)))
+            .collect();
+        let view = Arc::new(AssemblyView {
+            status,
+            interferences: list,
+            meshes,
+        });
+        self.last = Some((key, view.clone()));
+        Some(view)
+    }
+}
+
+/// Completes the tree rows of an assembly: mates in conflict are in error, redundant
+/// mates blocked (warning), occurrences and mates get their state in the tooltip.
+pub fn assembly_rows(rows: &mut [FeatureRow], view: &AssemblyView) {
+    use gustave_widgets::Msg;
+    for r in rows.iter_mut() {
+        if r.kind == OCCURRENCE_KIND {
+            if let Some((fixed, dof)) = view.occurrence_dof(&r.name) {
+                r.detail = Some(if fixed {
+                    Msg::AssemblyFixed.text().to_string()
+                } else {
+                    Msg::AssemblyDof.fmt(&[&dof])
+                });
+            }
+        } else if r.kind == MATE_KIND
+            && let Some(m) = view.status.mates.iter().find(|m| m.name == r.name)
+        {
+            let mut detail = format!(
+                "{} · {}",
+                mate_label(&m.mate),
+                Msg::MateResidual.fmt(&[&format!("{:.4}", m.residual_mm)])
+            );
+            if let Some(v) = m
+                .thread_pairing
+                .as_ref()
+                .and_then(|p| p["verdict"].as_str())
+            {
+                detail.push_str(&format!(" · {v}"));
+            }
+            r.detail = Some(detail);
+            if r.state == RowState::Ok {
+                let msg = m.message.clone().unwrap_or_else(|| m.state.clone());
+                match m.state.as_str() {
+                    "conflicting" => r.state = RowState::Error(msg),
+                    "redundant" => r.state = RowState::Blocked(msg),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// Mate kinds of `design.mate`, with their label.
+pub const MATE_KINDS: [&str; 6] = ["planar", "coaxial", "revolute", "slider", "ball", "fixed"];
+
+/// Label of a mate kind (`planar` → « Plan sur plan »).
+pub fn mate_label(kind: &str) -> &'static str {
+    use gustave_widgets::Msg;
+    match kind {
+        "fixed" => Msg::MateFixed,
+        "revolute" => Msg::MateRevolute,
+        "slider" => Msg::MateSlider,
+        "ball" => Msg::MateBall,
+        "planar" => Msg::MatePlanar,
+        _ => Msg::MateCoaxial,
+    }
+    .text()
 }
 
 // ---------------------------------------------------------------------- sketches
