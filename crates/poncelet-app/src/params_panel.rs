@@ -4,16 +4,19 @@
 //! real table in a wide window (tool-bar button « Paramètres »).
 //!
 //! Chaque modification est **une** opération, donc une étape d'annulation : expression
-//! ou unité → `core.parameter.set`, nom → `core.object.rename` (les expressions qui le
-//! citent sont réécrites par le cœur), commentaire → `core.property.set` (clé
+//! ou unité → `core.parameter.set`, nom → `core.parameter.rename` (les expressions qui
+//! le citent sont réécrites par le cœur), commentaire → `core.property.set` (clé
 //! `comment`), ajout → `core.parameter.set` d'un nom libre, suppression → dialogue de
-//! `core.object.delete`. Les erreurs sont dites en clair avant d'envoyer quoi que ce
-//! soit : nom invalide ou déjà pris, expression incorrecte, suppression d'un paramètre
-//! encore utilisé (avec la liste des utilisateurs).
+//! `core.parameter.delete` (un paramètre encore utilisé est remplacé par sa valeur dans
+//! chaque expression, `replace_with_value`, après avertissement). Les erreurs sont dites
+//! en clair avant d'envoyer quoi que ce soit : nom invalide ou déjà pris, expression
+//! incorrecte.
 //!
-//! « Utilisé par » vient de [`parameter_users`], une seule fonction facile à remplacer
-//! par une requête du cœur (chantier C) : index inverse des dépendances du document,
-//! complété par les expressions qui citent le nom.
+//! « Utilisé par » et les erreurs viennent de `core.parameter.list` (champ `used_by` :
+//! cote d'esquisse, propriété de fonction ou autre paramètre), calculé par le worker
+//! avec les vues du document ([`crate::model::PartViews::parameters`]) ; chaque
+//! utilisateur est cliquable (il est sélectionné). Sans ces vues (hôte sans le
+//! constructeur de vues de Poncelet), [`parameter_users`] donne les objets dépendants.
 
 use egui::Ui;
 use gustave_document::{Document, EvalContext, ObjectId, ObjectState, Value};
@@ -41,15 +44,33 @@ pub struct ParamEntry {
     pub error: Option<String>,
     /// Comment.
     pub comment: String,
-    /// Names of the objects using it.
-    pub users: Vec<String>,
+    /// Where it is used.
+    pub users: Vec<ParamUser>,
+}
+
+/// A use of a parameter (`used_by` of `core.parameter.list`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParamUser {
+    /// Object using the parameter (selected on click).
+    pub object: String,
+    /// Short label: `Esquisse1.dim_3`, `Extrusion1.distance`, another parameter.
+    pub label: String,
+}
+
+impl ParamEntry {
+    /// Labels of the users, comma-separated.
+    pub fn users_text(&self) -> String {
+        self.users
+            .iter()
+            .map(|u| u.label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// Objects that use the parameter `id`, by name, in document order: the document's
-/// reverse dependency index, plus every object whose expressions name the parameter.
-///
-/// Point d'accroche du chantier C : à remplacer par une requête du cœur quand elle
-/// existera (même signature).
+/// reverse dependency index, plus every object whose expressions name the parameter
+/// (fallback when `core.parameter.list` is not available).
 pub fn parameter_users(doc: &Document, id: ObjectId) -> Vec<String> {
     let Some(p) = doc.get(id) else {
         return Vec::new();
@@ -68,11 +89,20 @@ pub fn parameter_users(doc: &Document, id: ObjectId) -> Vec<String> {
         .collect()
 }
 
-/// Parameters of a document, in document order.
-pub fn param_entries(doc: &Document) -> Vec<ParamEntry> {
+/// Parameters of a document, in document order; `list` is `core.parameter.list` of the
+/// document (users and problems in plain language), when available.
+pub fn param_entries(doc: &Document, list: Option<&Json>) -> Vec<ParamEntry> {
+    let row = |name: &str| -> Option<&Json> {
+        list?
+            .get("parameters")?
+            .as_array()?
+            .iter()
+            .find(|r| r["name"] == name)
+    };
     doc.objects()
         .filter(|o| o.kind == "core.parameter")
-        .map(|o| ParamEntry {
+        .map(|o| (o, row(&o.name)))
+        .map(|(o, r)| ParamEntry {
             id: o.id,
             name: o.name.clone(),
             expression: match o.props.get("value") {
@@ -89,15 +119,33 @@ pub fn param_entries(doc: &Document) -> Vec<ParamEntry> {
                 .and_then(|out| out.get("value"))
                 .map(value_text)
                 .unwrap_or_default(),
-            error: match doc.state(o.id) {
-                ObjectState::Error(m) | ObjectState::Blocked(m) => Some(m),
-                _ => None,
+            error: match r.and_then(|r| r["problem"]["message"].as_str()) {
+                Some(m) => Some(m.to_string()),
+                None => match doc.state(o.id) {
+                    ObjectState::Error(m) | ObjectState::Blocked(m) => Some(m),
+                    _ => None,
+                },
             },
             comment: match o.props.get("comment") {
                 Some(Value::Text(c)) => c.clone(),
                 _ => String::new(),
             },
-            users: parameter_users(doc, o.id),
+            users: match r.and_then(|r| r["used_by"].as_array()) {
+                Some(used) => used
+                    .iter()
+                    .map(|u| ParamUser {
+                        object: u["object"].as_str().unwrap_or_default().to_string(),
+                        label: u["label"].as_str().unwrap_or_default().to_string(),
+                    })
+                    .collect(),
+                None => parameter_users(doc, o.id)
+                    .into_iter()
+                    .map(|n| ParamUser {
+                        object: n.clone(),
+                        label: n,
+                    })
+                    .collect(),
+            },
         })
         .collect()
 }
@@ -114,7 +162,7 @@ pub enum ParamEdit {
         /// Unit (`None`: none).
         unit: Option<String>,
     },
-    /// `core.object.rename`.
+    /// `core.parameter.rename` (the expressions using it are rewritten).
     Rename {
         /// Current name.
         from: String,
@@ -128,8 +176,16 @@ pub enum ParamEdit {
         /// Comment text.
         text: String,
     },
-    /// Delete (confirmation dialog).
-    Delete(String),
+    /// `core.parameter.delete` (confirmation dialog); a used parameter is replaced by
+    /// its value where it is used.
+    Delete {
+        /// Parameter name.
+        name: String,
+        /// The parameter is used (`replace_with_value`).
+        used: bool,
+    },
+    /// Select an object using the parameter (not an edit of the document).
+    Reveal(String),
 }
 
 impl ParamEdit {
@@ -143,9 +199,10 @@ impl ParamEdit {
                     None => json!({"name": name, "value": value}),
                 },
             ),
-            ParamEdit::Rename { from, to } => {
-                ("core.object.rename", json!({"object": from, "name": to}))
-            }
+            ParamEdit::Rename { from, to } => (
+                "core.parameter.rename",
+                json!({"name": from, "new_name": to}),
+            ),
             ParamEdit::Comment { name, text } if text.trim().is_empty() => (
                 "core.property.remove",
                 json!({"object": name, "key": "comment"}),
@@ -154,7 +211,11 @@ impl ParamEdit {
                 "core.property.set",
                 json!({"object": name, "key": "comment", "value": {"text": text.trim()}}),
             ),
-            ParamEdit::Delete(name) => ("core.object.delete", json!({"object": name})),
+            ParamEdit::Delete { name, used } => (
+                "core.parameter.delete",
+                json!({"name": name, "replace_with_value": used}),
+            ),
+            ParamEdit::Reveal(object) => ("", json!({"object": object})),
         }
     }
 }
@@ -217,9 +278,9 @@ enum View {
 
 impl ParamTable {
     /// Draws the compact list (tree panel tab); returns the edits made this frame.
-    pub fn show(&mut self, ui: &mut Ui, doc: &Document) -> Vec<ParamEdit> {
+    pub fn show(&mut self, ui: &mut Ui, doc: &Document, list: Option<&Json>) -> Vec<ParamEdit> {
         let mut edits = Vec::new();
-        let entries = param_entries(doc);
+        let entries = param_entries(doc, list);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             if Button::new(Msg::ParamTableTitle.text())
@@ -262,13 +323,18 @@ impl ParamTable {
     }
 
     /// Draws the wide table window when open (doc 17 E-22); returns the edits.
-    pub fn show_window(&mut self, ctx: &egui::Context, doc: &Document) -> Vec<ParamEdit> {
+    pub fn show_window(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &Document,
+        list: Option<&Json>,
+    ) -> Vec<ParamEdit> {
         let mut edits = Vec::new();
         if !self.window {
             return edits;
         }
         let mut open = true;
-        let entries = param_entries(doc);
+        let entries = param_entries(doc, list);
         egui::Window::new(Msg::ParamTableTitle.text())
             .id(egui::Id::unique("poncelet-param-table"))
             .open(&mut open)
@@ -379,13 +445,9 @@ impl ParamTable {
         w: f32,
         view: View,
     ) -> Option<ParamEdit> {
-        let others: Vec<ParamInfo> = param_entries(doc)
+        let others: Vec<ParamInfo> = crate::dialogs::param_infos(doc)
             .into_iter()
-            .filter(|p| p.id != e.id)
-            .map(|p| ParamInfo {
-                name: p.name,
-                value: p.value,
-            })
+            .filter(|p| p.name != e.name)
             .collect();
         let eval = |p: &ParsedInput| -> Result<String, String> {
             let text = match p {
@@ -470,11 +532,12 @@ impl ParamTable {
         })
     }
 
-    /// Delete button: refused with the list of users while the parameter is used.
+    /// Delete button: the confirmation dialog of `core.parameter.delete`; a used
+    /// parameter is replaced by its value where it is used (said in the tooltip).
     fn delete_button(&mut self, ui: &mut Ui, e: &ParamEntry, view: View) -> Option<ParamEdit> {
         let used = !e.users.is_empty();
         let tip = if used {
-            Msg::ParamDeleteUsed.fmt(&[&e.name, &e.users.join(", ")])
+            Msg::ParamDeleteUsed.fmt(&[&e.name, &e.users_text()])
         } else {
             Msg::ParamDelete.text().to_string()
         };
@@ -488,14 +551,23 @@ impl ParamTable {
                     .clicked()
             })
             .inner;
-        if clicked {
-            if used {
-                self.errors.insert(e.id, tip);
-            } else {
-                return Some(ParamEdit::Delete(e.name.clone()));
+        clicked.then(|| ParamEdit::Delete {
+            name: e.name.clone(),
+            used,
+        })
+    }
+
+    /// Users of a parameter as links (a click selects the object).
+    fn users_links(ui: &mut Ui, e: &ParamEntry, edits: &mut Vec<ParamEdit>) {
+        for u in &e.users {
+            if ui
+                .link(egui::RichText::new(&u.label).small())
+                .on_hover_text(Msg::ParamRevealUser.fmt(&[&u.object]))
+                .clicked()
+            {
+                edits.push(ParamEdit::Reveal(u.object.clone()));
             }
         }
-        None
     }
 
     fn status(&self, ui: &mut Ui, e: &ParamEntry) -> bool {
@@ -523,19 +595,13 @@ impl ParamTable {
         if e.users.is_empty() {
             controls::muted(ui, Msg::ParamUnused.text());
         } else {
-            let all = e.users.join(", ");
-            let shown = if all.chars().count() > 28 {
-                format!("{}…", all.chars().take(27).collect::<String>())
-            } else {
-                all.clone()
-            };
             ui.allocate_ui_with_layout(
-                egui::vec2(180.0, 20.0),
-                egui::Layout::left_to_right(egui::Align::Center),
+                egui::vec2(200.0, 20.0),
+                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                 |ui| {
-                    ui.set_min_width(180.0);
-                    ui.add(egui::Label::new(shown).truncate())
-                        .on_hover_text(all);
+                    ui.set_max_width(200.0);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    Self::users_links(ui, e, edits);
                 },
             );
         }
@@ -564,8 +630,8 @@ impl ParamTable {
                     controls::mono(ui, format!("= {}", e.value));
                 }
                 if !e.users.is_empty() {
-                    controls::muted(ui, Msg::ParamUsedBy.fmt(&[&e.users.len()]))
-                        .on_hover_text(e.users.join(", "));
+                    controls::muted(ui, Msg::ParamUsedBy.fmt(&[&e.users.len()]));
+                    Self::users_links(ui, e, edits);
                 }
             });
             if !e.comment.is_empty() {
@@ -592,7 +658,8 @@ mod tests {
     #[test]
     fn entries_and_requests() {
         let h = crate::demo::demo_host();
-        let e = param_entries(h.doc());
+        let list = crate::model::parameter_list(h.doc());
+        let e = param_entries(h.doc(), list.as_ref());
         let hauteur = e.iter().find(|p| p.name == "hauteur").expect("hauteur");
         assert_eq!(hauteur.expression, "largeur / 2");
         assert_eq!(hauteur.unit, "mm");
@@ -602,10 +669,20 @@ mod tests {
         // « largeur » est utilisé par « hauteur » (expression) : la liste le nomme.
         let largeur = e.iter().find(|p| p.name == "largeur").expect("largeur");
         assert!(
-            largeur.users.contains(&"hauteur".to_string()),
+            largeur
+                .users
+                .iter()
+                .any(|u| u.object == "hauteur" && u.label.contains("hauteur")),
             "{:?}",
             largeur.users
         );
+        // Sans la table du cœur : les objets dépendants.
+        let fallback = param_entries(h.doc(), None);
+        let largeur = fallback
+            .iter()
+            .find(|p| p.name == "largeur")
+            .expect("largeur");
+        assert!(largeur.users.iter().any(|u| u.object == "hauteur"));
         assert_eq!(free_name(h.doc()), "p1");
         let (op, p) = ParamEdit::Set {
             name: "a".into(),
@@ -618,8 +695,26 @@ mod tests {
             ("core.parameter.set", json!({"name": "a", "value": "2 mm"}))
         );
         assert_eq!(
-            ParamEdit::Delete("a".into()).request().0,
-            "core.object.delete"
+            ParamEdit::Delete {
+                name: "a".into(),
+                used: true
+            }
+            .request(),
+            (
+                "core.parameter.delete",
+                json!({"name": "a", "replace_with_value": true})
+            )
+        );
+        assert_eq!(
+            ParamEdit::Rename {
+                from: "a".into(),
+                to: "b".into()
+            }
+            .request(),
+            (
+                "core.parameter.rename",
+                json!({"name": "a", "new_name": "b"})
+            )
         );
         assert_eq!(
             ParamEdit::Comment {
@@ -659,7 +754,7 @@ mod tests {
         h.execute(op, p, gustave_api::ExecOptions::default())
             .expect("comment");
         assert_eq!(h.doc().undo_labels().len(), steps + 1);
-        let e = param_entries(h.doc());
+        let e = param_entries(h.doc(), None);
         let largeur = e.iter().find(|p| p.name == "largeur").expect("largeur");
         assert_eq!(largeur.comment, "Largeur hors tout");
     }

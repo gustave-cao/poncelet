@@ -41,6 +41,8 @@ pub enum RowState {
     Blocked(String),
     /// Suppressed by hand.
     Suppressed,
+    /// Disabled by a deletion (`disabled_reason`, ADR-0019): transparent in its body.
+    Disabled(String),
     /// Below the rollback bar (not evaluated).
     RolledBack,
 }
@@ -69,7 +71,15 @@ pub fn row_state(doc: &Document, o: &Object) -> RowState {
         return RowState::RolledBack;
     }
     if o.suppressed {
-        return RowState::Suppressed;
+        // Désactivée par une suppression (E-50) : sa raison ; « à réparer » quand une
+        // référence est perdue (l'assistant de réparation la propose alors).
+        return match o.props.get(poncelet_core::DISABLED_REASON) {
+            Some(Value::Text(r)) if poncelet_core::dressup::is_repair_message(r) => {
+                RowState::NeedsRepair(r.clone())
+            }
+            Some(Value::Text(r)) => RowState::Disabled(r.clone()),
+            _ => RowState::Suppressed,
+        };
     }
     match doc.state(o.id) {
         ObjectState::Ok => RowState::Ok,
@@ -410,6 +420,9 @@ pub struct PartViews {
     /// worker with [`poncelet_core::repair_list`]: the repair assistant never runs an
     /// operation on the interface thread).
     pub repair: Option<Json>,
+    /// `core.parameter.list` of the document (parameter table: expressions, values,
+    /// users, problems in plain language), computed on the worker.
+    pub parameters: Option<Arc<Json>>,
 }
 
 /// `true` when a feature of the document needs repair.
@@ -427,6 +440,23 @@ pub fn repair_list(doc: &Document) -> Option<Json> {
         .and_then(|r| serde_json::to_value(r).ok())
 }
 
+/// `core.parameter.list` of a document (on a copy: nothing is changed), through the
+/// operation registry of the core (doc 17 E-22: users of each parameter, problems).
+pub fn parameter_list(doc: &Document) -> Option<Json> {
+    static REGISTRY: std::sync::OnceLock<gustave_api::Registry> = std::sync::OnceLock::new();
+    let registry = REGISTRY.get_or_init(poncelet_core::registry);
+    let mut session = poncelet_core::session(doc.clone(), gustave_shell::host::GUI_ORIGIN);
+    registry
+        .execute(
+            &mut session,
+            "core.parameter.list",
+            serde_json::json!({}),
+            gustave_api::ExecOptions::default(),
+        )
+        .ok()
+        .map(|r| r.result)
+}
+
 /// Builder of [`PartViews`] for [`gustave_shell::DocumentHost::with_views`]: runs on the
 /// worker for every new document state and every preview, so that shape lookups, rebuilds
 /// of evicted shapes and meshing never run on the interface thread. The mesh cache is
@@ -441,6 +471,11 @@ pub fn view_builder() -> gustave_shell::ViewBuilder {
             bodies: body_views(doc, &mut cache),
             assembly: assembly.view(doc),
             repair: needs_repair(doc).then(|| repair_list(doc)).flatten(),
+            parameters: doc
+                .objects()
+                .any(|o| o.kind == "core.parameter")
+                .then(|| parameter_list(doc).map(Arc::new))
+                .flatten(),
         });
         views
     })

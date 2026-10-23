@@ -624,39 +624,42 @@ fn tree_rows_are_reordered_by_drag_and_drop() {
 #[test]
 fn delete_key_and_rename_from_the_tree() {
     let mut app = App::new(crate::model::tests_support::plate_with_fillet());
-    // Suppr sur la fonction sélectionnée : dialogue de suppression dédié, aperçu.
+    // Suppr sur la fonction sélectionnée : boîte d'impact (E-50), rien n'est touché.
     app.click(row_center(&app, "Fillet1"));
-    app.frame(vec![Event::Key {
-        key: egui::Key::Delete,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    }]);
+    app.frame(vec![key(egui::Key::Delete, Modifiers::NONE)]);
     app.frame(Vec::new());
-    let d = app.shell.dialog().expect("delete dialog");
-    assert_eq!(d.op_id(), "design.delete");
-    assert_eq!(d.params_json().expect("params")["feature"], "Fillet1");
-    app.shell.apply_dialog(); // confirmer
-    app.shell.apply_dialog();
+    let d = app.wb().remove_dialog().expect("impact dialog");
+    assert_eq!(d.target.features, ["Fillet1"]);
+    assert!(app.shell.host().doc().by_name("Fillet1").is_some());
+    // Entrée : « Supprimer et reconstruire », une étape d'annulation.
+    let undo = app.shell.host().doc().undo_labels().len();
+    app.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
     app.frame(Vec::new());
-    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert!(
+        app.wb().remove_dialog().is_none(),
+        "{:?}",
+        toast_texts(&app)
+    );
     assert!(app.shell.host().doc().by_name("Fillet1").is_none());
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
     assert_eq!(app.wb().bodies()[0].tip_name, "Plate");
-    // Une fonction dont d'autres dépendent : le refus est montré dans l'aperçu.
+    // Une fonction dont d'autres dépendent : l'impact les liste ; Échap annule.
     app.click(row_center(&app, "Plate_sketch"));
-    app.frame(vec![Event::Key {
-        key: egui::Key::Delete,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    }]);
+    app.frame(vec![key(egui::Key::Delete, Modifiers::NONE)]);
     app.frame(Vec::new());
+    let d = app.wb().remove_dialog().expect("impact dialog");
+    let impacts = d.report("rebuild").expect("impact")["impacts"].clone();
+    assert!(
+        impacts
+            .as_array()
+            .is_some_and(|l| l.iter().any(|i| i["name"] == "Plate")),
+        "{impacts}"
+    );
+    assert!(d.cascade_extra().contains(&"Plate".to_string()));
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
     app.frame(Vec::new());
-    let d = app.shell.dialog().expect("delete dialog");
-    let err = d.preview_error().unwrap_or_default().to_string();
-    assert!(err.contains("Plate"), "{err:?}");
+    assert!(app.wb().remove_dialog().is_none());
+    assert!(app.shell.host().doc().by_name("Plate_sketch").is_some());
     app.shell
         .request(gustave_shell::ShellRequest::Select(Default::default()));
     app.frame(Vec::new());
@@ -705,9 +708,35 @@ fn parameter_table_edits_are_single_undo_steps() {
     });
     app.frame(Vec::new());
     assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
-    let e = crate::params_panel::param_entries(app.shell.host().doc());
+    let list = crate::model::part_views(app.shell.host().views())
+        .and_then(|v| v.parameters.clone())
+        .expect("core.parameter.list computed by the worker");
+    let e = crate::params_panel::param_entries(app.shell.host().doc(), Some(&list));
     let hauteur = e.iter().find(|p| p.name == "hauteur").expect("hauteur");
     assert!(hauteur.value.contains("50"), "{}", hauteur.value);
+    // « Utilisé par » vient du cœur, à la propriété près.
+    let largeur = e.iter().find(|p| p.name == "largeur").expect("largeur");
+    assert!(
+        largeur.users.iter().any(|u| u.label.contains('.')),
+        "{:?}",
+        largeur.users
+    );
+    // Renommer : core.parameter.rename, une étape, l'expression de « hauteur » suit.
+    let undo = app.shell.host().doc().undo_labels().len();
+    let (op, params) = crate::params_panel::ParamEdit::Rename {
+        from: "largeur".into(),
+        to: "L".into(),
+    }
+    .request();
+    app.shell.request(gustave_shell::ShellRequest::Execute {
+        op: op.into(),
+        params,
+    });
+    app.frame(Vec::new());
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    let e = crate::params_panel::param_entries(app.shell.host().doc(), None);
+    let hauteur = e.iter().find(|p| p.name == "hauteur").expect("hauteur");
+    assert_eq!(hauteur.expression, "L / 2");
     // La plaque suit.
     app.frame(Vec::new());
     let b = app.wb().bodies()[0].mesh.bounds();
@@ -1358,7 +1387,7 @@ fn value_fields_bind_and_create_parameters() {
     );
     app.frame(Vec::new());
     let undo = app.shell.host().doc().undo_labels().len();
-    crate::dialogs::queue_creation(&app.ctx, "Distance1", "1.5 mm");
+    crate::dialogs::queue_creation(&app.ctx, "distance", "Distance1", "1.5 mm");
     app.shell
         .update_dialog(&json!({"distance": "Distance1"}), false);
     for _ in 0..4 {

@@ -34,6 +34,7 @@ use crate::model::{
 };
 use crate::params_panel::ParamTable;
 use crate::present::PonceletPresenter;
+use crate::remove_dialog::{RemoveChoice, RemoveDialog, RemoveTarget};
 use crate::sketch2d::SketchEditor;
 use crate::tree::{FeatureTree, MoveTo, ParamRow, TreeAction};
 use egui::{Align, Align2, FontId, Layout, Rect, UiBuilder, pos2, vec2};
@@ -61,6 +62,9 @@ pub const FINISH_SKETCH: &str = "ui.sketch.finish";
 
 /// Tool-bar command showing the parameter table (doc 17 E-22).
 pub const SHOW_PARAMETERS: &str = "ui.parameters.show";
+
+/// Tool-bar command (Del) deleting the selection with its impact dialog (doc 17 E-50).
+pub const DELETE: &str = "ui.delete";
 
 /// What the central area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -275,6 +279,10 @@ pub struct PonceletWorkbench {
     filter: SelFilter,
     /// The document is an assembly (tool-bar context).
     is_assembly: bool,
+    /// Object edited by the open dialog (E-43), seen at the last viewport frame.
+    editing: Option<String>,
+    /// Confirmation of a deletion with its impact (E-50).
+    remove: Option<RemoveDialog>,
 }
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
@@ -1480,6 +1488,20 @@ fn assembly_properties(
     }
 }
 
+/// Feature that created a face or an edge, from its persistent name (`Plaque/end` →
+/// `Plaque`; an edge `A/x & A/y` belongs to `A` when both faces do).
+pub fn feature_of_element(doc: &Document, name: &str) -> Option<String> {
+    let mut owner: Option<&str> = None;
+    for part in name.split(" & ") {
+        let f = part.trim().split('/').next()?;
+        match owner {
+            Some(o) if o != f => return None,
+            _ => owner = Some(f),
+        }
+    }
+    owner.filter(|f| doc.by_name(f).is_some()).map(String::from)
+}
+
 /// Coordinates of `point` in the canonical frame of the planar face `face` of `mesh`
 /// (the frame of `design.hole` positions and of sketches placed on the face).
 pub fn face_uv(mesh: &gustave_viewport::ViewMesh, face: u32, point: Vec3) -> Option<[f64; 2]> {
@@ -1577,9 +1599,18 @@ fn thread_properties(ui: &mut egui::Ui, doc: &Document, o: &gustave_document::Ob
 /// Sends the edits of the parameter table: one operation each (deletion through its
 /// confirmation dialog).
 fn push_param_edits(cx: &mut ViewportContext<'_>, edits: Vec<crate::params_panel::ParamEdit>) {
+    use crate::params_panel::ParamEdit;
     for e in edits {
         let (op, params) = e.request();
-        if matches!(e, crate::params_panel::ParamEdit::Delete(_)) {
+        if let ParamEdit::Reveal(object) = &e {
+            // Utilisateur cliqué dans la table : il est sélectionné (arbre, propriétés).
+            if let Some(o) = cx.host.doc().by_name(object) {
+                *cx.selection = Selection {
+                    object: Some(o.id.to_string()),
+                    entity: None,
+                };
+            }
+        } else if matches!(e, ParamEdit::Delete { .. }) {
             cx.requests.push(ShellRequest::Invoke {
                 op: op.into(),
                 params,
@@ -1617,8 +1648,49 @@ pub fn repair_params(
 }
 
 impl PonceletWorkbench {
+    /// What Del deletes in the 3D view (E-50): the features whose faces, or the
+    /// construction objects, are picked (several at once), else the selected object.
+    pub fn delete_target(&self, doc: &Document, selection: &Selection) -> RemoveTarget {
+        let mut names: Vec<String> = Vec::new();
+        for p in &self.picks {
+            let name = match p.kind {
+                PickedKind::Plane | PickedKind::Axis | PickedKind::Point => Some(p.name.clone()),
+                PickedKind::Face | PickedKind::Edge => feature_of_element(doc, &p.name),
+                PickedKind::Body => None,
+            };
+            if let Some(n) = name
+                && !names.contains(&n)
+            {
+                names.push(n);
+            }
+        }
+        if names.is_empty()
+            && let Some(o) = gustave_shell::doc_view::selected_object(doc, selection)
+            && o.kind != "core.parameter"
+        {
+            names.push(o.name.clone());
+        }
+        RemoveTarget::objects(names)
+    }
+
+    /// Opens the impact dialog of a deletion (nothing to delete: a toast says so).
+    fn open_remove(&mut self, cx: &mut ViewportContext<'_>, target: RemoveTarget) {
+        if target.is_empty() {
+            cx.toasts.push(ToastKind::Info, Msg::RemoveNothing.text());
+            return;
+        }
+        self.remove = Some(RemoveDialog::new(cx.host, target));
+    }
+
+    /// The open deletion dialog (tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn remove_dialog(&self) -> Option<&RemoveDialog> {
+        self.remove.as_ref()
+    }
+
     /// `true` while the 2D sketch editor is shown (hook for the contextual toolbar: its
     /// « Terminer l'esquisse » button calls [`PonceletWorkbench::finish_sketch`]).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn in_sketch(&self) -> bool {
         self.mode == Mode::Sketch
     }
@@ -1659,10 +1731,33 @@ impl Workbench for PonceletWorkbench {
             match *c {
                 FINISH_SKETCH => self.finish_sketch(cx.active_tool),
                 SHOW_PARAMETERS => self.params.window = true,
+                DELETE => {
+                    let target = self.delete_target(cx.host.doc(), cx.selection);
+                    self.open_remove(cx, target);
+                }
                 _ => {}
             }
         }
+        // Suppression demandée par le mode esquisse (entités d'une esquisse utilisée).
+        if let Some(target) = self.sketch.take_remove_request() {
+            self.open_remove(cx, target);
+        }
+        // Boîte d'impact de la suppression (E-50), avant les vues : elle prend Entrée et
+        // Échap.
+        if let Some(d) = self.remove.as_mut()
+            && let Some(choice) = d.show(ui.ctx())
+        {
+            let d = self.remove.take().expect("open");
+            if let Err(e) = d.apply(cx.host, choice) {
+                cx.toasts
+                    .push(ToastKind::Error, Msg::RemoveFailed.fmt(&[&e]));
+            } else if choice != RemoveChoice::Cancel {
+                self.picks.clear();
+                *cx.selection = Selection::default();
+            }
+        }
         self.revision = cx.host.revision();
+        self.editing = cx.dialog.as_ref().and_then(|d| d.editing).map(String::from);
         self.is_assembly = part_views(cx.host.views()).is_some_and(|v| v.assembly.is_some());
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
@@ -1683,7 +1778,10 @@ impl Workbench for PonceletWorkbench {
             Mode::Model => self.model_view(ui, cx),
         }
         // Table des paramètres en grand (doc 17 E-22).
-        let edits = self.params.show_window(ui.ctx(), cx.host.doc());
+        let list = part_views(cx.host.views()).and_then(|v| v.parameters.clone());
+        let edits = self
+            .params
+            .show_window(ui.ctx(), cx.host.doc(), list.as_deref());
         push_param_edits(cx, edits);
     }
 
@@ -1737,7 +1835,8 @@ impl Workbench for PonceletWorkbench {
             }
         });
         if self.params_tab {
-            let edits = self.params.show(ui, cx.host.doc());
+            let list = part_views(cx.host.views()).and_then(|v| v.parameters.clone());
+            let edits = self.params.show(ui, cx.host.doc(), list.as_deref());
             push_param_edits(cx, edits);
             return true;
         }
@@ -1766,7 +1865,9 @@ impl Workbench for PonceletWorkbench {
             });
         }
         self.refresh_hidden(cx.host);
-        self.tree.ignore_delete = self.in_sketch();
+        // Suppr passe par la barre contextuelle (commande `ui.delete`, boîte d'impact) ;
+        // en esquisse, par l'éditeur d'esquisse.
+        self.tree.ignore_delete = true;
         let ev = self
             .tree
             .show(ui, cx.theme, &params, &rows, bar, selected, &self.hidden.1);
@@ -1826,11 +1927,8 @@ impl Workbench for PonceletWorkbench {
                 }),
                 TreeAction::Delete => {
                     select(cx, id);
-                    cx.requests.push(ShellRequest::Invoke {
-                        op: "design.delete".into(),
-                        params: json!({"feature": name}),
-                        preview: true,
-                    });
+                    self.picks.clear();
+                    self.open_remove(cx, RemoveTarget::objects(vec![name]));
                 }
                 TreeAction::Suppress(on) => cx.requests.push(ShellRequest::Execute {
                     op: "core.object.suppress".into(),
@@ -2240,6 +2338,7 @@ impl Workbench for PonceletWorkbench {
             pair: &mut pair,
             requests: &mut pending,
             dir: self.doc_dir.as_deref(),
+            editing: self.editing.as_deref(),
         };
         let r = crate::dialogs::form(ui, op, params, &mut cx);
         self.pair = pair;

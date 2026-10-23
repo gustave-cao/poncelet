@@ -110,6 +110,8 @@ pub struct FormCx<'a> {
     /// Folder whose part files the insertion dialog lists (the document's folder, or
     /// the current folder).
     pub dir: Option<&'a std::path::Path>,
+    /// Existing object edited by the dialog (doc 17 E-43), if any.
+    pub editing: Option<&'a str>,
 }
 
 /// Field that receives the 3D clicks when the dialog of `op` opens.
@@ -255,24 +257,56 @@ fn creations_id() -> egui::Id {
     egui::Id::unique("poncelet.dialog.create_parameter")
 }
 
-/// Queues `core.parameter.set` for a parameter created from a field (doc 17 E-21).
-pub(crate) fn queue_creation(ctx: &egui::Context, name: &str, value: &str) {
+/// Queues the creation of a parameter from the field `key` (doc 17 E-21).
+pub(crate) fn queue_creation(ctx: &egui::Context, key: &str, name: &str, value: &str) {
     ctx.data_mut(|d| {
-        let mut v: Vec<(String, String)> = d.get_temp(creations_id()).unwrap_or_default();
-        v.push((name.to_string(), value.to_string()));
+        let mut v: Vec<(String, String, String)> = d.get_temp(creations_id()).unwrap_or_default();
+        v.push((key.to_string(), name.to_string(), value.to_string()));
         d.insert_temp(creations_id(), v);
     });
 }
 
-/// Requests creating the parameters queued during the frame.
-pub fn take_creations(ctx: &egui::Context) -> Vec<ShellRequest> {
-    let v: Vec<(String, String)> = ctx
+/// `true` when the stored property `v` holds the value `text` typed in a field.
+fn holds(v: &gustave_document::Value, text: &str) -> bool {
+    use gustave_document::Value;
+    let t = text.trim();
+    match v {
+        Value::Expr(s) | Value::Text(s) => s.trim() == t,
+        Value::Quantity(q) => q.to_string() == t,
+        Value::Real(r) => t.parse::<f64>().is_ok_and(|x| x == *r),
+        Value::Int(i) => t.parse::<i64>().is_ok_and(|x| x == *i),
+        _ => false,
+    }
+}
+
+/// Requests creating the parameters queued during the frame. In the dialog editing
+/// `editing` (E-43), a field whose value is the object's property as stored becomes
+/// `core.parameter.create_from` (the parameter takes the property's expression and the
+/// property is linked to it, one undo step); otherwise `core.parameter.set` with the
+/// typed value (the field is then bound to the new name).
+pub fn take_creations(
+    ctx: &egui::Context,
+    doc: &Document,
+    editing: Option<&str>,
+) -> Vec<ShellRequest> {
+    let v: Vec<(String, String, String)> = ctx
         .data_mut(|d| d.remove_temp(creations_id()))
         .unwrap_or_default();
     v.into_iter()
-        .map(|(name, value)| ShellRequest::Execute {
-            op: "core.parameter.set".into(),
-            params: json!({"name": name, "value": value}),
+        .map(|(key, name, value)| {
+            let stored = editing
+                .and_then(|o| doc.by_name(o))
+                .filter(|o| o.props.get(&key).is_some_and(|p| holds(p, &value)));
+            match stored {
+                Some(o) => ShellRequest::Execute {
+                    op: "core.parameter.create_from".into(),
+                    params: json!({"object": o.name, "key": key, "name": name}),
+                },
+                None => ShellRequest::Execute {
+                    op: "core.parameter.set".into(),
+                    params: json!({"name": name, "value": value}),
+                },
+            }
         })
         .collect()
 }
@@ -300,7 +334,7 @@ fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &m
         .create_parameter(label.text())
         .show(ui);
     if let Some(c) = r.create_parameter {
-        queue_creation(ui.ctx(), &c.name, &c.value);
+        queue_creation(ui.ctx(), key, &c.name, &c.value);
         set(params, key, json!(c.name));
         return true;
     }
@@ -653,7 +687,8 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
     if changed {
         ui.ctx().request_repaint();
     }
-    cx.requests.extend(take_creations(ui.ctx()));
+    cx.requests
+        .extend(take_creations(ui.ctx(), cx.doc, cx.editing));
     Some(changed)
 }
 

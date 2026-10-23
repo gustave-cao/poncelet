@@ -191,6 +191,11 @@ fn state_icon(state: &RowState, theme: &Theme) -> Option<(Icon, Color32, String)
             p.text_muted.to_egui(),
             Msg::StateSuppressed.text().into(),
         )),
+        RowState::Disabled(reason) => Some((
+            Icon::StateSuppressed,
+            p.warning.to_egui(),
+            Msg::StateDisabled.fmt(&[reason]),
+        )),
     }
 }
 

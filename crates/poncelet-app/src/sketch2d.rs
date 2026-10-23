@@ -49,7 +49,9 @@ use gustave_sketch_tools::{
     sketch_of,
 };
 use gustave_units::Dimension;
+use gustave_widgets::expr_field::ParsedInput;
 use gustave_widgets::toast::ToastKind;
+use gustave_widgets::value_field::ValueField;
 use gustave_widgets::{Button, Msg};
 use serde_json::json;
 
@@ -162,6 +164,8 @@ struct DynInput {
     /// Screen position of the fields while one is being typed in (they stop following
     /// the cursor so that they can be clicked).
     pinned: Option<egui::Pos2>,
+    /// « Create a parameter from this value » asked in a field: (field, name, value).
+    create: Option<(usize, String, String)>,
 }
 
 /// What the value editor of a dimension edits.
@@ -187,6 +191,8 @@ struct DimEditor {
     error: Option<String>,
     /// Focus the text on the next frame.
     focus: bool,
+    /// « Create a parameter from this value » was asked: (name, value).
+    create: Option<(String, String)>,
 }
 
 /// State of the 2D sketch editor.
@@ -217,6 +223,9 @@ pub struct SketchEditor {
     dim_drag: Option<(DimHit, Option<Point2>)>,
     /// "Finish sketch" was asked (Enter / Esc with nothing in progress).
     finish: bool,
+    /// Deletion of entities of a sketch used by features, confirmed by the impact
+    /// dialog of the workbench (E-50).
+    remove_request: Option<crate::remove_dialog::RemoveTarget>,
 }
 
 fn status_label(s: ConstraintStatus) -> String {
@@ -295,6 +304,18 @@ fn eval_typed(doc: &Document, text: &str, angular: bool) -> Result<TypedValue, S
         return Err(format!("{v}"));
     }
     Ok(TypedValue::new(v, src))
+}
+
+/// Value line of a value field of the sketch (dynamic input, dimension editor): the
+/// evaluated length or angle, or why it does not evaluate.
+fn typed_preview(doc: &Document, p: &ParsedInput, angular: bool) -> Result<String, String> {
+    let text = match p {
+        ParsedInput::Number(n) => format!("{n}"),
+        ParsedInput::Quantity(q) => q.to_string(),
+        ParsedInput::Expression(e) => e.clone(),
+        _ => return Err(String::new()),
+    };
+    eval_typed(doc, &text, angular).map(|v| short(v.value, angular))
 }
 
 /// Value of a field measured from the cursor (shown greyed until a value is typed).
@@ -462,6 +483,12 @@ impl SketchEditor {
         std::mem::take(&mut self.finish)
     }
 
+    /// Deletion waiting for the impact dialog of the workbench (entities of a sketch that
+    /// features use: deleting them rebuilds those features, E-50).
+    pub fn take_remove_request(&mut self) -> Option<crate::remove_dialog::RemoveTarget> {
+        self.remove_request.take()
+    }
+
     /// Forgets everything in progress (shape, dimension, selection) — when leaving the
     /// sketch mode.
     pub fn reset(&mut self) {
@@ -529,6 +556,19 @@ impl SketchEditor {
         let Some((sketch, entities, constraints)) = self.selection_in(scenes) else {
             return;
         };
+        // Esquisse utilisée par des fonctions : la suppression passe par la boîte
+        // d'impact (« Supprimer et reconstruire », E-50).
+        let doc = cx.host.doc();
+        let used = doc
+            .by_name(&sketch)
+            .is_some_and(|o| !doc.dependants(o.id).is_empty());
+        if used && !entities.is_empty() {
+            self.remove_request = Some(crate::remove_dialog::RemoveTarget::entities(
+                &sketch, entities,
+            ));
+            self.clear_selection(cx, scenes);
+            return;
+        }
         let p = DeleteParams {
             sketch,
             entities,
@@ -592,7 +632,64 @@ impl SketchEditor {
             over: false,
             error: None,
             focus: true,
+            create: None,
         });
+    }
+
+    /// « Create a parameter from this value » in the dimension editor (doc 17 E-21): an
+    /// existing driving dimension whose value is unchanged is linked by
+    /// `core.parameter.create_from` (the parameter takes its expression, the dimension
+    /// becomes the parameter name: one undo step); otherwise the parameter is created
+    /// with the typed value and the editor takes its name, validated with Enter.
+    fn create_dimension_parameter(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        name: String,
+        value: String,
+    ) {
+        let Some(ed) = self.editor.clone() else {
+            return;
+        };
+        let stored = match &ed.target {
+            EditTarget::Existing {
+                constraint,
+                driven: false,
+            } => cx
+                .host
+                .doc()
+                .by_name(&ed.sketch)
+                .and_then(|o| o.props.get(&format!("dim_{constraint}")))
+                .map(|v| (*constraint, v.clone())),
+            _ => None,
+        };
+        let unchanged = |v: &Value| match v {
+            Value::Expr(src) => src.trim() == ed.text.trim() || *src == value,
+            _ => false,
+        };
+        let (op, params) = match stored {
+            Some((c, v)) if unchanged(&v) => (
+                "core.parameter.create_from",
+                json!({"object": ed.sketch, "key": format!("dim_{c}"), "name": name}),
+            ),
+            _ => ("core.parameter.set", json!({"name": name, "value": value})),
+        };
+        match cx.host.execute(op, params, ExecOptions::default()) {
+            Ok(_) if op == "core.parameter.create_from" => {
+                self.editor = None;
+                self.sketcher.clear_preview();
+            }
+            Ok(_) => {
+                if let Some(ed) = &mut self.editor {
+                    ed.text = name;
+                    ed.focus = true;
+                }
+            }
+            Err(e) => {
+                if let Some(ed) = &mut self.editor {
+                    ed.error = Some(e.to_string());
+                }
+            }
+        }
     }
 
     /// Validates the value editor (`driven`: create a reference dimension instead).
@@ -646,34 +743,47 @@ impl SketchEditor {
         }
     }
 
-    /// Draws the value editor; returns `(validate, create driven, cancel)`.
-    fn editor_ui(&mut self, ui: &mut egui::Ui) -> (bool, bool, bool) {
+    /// Draws the value editor; returns `(validate, create driven, cancel)`. « Create a
+    /// parameter from this value » is recorded in [`DimEditor::create`].
+    fn editor_ui(&mut self, ui: &mut egui::Ui, doc: &Document) -> (bool, bool, bool) {
         let Some(ed) = &mut self.editor else {
             return (false, false, false);
         };
         let at = pos(self.view.transform.to_screen(ed.at));
         let id = egui::Id::unique("sk-dim-editor");
+        let infos = crate::dialogs::param_infos(doc);
         let (mut ok, mut driven, mut cancel) = (false, false, false);
         egui::Area::new(id.with("area"))
             .order(egui::Order::Foreground)
             .fixed_pos(at + egui::vec2(-60.0, -16.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(300.0);
+                    ui.set_max_width(320.0);
                     ui.horizontal(|ui| {
                         ui.label(Msg::SkDimValue.text());
-                        let mut te = egui::TextEdit::singleline(&mut ed.text)
-                            .id(id)
-                            .desired_width(130.0);
-                        if ed.error.is_some() {
-                            te = te.text_color(ui.visuals().error_fg_color);
-                        }
-                        let r = ui.add(te);
+                        let angular = ed.angular;
+                        let eval = |p: &ParsedInput| typed_preview(doc, p, angular);
+                        // Champ de valeur commun (E-20/E-21) : complétion des paramètres,
+                        // `fx`, valeur calculée, création d'un paramètre.
+                        let r = ValueField::new("sk-dim-editor", &ed.text)
+                            .params(&infos)
+                            .evaluator(&eval)
+                            .width(190.0)
+                            .invalid(ed.error.is_some())
+                            .create_parameter(Msg::SkDimParamBase.text())
+                            .show(ui);
                         if std::mem::take(&mut ed.focus) {
-                            r.request_focus();
+                            r.response.request_focus();
                         }
-                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        if r.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             ok = true;
+                        }
+                        if r.text != ed.text {
+                            ed.error = None;
+                        }
+                        ed.text = r.text;
+                        if let Some(c) = r.create_parameter {
+                            ed.create = Some((c.name, dim_source(&c.value, angular)));
                         }
                     });
                     if ed.over {
@@ -745,10 +855,11 @@ impl SketchEditor {
                 texts: vec![String::new(); fields.len()],
                 focus,
                 pinned: None,
+                create: None,
             };
         }
         let ids: Vec<egui::Id> = (0..fields.len())
-            .map(|i| egui::Id::unique(("sk-dyn-field", i)))
+            .map(|i| ValueField::edit_id(("sk-dyn-field", i)))
             .collect();
         let focused = ids
             .iter()
@@ -803,8 +914,9 @@ impl SketchEditor {
             follow
         };
         let (_, invalid) = self.typed_values(doc, fields);
-        let typed_before = self.sketcher.typed().clone();
+        let infos = crate::dialogs::param_infos(doc);
         let mut enter = false;
+        let mut create = None;
         let focus = self.dyn_input.focus.take();
         egui::Area::new(egui::Id::unique("sk-dyn-area"))
             .order(egui::Order::Foreground)
@@ -815,24 +927,30 @@ impl SketchEditor {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for (i, f) in fields.iter().enumerate() {
-                            ui.label(field_label(*f).text());
+                            let label = field_label(*f).text();
+                            ui.label(label);
+                            let angular = f.is_angular();
                             let live = live_value(&t, *f, cursor)
-                                .map(|v| short(v, f.is_angular()))
+                                .map(|v| short(v, angular))
                                 .unwrap_or_default();
-                            let mut te = egui::TextEdit::singleline(&mut self.dyn_input.texts[i])
-                                .id(ids[i])
-                                .hint_text(live)
+                            let eval = |p: &ParsedInput| typed_preview(doc, p, angular);
+                            // Champ de valeur commun (doc 17 E-20) : unité, expression,
+                            // nom de paramètre complété, marque `fx`, « Créer un
+                            // paramètre depuis cette valeur » (E-21).
+                            let r = ValueField::new(("sk-dyn-field", i), &self.dyn_input.texts[i])
+                                .params(&infos)
+                                .evaluator(&eval)
+                                .hint(&live)
+                                .width(112.0)
+                                .hide_value()
                                 .lock_focus(true)
-                                .desired_width(70.0);
-                            if invalid[i] {
-                                te = te.text_color(ui.visuals().error_fg_color);
-                            } else if typed_before.get(*f).is_some() {
-                                te = te.text_color(ui.visuals().strong_text_color());
-                            }
-                            let r = ui.add(te);
+                                .empty_completions(false)
+                                .invalid(invalid[i])
+                                .create_parameter(label)
+                                .show(ui);
                             if focus == Some(i) {
-                                r.request_focus();
-                                let len = self.dyn_input.texts[i].chars().count();
+                                r.response.request_focus();
+                                let len = r.text.chars().count();
                                 if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), ids[i]) {
                                     let c = egui::text::CCursor::new(len);
                                     st.cursor
@@ -840,14 +958,23 @@ impl SketchEditor {
                                     st.store(ui.ctx(), ids[i]);
                                 }
                             }
-                            if r.lost_focus() && ui.input(|inp| inp.key_pressed(Key::Enter)) {
+                            if r.response.lost_focus()
+                                && ui.input(|inp| inp.key_pressed(Key::Enter))
+                            {
                                 enter = true;
                             }
+                            if let Some(c) = r.create_parameter {
+                                create = Some((i, angular, c));
+                            }
+                            self.dyn_input.texts[i] = r.text;
                         }
                     });
                     ui.label(egui::RichText::new(Msg::SkDynHint.text()).small().weak());
                 });
             });
+        if let Some((i, angular, c)) = create {
+            self.dyn_input.create = Some((i, c.name, dim_source(&c.value, angular)));
+        }
         // Le fantôme est recalculé par l'appelant (`Sketcher::refresh`).
         let (typed, _) = self.typed_values(doc, fields);
         self.sketcher.set_typed(typed);
@@ -1126,8 +1253,30 @@ impl SketchEditor {
                 self.report_click(cx, r);
             }
         }
+        if let Some((i, name, value)) = self.dyn_input.create.take() {
+            // Paramètre créé depuis un champ de saisie dynamique : le champ prend son nom.
+            match cx.host.execute(
+                "core.parameter.set",
+                json!({"name": name, "value": value}),
+                ExecOptions::default(),
+            ) {
+                Ok(_) => {
+                    if let Some(t) = self.dyn_input.texts.get_mut(i) {
+                        *t = name;
+                        self.dyn_input.focus = Some(i);
+                    }
+                }
+                Err(e) => cx.toasts.push(
+                    ToastKind::Error,
+                    Msg::OpFailed.fmt(&[&"core.parameter.set", &e]),
+                ),
+            }
+        }
         // Éditeur de valeur d'une cote.
-        let (ok, driven, cancel) = self.editor_ui(ui);
+        let (ok, driven, cancel) = self.editor_ui(ui, cx.host.doc());
+        if let Some((name, value)) = self.editor.as_mut().and_then(|e| e.create.take()) {
+            self.create_dimension_parameter(cx, name, value);
+        }
         if ok || driven {
             self.commit_editor(cx, driven);
         } else if cancel {
@@ -1294,6 +1443,7 @@ impl SketchEditor {
                             over: false,
                             error: None,
                             focus: true,
+                            create: None,
                         });
                         return;
                     }

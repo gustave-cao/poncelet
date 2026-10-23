@@ -19,6 +19,7 @@ mod model;
 mod params_panel;
 mod present;
 mod properties;
+mod remove_dialog;
 mod renderer;
 #[cfg(test)]
 mod session_tests;
@@ -314,12 +315,14 @@ fn config(renderer: String) -> ShellConfig {
                 "design.check",
                 None,
             ),
-            action(
+            // Suppression avec reconstruction (doc 17 E-50) : boîte d'impact du workbench.
+            command(
                 Icon::Erase,
                 Msg::ToolDelete,
                 Msg::TipDelete,
-                "design.delete",
-                Some(Key::Delete),
+                workbench::DELETE,
+                Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
+                false,
             ),
             // Fichier : dans la barre de l'assemblage seulement ; sur une pièce, palette
             // (Ctrl+K) et menu.
