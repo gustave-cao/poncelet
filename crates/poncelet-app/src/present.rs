@@ -1,12 +1,60 @@
 //! How Poncelet presents its objects in the properties panel: feature parameters are
 //! editable expressions (`distance`, `radius`, `angle`… — edits become
 //! `core.property.set`), references show the name of the referenced object, edge
-//! selections are listed by persistent name, the stored mesh of an imported body is
-//! summarised.
+//! selections are summarised (their persistent names in the tooltip), the stored mesh of
+//! an imported body is summarised. Labels are business words in the interface language
+//! (doc 17 E-42), never the internal keys.
 
 use gustave_document::{Document, Object, Value};
 use gustave_shell::ObjectPresenter;
+use gustave_shell::doc_view::default_property_row;
+use gustave_widgets::Msg;
 use gustave_widgets::property_grid::{PropRow, PropValue};
+
+/// Business label of a feature property (`None`: unknown key, shown as is).
+pub fn field_label(key: &str) -> Option<Msg> {
+    Some(match key {
+        "target" => Msg::FieldTarget,
+        "profile" => Msg::FieldProfile,
+        "operation" => Msg::FieldOperation,
+        "extent" => Msg::FieldExtent,
+        "direction" => Msg::FieldDirection,
+        "distance" => Msg::FieldDistance,
+        "draft" => Msg::FieldDraft,
+        "symmetric" => Msg::FieldSymmetric,
+        "plane" => Msg::FieldSketchPlane,
+        "plane_offset" => Msg::FieldPlaneOffset,
+        "up_to" | "up_to_face" => Msg::FieldUpTo,
+        "radius" => Msg::FieldRadius,
+        "angle" => Msg::FieldAngle,
+        "axis" => Msg::FieldAxis,
+        "edges" => Msg::FieldEdges,
+        "faces" => Msg::FieldFaces,
+        "face" => Msg::FieldFace,
+        "reference_face" => Msg::FieldReferenceFace,
+        "tolerance" => Msg::FieldTolerance,
+        "thickness" => Msg::FieldThickness,
+        "depth" => Msg::FieldDepth,
+        "count" | "count2" => Msg::FieldCount,
+        "spacing" | "spacing2" => Msg::FieldSpacing,
+        "pattern" => Msg::FieldPattern,
+        "seeds" => Msg::FieldSeeds,
+        "method" => Msg::FieldMethod,
+        "base" => Msg::FieldBase,
+        "flip" => Msg::FieldFlip,
+        "points" => Msg::FieldPoints,
+        "planes" => Msg::FieldPlanes,
+        "positions" => Msg::FieldPositions,
+        "sketch" => Msg::FieldFromSketch,
+        "designation" => Msg::FieldDesignation,
+        "starts" => Msg::FieldStarts,
+        "length" => Msg::FieldLength,
+        "material" => Msg::FieldMaterial,
+        "vertex" => Msg::FieldVertex,
+        "edge" => Msg::FieldEdge,
+        _ => return None,
+    })
+}
 
 /// Presenter of Poncelet's objects.
 #[derive(Debug, Clone, Copy, Default)]
@@ -20,13 +68,14 @@ impl ObjectPresenter for PonceletPresenter {
         key: &str,
         value: &Value,
     ) -> Option<Vec<PropRow>> {
+        let label = field_label(key).map_or(key, |m| m.text());
         match (key, value) {
             (_, Value::Ref(id)) => {
                 let name = doc
                     .get(*id)
                     .map(|o| o.name.clone())
                     .unwrap_or_else(|| id.to_string());
-                Some(vec![PropRow::read_only(key, key, PropValue::Mono(name))])
+                Some(vec![PropRow::read_only(key, label, PropValue::Text(name))])
             }
             ("mesh", Value::Json(j)) => {
                 let tris = j
@@ -39,32 +88,19 @@ impl ObjectPresenter for PonceletPresenter {
                     PropValue::Text(format!("{tris} triangles")),
                 )])
             }
+            // Sélection d'arêtes : un résumé, les noms persistants restent dans l'arbre
+            // de réparation et l'infobulle de la vue (pas d'identifiant interne affiché).
             ("edges", Value::Json(serde_json::Value::Array(list))) => {
-                let names: Vec<String> = list
-                    .iter()
-                    .map(|e| {
-                        let kind = e.get("select").and_then(|s| s.as_str()).unwrap_or("edge");
-                        let id = e.get("id").and_then(|s| s.as_str()).unwrap_or("?");
-                        if kind == "face" {
-                            format!("[{id}]")
-                        } else {
-                            id.to_string()
-                        }
-                    })
-                    .collect();
-                Some(
-                    names
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, n)| {
-                            PropRow::read_only(
-                                &format!("edges.{i}"),
-                                &format!("{key} {i}"),
-                                PropValue::Mono(n),
-                            )
-                        })
-                        .collect(),
-                )
+                Some(vec![PropRow::read_only(
+                    "edges",
+                    label,
+                    PropValue::Text(Msg::EdgesCount.fmt(&[&list.len()])),
+                )])
+            }
+            _ if field_label(key).is_some() => {
+                let mut row = default_property_row(key, value);
+                row.label = label.to_string();
+                Some(vec![row])
             }
             _ => None,
         }
@@ -90,15 +126,15 @@ mod tests {
             .flat_map(|s| s.rows)
             .collect();
         let target = rows.iter().find(|r| r.key == "target").expect("target");
-        assert_eq!(target.value, PropValue::Mono("Plate".into()));
+        assert_eq!(target.value, PropValue::Text("Plate".into()));
+        assert_eq!(target.label, Msg::FieldTarget.text());
         let radius = rows
             .iter()
             .find(|r| r.key == "prop.radius")
             .expect("radius");
         assert!(radius.editable);
-        assert_eq!(
-            rows.iter().filter(|r| r.key.starts_with("edges.")).count(),
-            4
-        );
+        assert_eq!(radius.label, Msg::FieldRadius.text());
+        let edges = rows.iter().find(|r| r.key == "edges").expect("edges");
+        assert_eq!(edges.value, PropValue::Text(Msg::EdgesCount.fmt(&[&4])));
     }
 }

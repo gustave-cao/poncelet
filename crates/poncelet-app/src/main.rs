@@ -14,6 +14,7 @@ mod args;
 mod datums;
 mod demo;
 mod dialogs;
+mod edit;
 mod model;
 mod params_panel;
 mod present;
@@ -26,9 +27,10 @@ mod tree;
 mod workbench;
 
 use args::Args;
-use egui::Key;
+use egui::{Key, KeyboardShortcut, Modifiers};
 use gustave_shell::{
-    ModeItem, Preferences, ScreenshotPlan, Shell, ShellConfig, ShellOptions, ToolEntry, ToolItem,
+    ActionItem, ActionTarget, ModeItem, Preferences, ScreenshotPlan, Shell, ShellConfig,
+    ShellOptions, ToolEntry, ToolItem, ToolSection,
 };
 use gustave_widgets::{Icon, Msg};
 use serde_json::json;
@@ -54,15 +56,59 @@ fn mode(
     })
 }
 
+/// Contexts of the tool bar (doc 17 E-01): 2D sketch, 3D part, assembly.
+const SKETCH: &[&str] = &["sketch"];
+const PART: &[&str] = &["part"];
+const ASSEMBLY: &[&str] = &["assembly"];
+const MODEL: &[&str] = &["part", "assembly"];
+
+fn section(title: Msg, contexts: &'static [&'static str]) -> ToolEntry {
+    ToolEntry::Section(ToolSection { title, contexts })
+}
+
+/// Tool-bar action opening an operation dialog.
+fn action(icon: Icon, label: Msg, hint: Msg, op: &'static str, key: Option<Key>) -> ToolEntry {
+    action_with(icon, label, hint, op, json!({}), key)
+}
+
+fn action_with(
+    icon: Icon,
+    label: Msg,
+    hint: Msg,
+    op: &'static str,
+    prefill: serde_json::Value,
+    key: Option<Key>,
+) -> ToolEntry {
+    ToolEntry::Action(ActionItem {
+        icon,
+        label,
+        hint: Some(hint),
+        target: ActionTarget::Op { op, prefill },
+        key: key.map(|k| KeyboardShortcut::new(Modifiers::NONE, k)),
+        prominent: false,
+    })
+}
+
+/// Tool-bar action delivered to the workbench (`ui.*` command).
+fn command(
+    icon: Icon,
+    label: Msg,
+    hint: Msg,
+    id: &'static str,
+    key: Option<KeyboardShortcut>,
+    prominent: bool,
+) -> ToolEntry {
+    ToolEntry::Action(ActionItem {
+        icon,
+        label,
+        hint: Some(hint),
+        target: ActionTarget::Command(id),
+        key,
+        prominent,
+    })
+}
+
 fn config(renderer: String) -> ShellConfig {
-    let tool = |icon, label, op| {
-        ToolEntry::Tool(ToolItem {
-            icon,
-            label,
-            op,
-            prefill: json!({}),
-        })
-    };
     ShellConfig {
         app_name: "Poncelet",
         modes: vec![
@@ -72,8 +118,8 @@ fn config(renderer: String) -> ShellConfig {
             (Msg::ModeDrawing, false),
         ],
         toolbar: vec![
-            tool(Icon::Sketch, Msg::ToolSketch, "sketch.create"),
-            ToolEntry::Separator,
+            // --- Esquisse 2D : outils de tracé, contraintes, « Terminer l'esquisse ».
+            section(Msg::SectionSketchDraw, SKETCH),
             mode(
                 Icon::Pointer,
                 Msg::ToolSelect,
@@ -110,42 +156,180 @@ fn config(renderer: String) -> ShellConfig {
                 Key::C,
             ),
             mode(Icon::Arc, Msg::ToolArc, Some("arc"), "ui.tool.arc", Key::A),
-            ToolEntry::Separator,
-            tool(
-                Icon::Constraint,
-                Msg::ToolConstraint,
-                "sketch.add_constraint",
+            section(Msg::SectionSketchConstrain, SKETCH),
+            ToolEntry::Tool(ToolItem {
+                icon: Icon::Constraint,
+                label: Msg::ToolConstraint,
+                op: "sketch.add_constraint",
+                prefill: json!({}),
+            }),
+            section(Msg::SectionSketch, SKETCH),
+            command(
+                Icon::Check,
+                Msg::FinishSketch,
+                Msg::FinishSketchHint,
+                workbench::FINISH_SKETCH,
+                Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter)),
+                true,
             ),
-            ToolEntry::Separator,
-            tool(Icon::Extrude, Msg::ToolExtrude, "design.extrude"),
-            tool(Icon::Revolve, Msg::ToolRevolve, "design.revolve"),
-            tool(Icon::Fillet, Msg::ToolFillet, "design.fillet"),
-            tool(Icon::Chamfer, Msg::ToolChamfer, "design.chamfer"),
-            tool(Icon::Shell, Msg::ToolShell, "design.shell"),
-            tool(Icon::Hole, Msg::ToolHole, "design.hole"),
-            tool(Icon::Thread, Msg::ToolThread, "design.thread"),
-            tool(Icon::Pattern, Msg::ToolPattern, "design.pattern"),
-            tool(Icon::Mirror, Msg::ToolMirror, "design.mirror"),
-            ToolEntry::Separator,
-            tool(Icon::Plane, Msg::ToolPlane, "design.plane"),
-            tool(Icon::Axis, Msg::ToolAxis, "design.axis"),
-            tool(Icon::DatumPoint, Msg::ToolDatumPoint, "design.point"),
-            ToolEntry::Separator,
-            tool(Icon::Erase, Msg::ToolDelete, "design.delete"),
-            ToolEntry::Separator,
-            tool(Icon::Import, Msg::ToolImportStep, "design.import"),
-            tool(Icon::Export, Msg::ToolExport, "design.export"),
-            ToolEntry::Separator,
-            tool(
+            // --- Pièce 3D.
+            section(Msg::SectionSketch, PART),
+            action(
+                Icon::Sketch,
+                Msg::ToolSketch,
+                Msg::TipSketch,
+                "sketch.create",
+                Some(Key::S),
+            ),
+            section(Msg::SectionFeatures, PART),
+            action(
+                Icon::Extrude,
+                Msg::ToolExtrude,
+                Msg::TipExtrude,
+                "design.extrude",
+                Some(Key::E),
+            ),
+            action_with(
+                Icon::Extrude,
+                Msg::ToolCut,
+                Msg::TipCut,
+                "design.extrude",
+                json!({"operation": "cut"}),
+                None,
+            ),
+            action(
+                Icon::Revolve,
+                Msg::ToolRevolve,
+                Msg::TipRevolve,
+                "design.revolve",
+                None,
+            ),
+            action(
+                Icon::Hole,
+                Msg::ToolHole,
+                Msg::TipHole,
+                "design.hole",
+                Some(Key::H),
+            ),
+            action(
+                Icon::Thread,
+                Msg::ToolThread,
+                Msg::TipThread,
+                "design.thread",
+                None,
+            ),
+            section(Msg::SectionDressUp, PART),
+            action(
+                Icon::Fillet,
+                Msg::ToolFillet,
+                Msg::TipFillet,
+                "design.fillet",
+                Some(Key::F),
+            ),
+            action(
+                Icon::Chamfer,
+                Msg::ToolChamfer,
+                Msg::TipChamfer,
+                "design.chamfer",
+                None,
+            ),
+            action(
+                Icon::Shell,
+                Msg::ToolShell,
+                Msg::TipShell,
+                "design.shell",
+                None,
+            ),
+            section(Msg::SectionPatterns, PART),
+            action(
+                Icon::Pattern,
+                Msg::ToolPattern,
+                Msg::TipPattern,
+                "design.pattern",
+                None,
+            ),
+            action(
+                Icon::Mirror,
+                Msg::ToolMirror,
+                Msg::TipMirror,
+                "design.mirror",
+                None,
+            ),
+            section(Msg::SectionReference, PART),
+            action(
+                Icon::Plane,
+                Msg::ToolPlane,
+                Msg::TipPlane,
+                "design.plane",
+                None,
+            ),
+            action(Icon::Axis, Msg::ToolAxis, Msg::TipAxis, "design.axis", None),
+            action(
+                Icon::DatumPoint,
+                Msg::ToolDatumPoint,
+                Msg::TipPoint,
+                "design.point",
+                None,
+            ),
+            // --- Assemblage (l'insertion d'une pièce transforme la pièce en assemblage).
+            section(Msg::SectionAssembly, MODEL),
+            action(
                 Icon::Component,
-                Msg::ToolInsertPart,
+                Msg::ToolInsertShort,
+                Msg::TipInsert,
                 "design.occurrence.insert",
+                None,
             ),
-            tool(Icon::Mate, Msg::ToolMate, "design.mate"),
-            tool(Icon::Check, Msg::ToolInterference, "design.interference"),
-            ToolEntry::Separator,
-            tool(Icon::Parameter, Msg::ToolParameter, "core.parameter.set"),
-            tool(Icon::Check, Msg::ToolCheck, "design.check"),
+            section(Msg::SectionAssembly, ASSEMBLY),
+            action(Icon::Mate, Msg::ToolMate, Msg::TipMate, "design.mate", None),
+            action(
+                Icon::Check,
+                Msg::ToolInterference,
+                Msg::TipInterference,
+                "design.interference",
+                None,
+            ),
+            // --- Commun à la pièce et à l'assemblage.
+            section(Msg::SectionInspect, MODEL),
+            command(
+                Icon::Parameter,
+                Msg::TabParameters,
+                Msg::TipParams,
+                workbench::SHOW_PARAMETERS,
+                None,
+                false,
+            ),
+            action(
+                Icon::Check,
+                Msg::ToolCheck,
+                Msg::TipCheck,
+                "design.check",
+                None,
+            ),
+            action(
+                Icon::Erase,
+                Msg::ToolDelete,
+                Msg::TipDelete,
+                "design.delete",
+                Some(Key::Delete),
+            ),
+            // Fichier : dans la barre de l'assemblage seulement ; sur une pièce, palette
+            // (Ctrl+K) et menu.
+            section(Msg::SectionFile, ASSEMBLY),
+            action(
+                Icon::Import,
+                Msg::ToolImportShort,
+                Msg::TipImport,
+                "design.import",
+                None,
+            ),
+            action(
+                Icon::Export,
+                Msg::ToolExport,
+                Msg::TipExport,
+                "design.export",
+                None,
+            ),
         ],
         renderer,
     }

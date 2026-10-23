@@ -427,6 +427,12 @@ fonctionne (Windows, macOS), sans paquet ni entrée de menu pour l'instant.
 
 ![Matériau et propriétés physiques du corps de la fonction sélectionnée](../../docs/captures/poncelet-masse.png)
 
+![Barre d'outils contextuelle de la pièce 3D : sections nommées, libellés sous les icônes](../../docs/captures/poncelet-barre-3d.png)
+
+![Dialogue structuré : sélections en tête (boîte active surlignée), paramètres, sections repliables, Annuler / Valider](../../docs/captures/poncelet-dialogue-structure.png)
+
+![Table des paramètres : nom, expression, valeur, unité, commentaire, « utilisé par »](../../docs/captures/poncelet-table-parametres.png)
+
 ```sh
 cargo run -p poncelet-app -- --demo                      # document de démonstration en mémoire
 cargo run -p poncelet-app -- piece.gustave               # ouvrir un fichier
@@ -439,10 +445,11 @@ Options : `--theme light|dark|high-contrast`, `--lang fr|en`, `--size 1280x800`,
 `--show palette|palette:<requête>|preferences|<op>[{json}][!preview]|draw:<outil>:x,y;x,y;…`
 (`draw:` rejoue des clics aux positions données en mm, sauf la dernière où le curseur
 reste : utile pour capturer un aperçu fantôme),
-`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;op=<op>{json};exec=<op>{json};params;hide=<objet>`
+`3d:view=<vue>;ortho;pick=<nom persistant>;rollback=<fonction>;sketch=<objet>;op=<op>{json};exec=<op>{json};params;table;hide=<objet>`
 (session 3D scriptée : vue standard, sélection d'une face ou d'une arête par son
 `TopoId`, barre de reprise sous une fonction, sélection d'un objet, dialogue d'opération
-ouvert avec aperçu, opération exécutée directement, onglet « Paramètres », objet masqué —
+ouvert avec aperçu, opération exécutée directement, onglet « Paramètres », table des
+paramètres en grand, objet masqué —
 `hide` exécute `design.visibility.set`, donc modifie le document).
 
 ### Vue 3D, arbre et barre de reprise
@@ -452,12 +459,23 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   esquisses sont dessinées dans leur repère (`poncelet_core::sketch_frame` : plan de base,
   plan de construction ou face plane) ; double-cliquer une esquisse dans l'arbre passe en
   mode 2D sur celle-ci.
-- **Caméra** : glisser = orbite, Maj/milieu = panoramique, molette = zoom au curseur ; `1` `3`
-  `7` `0` = vues avant / droite / dessus / iso, `5` = perspective ↔ orthographique, `F` = tout
-  voir ; cube de vue cliquable ; affichage des arêtes activable.
-- **Sélection** : clic sur une face ou une arête (Maj : ajouter). Les arêtes sélectionnées
-  alimentent directement les dialogues *Congé* et *Chanfrein* (champ `edges`, par `TopoId`),
-  les faces le mode « toutes les arêtes de la face ».
+- **Navigation** (doc 17 E-32, préréglage par défaut « bouton du milieu ») : bouton du
+  milieu = orbite, Maj+milieu (ou bouton droit) = panoramique, molette = zoom au curseur ;
+  `1` `3` `7` `0` = vues avant / droite / dessus / iso, `5` = perspective ↔
+  orthographique, `Ctrl+0` = tout voir ; cube de vue cliquable ; affichage des arêtes
+  activable. Préférences → « Navigation 3D » : préréglage « bouton droit » (orbite au
+  bouton droit, Maj+droit panoramique) ou « bouton gauche » (orbite au gauche,
+  Maj+gauche panoramique, Alt+gauche rectangle de sélection) pour qui vient d'un autre
+  modeleur.
+- **Sélection** (E-30 / E-31) : clic sur une face ou une arête ; Maj ou Ctrl+clic ajoute
+  ou retire ; clic dans le vide désélectionne ; Échap vide la sélection. **Glisser** au
+  bouton gauche dans la vue trace un rectangle : de gauche à droite, *fenêtre* (trait
+  plein, prend ce qui est entièrement dedans) ; de droite à gauche, *capture* (trait
+  pointillé, prend ce qu'il touche) ; Maj/Ctrl ajoute. Le **filtre** en haut de la vue
+  (Tout, Faces, Arêtes, Corps) règle ce que prennent clics et rectangles. La
+  multi-sélection alimente les dialogues : *Congé* et *Chanfrein* reprennent toutes les
+  arêtes sélectionnées (une face cliquée dans la liste d'arêtes donne toutes ses arêtes),
+  le *Perçage* reçoit une position par clic sur la face.
 - **Géométrie de construction** : les plans (`design.plane`) sont des quadrilatères
   translucides bordés, les axes des segments, les points des marqueurs, dimensionnés sur
   l'emprise des corps. Ils se sélectionnent au clic (points, axes et bords de plan à 7 px
@@ -466,16 +484,48 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   géométrie de construction se masquent par l'œil, le menu contextuel ou la case
   « Masqué » du panneau de propriétés : `design.visibility.set`, enregistré dans le
   document, une étape d'annulation.
-- **Barre d'outils** : Extruder, Révolution, Congé, Chanfrein, Coque, Perçage, Filetage, Répétition,
-  Miroir | Plan, Axe, Point | Supprimer, Importer (STEP, STL, 3MF, OBJ, glTF), Exporter. Plan, axe, point,
-  extrusion (étendues, sens, dépouille), coque, perçage, répétitions linéaire/circulaire,
-  miroir et suppression ont un **dialogue dédié** (listes de choix, champs d'expression
-  évalués en direct, champ « Cliquer dans la vue 3D » qui se remplit au clic d'une face,
-  d'une arête ou d'un plan) ; les autres opérations gardent le formulaire générique.
-  Chaque modification relance l'aperçu à blanc du fil de calcul (« le dernier gagne ») :
-  le **fantôme** du corps résultant s'affiche (translucide, le corps remplacé passe en
-  arêtes seules) et la liste des modifications nomme les objets au lieu de leurs
-  identifiants.
+- **Barre d'outils contextuelle** (E-01 / E-02) : elle change avec le contexte, en
+  sections nommées, chaque outil avec son libellé sous l'icône et une infobulle qui
+  donne son rôle et son raccourci (icônes seules si la fenêtre est trop étroite).
+  *Pièce* : Esquisse (`S`) | Extrusion (`E`), Enlèvement, Révolution, Perçage (`H`),
+  Filetage | Congé (`F`), Chanfrein, Coque | Répétition, Miroir | Plan, Axe, Point 3D |
+  Insérer | Paramètres, Vérifier, Supprimer (`Suppr`). *Esquisse* : Sélection (`S`),
+  Point, Ligne, Rectangle, Cercle, Arc | Contrainte | **Terminer l'esquisse**
+  (`Ctrl+Entrée`, bouton mis en avant, retour à la pièce). *Assemblage* : Insérer |
+  Liaison, Interférences | Paramètres, Vérifier, Supprimer | Importer, Exporter. Le mode
+  courant est affiché dans la barre de titre ; les raccourcis à une touche ne valent que
+  dans leur contexte et jamais pendant une saisie ; tout reste dans la palette
+  (`Ctrl+K`).
+- **Dialogues de fonction** (E-41 / E-42) : une seule disposition pour toutes les
+  fonctions — titre métier, **sélections** en tête (boîtes remplies par les clics dans
+  la vue ; la boîte active est surlignée, un clic sur une autre boîte l'active), puis les
+  **paramètres** principaux, puis des sections **repliables** fermées par défaut
+  (« Dépouille », « Plan d'esquisse », « Options » avec le nom de la fonction) ;
+  **Annuler / Valider** toujours en bas à droite, `Entrée` valide, `Échap` annule (une
+  première `Échap` dans un champ en cours de saisie annule seulement la saisie). Pas
+  d'identifiant interne ni de JSON par défaut : la section « Avancé » montre
+  l'identifiant de l'opération, sa description, les exemples, le JSON brut et la liste
+  des modifications prévues. Dialogues dédiés : extrusion et enlèvement, révolution,
+  congé, chanfrein (distances égales ou distance + angle sur une face de référence),
+  coque, perçage, filetage, répétitions, miroir, plan, axe, point, suppression, liaison,
+  insertion de pièce, contrôle.
+- **Aperçu en direct** (E-40) : chaque modification d'un champ (chaque frappe valide),
+  chaque clic dans la vue et chaque changement du document sous le dialogue (nouveau
+  paramètre, annulation) relance l'aperçu à blanc du fil de calcul (« le dernier
+  gagne ») — plus de bouton « Aperçu » : le **fantôme** du corps résultant s'affiche
+  (translucide, le corps remplacé passe en arêtes seules), les erreurs sont dites en
+  clair sous le formulaire.
+- **Champs de valeur** (E-20 / E-21) : chaque longueur, angle ou nombre accepte une
+  valeur avec unité (`25`, `25 mm`, `1 in`), une expression (`largeur / 2 + 3`) ou le nom
+  d'un paramètre, avec complétion des paramètres du document (↑ ↓, Tab) ; un champ lié
+  porte la marque `fx` et montre la valeur calculée. Le menu du champ propose « Créer un
+  paramètre depuis cette valeur » (`core.parameter.set`, une étape d'annulation ; le
+  champ est aussitôt lié au nouveau paramètre) et la liste des paramètres.
+- **Modifier une fonction** (E-43) : double-cliquer une fonction dans l'arbre rouvre son
+  dialogue, pré-rempli, avec aperçu ; « Valider » applique les changements en **une**
+  étape d'annulation (`core.batch` de `core.property.set`, `design.set_operation`,
+  `design.repair` et `core.object.rename`). Ajouter des arêtes à un congé existant n'est
+  pas encore possible ainsi (le message le dit ; remplacer ou retirer en est capable).
 - **Assistant de perçage** : type (simple, lamé, fraisé, taraudé), taille M2 à M24 avec
   ajustement (serré, normal, large) ; taraudé : famille puis désignation parmi toutes les
   familles de `design.thread.sizes`, et pratique de perçage (droit ou alésage conique)
@@ -495,6 +545,13 @@ ouvert avec aperçu, opération exécutée directement, onglet « Paramètres »
   boutons (`core.property.set`, une étape d'annulation). Les faces filetées sont
   nommées par leur rôle (flanc, sommet, fond, sortie, désignation) dans l'infobulle et
   la sélection.
+- **Table des paramètres** (E-22) : bouton « Paramètres » de la barre (ou de l'onglet) :
+  fenêtre avec une ligne par paramètre — nom, expression (champ de valeur avec
+  complétion), valeur calculée, unité, commentaire, « utilisé par » (fonctions, cotes et
+  paramètres qui le citent). Ajouter, renommer (les expressions qui le citent sont
+  réécrites), supprimer ; chaque changement est une opération. Les erreurs sont dites en
+  clair avant d'envoyer quoi que ce soit : nom invalide ou déjà pris, expression
+  incorrecte, suppression d'un paramètre encore utilisé (avec ses utilisateurs).
 - **Contrôle** (`design.check`) : un dialogue dédié liste les filetages enregistrés et
   leurs problèmes, et apparie un filetage mâle et un femelle (`design.thread.check` avec
   `pair` : verdict, jeu, étanchéité).
@@ -641,7 +698,10 @@ Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-
 `poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`),
 `poncelet-assemblage.png` (`--demo-assembly --show '3d:sketch=Axe1'`),
 `poncelet-esquisse-suggestions.png` (`--show '3d:exec=sketch.create{"name":"Esquisse2"};exec=sketch.add_line{"sketch":"Esquisse2","start":[0,60],"end":[40,60.4]};exec=sketch.add_line{"sketch":"Esquisse2","start":[40,60.4],"end":[40.2,80]};sketch=Esquisse2'`),
-`poncelet-masse.png` (`--show '3d:sketch=Conge1'`). Toutes avec `--demo --size 1280x800`
+`poncelet-masse.png` (`--show '3d:sketch=Conge1'`),
+`poncelet-barre-3d.png` (`--show '3d:view=iso'`),
+`poncelet-dialogue-structure.png` (`--show '3d:pick=Plaque/end & Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5];op=design.chamfer{"distance": "3 mm"}'`),
+`poncelet-table-parametres.png` (`--show '3d:table'`). Toutes avec `--demo --size 1280x800`
 sauf mention contraire, `--screenshot <fichier>` sous `xvfb-run` ;
 `poncelet-apercu-operation.png` : `--show 'sketch.add_circle{"sketch":"Profil","center":[62,20],"radius":"4 mm"}!preview'`,
 `poncelet-palette-dark.png` : `--theme dark --show palette`.
