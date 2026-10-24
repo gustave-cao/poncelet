@@ -45,7 +45,8 @@ use gustave_sketch_tools::ops::{DimensionKind, infer_dimension, measured_text};
 use gustave_sketch_tools::{
     ConstrainKind, ConstrainParams, DeleteParams, DimTool, DimensionParams, FinishedPreview, Ghost,
     InputField, OpClient, PointRole, PreviewRequest, SetDrivenParams, SketchContext, Sketcher,
-    SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue, constraints_for, dim_source,
+    SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue, constraint_candidates,
+    constraints_for, dim_source,
     sketch_of,
 };
 use gustave_units::Dimension;
@@ -406,29 +407,71 @@ fn over_set(r: &gustave_sketch::SolveReport) -> usize {
 /// conflicting, no curve collapses (a horizontal line made vertical becomes a point).
 /// The floating bar offers only those constraints.
 fn constraint_applies(s: &gustave_sketch::Sketch, kind: ConstrainKind, entities: &[u32]) -> bool {
-    let Ok(list) = constraints_for(s, kind, entities) else {
-        return false;
-    };
-    if list.is_empty() {
-        return false;
+    constraint_verdict(s, kind, entities) == ConstrainVerdict::Applies
+}
+
+/// Outcome of the dry run of a constraint kind on a selection (revue doc 19, vague de
+/// contrôle, R-1114: the menu gives the real reason a kind is unavailable).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConstrainVerdict {
+    /// Applies cleanly.
+    Applies,
+    /// The selection does not fit the kind.
+    WrongSelection,
+    /// Every constraint it would add is already there.
+    Present,
+    /// It would make existing constraints redundant.
+    Redundant,
+    /// It contradicts existing constraints (no solution).
+    Conflicting,
+    /// It would collapse a curve to a point.
+    Collapses,
+}
+
+/// Dry run of `kind` on `entities`: the selection is checked first, then duplicates,
+/// then the solve.
+fn constraint_verdict(
+    s: &gustave_sketch::Sketch,
+    kind: ConstrainKind,
+    entities: &[u32],
+) -> ConstrainVerdict {
+    match constraint_candidates(s, kind, entities) {
+        Ok(list) if !list.is_empty() => {}
+        _ => return ConstrainVerdict::WrongSelection,
     }
+    let Ok(list) = constraints_for(s, kind, entities) else {
+        return ConstrainVerdict::Present;
+    };
     let mut before = s.clone();
     let before_report = before.solve();
     let mut after = before.clone();
     for c in list {
+        // La sélection convient : un refus du croquis (horizontale rendue verticale…)
+        // vient des contraintes déjà là.
         if after.add_constraint(c).is_err() {
-            return false;
+            return ConstrainVerdict::Conflicting;
         }
     }
     let report = after.solve();
-    if !report.converged || over_set(&report) > over_set(&before_report) {
-        return false;
+    let conflicting = |r: &gustave_sketch::SolveReport| match &r.status {
+        gustave_sketch::SketchStatus::OverConstrained { conflicting, .. } => conflicting.len(),
+        _ => 0,
+    };
+    if !report.converged || conflicting(&report) > conflicting(&before_report) {
+        return ConstrainVerdict::Conflicting;
+    }
+    if over_set(&report) > over_set(&before_report) {
+        return ConstrainVerdict::Redundant;
     }
     let sizes = curve_sizes(&before);
     let collapsed = curve_sizes(&after)
         .iter()
         .any(|(id, size)| *size <= 1e-6 && sizes.iter().any(|(i, prev)| i == id && *prev > 1e-6));
-    !collapsed
+    if collapsed {
+        ConstrainVerdict::Collapses
+    } else {
+        ConstrainVerdict::Applies
+    }
 }
 
 fn pos(p: ScreenPt) -> egui::Pos2 {
@@ -2444,14 +2487,22 @@ fn constrain_rows(
     CONSTRAIN_KINDS
         .iter()
         .map(|(k, label)| {
-            let reason = if constraint_applies(s, *k, entities) {
-                None
-            // Sélection du bon type mais rien à ajouter (déjà présente), ou contrainte
-            // redondante / contradictoire.
-            } else if constraints_for(s, *k, entities).is_ok() {
-                Some(Msg::SkConstrainAlready.text().to_string())
-            } else {
-                Some(Msg::SkConstrainExpects.fmt(&[&expected_selection(*k).text()]))
+            // La sélection est testée avant l'essai à blanc (R-1114).
+            let reason = match constraint_verdict(s, *k, entities) {
+                ConstrainVerdict::Applies => None,
+                ConstrainVerdict::WrongSelection => Some(
+                    Msg::SkConstrainExpects.fmt(&[&expected_selection(*k).text()]),
+                ),
+                ConstrainVerdict::Present => Some(Msg::SkConstrainPresent.text().to_string()),
+                ConstrainVerdict::Redundant => {
+                    Some(Msg::SkConstrainRedundant.text().to_string())
+                }
+                ConstrainVerdict::Conflicting => {
+                    Some(Msg::SkConstrainConflicting.text().to_string())
+                }
+                ConstrainVerdict::Collapses => {
+                    Some(Msg::SkConstrainCollapses.text().to_string())
+                }
             };
             (*k, *label, reason)
         })

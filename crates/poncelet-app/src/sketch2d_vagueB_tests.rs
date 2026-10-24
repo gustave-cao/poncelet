@@ -939,5 +939,75 @@ fn r1113_nearly_horizontal_segment_and_alignment_with_a_hovered_point() {
         "no constraint is removed by the alignment"
     );
 }
+// R-1114 : deux lignes horizontales sélectionnées. « Horizontal » est déjà présente (pas
+// « sélection attendue : des lignes ») ; « Fixe » n'est pas « déjà présente » mais
+// redondante avec les horizontales ; un point seul donne bien « sélection attendue ».
+#[test]
+fn r1114_constraint_menu_gives_the_real_reason() {
+    use gustave_sketch::{Constraint as C, Sketch};
+    let mut s = Sketch::new();
+    let l1 = s.add_line_xy(Point2::new(-25.0, 30.0), Point2::new(25.0, 30.0));
+    let l2 = s.add_line_xy(Point2::new(-25.0, 0.0), Point2::new(25.0, 0.0));
+    s.add_constraint(C::Horizontal { line: l1 }).expect("h1");
+    s.add_constraint(C::Horizontal { line: l2 }).expect("h2");
+    let _ = s.solve();
+    let sel = [l1.0.0, l2.0.0];
+    let reason = |k: ConstrainKind, sel: &[u32]| {
+        constrain_rows(&s, sel)
+            .into_iter()
+            .find(|(kind, _, _)| *kind == k)
+            .and_then(|(_, _, r)| r)
+    };
+    assert_eq!(
+        constraint_verdict(&s, ConstrainKind::Horizontal, &sel),
+        ConstrainVerdict::Present
+    );
+    assert_eq!(
+        reason(ConstrainKind::Horizontal, &sel).as_deref(),
+        Some(Msg::SkConstrainPresent.text())
+    );
+    assert_eq!(
+        constraint_verdict(&s, ConstrainKind::Fix, &sel),
+        ConstrainVerdict::Redundant
+    );
+    assert_eq!(
+        reason(ConstrainKind::Fix, &sel).as_deref(),
+        Some(Msg::SkConstrainRedundant.text())
+    );
+    // Parallèle : déjà implicite par les deux horizontales.
+    assert_eq!(
+        constraint_verdict(&s, ConstrainKind::Parallel, &sel),
+        ConstrainVerdict::Redundant
+    );
+    // Vertical sur une horizontale : contradictoire ou réduite à un point, jamais
+    // « sélection attendue ».
+    let v = constraint_verdict(&s, ConstrainKind::Vertical, &sel[..1]);
+    assert!(
+        matches!(v, ConstrainVerdict::Conflicting | ConstrainVerdict::Collapses),
+        "{v:?}"
+    );
+    // Mauvais type de sélection : la raison dit ce qui est attendu.
+    let p = s
+        .entity(l1.0)
+        .expect("line")
+        .referenced_points()
+        .first()
+        .copied()
+        .expect("point");
+    assert_eq!(
+        constraint_verdict(&s, ConstrainKind::Horizontal, &[p.0.0]),
+        ConstrainVerdict::WrongSelection
+    );
+    assert_eq!(
+        reason(ConstrainKind::Horizontal, &[p.0.0]),
+        Some(Msg::SkConstrainExpects.fmt(&[&Msg::SkExpectLines.text()]))
+    );
+    // Une ligne libre : tout s'applique.
+    let l3 = s.add_line_xy(Point2::new(40.0, 0.0), Point2::new(50.0, 20.0));
+    assert_eq!(
+        constraint_verdict(&s, ConstrainKind::Horizontal, &[l3.0.0]),
+        ConstrainVerdict::Applies
+    );
+}
 // FIN-DES-TESTS-VAGUE-B
 
