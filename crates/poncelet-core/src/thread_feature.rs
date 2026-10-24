@@ -413,7 +413,9 @@ struct Plan {
 }
 
 fn len_or_zero(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<f64, String> {
-    let v = quantity_prop(ctx, o, key, Dimension::LENGTH, ex, true)?.unwrap_or(0.0);
+    let v = quantity_prop(ctx, o, key, Dimension::LENGTH, ex, true)
+        .map_err(|f| f.message)?
+        .unwrap_or(0.0);
     if v < 0.0 {
         return Err(format!("`{key}` must not be negative"));
     }
@@ -447,7 +449,7 @@ fn custom_length(
 ) -> Result<Option<f64>, String> {
     match o.props.get(key) {
         Some(Value::Text(_)) => plain_number(o, key),
-        _ => quantity_prop(ctx, o, key, Dimension::LENGTH, ex, true),
+        _ => quantity_prop(ctx, o, key, Dimension::LENGTH, ex, true).map_err(|f| f.message),
     }
 }
 

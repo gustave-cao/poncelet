@@ -381,7 +381,9 @@ fn point_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Point3
     match method(o, "coordinates")?.as_str() {
         "coordinates" => {
             let c = |k: &str| -> Result<f64, String> {
-                Ok(quantity_prop(ctx, o, k, Dimension::LENGTH, "10 mm", true)?.unwrap_or(0.0))
+                Ok(quantity_prop(ctx, o, k, Dimension::LENGTH, "10 mm", true)
+                    .map_err(|f| f.message)?
+                    .unwrap_or(0.0))
             };
             Ok(Point3::new(c("x")?, c("y")?, c("z")?))
         }
