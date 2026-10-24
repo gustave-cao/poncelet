@@ -968,7 +968,8 @@ mod tests {
         let err = check_parameter_value(doc, "largeur", "hauteur * 2", "mm").expect_err("cycle");
         assert!(err.contains("largeur → hauteur → largeur"), "{err}");
         let err = check_parameter_value(doc, "largeur", "largeur + 1 mm", "mm").expect_err("self");
-        assert!(err.contains("largeur → largeur"), "{err}");
+        // R-1144 : l'auto-référence est expliquée en clair.
+        assert!(err.contains("largeur dépend de lui-même"), "{err}");
         // Nombre nu : unité de la colonne ; virgule décimale acceptée.
         assert_eq!(
             check_parameter_value(doc, "largeur", "200", "mm").as_deref(),
