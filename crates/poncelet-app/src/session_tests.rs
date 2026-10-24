@@ -2293,3 +2293,7 @@ mod lot5 {
 mod lot8 {
     include!("session_tests_lot8.rs");
 }
+// Revue doc 19, vague de contrôle, lot D (fichier propre au lot).
+mod vague_d {
+    include!("session_tests_vagueD.rs");
+}

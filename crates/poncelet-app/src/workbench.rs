@@ -332,8 +332,10 @@ pub struct PonceletWorkbench {
     params: ParamTable,
     /// Folder of the document (part files listed by the insertion dialog).
     doc_dir: Option<std::path::PathBuf>,
-    /// File of the document, if saved (name of an export, R-604).
+    /// File of the document, if saved (name of an export, R-604), made absolute (R-1138).
     doc_path: Option<std::path::PathBuf>,
+    /// Path of the document as the host gives it (absolute form recomputed on change).
+    doc_path_raw: Option<std::path::PathBuf>,
     /// Folder of the last file chosen (preferences), for an export of an unsaved
     /// document (R-604).
     last_dir: Option<std::path::PathBuf>,
@@ -1655,12 +1657,17 @@ impl PonceletWorkbench {
         }
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
-        self.doc_dir = cx
-            .host
-            .path()
+        // R-1138 : chemin absolu du document (ouvert par un chemin relatif au dossier de
+        // lancement), calculé quand le chemin change ; les chemins préremplis en découlent.
+        if self.doc_path_raw.as_deref() != cx.host.path() {
+            self.doc_path_raw = cx.host.path().map(std::path::Path::to_path_buf);
+            self.doc_path = self.doc_path_raw.as_deref().map(absolute_path);
+        }
+        self.doc_dir = self
+            .doc_path
+            .as_deref()
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
             .or_else(|| std::env::current_dir().ok());
-        self.doc_path = cx.host.path().map(std::path::Path::to_path_buf);
         self.last_dir = cx.prefs.last_dir.clone();
         let assembly: Option<std::sync::Arc<AssemblyView>> =
             part_views(cx.host.views()).and_then(|v| v.assembly.clone());
@@ -4173,6 +4180,13 @@ impl Workbench for PonceletWorkbench {
     fn prefill(&self, op: &str, params: &mut Json, doc: &Document) -> Result<(), String> {
         let selected = gustave_shell::doc_view::selected_object(doc, &self.selection);
         match op {
+            // R-1136 : la première occurrence est fixée par défaut (la valeur par défaut
+            // des cases du dialogue générique est « non »).
+            "design.occurrence.insert" => {
+                if params.get("fixed").is_none_or(Json::is_null) {
+                    params["fixed"] = json!(poncelet_core::assembly::occurrences(doc).is_empty());
+                }
+            }
             // Liaison : type par défaut, puis les faces d'occurrences déjà sélectionnées.
             "design.mate" => {
                 if params.get("mate").is_none() {
@@ -4425,6 +4439,18 @@ impl Workbench for PonceletWorkbench {
 
 /// Feature selected in the tree as the seed of a pattern or a mirror (R-319): the
 /// dialog repeats it, not the whole body.
+/// Absolute form of a document path (revue doc 19, R-1138): resolved when the file
+/// exists, else joined to the current folder.
+pub fn absolute_path(p: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| {
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir().map_or_else(|_| p.to_path_buf(), |d| d.join(p))
+        }
+    })
+}
+
 fn seed_from_selection(params: &mut Json, selected: Option<&gustave_document::Object>) {
     if params
         .get("seeds")

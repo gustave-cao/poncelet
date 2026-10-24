@@ -3258,13 +3258,86 @@ pub fn part_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+/// Extensions of the part files the insertion dialog offers.
+const PART_EXTENSIONS: &[&str] = &["gustave", "gustaveproj"];
+
+fn insert_browse_id() -> egui::Id {
+    egui::Id::unique("poncelet.insert.browse")
+}
+
+/// Folder the insertion dialog lists and browses (revue doc 19, R-1136): the folder of
+/// the typed file when it exists, else the folder last browsed, else `dir` (the
+/// document's folder).
+pub fn insert_folder(
+    typed: &str,
+    last: Option<&std::path::Path>,
+    dir: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    let typed = std::path::Path::new(typed.trim());
+    typed
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty() && d.is_dir())
+        .or(last.filter(|d| d.is_dir()))
+        .or(dir)
+        .map(std::path::Path::to_path_buf)
+}
+
 fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let mut changed = false;
+    // R-1136 : la première occurrence est fixée par défaut (comme SolidWorks, Onshape) ;
+    // la valeur est écrite pour que la case montre ce qui sera fait.
+    let first = poncelet_core::assembly::occurrences(cx.doc).is_empty();
+    if params.get("fixed").is_none_or(Json::is_null) {
+        set(params, "fixed", json!(first));
+        changed = true;
+    }
     field_label(ui, Msg::FieldPartPath.text());
     let mut t = text_of(params, "path");
-    if controls::text_input(ui, &mut t, "/chemin/vers/piece.gustave", f32::INFINITY).changed() {
-        set(params, "path", json!(t.trim()));
-        changed = true;
+    let last: Option<std::path::PathBuf> = ui
+        .ctx()
+        .data(|d| d.get_temp::<std::path::PathBuf>(insert_browse_id().with("last")));
+    let folder = insert_folder(&t, last.as_deref(), cx.dir);
+    // Chemin et « Parcourir… » (sélecteur de fichiers du lot 6), comme l'export.
+    ui.horizontal(|ui| {
+        let w = (ui.available_width() - 110.0).max(120.0);
+        if controls::text_input(ui, &mut t, "piece.gustave", w).changed() {
+            set(params, "path", json!(t.trim()));
+            changed = true;
+        }
+        if Button::new(Msg::Browse.text()).show(ui).clicked() {
+            let dir = folder
+                .clone()
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let label = Msg::FileOfType.fmt(&[&PART_EXTENSIONS.join(", ")]);
+            let fd = gustave_shell::file_dialog::FileDialog::open(
+                Msg::ToolInsertPart.text(),
+                dir,
+                PART_EXTENSIONS,
+                &label,
+            );
+            ui.ctx().data_mut(|d| d.insert_temp(insert_browse_id(), fd));
+        }
+    });
+    if let Some(mut fd) = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<gustave_shell::file_dialog::FileDialog>(insert_browse_id()))
+    {
+        use gustave_shell::file_dialog::{FileDialog, FileOutcome};
+        let outcome = fd.show(ui.ctx());
+        let browsed = fd.dir().to_path_buf();
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(insert_browse_id().with("last"), browsed);
+            if matches!(outcome, FileOutcome::Pending) {
+                d.insert_temp(insert_browse_id(), fd);
+            } else {
+                d.remove::<FileDialog>(insert_browse_id());
+            }
+        });
+        if let FileOutcome::Chosen(p) = outcome {
+            t = p.display().to_string();
+            set(params, "path", json!(t));
+            changed = true;
+        }
     }
     // R-708 : fichier absent dit en clair, avant l'aperçu.
     if !t.trim().is_empty() && !std::path::Path::new(t.trim()).is_file() {
@@ -3272,12 +3345,15 @@ fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         controls::colored(ui, Msg::PartFileMissing.fmt(&[&t.trim()]), p.danger);
     }
     controls::muted(ui, Msg::PartPathHint.text());
-    if poncelet_core::assembly::occurrences(cx.doc).is_empty() {
-        controls::muted(ui, Msg::InsertFirstHint.text());
+    if first {
+        // « posée à l'origine et fixée » : seulement si la case l'est encore.
+        if params.get("fixed").and_then(Json::as_bool).unwrap_or(first) {
+            controls::muted(ui, Msg::InsertFirstHint.text());
+        }
     } else {
         controls::muted(ui, Msg::InsertBesideHint.text());
     }
-    if let Some(dir) = cx.dir {
+    if let Some(dir) = folder.as_deref() {
         let files = part_files(dir);
         if !files.is_empty() {
             field_label(ui, Msg::PartFilesNearby.text());
@@ -3294,7 +3370,7 @@ fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             }
         }
     }
-    changed |= checkbox(ui, Msg::FieldFixed, params, "fixed", false);
+    changed |= checkbox(ui, Msg::FieldFixed, params, "fixed", first);
     changed
 }
 
