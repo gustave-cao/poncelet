@@ -85,6 +85,29 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ### Corrigé
 
+- **Fichiers et préférences (revue doc 19, lot 6)** :
+  - Menu ☰ : Nouvelle pièce (Ctrl+N), Nouvel assemblage, fichiers récents, Importer…,
+    Exporter… ; section « Fichier » aussi dans la barre de la pièce ; l'entrée
+    « Assemblage » du sélecteur de mode crée un assemblage (la question des
+    modifications non enregistrées est posée d'abord) ; « Insérer » n'est plus proposé
+    dans une pièce (R-601).
+  - Ouvrir / Enregistrer sous : sélecteur de fichiers intégré (dossiers, dossier
+    parent et personnel, filtre `.gustave` / `.gustaveproj`, `~` développé, chemins
+    relatifs au dossier affiché), `.gustave` ajouté au besoin, dossier inexistant
+    signalé, confirmation avant d'écraser, Entrée valide, nom prérempli sélectionné ;
+    départ dans le dossier du document ou le dernier dossier utilisé (R-602, R-603).
+  - Export : dialogue dédié (liste de formats, chemin absolu au nom et dans le dossier
+    du document, « Parcourir… », corps), toast avec le chemin absolu écrit ; le corps
+    prérempli ignore les plans de construction (R-604).
+  - Export STEP : perçages, cercles extrudés et congés d'arêtes droites écrits en
+    cylindres exacts (`CYLINDRICAL_SURFACE`, `CIRCLE`) ; les autres surfaces courbes
+    restent en facettes, annoncé dans le dialogue et par un avertissement après l'export
+    (`design.export` renvoie `cylindrical_faces` et `faceted_curved` ; ADR 0022, R-605).
+  - Préférences : taille, position et maximisation de la fenêtre, projection 3D et
+    dernier dossier mémorisés ; un fichier illisible est renommé `preferences.toml.bak`
+    avant toute réécriture, avec un avertissement exact (R-606).
+  - Pilote de scénarios : action `close_window` (croix de la fenêtre sans arrêter le
+    scénario, revue doc 19 P-3) ; scénario `tools/scenarios/fichiers.toml`.
 - **Intégrité de l'interface (revue doc 19, lot 0a)** :
   - « Enlèvement » ouvre bien un enlèvement (titre « Enlèvement », `operation = cut`,
     cible = corps de la face d'esquisse) et non une extrusion « Nouveau corps » : chaque

@@ -44,7 +44,8 @@ use gustave_design_tokens::typography;
 use gustave_document::{Document, ObjectId};
 use gustave_shell::doc_view::value_text;
 use gustave_shell::{
-    EditDialog, ObjectPresenter, PreviewKind, Selection, ShellRequest, ViewportContext, Workbench,
+    EditDialog, FileOperation, NewDocument, ObjectPresenter, PreviewKind, Selection, ShellRequest,
+    ViewportContext, Workbench,
 };
 use gustave_viewport::{
     BoxSelection, CubeLabels, Element, Highlight, ItemStyle, Navigation, Pick, PickFilter,
@@ -70,6 +71,16 @@ pub const DELETE: &str = "ui.delete";
 /// Tool-bar command « New sketch » (doc 17 E-10): on the selected planar face or plane,
 /// else after choosing the support in the 3D view.
 pub const NEW_SKETCH: &str = "ui.sketch.new";
+
+/// Command delivered after « New part » (revue doc 19, R-601): 3D part context.
+pub const NEW_PART: &str = "ui.new.part";
+
+/// Command delivered after « New assembly » (R-601): the empty document opens in the
+/// assembly context (insertion, mates).
+pub const NEW_ASSEMBLY: &str = "ui.new.assembly";
+
+/// Workspace key of the 3D projection (R-606).
+const PROJECTION_KEY: &str = "poncelet.projection";
 
 /// What the support chosen in the 3D view is for (doc 17 E-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +303,14 @@ pub struct PonceletWorkbench {
     params: ParamTable,
     /// Folder of the document (part files listed by the insertion dialog).
     doc_dir: Option<std::path::PathBuf>,
+    /// File of the document, if saved (name of an export, R-604).
+    doc_path: Option<std::path::PathBuf>,
+    /// Folder of the last file chosen (preferences), for an export of an unsaved
+    /// document (R-604).
+    last_dir: Option<std::path::PathBuf>,
+    /// Document created by « New assembly » (R-601): shown in the assembly context while
+    /// it has no occurrence yet.
+    assembly_doc: Option<String>,
     /// « Move » mode: a primary drag on a free occurrence drags it.
     move_mode: bool,
     /// Interferences of the assembly not drawn.
@@ -1145,6 +1164,8 @@ impl PonceletWorkbench {
             .path()
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
             .or_else(|| std::env::current_dir().ok());
+        self.doc_path = cx.host.path().map(std::path::Path::to_path_buf);
+        self.last_dir = cx.prefs.last_dir.clone();
         let assembly: Option<std::sync::Arc<AssemblyView>> =
             part_views(cx.host.views()).and_then(|v| v.assembly.clone());
         // Glisser d'une occurrence : les corps viennent de l'aperçu à blanc du worker
@@ -2279,6 +2300,34 @@ impl PonceletWorkbench {
         *active_tool = None;
         self.mode = Mode::Model;
     }
+
+    /// A new document replaced the previous one (R-601): back to the 3D view, nothing
+    /// picked; `assembly` opens it in the assembly context.
+    fn new_document(&mut self, cx: &mut ViewportContext<'_>, assembly: bool) {
+        self.finish_sketch(cx.active_tool);
+        self.picks.clear();
+        self.support_choice = None;
+        self.pending_tool = None;
+        self.remove = None;
+        self.drag = None;
+        self.active_field = None;
+        self.move_mode = false;
+        self.assembly_doc = assembly.then(|| cx.host.doc().meta.id.to_string());
+    }
+
+    /// Folder proposed for an export (R-604): the document's, else the last folder used,
+    /// else the home folder.
+    fn export_dir(&self) -> std::path::PathBuf {
+        self.doc_path
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| self.last_dir.clone().filter(|d| d.is_dir()))
+            .or_else(gustave_shell::file_dialog::home_dir)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default()
+    }
 }
 
 impl Workbench for PonceletWorkbench {
@@ -2311,6 +2360,8 @@ impl Workbench for PonceletWorkbench {
                     self.open_remove(cx, target);
                 }
                 NEW_SKETCH => self.new_sketch(cx),
+                NEW_PART => self.new_document(cx, false),
+                NEW_ASSEMBLY => self.new_document(cx, true),
                 _ => {}
             }
         }
@@ -2334,7 +2385,11 @@ impl Workbench for PonceletWorkbench {
         }
         self.revision = cx.host.revision();
         self.editing = cx.dialog.as_ref().and_then(|d| d.editing).map(String::from);
-        self.is_assembly = part_views(cx.host.views()).is_some_and(|v| v.assembly.is_some());
+        self.is_assembly = part_views(cx.host.views()).is_some_and(|v| v.assembly.is_some())
+            || self
+                .assembly_doc
+                .as_ref()
+                .is_some_and(|id| *id == cx.host.doc().meta.id.to_string());
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
         // Choosing a sketching tool enters the 2D sketch editor — of the targeted sketch,
@@ -2388,6 +2443,58 @@ impl Workbench for PonceletWorkbench {
 
     fn edit_dialog(&self, object: &str, doc: &Document) -> Option<EditDialog> {
         crate::edit::edit_dialog(doc, object)
+    }
+
+    fn new_documents(&self) -> Vec<NewDocument> {
+        vec![
+            NewDocument {
+                label: Msg::NewPart,
+                icon: Icon::New,
+                command: Some(NEW_PART),
+                mode: Some(Msg::ModePart),
+            },
+            NewDocument {
+                label: Msg::NewAssembly,
+                icon: Icon::Component,
+                command: Some(NEW_ASSEMBLY),
+                mode: Some(Msg::ModeAssembly),
+            },
+        ]
+    }
+
+    fn file_operations(&self) -> Vec<FileOperation> {
+        vec![
+            FileOperation {
+                label: Msg::MenuImport,
+                icon: Icon::Import,
+                op: "design.import",
+            },
+            FileOperation {
+                label: Msg::MenuExport,
+                icon: Icon::Export,
+                op: "design.export",
+            },
+        ]
+    }
+
+    fn save_workspace(&self, workspace: &mut std::collections::BTreeMap<String, String>) {
+        let projection = match self.view.camera.projection {
+            Projection::Orthographic => "orthographic",
+            Projection::Perspective => "perspective",
+        };
+        workspace.insert(PROJECTION_KEY.into(), projection.into());
+    }
+
+    fn load_workspace(&mut self, workspace: &std::collections::BTreeMap<String, String>) {
+        match workspace.get(PROJECTION_KEY).map(String::as_str) {
+            Some("orthographic") => self.view.camera.projection = Projection::Orthographic,
+            Some("perspective") => self.view.camera.projection = Projection::Perspective,
+            _ => {}
+        }
+    }
+
+    fn result_toasts(&self, result: &gustave_api::ExecResult) -> Option<Vec<(ToastKind, String)>> {
+        (result.op == "design.export").then(|| crate::export_dialog::export_toasts(&result.result))
     }
 
     fn tree_panel(&mut self, ui: &mut egui::Ui, cx: &mut ViewportContext<'_>) -> bool {
@@ -2895,15 +3002,15 @@ impl Workbench for PonceletWorkbench {
                 }
             }
             "design.export" => {
+                // Nom et dossier du document, chemin absolu (R-604).
                 if params.get("path").is_none() {
-                    let title = if doc.meta.title.is_empty() {
-                        "piece".to_string()
-                    } else {
-                        doc.meta.title.clone()
-                    };
-                    params["path"] = json!(format!("{title}.step"));
+                    let stem = crate::export_dialog::export_stem(doc, self.doc_path.as_deref());
+                    let path = self.export_dir().join(format!("{stem}.step"));
+                    params["path"] = json!(path.display().to_string());
                 }
-                if let Some(p) = self.picks.first() {
+                if params.get("body").is_none()
+                    && let Some(p) = self.picks.iter().find(|p| !p.body.is_empty())
+                {
                     params["body"] = json!(p.body);
                 }
             }

@@ -17,6 +17,7 @@ mod datums;
 mod demo;
 mod dialogs;
 mod edit;
+mod export_dialog;
 mod model;
 mod params_panel;
 mod present;
@@ -26,6 +27,8 @@ mod renderer;
 mod script;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+mod session_tests_lot6;
 mod sketch2d;
 mod tree;
 mod workbench;
@@ -126,7 +129,8 @@ fn config(renderer: String) -> ShellConfig {
         modes: vec![
             (Msg::ModePart, true),
             (Msg::ModeSketch, true),
-            (Msg::ModeAssembly, false),
+            // « Assemblage » crée un nouvel assemblage depuis une pièce (R-601).
+            (Msg::ModeAssembly, true),
             (Msg::ModeDrawing, false),
         ],
         toolbar: vec![
@@ -296,8 +300,9 @@ fn config(renderer: String) -> ShellConfig {
                 "design.point",
                 None,
             ),
-            // --- Assemblage (l'insertion d'une pièce transforme la pièce en assemblage).
-            section(Msg::SectionAssembly, MODEL),
+            // --- Assemblage : un assemblage se crée par Nouveau › Assemblage (R-601) ;
+            // l'insertion n'est plus proposée dans une pièce.
+            section(Msg::SectionAssembly, ASSEMBLY),
             action(
                 Icon::Component,
                 Msg::ToolInsertShort,
@@ -305,7 +310,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.occurrence.insert",
                 None,
             ),
-            section(Msg::SectionAssembly, ASSEMBLY),
             action(Icon::Mate, Msg::ToolMate, Msg::TipMate, "design.mate", None),
             action(
                 Icon::Check,
@@ -340,9 +344,8 @@ fn config(renderer: String) -> ShellConfig {
                 Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
                 false,
             ),
-            // Fichier : dans la barre de l'assemblage seulement ; sur une pièce, palette
-            // (Ctrl+K) et menu.
-            section(Msg::SectionFile, ASSEMBLY),
+            // Fichier : pièce et assemblage (R-601) ; aussi dans le menu ☰.
+            section(Msg::SectionFile, MODEL),
             action(
                 Icon::Import,
                 Msg::ToolImportShort,
@@ -432,15 +435,40 @@ fn main() -> ExitCode {
         screenshot,
         initial: args.show.clone(),
     };
-    let (w, h) = args.size.unwrap_or((1280.0, 800.0));
+    // Taille et position de la fenêtre de la dernière session (R-606), sauf taille
+    // imposée, capture ou scénario (reproductibles).
+    let saved = options
+        .prefs_path
+        .as_deref()
+        .filter(|_| args.size.is_none())
+        .and_then(|p| Preferences::load(p).ok());
+    let (w, h) = args
+        .size
+        .or_else(|| {
+            saved
+                .as_ref()
+                .and_then(|p| p.window_size)
+                .filter(|[w, h]| *w >= 720.0 && *h >= 480.0)
+                .map(|[w, h]| (w, h))
+        })
+        .unwrap_or((1280.0, 800.0));
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("Poncelet")
+        .with_icon(eframe::icon_data::from_png_bytes(WINDOW_ICON).unwrap_or_default())
+        .with_app_id("org.gustave.poncelet")
+        .with_inner_size([w, h])
+        .with_min_inner_size([720.0, 480.0]);
+    if let Some(p) = &saved {
+        if let Some([x, y]) = p.window_position {
+            viewport = viewport.with_position([x, y]);
+        }
+        if p.window_maximized {
+            viewport = viewport.with_maximized(true);
+        }
+    }
     let native = eframe::NativeOptions {
         renderer,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Poncelet")
-            .with_icon(eframe::icon_data::from_png_bytes(WINDOW_ICON).unwrap_or_default())
-            .with_app_id("org.gustave.poncelet")
-            .with_inner_size([w, h])
-            .with_min_inner_size([720.0, 480.0]),
+        viewport,
         ..Default::default()
     };
     let result = eframe::run_native(

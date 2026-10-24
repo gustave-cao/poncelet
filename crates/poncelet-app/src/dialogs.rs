@@ -69,6 +69,8 @@ pub const DEDICATED: &[&str] = &[
     "design.thread.check",
     "design.mate",
     "design.occurrence.insert",
+    // Revue doc 19, lot 6 (R-604) : formats, chemin absolu, sélecteur de fichiers.
+    "design.export",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -789,6 +791,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.thread.check" => changed |= pair_form(ui, params, cx),
         "design.mate" => changed |= mate_form(ui, params, cx),
         "design.occurrence.insert" => changed |= insert_form(ui, params, cx),
+        "design.export" => changed |= crate::export_dialog::export_form(ui, params, doc),
         _ => {}
     }
     ui.add_space(4.0);
@@ -807,7 +810,10 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
 /// « Options » section, closed by default (E-41): secondary settings of the operation
 /// and the name of the new feature.
 fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
-    if matches!(op, "design.delete" | "design.check" | "design.thread.check") {
+    if matches!(
+        op,
+        "design.delete" | "design.check" | "design.thread.check" | "design.export"
+    ) {
         return false;
     }
     let doc = cx.doc;
