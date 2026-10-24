@@ -66,6 +66,9 @@ pub fn field_label(key: &str) -> Option<Msg> {
     })
 }
 
+/// Feature properties that only accept a strictly positive value.
+pub const POSITIVE_KEYS: &[&str] = &["radius", "thickness", "length"];
+
 /// Presenter of Poncelet's objects.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PonceletPresenter;
@@ -129,6 +132,11 @@ impl ObjectPresenter for PonceletPresenter {
             _ if field_label(key).is_some() => {
                 let mut row = default_property_row(key, value);
                 row.label = label.to_string();
+                // Grandeurs strictement positives : un rayon négatif est refusé dans le
+                // champ, avant d'atteindre le document (R-303, reste de R-007).
+                if row.editable && POSITIVE_KEYS.contains(&key) {
+                    row = row.positive();
+                }
                 Some(vec![row])
             }
             _ => None,
