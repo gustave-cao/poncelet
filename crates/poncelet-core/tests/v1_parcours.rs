@@ -150,7 +150,10 @@ fn workflow(dir: &Path) -> Outcome {
         let r = run(&mut t, "design.import", json!({"path": path}));
         let name = r["bodies"][0]["name"].as_str().expect("body").to_string();
         let back = volume(&t, &name);
-        assert!((back - v).abs() < 1e-6 * v, "{file}: {back} vs {v}");
+        // STEP : perçages en cylindres exacts (R-605, ADR-0022), relus à 0,01 mm près ;
+        // le volume relu est celui de la géométrie exacte, pas du polygone affiché.
+        let tol = if file.ends_with(".step") { 1e-4 } else { 1e-6 };
+        assert!((back - v).abs() < tol * v, "{file}: {back} vs {v}");
         let c = run(&mut t, "design.check", json!({}));
         assert_eq!(c["ok"], true, "{file}: {c}");
         files.push((file.into(), std::fs::read(&path).expect("export")));
