@@ -5,6 +5,46 @@
 use super::*;
 use gustave_viewport::StandardView;
 
+// R-1122 : rectangle et segment libre dessous, puis extrusion : le message français dit
+// que le segment n'est relié à aucun contour, pas que les éléments se croisent.
+#[test]
+fn r1122_free_segment_message_is_not_about_regions() {
+    let mut h = crate::demo::new_host(gustave_document::Document::new("t"));
+    for (op, p) in [
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "S", "width": "30 mm", "height": "20 mm"}),
+        ),
+        (
+            "sketch.add_line",
+            json!({"sketch": "S", "start": [0.0, -15.0], "end": [20.0, -15.0]}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    let _ = h.execute(
+        "design.extrude",
+        json!({"profile": "S", "distance": "10 mm", "name": "Plaque"}),
+        ExecOptions::default(),
+    );
+    let o = h.doc().by_name("Plaque").expect("feature");
+    let gustave_document::ObjectState::Error(f) = h.doc().state(o.id).clone() else {
+        panic!("free segment: error expected");
+    };
+    let text = gustave_widgets::messages::fault_text_in(
+        gustave_widgets::i18n::Lang::Fr,
+        &f.code,
+        &f.params,
+        &f.message,
+    );
+    assert!(
+        text.contains("Un segment n'est relié à aucun contour"),
+        "{text}"
+    );
+    assert!(!text.contains("croisent"), "{text}");
+}
+
 // R-1111 : après la première extrusion, la vue cadrée sur l'esquisse plate est recadrée
 // si le corps en sort (constat PAR2-12 : le solide montait sous la barre de vue).
 #[test]

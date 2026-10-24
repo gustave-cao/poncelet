@@ -137,3 +137,10 @@ pub const REMOVE_CLOSED_CONTOURS: &str = "remove.closed_contours";
 /// Lost references were reconnected (or dropped) automatically. Params:
 /// `reconnected`, `dropped` (counts).
 pub const REMOVE_AUTO_REPAIRED: &str = "remove.auto_repaired";
+
+// --- Revue doc 19, vague de contrôle, lot B (esquisse).
+
+/// Issue: a curve connected to nothing (both ends free, crossing nothing), reported
+/// before the regions it does not bound (R-1122). Params: `entity`, `kind`, `ends`
+/// (two `[x, y]` mm, sketch plane), `at` (its first end).
+pub const PROFILE_FREE_CURVE: &str = "profile.free_curve";
