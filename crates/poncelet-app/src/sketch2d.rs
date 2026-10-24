@@ -2273,12 +2273,15 @@ impl SketchEditor {
                     at: h.at,
                     kind: SnapMarkerKind::OnCurve,
                 }),
-                SnapKind::Free => None,
+                SnapKind::Free | SnapKind::Aligned { .. } => None,
             };
             if h.inference.is_some()
                 && let Some(anchor) = self.sketcher.tool_state().and_then(|t| t.anchor())
             {
                 tools.guide = Some((anchor, h.at));
+            } else if let SnapKind::Aligned { from, .. } = h.kind {
+                // Alignement sur un point survolé (R-1113) : pointillé depuis ce point.
+                tools.guide = Some((from, h.at));
             }
             if let Some(e) = self.sketcher.error() {
                 tools.message = Some((h.at, gustave_shell::doc_view::fault_text(e)));

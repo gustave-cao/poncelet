@@ -885,5 +885,59 @@ fn r1110_references_are_not_counted_as_geometry() {
     let scenes = sketch_scenes(doc);
     assert!(!status_chip(&scenes[0], &theme).0.ends_with(Msg::SketchEmpty.text()));
 }
+// R-1113 : un segment long tracé presque horizontal (2°) reçoit la contrainte H ; un
+// point survolé sert ensuite de repère d'alignement (même X), sans contrainte.
+#[test]
+fn r1113_nearly_horizontal_segment_and_alignment_with_a_hovered_point() {
+    let mut h = Harness::new(Some("line"));
+    h.frame(Vec::new());
+    let first = h.screen(0.0, 0.0);
+    h.click(first, PointerButton::Primary);
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    let k = h.wb.view.transform.scale;
+    // Second point 2° au-dessus de l'horizontale, à 60 mm.
+    let end = h.screen(60.0, 60.0 * 2f64.to_radians().tan());
+    h.frame(vec![Event::PointerMoved(end)]);
+    h.click(end, PointerButton::Primary);
+    let s = h.sketch();
+    assert!(
+        s.constraints().any(|(_, c)| c.kind_name() == "horizontal"),
+        "{:?} (scale {k})",
+        kinds(&s)
+    );
+    // Survol du point de départ, puis curseur 4 px à droite de sa verticale : le point
+    // posé est exactement à x = 0.
+    let start = h.screen(0.0, 0.0);
+    h.frame(vec![Event::PointerMoved(start)]);
+    h.frame(Vec::new());
+    let target = h.screen(0.0, 30.0);
+    let aside = egui::pos2(target.x + 4.0, target.y);
+    h.frame(vec![Event::PointerMoved(aside)]);
+    h.frame(Vec::new());
+    assert!(
+        matches!(
+            h.wb.sketcher.hover().map(|s| s.kind),
+            Some(SnapKind::Aligned { vertical: true, .. })
+        ),
+        "{:?}",
+        h.wb.sketcher.hover()
+    );
+    let before = h.sketch().constraints().count();
+    h.click(aside, PointerButton::Primary);
+    let s = h.sketch();
+    let last = s
+        .entities()
+        .filter(|(_, e)| matches!(e.kind, EntityKind::Line { .. }))
+        .map(|(id, _)| id)
+        .last()
+        .expect("line");
+    let (_, b) = s.line(gustave_sketch::LineId(last)).expect("line");
+    assert!(b.x.abs() < 1e-9, "{b:?}");
+    assert!(
+        s.constraints().count() >= before,
+        "no constraint is removed by the alignment"
+    );
+}
 // FIN-DES-TESTS-VAGUE-B
 
