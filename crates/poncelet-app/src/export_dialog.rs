@@ -95,6 +95,10 @@ pub fn export_toasts(result: &Json) -> Vec<(ToastKind, String)> {
     if cylinders > 0 {
         done = format!("{done} · {}", Msg::ExportCylinders.fmt(&[&cylinders]));
     }
+    let cones = result["conical_faces"].as_u64().unwrap_or(0);
+    if cones > 0 {
+        done = format!("{done} · {}", Msg::ExportCones.fmt(&[&cones]));
+    }
     let mut out = vec![(ToastKind::Success, done)];
     let faceted = result["faceted_curved"].as_u64().unwrap_or(0);
     if faceted > 0 {
@@ -269,11 +273,13 @@ mod tests {
     fn export_toasts_give_the_path_and_warn_about_facets() {
         let t = export_toasts(&json!({
             "path": "/tmp/p.step", "format": "step",
-            "cylindrical_faces": 4, "faceted_curved": 2
+            "cylindrical_faces": 4, "conical_faces": 3, "faceted_curved": 2
         }));
         assert_eq!(t[0].0, ToastKind::Success);
         assert!(t[0].1.contains("/tmp/p.step"), "{}", t[0].1);
         assert!(t[0].1.contains('4'));
+        // R-1137 : les cônes exacts sont annoncés aussi.
+        assert!(t[0].1.contains(&Msg::ExportCones.fmt(&[&3])), "{}", t[0].1);
         assert_eq!(t[1].0, ToastKind::Warning);
         let t = export_toasts(&json!({"path": "rel.stl", "format": "stl"}));
         let cwd = std::env::current_dir().expect("cwd");

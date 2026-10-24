@@ -526,8 +526,12 @@ struct ExportResult {
     /// straight edges).
     #[serde(skip_serializing_if = "Option::is_none")]
     cylindrical_faces: Option<usize>,
-    /// STEP only: curved surfaces written as planar facets (cones, spheres, tori,
-    /// threads…): the file approximates them (revue doc 19 R-605).
+    /// STEP only: faces written as exact cones (drill points, countersinks, chamfers of
+    /// round edges; revue doc 19 R-1137).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conical_faces: Option<usize>,
+    /// STEP only: curved surfaces written as planar facets (spheres, tori, threads…):
+    /// the file approximates them (revue doc 19 R-605).
     #[serde(skip_serializing_if = "Option::is_none")]
     faceted_curved: Option<usize>,
 }
@@ -1634,7 +1638,8 @@ pub fn register_design_ops(r: &mut Registry) {
          OBJ (one group per named face), binary glTF (.glb, scaled to metres), 3MF or STEP \
          (.step/.stp: AP214 by default, `step-ap242` for AP242; one B-rep solid per body, \
          planar faces rebuilt from the named faces, holes, extruded circles and fillets of \
-         straight edges written as exact cylinders, other curved faces as facets (counted \
+         straight edges written as exact cylinders, drill points, countersinks and \
+         chamfers of round edges as exact cones, other curved faces as facets (counted \
          in `faceted_curved`), several bodies as an assembly; `faceted` writes \
          FACETED_BREP). In an assembly, every visible occurrence is \
          written too (bodies placed, named `<occurrence>/<body>`; STEP: one solid each \
@@ -1738,6 +1743,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 bodies: items.iter().map(|(b, _)| b.clone()).collect(),
                 brep_faces: brep_faces.map(|s| s.faces),
                 cylindrical_faces: brep_faces.map(|s| s.cylindrical_faces),
+                conical_faces: brep_faces.map(|s| s.conical_faces),
                 faceted_curved: brep_faces.map(|s| s.faceted_curved),
             })
         },
