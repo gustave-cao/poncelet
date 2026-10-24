@@ -442,3 +442,43 @@ fn clicking_an_active_pick_field_keeps_it_active() {
     frame(vec![button(false)], &mut active, &mut rect);
     assert_eq!(active.as_deref(), Some("axis"));
 }
+
+/// R-1147 : le balayage reprend l'esquisse sélectionnée — au profil si elle est fermée, à
+/// la trajectoire si elle est ouverte — et complète l'autre champ.
+#[test]
+fn the_sweep_takes_profile_and_path_from_the_selection() {
+    let steps = [
+        (
+            "design.sketch.create",
+            json!({"name": "Sec", "plane": "XZ"}),
+        ),
+        (
+            "sketch.add_circle",
+            json!({"sketch": "Sec", "center": [0, 0], "radius": 2}),
+        ),
+        ("sketch.create", json!({"name": "Path"})),
+        (
+            "sketch.add_line",
+            json!({"sketch": "Path", "start": [0, 0], "end": [0, 30]}),
+        ),
+        (
+            "sketch.add_arc",
+            json!({"sketch": "Path", "center": [-20, 30], "start": [0, 30], "end": [-20, 50]}),
+        ),
+    ];
+    for selected in ["Sec", "Path"] {
+        let mut host = crate::demo::new_host(Document::new("t"));
+        for (op, p) in &steps {
+            host.execute(op, p.clone(), ExecOptions::default())
+                .unwrap_or_else(|e| panic!("{op}: {e}"));
+        }
+        let mut app = App::new(host);
+        app.shell.select_by_name(selected);
+        app.frame(Vec::new());
+        app.shell.run_entry(&app.ctx.clone(), "design.sweep");
+        app.frame(Vec::new());
+        let d = draft(&app);
+        assert_eq!(d["profile"], json!("Sec"), "{selected}: {d}");
+        assert_eq!(d["path"], json!("Path"), "{selected}: {d}");
+    }
+}

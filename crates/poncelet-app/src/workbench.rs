@@ -4216,6 +4216,39 @@ impl Workbench for PonceletWorkbench {
                     }
                 }
             }
+            // R-1147 : balayage — l'esquisse sélectionnée va au profil si elle borne une
+            // région (contour fermé), à la trajectoire sinon ; l'autre champ reprend la
+            // dernière esquisse libre du bon genre.
+            "design.sweep" => {
+                let closed = |o: &gustave_document::Object| {
+                    poncelet_core::regions::sketch_arrangement(doc, o.id)
+                        .is_some_and(|a| !a.regions().is_empty())
+                };
+                if let Some(o) = selected.filter(|o| o.kind == "sketch.sketch") {
+                    let key = if closed(o) { "profile" } else { "path" };
+                    if params.get(key).is_none() {
+                        params[key] = json!(o.name);
+                    }
+                }
+                for (key, other, want_closed) in [("profile", "path", true), ("path", "profile", false)]
+                {
+                    if params.get(key).is_some() {
+                        continue;
+                    }
+                    let taken = params.get(other).and_then(Json::as_str).unwrap_or("");
+                    let found = doc
+                        .objects()
+                        .filter(|o| o.kind == "sketch.sketch" && !o.suppressed)
+                        .filter(|o| o.name != taken)
+                        .filter(|o| !crate::model::sketch_placement(doc, o.id).1)
+                        .filter(|o| closed(o) == want_closed)
+                        .last()
+                        .map(|o| o.name.clone());
+                    if let Some(n) = found {
+                        params[key] = json!(n);
+                    }
+                }
+            }
             "design.extrude" | "design.revolve" if params.get("profile").is_none() => {
                 let sketch = selected
                     .filter(|o| o.kind == "sketch.sketch")
