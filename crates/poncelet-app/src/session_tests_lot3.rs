@@ -161,3 +161,18 @@ fn value_fields_refuse_an_angle_in_a_length_and_flip_negative_distances() {
     assert!(negative_literal("-L").is_none());
     assert!(negative_literal("5").is_none());
 }
+
+#[test]
+fn a_check_result_is_cleared_when_a_parameter_changes() {
+    // R-320 : le résultat d'une lecture ne survit pas à un changement de paramètre.
+    let mut app = App::new(plate_host());
+    open(&mut app, "design.check");
+    app.shell.apply_dialog();
+    for _ in 0..4 {
+        app.frame(Vec::new());
+    }
+    assert_eq!(open_op(&app).as_deref(), Some("design.check"));
+    assert!(app.shell.dialog().expect("check").result().is_some());
+    app.shell.update_dialog(&json!({"body": "Plate"}), false);
+    assert!(app.shell.dialog().expect("check").result().is_none());
+}
