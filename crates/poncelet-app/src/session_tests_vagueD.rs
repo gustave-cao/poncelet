@@ -512,3 +512,37 @@ fn mate_sides_read_as_text_and_name_the_missing_field() {
         .to_string();
     assert!(err.contains(Msg::FieldSecondEntity.text()), "{err}");
 }
+
+/// R-1150 : modifier seulement la distance d'une extrusion n'écrit pas les valeurs par
+/// défaut que le dialogue complète (`extent = blind`, `operation = new`).
+#[test]
+fn editing_the_distance_writes_no_phantom_default() {
+    let mut host = crate::demo::new_host(Document::new("t"));
+    for (op, p) in [
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "S", "width": "40 mm", "height": "20 mm"}),
+        ),
+        (
+            "design.extrude",
+            json!({"profile": "S", "distance": "10 mm", "name": "E"}),
+        ),
+    ] {
+        host.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    assert!(!host.doc().by_name("E").expect("E").props.contains_key("extent"));
+    let d = crate::edit::edit_dialog(host.doc(), "E").expect("editable");
+    let mut edited = d.params.clone();
+    edited["distance"] = json!("25 mm");
+    edited["extent"] = json!("blind");
+    edited["operation"] = json!("new");
+    let (_, p) = (d.translate)(&edited, host.doc()).expect("translate");
+    let steps = p["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1, "{p}");
+    assert_eq!(steps[0]["params"]["key"], "distance");
+    // Un vrai changement d'étendue reste écrit.
+    edited["extent"] = json!("through_all");
+    let (_, p) = (d.translate)(&edited, host.doc()).expect("translate");
+    assert_eq!(p["steps"].as_array().map(Vec::len), Some(2), "{p}");
+}
