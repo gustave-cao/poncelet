@@ -2,17 +2,20 @@
 //! entities would do to the rest of the part, and the choice between « Delete and
 //! rebuild » (default), « Delete the dependants too » and « Cancel ».
 //!
-//! Conception : supprimer est toujours possible. À l'ouverture, la boîte calcule
-//! `design.remove.impact` à blanc (rien n'est modifié) : pour chaque objet touché, son
-//! sort dans les deux modes (`rebuilt`, `reconnected`, `references_dropped`,
-//! `to_repair`, `disabled`, `deleted`…) et pourquoi. Elle les range par sort, en langage
-//! métier ; la raison détaillée du cœur est en infobulle. La validation exécute
-//! `design.remove` dans le mode choisi : **une** étape d'annulation, quel que soit le
-//! nombre d'objets supprimés. Entrée valide le choix par défaut, Échap annule.
+//! Conception : supprimer est toujours possible. À l'ouverture, la boîte demande
+//! `design.remove.impact` à blanc au fil de calcul (rien n'est modifié, l'interface ne
+//! se fige pas : revue doc 19, R-205) : pour chaque objet touché, son sort dans les deux
+//! modes (`rebuilt`, `reconnected`, `references_dropped`, `to_repair`, `disabled`,
+//! `deleted`…) et pourquoi. Elle les montre côte à côte — « si je reconstruis » / « si je
+//! supprime tout » —, rangés par sort, avec la raison courte (détail en infobulle). La
+//! validation exécute `design.remove` dans le mode choisi : **une** étape d'annulation,
+//! quel que soit le nombre d'objets supprimés, puis un toast résume ce qui a été
+//! reconstruit et ce qui est à réparer. Entrée valide le choix par défaut une fois
+//! l'impact connu (jamais quand il est en erreur ou en cours de calcul), Échap annule.
 
 use egui::{Key, Modifiers};
 use gustave_api::ExecOptions;
-use gustave_shell::DocumentHost;
+use gustave_shell::{DocumentHost, PreviewKind};
 use gustave_widgets::controls::{self, Button};
 use gustave_widgets::dialog::{Placement, dialog};
 use gustave_widgets::{Icon, Msg};
@@ -93,13 +96,23 @@ pub enum RemoveChoice {
     Cancel,
 }
 
+/// Impact of the deletion: being computed on the worker, computed, or failed.
+#[derive(Debug, Clone)]
+enum Impact {
+    /// Requested from the worker (`DocumentHost::request_preview`, request number).
+    Pending(u64),
+    /// `design.remove.impact` (both modes).
+    Ready(Json),
+    /// Why it could not be computed.
+    Failed(String),
+}
+
 /// The open confirmation.
 #[derive(Debug, Clone)]
 pub struct RemoveDialog {
     /// What is deleted.
     pub target: RemoveTarget,
-    /// `design.remove.impact` (both modes), or why it failed.
-    impact: Result<Json, String>,
+    impact: Impact,
 }
 
 /// Label of an outcome of `design.remove`.
@@ -116,33 +129,66 @@ fn outcome_label(outcome: &str) -> &'static str {
     .text()
 }
 
+/// The operation computing the impact.
+const IMPACT_OP: &str = "design.remove.impact";
+
 impl RemoveDialog {
-    /// Opens the confirmation of deleting `target`: computes the impact (dry run, nothing
-    /// changes).
+    /// Opens the confirmation of deleting `target`: the impact (dry run, nothing changes)
+    /// is computed on the worker (R-205: the interface does not freeze); read it with
+    /// [`RemoveDialog::poll`].
     pub fn new(host: &mut DocumentHost, target: RemoveTarget) -> Self {
-        let impact = host
-            .execute(
-                "design.remove.impact",
-                target.params(),
-                ExecOptions {
-                    dry_run: true,
-                    ..ExecOptions::default()
-                },
-            )
-            .map(|r| r.result)
-            .map_err(|e| e.to_string());
-        Self { target, impact }
+        let request = host.request_preview(IMPACT_OP, target.params(), PreviewKind::Interactive);
+        Self {
+            target,
+            impact: Impact::Pending(request),
+        }
+    }
+
+    /// Takes the impact once the worker computed it. Returns `true` when it arrived.
+    pub fn poll(&mut self, host: &DocumentHost) -> bool {
+        let Impact::Pending(request) = self.impact else {
+            return false;
+        };
+        let Some(o) = host.preview_outcome() else {
+            return false;
+        };
+        if o.request < request || o.op != IMPACT_OP {
+            return false;
+        }
+        self.impact = match &o.result {
+            Ok((r, _)) => Impact::Ready(r.result.clone()),
+            Err(e) => Impact::Failed(e.to_string()),
+        };
+        true
+    }
+
+    /// Stops computing the impact (the dialog is closed).
+    pub fn cancel(&self, host: &mut DocumentHost) {
+        if matches!(self.impact, Impact::Pending(_)) {
+            host.cancel_preview();
+        }
+    }
+
+    /// `true` while the impact is being computed.
+    pub fn is_computing(&self) -> bool {
+        matches!(self.impact, Impact::Pending(_))
     }
 
     /// Impact of the deletion in `mode` (`rebuild` or `cascade`).
     pub fn report(&self, mode: &str) -> Option<&Json> {
-        self.impact.as_ref().ok().map(|j| &j[mode])
+        match &self.impact {
+            Impact::Ready(j) => Some(&j[mode]),
+            _ => None,
+        }
     }
 
     /// Why the impact could not be computed.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn error(&self) -> Option<&str> {
-        self.impact.as_ref().err().map(String::as_str)
+        match &self.impact {
+            Impact::Failed(e) => Some(e),
+            _ => None,
+        }
     }
 
     /// Objects deleted too in `cascade` mode, besides the target.
@@ -162,13 +208,19 @@ impl RemoveDialog {
             .unwrap_or_default()
     }
 
-    /// Runs `design.remove` in the chosen mode (one undo step).
-    pub fn apply(&self, host: &mut DocumentHost, choice: RemoveChoice) -> Result<(), String> {
+    /// Runs `design.remove` in the chosen mode (one undo step); its report (`None` for
+    /// « Cancel »).
+    pub fn apply(
+        &self,
+        host: &mut DocumentHost,
+        choice: RemoveChoice,
+    ) -> Result<Option<Json>, String> {
         let mode = match choice {
             RemoveChoice::Rebuild => "rebuild",
             RemoveChoice::Cascade => "cascade",
-            RemoveChoice::Cancel => return Ok(()),
+            RemoveChoice::Cancel => return Ok(None),
         };
+        self.cancel(host);
         let mut params = self.target.params();
         params["mode"] = json!(mode);
         host.execute(
@@ -179,59 +231,86 @@ impl RemoveDialog {
                 ..ExecOptions::default()
             },
         )
-        .map(|_| ())
+        .map(|r| Some(r.result))
         .map_err(|e| e.to_string())
     }
 
-    /// Draws the confirmation; returns the choice once made.
+    /// Toast after the deletion (R-205): what was rebuilt, what needs repair.
+    pub fn summary(&self, choice: RemoveChoice, report: &Json) -> String {
+        let what = self.target.describe();
+        let impacts: Vec<&str> = report["impacts"]
+            .as_array()
+            .map(|l| l.iter().filter_map(|i| i["outcome"].as_str()).collect())
+            .unwrap_or_default();
+        let count = |set: &[&str]| impacts.iter().filter(|o| set.contains(o)).count();
+        match choice {
+            RemoveChoice::Cascade => {
+                let removed = report["removed"].as_array().map_or(0, Vec::len);
+                Msg::RemoveDoneCascade.fmt(&[&what, &removed])
+            }
+            _ => Msg::RemoveDone.fmt(&[
+                &what,
+                &count(&[
+                    "rebuilt",
+                    "value_inlined",
+                    "reconnected",
+                    "references_dropped",
+                ]),
+                &count(&["to_repair"]),
+                &count(&["disabled"]),
+            ]),
+        }
+    }
+
+    /// Draws the confirmation; returns the choice once made. Enter chooses « Delete and
+    /// rebuild » only once the impact is known (R-205).
     pub fn show(&mut self, ctx: &egui::Context) -> Option<RemoveChoice> {
+        let ready = self.report("rebuild").is_some();
         let (enter, esc) = ctx.input_mut(|i| {
             (
-                i.consume_key(Modifiers::NONE, Key::Enter),
+                ready && i.consume_key(Modifiers::NONE, Key::Enter),
                 i.consume_key(Modifiers::NONE, Key::Escape),
             )
         });
+        if self.is_computing() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let extra = self.cascade_extra();
-        let resp = dialog(ctx, "poncelet-remove", 480.0, Placement::Center, |ui| {
+        let resp = dialog(ctx, "poncelet-remove", 640.0, Placement::Center, |ui| {
             let mut choice = None;
             ui.horizontal(|ui| {
                 Icon::Erase.show(ui, 18.0, ui.visuals().text_color());
                 controls::title(ui, &Msg::RemoveTitle.fmt(&[&self.target.describe()]));
             });
             ui.add_space(6.0);
-            match (&self.impact, self.report("rebuild")) {
-                (Err(e), _) => {
-                    controls::colored(
-                        ui,
-                        Msg::RemoveImpactFailed.fmt(&[e]),
-                        gustave_widgets::style::theme(ui.ctx()).palette.danger,
-                    );
+            let palette = gustave_widgets::style::theme(ui.ctx()).palette;
+            match &self.impact {
+                Impact::Failed(e) => {
+                    controls::colored(ui, Msg::RemoveImpactFailed.fmt(&[e]), palette.danger);
                 }
-                (Ok(_), Some(r)) => impact_list(ui, r),
-                _ => {}
+                Impact::Pending(_) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        controls::muted(ui, Msg::RemoveComputing.text());
+                    });
+                }
+                Impact::Ready(j) => {
+                    // Deux colonnes : ce que fait chaque mode, avec la raison courte.
+                    ui.columns(2, |cols| {
+                        controls::section_header(&mut cols[0], Msg::RemoveColRebuild.text());
+                        impact_list(&mut cols[0], &j["rebuild"], "rebuild-impact", &[]);
+                        controls::section_header(&mut cols[1], Msg::RemoveColCascade.text());
+                        if extra.is_empty() {
+                            controls::muted(&mut cols[1], Msg::RemoveCascadeNothingMore.text());
+                        } else {
+                            impact_list(&mut cols[1], &j["cascade"], "cascade-impact", &extra);
+                        }
+                    });
+                }
             }
             ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                if Button::new(Msg::RemoveRebuild.text())
-                    .icon(Icon::Erase)
-                    .primary()
-                    .height(28.0)
-                    .tooltip(Msg::RemoveRebuildHint.text())
-                    .show(ui)
-                    .clicked()
-                {
-                    choice = Some(RemoveChoice::Rebuild);
-                }
-                if !extra.is_empty()
-                    && Button::new(&Msg::RemoveCascade.fmt(&[&extra.len()]))
-                        .danger()
-                        .height(28.0)
-                        .tooltip(&Msg::RemoveCascadeHint.fmt(&[&extra.join(", ")]))
-                        .show(ui)
-                        .clicked()
-                {
-                    choice = Some(RemoveChoice::Cascade);
-                }
+            // Boutons sur une ligne : Annuler à gauche, les deux suppressions à droite.
+            ui.horizontal(|ui| {
                 if Button::new(Msg::Cancel.text())
                     .ghost()
                     .height(28.0)
@@ -240,8 +319,37 @@ impl RemoveDialog {
                 {
                     choice = Some(RemoveChoice::Cancel);
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if Button::new(Msg::RemoveRebuild.text())
+                        .icon(Icon::Erase)
+                        .primary()
+                        .height(28.0)
+                        .tooltip(Msg::RemoveRebuildHint.text())
+                        .show(ui)
+                        .clicked()
+                    {
+                        choice = Some(RemoveChoice::Rebuild);
+                    }
+                    if !extra.is_empty()
+                        && Button::new(&Msg::RemoveCascade.fmt(&[&extra.len()]))
+                            .danger()
+                            .height(28.0)
+                            .tooltip(&Msg::RemoveCascadeHint.fmt(&[&extra.join(", ")]))
+                            .show(ui)
+                            .clicked()
+                    {
+                        choice = Some(RemoveChoice::Cascade);
+                    }
+                });
             });
-            controls::muted(ui, Msg::RemoveKeys.text());
+            controls::muted(
+                ui,
+                if ready {
+                    Msg::RemoveKeys.text()
+                } else {
+                    Msg::RemoveKeysNoImpact.text()
+                },
+            );
             choice
         });
         resp.inner
@@ -250,13 +358,33 @@ impl RemoveDialog {
     }
 }
 
-/// The affected objects of a report, grouped by what happens to them.
-fn impact_list(ui: &mut egui::Ui, report: &Json) {
+/// Short reason of an impact (the first sentence of the core's detail).
+fn short_reason(detail: &str) -> String {
+    let first = detail
+        .split(". ")
+        .next()
+        .unwrap_or(detail)
+        .trim_end_matches('.');
+    if first.chars().count() > 90 {
+        format!("{}…", first.chars().take(90).collect::<String>())
+    } else {
+        first.to_string()
+    }
+}
+
+/// The affected objects of a report, grouped by what happens to them, each with its short
+/// reason (the whole detail in a tooltip); `deleted` lists the objects deleted besides
+/// the target (cascade).
+fn impact_list(ui: &mut egui::Ui, report: &Json, salt: &str, deleted: &[String]) {
     let impacts: Vec<&Json> = report["impacts"]
         .as_array()
-        .map(|l| l.iter().collect())
+        .map(|l| {
+            l.iter()
+                .filter(|i| !deleted.iter().any(|d| i["name"].as_str() == Some(d)))
+                .collect()
+        })
         .unwrap_or_default();
-    if impacts.is_empty() {
+    if impacts.is_empty() && deleted.is_empty() {
         controls::muted(ui, Msg::RemoveNoImpact.text());
         return;
     }
@@ -277,8 +405,16 @@ fn impact_list(ui: &mut egui::Ui, report: &Json) {
         (Msg::RemoveGroupDeleted, &["deleted"], p.danger),
     ];
     egui::ScrollArea::vertical()
+        .id_salt(salt)
         .max_height(260.0)
         .show(ui, |ui| {
+            if !deleted.is_empty() {
+                ui.add_space(4.0);
+                controls::label(ui, Msg::RemoveGroupDeleted.fmt(&[&deleted.len()]));
+                for name in deleted {
+                    controls::colored(ui, format!("• {name}"), p.danger);
+                }
+            }
             for (title, outcomes, color) in groups {
                 let items: Vec<&&Json> = impacts
                     .iter()
@@ -295,6 +431,7 @@ fn impact_list(ui: &mut egui::Ui, report: &Json) {
                     let r = controls::colored(ui, format!("• {name} — {outcome}"), color);
                     if let Some(d) = i["detail"].as_str().filter(|d| !d.is_empty()) {
                         r.on_hover_text(d);
+                        controls::muted(ui, format!("   {}", short_reason(d)));
                     }
                 }
             }
@@ -323,11 +460,56 @@ mod tests {
         assert!(RemoveTarget::entities("S", vec![]).is_empty());
     }
 
+    /// Choice made by the dialog in one frame where Enter is pressed.
+    fn choice_on_enter(d: &mut RemoveDialog) -> Option<RemoveChoice> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut choice = None;
+        let mut out = ctx.run_ui(input, |ui| choice = d.show(ui.ctx()));
+        out.textures_delta.clear();
+        choice
+    }
+
+    #[test]
+    fn enter_deletes_only_once_the_impact_is_known() {
+        // R-205 : impact en erreur ou en cours de calcul, Entrée ne supprime rien.
+        let target = RemoveTarget::objects(vec!["Plate".into()]);
+        let mut failed = RemoveDialog {
+            target: target.clone(),
+            impact: Impact::Failed("boom".into()),
+        };
+        assert_eq!(choice_on_enter(&mut failed), None);
+        let mut pending = RemoveDialog {
+            target: target.clone(),
+            impact: Impact::Pending(1),
+        };
+        assert_eq!(choice_on_enter(&mut pending), None);
+        let mut ready = RemoveDialog {
+            target,
+            impact: Impact::Ready(json!({"rebuild": {"impacts": []}, "cascade": {"removed": []}})),
+        };
+        assert_eq!(choice_on_enter(&mut ready), Some(RemoveChoice::Rebuild));
+    }
+
     #[test]
     fn impact_of_deleting_the_plate_sketch() {
         let mut h = crate::model::tests_support::plate_with_fillet();
         let undo = h.doc().undo_labels().len();
-        let d = RemoveDialog::new(&mut h, RemoveTarget::objects(vec!["Plate_sketch".into()]));
+        let mut d = RemoveDialog::new(&mut h, RemoveTarget::objects(vec!["Plate_sketch".into()]));
+        // L'impact est calculé par le worker, sans bloquer l'interface (R-205).
+        assert!(d.report("rebuild").is_none());
+        h.wait_idle();
+        assert!(d.poll(&h), "impact delivered");
+        assert!(!d.is_computing());
         assert!(d.error().is_none(), "{:?}", d.error());
         let r = d.report("rebuild").expect("rebuild");
         assert!(
@@ -339,8 +521,13 @@ mod tests {
         assert!(h.doc().by_name("Plate_sketch").is_some());
         // « Supprimer aussi les dépendantes » emporte la plaque.
         assert!(d.cascade_extra().contains(&"Plate".to_string()));
-        d.apply(&mut h, RemoveChoice::Cascade).expect("cascade");
+        let report = d
+            .apply(&mut h, RemoveChoice::Cascade)
+            .expect("cascade")
+            .expect("report");
         assert!(h.doc().by_name("Plate").is_none());
+        let toast = d.summary(RemoveChoice::Cascade, &report);
+        assert!(toast.contains("Plate_sketch"), "{toast}");
         assert_eq!(h.doc().undo_labels().len(), undo + 1, "one undo step");
     }
 }

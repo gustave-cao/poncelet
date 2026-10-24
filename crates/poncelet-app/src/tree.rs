@@ -6,12 +6,17 @@
 //! la barre sont grisées ; au relâchement, l'arbre rend la nouvelle position (nombre de
 //! lignes au-dessus) et le plan de travail exécute **une** opération `core.rollback.set`.
 //!
+//! La barre se prend sur toute la largeur de l'arbre et sur une hauteur confortable ; un
+//! glisser commencé tout près d'elle, même sur une ligne voisine, la déplace (R-211). Son
+//! libellé est dans l'infobulle (il ne chevauche plus la dernière ligne).
+//!
 //! Une ligne se glisse aussi : un trait d'insertion suit le pointeur et, au relâchement,
-//! le plan de travail exécute `core.object.move` (refus du cœur affiché si une dépendance
-//! l'interdit). Menu contextuel : renommer (en place), supprimer (`design.delete`, avec
-//! le choix du raccordement), désactiver / réactiver, masquer / afficher (géométrie de
-//! construction et esquisses), placer la barre de reprise. La touche Suppr ouvre la
-//! suppression de la ligne sélectionnée.
+//! le plan de travail exécute `core.object.move`. Les emplacements interdits par une
+//! dépendance sont marqués pendant le glisser (trait rouge, raison en infobulle) ; y
+//! lâcher la ligne ne lance rien et dit pourquoi (R-211). Menu contextuel : modifier
+//! (dialogue de la fonction, R-210), renommer (en place), supprimer (boîte d'impact de
+//! `design.remove`, E-50), désactiver / réactiver, masquer / afficher, placer la barre de
+//! reprise. La touche Suppr ouvre la suppression de la ligne sélectionnée.
 
 use crate::model::{FeatureRow, RowState};
 use egui::{Align2, Color32, CursorIcon, FontId, Key, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -42,6 +47,8 @@ pub struct TreeEvents {
     pub moved: Option<(ObjectId, MoveTo)>,
     /// An action chosen in the context menu of a row (or the Delete key).
     pub action: Option<(ObjectId, TreeAction)>,
+    /// A row was dropped where a dependency forbids it: why (nothing is moved).
+    pub blocked: Option<String>,
 }
 
 /// Where a dragged row goes.
@@ -56,6 +63,8 @@ pub enum MoveTo {
 /// Action of the context menu of a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeAction {
+    /// Edit the feature in its dialog, pre-filled, with a preview (E-43).
+    Edit,
     /// Rename to this name.
     Rename(String),
     /// Delete (opens the deletion dialog).
@@ -100,7 +109,13 @@ pub struct FeatureTree {
     /// Suppr is left to the 2D sketch editor (it deletes the selected sketch entities,
     /// not the sketch).
     pub ignore_delete: bool,
+    /// The bar is dragged from a press on a neighbouring row, close to the bar (R-211).
+    bar_from_row: bool,
 }
+
+/// Distance to the bar's centre line (points) under which a press drags the bar rather
+/// than the row under the pointer (R-211).
+pub const BAR_GRAB: f32 = 9.0;
 
 /// Gap (0..=n) nearest to the height `y`, rows starting at `top` (bar excluded).
 pub fn gap_at(top: f32, n: usize, y: f32) -> usize {
@@ -202,7 +217,9 @@ fn state_icon(state: &RowState, theme: &Theme) -> Option<(Icon, Color32, String)
 }
 
 impl FeatureTree {
-    /// Draws the tree. `bar` is the current number of rows above the bar.
+    /// Draws the tree. `bar` is the current number of rows above the bar; `blocked(from,
+    /// gap)` says why the row `from` may not be dropped in the gap `gap` (a dependency),
+    /// `None` when it may.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -213,6 +230,7 @@ impl FeatureTree {
         bar: usize,
         selected: Option<ObjectId>,
         hidden: &HashSet<ObjectId>,
+        blocked: &dyn Fn(usize, usize) -> Option<String>,
     ) -> TreeEvents {
         let mut ev = TreeEvents::default();
         let p = theme.palette;
@@ -390,9 +408,35 @@ impl FeatureTree {
                     } else if resp.clicked() {
                         ev.clicked = Some(row.id);
                     }
-                    // Glisser-déposer d'une ligne.
+                    // Un glisser commencé tout près de la barre la déplace (R-211).
                     if resp.drag_started() {
-                        self.row_drag = Some((i, i));
+                        let origin = ui.input(|inp| inp.pointer.press_origin());
+                        let near_bar = match (origin, self.last_bar) {
+                            (Some(o), Some(b)) => (o.y - b.center().y).abs() <= BAR_GRAB,
+                            _ => false,
+                        };
+                        if near_bar {
+                            self.bar_from_row = true;
+                        } else {
+                            self.row_drag = Some((i, i));
+                        }
+                    }
+                    if self.bar_from_row {
+                        if resp.dragged()
+                            && let Some(pos) = resp.interact_pointer_pos()
+                        {
+                            self.dragging = Some(gap_at(top, rows.len(), pos.y - BAR_H * 0.5));
+                            ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+                            ui.ctx().request_repaint();
+                        }
+                        if resp.drag_stopped() {
+                            self.bar_from_row = false;
+                            if let Some(k) = self.dragging.take()
+                                && k != bar
+                            {
+                                ev.bar_to = Some(k);
+                            }
+                        }
                     }
                     if resp.dragged()
                         && let Some(pos) = resp.interact_pointer_pos()
@@ -404,18 +448,29 @@ impl FeatureTree {
                         }
                         let gap = gap_at(top, rows.len(), y);
                         self.row_drag = Some((from, gap));
-                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                        let forbidden =
+                            move_target(rows, from, gap).is_some() && blocked(from, gap).is_some();
+                        ui.ctx().set_cursor_icon(if forbidden {
+                            CursorIcon::NotAllowed
+                        } else {
+                            CursorIcon::Grabbing
+                        });
                         ui.ctx().request_repaint();
                     }
                     if resp.drag_stopped()
                         && let Some((from, gap)) = self.row_drag.take()
+                        && let Some(m) = move_target(rows, from, gap)
                     {
-                        ev.moved = move_target(rows, from, gap);
+                        match blocked(from, gap) {
+                            Some(why) => ev.blocked = Some(why),
+                            None => ev.moved = Some(m),
+                        }
                     }
                     self.context_menu(ui, &resp, row, hidden.contains(&row.id), &mut ev);
                     self.row_rects.push((row.id, r));
                 }
-                // Trait d'insertion pendant le glisser d'une ligne.
+                // Trait d'insertion pendant le glisser d'une ligne ; rouge, avec la raison,
+                // là où une dépendance interdit de la poser (R-211).
                 if let Some((from, gap)) = self.row_drag
                     && move_target(rows, from, gap).is_some()
                 {
@@ -423,13 +478,26 @@ impl FeatureTree {
                     if gap > bar {
                         y += BAR_H;
                     }
+                    let why = blocked(from, gap);
+                    let color = if why.is_some() { p.danger } else { p.accent };
                     ui.painter().line_segment(
                         [
                             pos2(ui.max_rect().left() + 6.0, y),
                             pos2(ui.max_rect().left() + w - 6.0, y),
                         ],
-                        Stroke::new(2.0, p.accent.to_egui()),
+                        Stroke::new(2.0, color.to_egui()),
                     );
+                    if let Some(why) = why {
+                        egui::Tooltip::always_open(
+                            ui.ctx().clone(),
+                            ui.layer_id(),
+                            ui.scope_id().with("move-blocked"),
+                            egui::PopupAnchor::Pointer,
+                        )
+                        .show(|ui| {
+                            ui.label(why);
+                        });
+                    }
                 }
                 // Suppr : supprimer la ligne sélectionnée (hors saisie).
                 let typing = ui.ctx().memory(|m| m.focused().is_some());
@@ -498,6 +566,12 @@ impl FeatureTree {
         ev: &mut TreeEvents,
     ) {
         controls::context_menu(ui, resp, |ui| {
+            // « Modifier… » en tête (R-210) : le double-clic n'est plus à deviner.
+            if crate::edit::editable(&row.kind)
+                && controls::menu_item(ui, None, Msg::TreeEdit.text(), None, true).clicked()
+            {
+                ev.action = Some((row.id, TreeAction::Edit));
+            }
             if row.kind == "sketch.sketch"
                 && controls::menu_item(
                     ui,
@@ -570,14 +644,19 @@ impl FeatureTree {
         let p = theme.palette;
         let (r, _) = ui.allocate_exact_size(vec2(w, BAR_H), Sense::hover());
         self.last_bar = Some(r);
+        // Prise sur toute la largeur et ±BAR_GRAB autour du trait (R-211).
         let resp = ui
             .interact(
-                r.expand2(vec2(0.0, 3.0)),
+                r.expand2(vec2(0.0, BAR_GRAB - BAR_H * 0.5)),
                 ui.scope_id().with("rollback-bar"),
                 Sense::drag(),
             )
-            .on_hover_text(Msg::RollbackHint.text());
-        let active = resp.hovered() || resp.dragged();
+            .on_hover_text(format!(
+                "{} — {}",
+                Msg::RollbackBar.text(),
+                Msg::RollbackHint.text()
+            ));
+        let active = resp.hovered() || resp.dragged() || self.bar_from_row;
         if active {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
         }
@@ -594,13 +673,6 @@ impl FeatureTree {
         // Handle.
         let h = Rect::from_center_size(pos2(r.left() + 14.0, y), vec2(12.0, 10.0));
         ui.painter().rect_filled(h, 2.0, color);
-        ui.painter().text(
-            pos2(r.right() - 10.0, y - 1.0),
-            Align2::RIGHT_BOTTOM,
-            Msg::RollbackBar.text(),
-            FontId::proportional(typography::SMALL - 1.0),
-            p.text_muted.to_egui(),
-        );
         if resp.dragged()
             && let Some(pos) = resp.interact_pointer_pos()
         {

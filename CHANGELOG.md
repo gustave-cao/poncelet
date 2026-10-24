@@ -85,6 +85,38 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ### Corrigé
 
+- **Revue doc 19, lot 2 (sélection, arbre, suppression)** :
+  - La sélection 3D et 2D est revalidée à chaque révision : après une annulation, un
+    congé validé ou une réparation, plus de face, d'arête, de corps ni d'entité
+    d'esquisse disparus dans la sélection ni dans un dialogue prérempli (R-201).
+  - Clic sur une face : l'arbre, les propriétés et Suppr visent la même fonction (celle
+    qui a créé la face) ; Échap vide la sélection 3D et celle de l'arbre (R-202).
+  - Arêtes : prises à quelques pixels de leur trait même quand une face voisine est vue
+    de biais (test de visibilité au point de l'arête) ; l'arête survolée est surlignée
+    même avec l'affichage des arêtes coupé (R-203).
+  - Une seule suppression interactive : le bouton « Supprimer » des propriétés et la
+    palette (« Supprimer une fonction ») ouvrent la boîte d'impact de `design.remove` ;
+    une entité d'esquisse sélectionnée est supprimée seule, sans l'esquisse, et
+    « Désactiver » n'est plus proposé pour elle (R-204).
+  - Boîte de suppression : impact calculé sur le fil de calcul (l'interface ne se fige
+    plus), Entrée désactivée tant qu'il n'est pas connu ou s'il a échoué, deux colonnes
+    « si je reconstruis » / « si je supprime tout » avec la raison courte, boutons sur
+    une ligne, sélection synchronisée et toast « n reconstruites, m à réparer » (R-205).
+  - Filtre « Corps » + Suppr : toutes les fonctions du corps (R-206).
+  - Congé / chanfrein ouvert : un clic sans arête ni face (corps, plan) ne vide plus la
+    liste du dialogue, et les arêtes cliquées s'ajoutent au lieu de remplacer (R-207).
+  - Choix du support d'esquisse : un clic sur un axe, un point ou le vide dit « Choisissez
+    une face plane ou un plan » (R-208).
+  - Sélection multiple en esquisse : section « Sélection : n entités » par type, avec
+    l'accord du pluriel, dans les propriétés (R-209).
+  - « Modifier… » en tête du menu de l'arbre et dans les propriétés d'une fonction ;
+    clic droit dans la vue 3D : l'élément survolé est sélectionné et un menu propose les
+    actions applicables (modifier, congé, chanfrein, esquisse sur la face, perçage,
+    filetage, coque, masquer le corps, supprimer, tout désélectionner) (R-210).
+  - Barre de reprise : prise sur toute la largeur et ±9 px, y compris en commençant le
+    glisser sur la ligne voisine ; libellé en infobulle ; pendant le glisser d'une
+    fonction, les emplacements interdits par une dépendance sont marqués en rouge avec
+    la raison, et y lâcher la ligne ne lance rien et l'explique en français (R-211).
 - **Intégrité de l'interface (revue doc 19, lot 0a)** :
   - « Enlèvement » ouvre bien un enlèvement (titre « Enlèvement », `operation = cut`,
     cible = corps de la face d'esquisse) et non une extrusion « Nouveau corps » : chaque

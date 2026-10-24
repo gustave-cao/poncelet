@@ -35,7 +35,7 @@ use crate::model::{
 };
 use crate::params_panel::ParamTable;
 use crate::present::PonceletPresenter;
-use crate::remove_dialog::{RemoveChoice, RemoveDialog, RemoveTarget};
+use crate::remove_dialog::{RemoveDialog, RemoveTarget};
 use crate::sketch2d::SketchEditor;
 use crate::tree::{FeatureTree, MoveTo, ParamRow, TreeAction};
 use egui::{Align, Align2, FontId, Layout, Rect, UiBuilder, pos2, vec2};
@@ -47,7 +47,7 @@ use gustave_shell::{
     EditDialog, ObjectPresenter, PreviewKind, Selection, ShellRequest, ViewportContext, Workbench,
 };
 use gustave_viewport::{
-    BoxSelection, CubeLabels, Element, Highlight, ItemStyle, Navigation, Pick, PickFilter,
+    BoxSelection, CubeLabels, Element, Highlight, ItemStyle, Navigation, Pick, PickFilter, PickHit,
     Projection, Scene, SceneItem, StandardView, Vec3, ViewFrame, ViewStyle, Viewport3d,
     pick_in_rect,
 };
@@ -322,6 +322,130 @@ pub struct PonceletWorkbench {
     /// Drawing tool chosen without a targeted sketch (R-013): given back once the new
     /// sketch is created on the chosen support.
     pending_tool: Option<&'static str>,
+}
+
+/// An action of the context menu of the 3D view (R-210).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewAction {
+    /// Edit the selected feature in its dialog (E-43).
+    Edit(String),
+    /// Open the dialog of an operation, pre-filled from the picks.
+    Invoke(&'static str),
+    /// New sketch on the picked planar face or plane.
+    NewSketch,
+    /// Hide the body of the picks.
+    HideBody(String),
+    /// Delete the selection (impact dialog, E-50).
+    Delete,
+    /// Clear the picks and the selection.
+    Clear,
+}
+
+/// Parameters of a fillet / chamfer dialog with the picked edges and faces of `picked`
+/// (`{target, edges, faces}`) added to the draft `draft` (R-207); `None` when nothing
+/// changes (no edge or face picked, all already listed, or another body than the one the
+/// dialog already works on).
+pub fn merge_dressup(draft: Json, picked: &Json) -> Option<Json> {
+    let list = |j: &Json, k: &str| -> Vec<Json> { j[k].as_array().cloned().unwrap_or_default() };
+    let (new_edges, new_faces) = (list(picked, "edges"), list(picked, "faces"));
+    if new_edges.is_empty() && new_faces.is_empty() {
+        return None;
+    }
+    let mut params = if draft.is_object() { draft } else { json!({}) };
+    let (mut edges, mut faces) = (list(&params, "edges"), list(&params, "faces"));
+    let target = params["target"].as_str().unwrap_or("");
+    if !target.is_empty()
+        && Some(target) != picked["target"].as_str()
+        && !(edges.is_empty() && faces.is_empty())
+    {
+        return None;
+    }
+    let before = (edges.len(), faces.len(), target.to_string());
+    for e in new_edges {
+        if !edges.contains(&e) {
+            edges.push(e);
+        }
+    }
+    for f in new_faces {
+        if !faces.contains(&f) {
+            faces.push(f);
+        }
+    }
+    let target = picked["target"].clone();
+    if (
+        edges.len(),
+        faces.len(),
+        target.as_str().unwrap_or("").to_string(),
+    ) == before
+    {
+        return None;
+    }
+    params["target"] = target;
+    params["edges"] = json!(edges);
+    params["faces"] = json!(faces);
+    Some(params)
+}
+
+/// « Sélection : n entités » section of the properties panel in the sketch editor
+/// (R-209).
+fn multi_selection_section(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    sketch: &str,
+    entities: &[u32],
+    dims: usize,
+) {
+    let (title, detail) = selection_summary(doc, sketch, entities, dims);
+    ui.add_space(8.0);
+    controls::section_header(ui, &title);
+    controls::muted(ui, detail);
+}
+
+/// Title and detail of a multiple selection in a sketch (R-209): « Sélection : 4
+/// entités », « 2 lignes, 1 cercle, 1 point », with the plural agreement.
+pub fn selection_summary(
+    doc: &Document,
+    sketch: &str,
+    entities: &[u32],
+    dims: usize,
+) -> (String, String) {
+    use gustave_sketch::{EntityId, EntityKind};
+    let sk = doc
+        .by_name(sketch)
+        .and_then(|o| gustave_shell::doc_view::object_sketch(doc, o));
+    let mut counts = [0usize; 4];
+    for e in entities {
+        match sk
+            .as_ref()
+            .and_then(|s| s.entity(EntityId(*e)))
+            .map(|e| &e.kind)
+        {
+            Some(EntityKind::Point { .. }) => counts[0] += 1,
+            Some(EntityKind::Line { .. }) => counts[1] += 1,
+            Some(EntityKind::Circle { .. }) => counts[2] += 1,
+            Some(EntityKind::Arc { .. }) => counts[3] += 1,
+            None => {}
+        }
+    }
+    let plural = |k: usize, one: Msg, many: Msg| match k {
+        1 => one.text().to_string(),
+        k => many.fmt(&[&k]),
+    };
+    let parts: Vec<String> = [
+        (counts[1], Msg::SelLineOne, Msg::SelLineMany),
+        (counts[2], Msg::SelCircleOne, Msg::SelCircleMany),
+        (counts[3], Msg::SelArcOne, Msg::SelArcMany),
+        (counts[0], Msg::SelPointOne, Msg::SelPointMany),
+        (dims, Msg::SelDimOne, Msg::SelDimMany),
+    ]
+    .into_iter()
+    .filter(|(k, _, _)| *k > 0)
+    .map(|(k, one, many)| plural(k, one, many))
+    .collect();
+    (
+        plural(entities.len() + dims, Msg::SelectionOne, Msg::SelectionMany),
+        parts.join(", "),
+    )
 }
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
@@ -672,12 +796,62 @@ impl PonceletWorkbench {
         })
     }
 
-    fn select_body_tip(&self, cx: &mut ViewportContext<'_>, body: &str) {
-        if let Some(b) = self.bodies().iter().find(|b| b.name == body) {
+    /// Selects, in the tree and the properties, what a pick designates (R-202): the
+    /// feature that created the picked face or edge — the one Del would delete —, else
+    /// the tip of its body.
+    fn select_pick(&self, cx: &mut ViewportContext<'_>, p: &Picked) {
+        let doc = cx.host.doc();
+        let feature = match p.kind {
+            PickedKind::Face | PickedKind::Edge => feature_of_element(doc, &p.name)
+                .and_then(|f| doc.by_name(&f))
+                .map(|o| o.id),
+            _ => None,
+        };
+        let id = feature.or_else(|| {
+            self.bodies()
+                .iter()
+                .find(|b| b.name == p.body)
+                .map(|b| b.tip)
+        });
+        if let Some(id) = id {
             *cx.selection = Selection {
-                object: Some(b.tip.to_string()),
+                object: Some(id.to_string()),
                 entity: None,
             };
+        }
+    }
+
+    /// Drops what the new revision of the document made stale (R-201): picks whose face,
+    /// edge, body or construction object no longer exists (undo, fillet consuming its
+    /// edges, repair…), a selected object or sketch entity that vanished.
+    fn revalidate_selection(&mut self, cx: &mut ViewportContext<'_>) {
+        self.refresh_bodies(cx.host);
+        self.refresh_datums(cx.host);
+        let doc = cx.host.doc();
+        let bodies: &[BodyView] = self.bodies.as_ref().map(|b| b.1.as_slice()).unwrap_or(&[]);
+        let datums: &[DatumView] = self.datums.as_ref().map(|d| d.1.as_slice()).unwrap_or(&[]);
+        let body = |name: &str| bodies.iter().find(|b| b.name == name);
+        self.picks.retain(|p| match p.kind {
+            PickedKind::Face => body(&p.body).is_some_and(|b| b.mesh.face_index(&p.name).is_some()),
+            PickedKind::Edge => body(&p.body).is_some_and(|b| b.mesh.edge_index(&p.name).is_some()),
+            PickedKind::Body => body(&p.body).is_some(),
+            PickedKind::Plane | PickedKind::Axis | PickedKind::Point => {
+                datums.iter().any(|d| d.name == p.name)
+            }
+            PickedKind::SketchPoint => doc.by_name(&p.body).is_some(),
+        });
+        match gustave_shell::doc_view::selected_object(doc, cx.selection) {
+            None if cx.selection.object.is_some() => *cx.selection = Selection::default(),
+            Some(o) => {
+                if let Some(e) = cx.selection.entity {
+                    let alive = gustave_shell::doc_view::object_sketch(doc, o)
+                        .is_some_and(|sk| sk.entity(gustave_sketch::EntityId(e)).is_some());
+                    if !alive {
+                        cx.selection.entity = None;
+                    }
+                }
+            }
+            None => {}
         }
     }
 
@@ -739,9 +913,8 @@ impl PonceletWorkbench {
                 Cmd::Ortho => self.view.camera.projection = Projection::Orthographic,
                 Cmd::Pick(name) => {
                     if let Some(p) = self.find_element(&name) {
-                        let body = p.body.clone();
+                        self.select_pick(cx, &p);
                         self.picks.push(p);
-                        self.select_body_tip(cx, &body);
                     } else {
                         cx.toasts.push(ToastKind::Warning, format!("`{name}` ?"));
                     }
@@ -1082,24 +1255,39 @@ impl PonceletWorkbench {
                 self.picks.push(p);
             }
         }
-        if let Some(body) = self.picks.first().map(|p| p.body.clone()) {
-            self.select_body_tip(cx, &body);
+        if let Some(p) = self.picks.first().cloned() {
+            self.select_pick(cx, &p);
         } else if !add {
             *cx.selection = Selection::default();
         }
         self.feed_dressup_dialog(cx);
     }
 
-    /// The open fillet / chamfer dialog takes the picked edges and faces (multi-selection).
-    fn feed_dressup_dialog(&self, cx: &mut ViewportContext<'_>) {
-        if let Some(d) = cx.dialog
-            && (d.op == "design.fillet" || d.op == "design.chamfer")
-            && let Some(params) = self.pick_params()
-        {
+    /// The open fillet / chamfer dialog takes the picked edges and faces
+    /// (multi-selection), added to its lists (R-207): a click on nothing useful (a body,
+    /// a plane) changes nothing, and the edges already listed stay — also when editing.
+    fn feed_dressup_dialog(&mut self, cx: &mut ViewportContext<'_>) {
+        let Some(d) = cx.dialog else { return };
+        if d.op != "design.fillet" && d.op != "design.chamfer" {
+            return;
+        }
+        let Some(picked) = self.pick_params() else {
+            return;
+        };
+        if let Some(params) = merge_dressup(self.dialog_draft_of(d.op), &picked) {
+            self.dialog_draft = Some((d.op.to_string(), params.clone()));
             cx.requests.push(ShellRequest::UpdateDialog {
                 params,
                 preview: true,
             });
+        }
+    }
+
+    /// Draft parameters of the open dialog `op`, as drawn at the last frame.
+    fn dialog_draft_of(&self, op: &str) -> Json {
+        match &self.dialog_draft {
+            Some((o, p)) if o == op => p.clone(),
+            _ => json!({}),
         }
     }
 
@@ -1335,7 +1523,9 @@ impl PonceletWorkbench {
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
         self.drag_occurrence(cx, &out, hovered_occ, local);
 
-        // Échap abandonne la reconnexion graphique ou le choix d'un support en cours.
+        // Échap abandonne la reconnexion graphique ou le choix d'un support en cours (et
+        // ne vide alors pas la sélection).
+        let busy_with_esc = self.repair_pick.is_some() || self.support_choice.is_some();
         if self.repair_pick.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.repair_pick = None;
             self.repair_highlight.clear();
@@ -1416,24 +1606,7 @@ impl PonceletWorkbench {
                 })
             } else {
                 click.and_then(|h| {
-                    let it = scene.items.get(h.pick.item)?;
-                    let (kind, name) = match h.pick.element {
-                        _ if self.filter == SelFilter::Bodies => (PickedKind::Body, it.key.clone()),
-                        Element::Face(f) => (PickedKind::Face, it.mesh.face_name(f).to_string()),
-                        Element::Edge(e) => (
-                            PickedKind::Edge,
-                            it.mesh.edges.get(e as usize)?.name.clone(),
-                        ),
-                    };
-                    let p = Picked {
-                        body: it.key.clone(),
-                        kind,
-                        name,
-                    };
-                    let face_uv = match h.pick.element {
-                        Element::Face(f) => face_uv(&it.mesh, f, h.point),
-                        Element::Edge(_) => None,
-                    };
+                    let (p, face_uv) = self.element_pick(&scene, &h)?;
                     event = Some(PickEvent {
                         picked: p.clone(),
                         point: Some([h.point.x, h.point.y, h.point.z]),
@@ -1458,8 +1631,11 @@ impl PonceletWorkbench {
                             PickedKind::Plane => Some(json!({"plane": p.name})),
                             _ => None,
                         };
-                        if let Some(s) = support {
-                            self.use_support(cx, choice, s);
+                        match support {
+                            Some(s) => {
+                                self.use_support(cx, choice, s);
+                            }
+                            None => cx.toasts.push(ToastKind::Info, Msg::SupportPickHint.text()),
                         }
                     } else if self.repair_click(cx, &p) {
                         // Reconnexion graphique : le clic sert la réparation.
@@ -1485,10 +1661,13 @@ impl PonceletWorkbench {
                                 };
                             }
                         } else {
-                            self.select_body_tip(cx, &p.body);
+                            self.select_pick(cx, &p);
                         }
                         self.feed_dressup_dialog(cx);
                     }
+                }
+                None if self.support_choice.is_some() => {
+                    cx.toasts.push(ToastKind::Info, Msg::SupportPickHint.text());
                 }
                 None if !add => {
                     self.picks.clear();
@@ -1501,13 +1680,52 @@ impl PonceletWorkbench {
         if let Some(b) = out.boxed {
             self.box_select(cx, &scene, &out.frame, b);
         }
-        // Échap sans dialogue ouvert : vide la sélection 3D.
+        // Échap sans dialogue ouvert : vide la sélection 3D et celle de l'arbre (R-202),
+        // sinon le corps de la fonction sélectionnée resterait surligné.
         if cx.dialog.is_none()
-            && self.repair_pick.is_none()
-            && !self.picks.is_empty()
+            && !busy_with_esc
+            && (!self.picks.is_empty() || cx.selection.object.is_some())
+            && !ui.ctx().memory(|m| m.focused().is_some())
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.picks.clear();
+            *cx.selection = Selection::default();
+        }
+        // Clic droit (R-210) : l'élément sous le pointeur devient la sélection s'il n'en
+        // fait pas partie, puis un menu propose les actions applicables.
+        if out.response.secondary_clicked() && !busy_with_esc {
+            let hovered = self
+                .view
+                .hovered()
+                .and_then(|h| self.element_pick(&scene, &h).map(|(p, _)| p));
+            if let Some(p) = hovered
+                && !self.picks.contains(&p)
+            {
+                self.select_pick(cx, &p);
+                self.picks = vec![p];
+            }
+        }
+        let actions = if busy_with_esc {
+            Vec::new()
+        } else {
+            self.view_actions(cx.host.doc(), cx.selection)
+        };
+        let mut chosen = None;
+        if !actions.is_empty() {
+            controls::context_menu(ui, &out.response, |ui| {
+                for (i, (icon, label, action)) in actions.iter().enumerate() {
+                    if i > 0 && matches!(action, ViewAction::Delete | ViewAction::Clear) {
+                        controls::separator(ui);
+                    }
+                    if controls::menu_item(ui, *icon, label, None, true).clicked() {
+                        chosen = Some(i);
+                    }
+                }
+            });
+        }
+        if let Some(i) = chosen {
+            let action = actions[i].2.clone();
+            self.run_view_action(cx, action);
         }
 
         // Points d'esquisse (E-15) : tous quand un dialogue les demande, sinon celui
@@ -1943,6 +2161,38 @@ fn push_param_edits(cx: &mut ViewportContext<'_>, edits: Vec<crate::params_panel
     }
 }
 
+/// Why the tree row `from` may not be dropped in the gap `gap` (R-211): it would come
+/// before a feature it uses, or after one that uses it (parameters are global and do not
+/// count). `uses` are the direct dependencies of the row's object
+/// ([`Document::dependency_map`]).
+pub fn move_blocked(
+    doc: &Document,
+    uses: &[ObjectId],
+    rows: &[FeatureRow],
+    from: usize,
+    gap: usize,
+) -> Option<String> {
+    let row = rows.get(from)?;
+    let pos = |o: ObjectId| rows.iter().position(|r| r.id == o);
+    for d in uses {
+        if let Some(i) = pos(*d)
+            && i != from
+            && i >= gap
+        {
+            return Some(Msg::MoveBlockedUses.fmt(&[&row.name, &rows[i].name]));
+        }
+    }
+    for u in doc.dependants(row.id) {
+        if let Some(j) = pos(u)
+            && j != from
+            && j < gap
+        {
+            return Some(Msg::MoveBlockedUsedBy.fmt(&[&row.name, &rows[j].name]));
+        }
+    }
+    None
+}
+
 /// Tolerance of the sketch point pick, in pixels.
 const SKETCH_POINT_TOLERANCE_PX: f64 = 9.0;
 
@@ -1994,24 +2244,39 @@ impl PonceletWorkbench {
     pub fn delete_target(&self, doc: &Document, selection: &Selection) -> RemoveTarget {
         let mut names: Vec<String> = Vec::new();
         for p in &self.picks {
-            let name = match p.kind {
-                PickedKind::Plane | PickedKind::Axis | PickedKind::Point => Some(p.name.clone()),
-                PickedKind::Face | PickedKind::Edge => feature_of_element(doc, &p.name),
-                PickedKind::Body | PickedKind::SketchPoint => None,
+            let found: Vec<String> = match p.kind {
+                PickedKind::Plane | PickedKind::Axis | PickedKind::Point => vec![p.name.clone()],
+                PickedKind::Face | PickedKind::Edge => {
+                    feature_of_element(doc, &p.name).into_iter().collect()
+                }
+                // Un corps entier (filtre « Corps », R-206) : toutes ses fonctions ; une
+                // occurrence d'assemblage : l'occurrence.
+                PickedKind::Body => match poncelet_core::find_body(doc, &p.body) {
+                    Ok(b) => b.features,
+                    Err(_) => occurrence_of_key(doc, &p.body)
+                        .map(String::from)
+                        .into_iter()
+                        .collect(),
+                },
+                PickedKind::SketchPoint => Vec::new(),
             };
-            if let Some(n) = name
-                && !names.contains(&n)
-            {
-                names.push(n);
+            for n in found {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
             }
         }
-        if names.is_empty()
-            && let Some(o) = gustave_shell::doc_view::selected_object(doc, selection)
-            && o.kind != "core.parameter"
-        {
-            names.push(o.name.clone());
+        if !names.is_empty() {
+            return RemoveTarget::objects(names);
         }
-        RemoveTarget::objects(names)
+        match gustave_shell::doc_view::selected_object(doc, selection) {
+            // Entité d'esquisse sélectionnée (propriétés) : l'entité, pas l'esquisse (R-204).
+            Some(o) if o.kind == poncelet_core::SKETCH_KIND && selection.entity.is_some() => {
+                RemoveTarget::entities(&o.name, selection.entity.into_iter().collect())
+            }
+            Some(o) if o.kind != "core.parameter" => RemoveTarget::objects(vec![o.name.clone()]),
+            _ => RemoveTarget::default(),
+        }
     }
 
     /// Support of a new sketch from the selection: a picked planar face, a picked or
@@ -2248,6 +2513,21 @@ impl PonceletWorkbench {
             cx.toasts.push(ToastKind::Info, Msg::RemoveNothing.text());
             return;
         }
+        // La sélection suit ce qui est supprimé (R-205) : les propriétés montrent l'objet
+        // de la boîte, pas une autre fonction.
+        let first = target.features.first().or(target.sketch.as_ref());
+        if let Some(o) = first.and_then(|n| cx.host.doc().by_name(n)) {
+            let entity = match &target.sketch {
+                Some(_) if target.features.is_empty() && target.entities.len() == 1 => {
+                    target.entities.first().copied()
+                }
+                _ => None,
+            };
+            *cx.selection = Selection {
+                object: Some(o.id.to_string()),
+                entity,
+            };
+        }
         self.remove = Some(RemoveDialog::new(cx.host, target));
     }
 
@@ -2255,6 +2535,147 @@ impl PonceletWorkbench {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn remove_dialog(&self) -> Option<&RemoveDialog> {
         self.remove.as_ref()
+    }
+
+    /// The element of a 3D hit as a pick (a whole body with the « Bodies » filter), with
+    /// the face coordinates of the hit point.
+    fn element_pick(&self, scene: &Scene, h: &PickHit) -> Option<(Picked, Option<[f64; 2]>)> {
+        let it = scene.items.get(h.pick.item)?;
+        if it.key.starts_with("ghost:") || it.key.starts_with("interference:") {
+            return None;
+        }
+        let (kind, name) = match h.pick.element {
+            _ if self.filter == SelFilter::Bodies => (PickedKind::Body, it.key.clone()),
+            Element::Face(f) => (PickedKind::Face, it.mesh.face_name(f).to_string()),
+            Element::Edge(e) => (
+                PickedKind::Edge,
+                it.mesh.edges.get(e as usize)?.name.clone(),
+            ),
+        };
+        let face_uv = match h.pick.element {
+            Element::Face(f) => face_uv(&it.mesh, f, h.point),
+            Element::Edge(_) => None,
+        };
+        Some((
+            Picked {
+                body: it.key.clone(),
+                kind,
+                name,
+            },
+            face_uv,
+        ))
+    }
+
+    /// Actions of the context menu of the 3D view (R-210) for the current picks and
+    /// selection, with the same predicates as [`Workbench::prefill`].
+    pub fn view_actions(
+        &self,
+        doc: &Document,
+        selection: &Selection,
+    ) -> Vec<(Option<Icon>, String, ViewAction)> {
+        let mut out: Vec<(Option<Icon>, String, ViewAction)> = Vec::new();
+        if let Some(o) = gustave_shell::doc_view::selected_object(doc, selection)
+            && crate::edit::editable(&o.kind)
+        {
+            out.push((
+                None,
+                format!("{}…", Msg::EditTitle.fmt(&[&o.name])),
+                ViewAction::Edit(o.name.clone()),
+            ));
+        }
+        let count = |k: PickedKind| self.picks.iter().filter(|p| p.kind == k).count();
+        let (faces, edges) = (count(PickedKind::Face), count(PickedKind::Edge));
+        if faces + edges > 0 {
+            out.push((
+                Some(Icon::Fillet),
+                Msg::ToolFillet.text().into(),
+                ViewAction::Invoke("design.fillet"),
+            ));
+            out.push((
+                Some(Icon::Chamfer),
+                Msg::ToolChamfer.text().into(),
+                ViewAction::Invoke("design.chamfer"),
+            ));
+        }
+        if faces == 1 && edges == 0 || count(PickedKind::Plane) == 1 && self.picks.len() == 1 {
+            out.push((
+                Some(Icon::Sketch),
+                Msg::MenuSketchOnFace.text().into(),
+                ViewAction::NewSketch,
+            ));
+        }
+        if faces == 1 && edges == 0 {
+            for (icon, label, op) in [
+                (Icon::Hole, Msg::ToolHole, "design.hole"),
+                (Icon::Thread, Msg::ToolThread, "design.thread"),
+            ] {
+                out.push((Some(icon), label.text().into(), ViewAction::Invoke(op)));
+            }
+        }
+        if faces > 0 && edges == 0 {
+            out.push((
+                Some(Icon::Shell),
+                Msg::ToolShell.text().into(),
+                ViewAction::Invoke("design.shell"),
+            ));
+        }
+        let body = self
+            .picks
+            .iter()
+            .find(|p| {
+                matches!(
+                    p.kind,
+                    PickedKind::Face | PickedKind::Edge | PickedKind::Body
+                )
+            })
+            .and_then(|p| poncelet_core::find_body(doc, &p.body).ok());
+        if let Some(b) = body {
+            out.push((
+                Some(Icon::Hidden),
+                Msg::MenuHideBody.text().into(),
+                ViewAction::HideBody(b.name),
+            ));
+        }
+        if !self.delete_target(doc, selection).is_empty() {
+            out.push((
+                Some(Icon::Erase),
+                Msg::TreeDelete.text().into(),
+                ViewAction::Delete,
+            ));
+        }
+        if !self.picks.is_empty() || selection.object.is_some() {
+            out.push((
+                None,
+                Msg::MenuClearSelection.text().into(),
+                ViewAction::Clear,
+            ));
+        }
+        out
+    }
+
+    /// Runs an action of the context menu of the 3D view.
+    fn run_view_action(&mut self, cx: &mut ViewportContext<'_>, action: ViewAction) {
+        match action {
+            ViewAction::Edit(name) => cx.requests.push(ShellRequest::Edit(name)),
+            ViewAction::Invoke(op) => cx.requests.push(ShellRequest::Invoke {
+                op: op.into(),
+                params: json!({}),
+                preview: true,
+            }),
+            ViewAction::NewSketch => self.new_sketch(cx),
+            ViewAction::HideBody(name) => cx.requests.push(ShellRequest::Execute {
+                op: "design.visibility.set".into(),
+                params: visibility_params(&name, true),
+            }),
+            ViewAction::Delete => {
+                let target = self.delete_target(cx.host.doc(), cx.selection);
+                self.open_remove(cx, target);
+            }
+            ViewAction::Clear => {
+                self.picks.clear();
+                *cx.selection = Selection::default();
+            }
+        }
     }
 
     /// `true` while the 2D sketch editor is shown (hook for the contextual toolbar: its
@@ -2306,6 +2727,8 @@ impl Workbench for PonceletWorkbench {
             match *c {
                 FINISH_SKETCH => self.finish_sketch(cx.active_tool),
                 SHOW_PARAMETERS => self.params.window = true,
+                // En esquisse, Supprimer vise les entités choisies (éditeur d'esquisse).
+                DELETE if self.mode == Mode::Sketch => self.sketch.request_delete(),
                 DELETE => {
                     let target = self.delete_target(cx.host.doc(), cx.selection);
                     self.open_remove(cx, target);
@@ -2320,17 +2743,30 @@ impl Workbench for PonceletWorkbench {
         }
         // Boîte d'impact de la suppression (E-50), avant les vues : elle prend Entrée et
         // Échap.
+        if let Some(d) = self.remove.as_mut() {
+            d.poll(cx.host);
+        }
         if let Some(d) = self.remove.as_mut()
             && let Some(choice) = d.show(ui.ctx())
         {
             let d = self.remove.take().expect("open");
-            if let Err(e) = d.apply(cx.host, choice) {
-                cx.toasts
-                    .push(ToastKind::Error, Msg::RemoveFailed.fmt(&[&e]));
-            } else if choice != RemoveChoice::Cancel {
-                self.picks.clear();
-                *cx.selection = Selection::default();
+            match d.apply(cx.host, choice) {
+                Err(e) => cx
+                    .toasts
+                    .push(ToastKind::Error, Msg::RemoveFailed.fmt(&[&e])),
+                Ok(None) => d.cancel(cx.host),
+                Ok(Some(report)) => {
+                    self.picks.clear();
+                    *cx.selection = Selection::default();
+                    cx.toasts
+                        .push(ToastKind::Success, d.summary(choice, &report));
+                }
             }
+        }
+        // Nouvelle révision (annulation, validation, réparation…) : la sélection est
+        // revalidée (R-201).
+        if cx.host.revision() != self.revision {
+            self.revalidate_selection(cx);
         }
         self.revision = cx.host.revision();
         self.editing = cx.dialog.as_ref().and_then(|d| d.editing).map(String::from);
@@ -2449,9 +2885,26 @@ impl Workbench for PonceletWorkbench {
         // Suppr passe par la barre contextuelle (commande `ui.delete`, boîte d'impact) ;
         // en esquisse, par l'éditeur d'esquisse.
         self.tree.ignore_delete = true;
-        let ev = self
-            .tree
-            .show(ui, cx.theme, &params, &rows, bar, selected, &self.hidden.1);
+        let deps = std::cell::OnceCell::new();
+        let doc = cx.host.doc();
+        let blocked = |from: usize, gap: usize| {
+            let map = deps.get_or_init(|| doc.dependency_map());
+            let uses = rows.get(from).and_then(|r| map.get(&r.id));
+            move_blocked(doc, uses.map_or(&[][..], Vec::as_slice), &rows, from, gap)
+        };
+        let ev = self.tree.show(
+            ui,
+            cx.theme,
+            &params,
+            &rows,
+            bar,
+            selected,
+            &self.hidden.1,
+            &blocked,
+        );
+        if let Some(why) = &ev.blocked {
+            cx.toasts.push(ToastKind::Warning, why.clone());
+        }
         let select = |cx: &mut ViewportContext<'_>, id: ObjectId| {
             *cx.selection = Selection {
                 object: Some(id.to_string()),
@@ -2526,6 +2979,11 @@ impl Workbench for PonceletWorkbench {
                     select(cx, id);
                     self.mode = Mode::Sketch;
                 }
+                TreeAction::Edit => {
+                    select(cx, id);
+                    self.picks.clear();
+                    cx.requests.push(ShellRequest::Edit(name));
+                }
                 TreeAction::ChangeSupport => {
                     select(cx, id);
                     self.change_support(&name);
@@ -2552,6 +3010,25 @@ impl Workbench for PonceletWorkbench {
         let Some(o) = gustave_shell::doc_view::selected_object(doc, selection) else {
             return;
         };
+        // Sélection multiple en esquisse (R-209) : combien d'entités, de quels types.
+        if self.mode == Mode::Sketch
+            && let Some((sketch, entities, dims)) = self.sketch.selection()
+            && entities.len() + dims.len() > 1
+        {
+            multi_selection_section(ui, doc, &sketch, &entities, dims.len());
+        }
+        // « Modifier… » (R-210) : le dialogue de la fonction, prérempli, avec aperçu.
+        if crate::edit::editable(&o.kind) {
+            ui.add_space(8.0);
+            if Button::new(Msg::TreeEdit.text())
+                .height(26.0)
+                .tooltip(Msg::EditFeatureHint.text())
+                .show(ui)
+                .clicked()
+            {
+                requests.push(ShellRequest::Edit(o.name.clone()));
+            }
+        }
         if o.kind == "sketch.sketch" {
             ui.add_space(8.0);
             if Button::new(Msg::EditSketch.text())
@@ -2964,6 +3441,12 @@ impl Workbench for PonceletWorkbench {
 
     fn status(&self) -> Option<String> {
         self.view.renderer().map(|r| r.describe())
+    }
+
+    fn command_for_operation(&self, op: &str) -> Option<&'static str> {
+        // Une seule suppression interactive (R-204) : boîte d'impact de `design.remove`.
+        // `design.delete` et `core.object.delete` restent aux scripts.
+        matches!(op, "design.delete" | "core.object.delete" | "design.remove").then_some(DELETE)
     }
 }
 

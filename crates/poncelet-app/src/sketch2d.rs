@@ -228,6 +228,8 @@ pub struct SketchEditor {
     remove_request: Option<crate::remove_dialog::RemoveTarget>,
     /// Sketch being edited (kept while the selection moves to another object).
     current: Option<String>,
+    /// Deletion of the selection asked from outside the editor (R-204).
+    delete_requested: bool,
     /// Constraints offered by the floating bar for `(revision, sketch, entities)`.
     #[allow(clippy::type_complexity)]
     bar_kinds: Option<((u64, String, Vec<u32>), Vec<(ConstrainKind, Msg)>)>,
@@ -563,6 +565,59 @@ impl SketchEditor {
         self.remove_request.take()
     }
 
+    /// Deletes the selected entities and dimensions at the next frame, as the Del key
+    /// does (tool bar, palette, properties: one deletion path, R-204).
+    pub fn request_delete(&mut self) {
+        self.delete_requested = true;
+    }
+
+    /// Selected entities and dimensions of one sketch: (sketch name, entity ids,
+    /// constraint ids) — properties panel (R-209).
+    pub fn selection(&self) -> Option<(String, Vec<u32>, Vec<u32>)> {
+        let scenes = self.cache.as_ref().map(|c| c.1.as_slice()).unwrap_or(&[]);
+        self.selection_in(scenes)
+    }
+
+    /// Keeps the selection on its sketch when the scenes are rebuilt (R-201): entries
+    /// follow their sketch by object id (not by position) and those whose entity or
+    /// dimension vanished (undo, deletion…) are dropped.
+    fn remap_selection(&mut self, old: &[SketchScene], new: &[SketchScene]) {
+        let moved = |i: usize| -> Option<usize> {
+            let id = &old.get(i)?.object_id;
+            new.iter().position(|s| s.object_id == *id)
+        };
+        self.sel = self
+            .sel
+            .iter()
+            .filter_map(|h| {
+                let j = moved(h.sketch)?;
+                new[j]
+                    .prims
+                    .iter()
+                    .any(|p| p.entity == h.entity)
+                    .then_some(Hit {
+                        sketch: j,
+                        entity: h.entity,
+                    })
+            })
+            .collect();
+        self.sel_dims = self
+            .sel_dims
+            .iter()
+            .filter_map(|d| {
+                let j = moved(d.sketch)?;
+                new[j]
+                    .dims
+                    .iter()
+                    .any(|a| a.constraint == d.constraint)
+                    .then_some(DimHit {
+                        sketch: j,
+                        constraint: d.constraint,
+                    })
+            })
+            .collect();
+    }
+
     /// Forgets everything in progress (shape, dimension, selection) — when leaving the
     /// sketch mode.
     pub fn reset(&mut self) {
@@ -580,7 +635,8 @@ impl SketchEditor {
         self.current = None;
     }
 
-    /// Mirrors the multiple selection in the shell selection (first entity).
+    /// Mirrors the selection in the shell selection: the entity when it is alone, else
+    /// the sketch (the properties panel then sums the selection up by kind, R-209).
     fn write_selection(&mut self, cx: &mut ViewportContext<'_>, scenes: &[SketchScene]) {
         let sketch = self
             .sel
@@ -593,7 +649,10 @@ impl SketchEditor {
             .or_else(|| cx.selection.object.clone());
         *cx.selection = Selection {
             object,
-            entity: self.sel.first().map(|h| h.entity),
+            entity: match self.sel.as_slice() {
+                [one] => Some(one.entity),
+                _ => None,
+            },
         };
         self.written = Some(cx.selection.clone());
     }
@@ -1209,6 +1268,13 @@ impl SketchEditor {
             if !had && !scenes.is_empty() {
                 self.view.request_fit();
             }
+            if let Some((_, old)) = self.cache.take() {
+                let before = (self.sel.len(), self.sel_dims.len());
+                self.remap_selection(&old, &scenes);
+                if (self.sel.len(), self.sel_dims.len()) != before {
+                    self.write_selection(cx, &scenes);
+                }
+            }
             self.cache = Some((cx.revision, scenes));
         }
         if cx.fit_requested {
@@ -1267,6 +1333,7 @@ impl SketchEditor {
                 )
             })
         };
+        let delete = delete || std::mem::take(&mut self.delete_requested);
         if !typing {
             self.dyn_keyboard(ui);
         }
