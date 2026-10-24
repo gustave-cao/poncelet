@@ -231,6 +231,13 @@ pub fn translate(
         if !before.contains_key(key) && is_blank(new) {
             continue;
         }
+        // Valeur par défaut que le dialogue écrit pour une propriété absente et que le
+        // cœur applique déjà en son absence (`extent = blind`) : pas un changement (R-1150).
+        if !before.contains_key(key)
+            && implicit_default(&o.kind, key).is_some_and(|d| new.as_str() == Some(d))
+        {
+            continue;
+        }
         match key.as_str() {
             "name" => {
                 if let Some(n) = new.as_str().map(str::trim).filter(|n| !n.is_empty()) {
@@ -285,6 +292,18 @@ pub fn translate(
 }
 
 /// Empty or default value written by a form for a key it did not receive.
+/// Value the core gives to the property `key` of a feature of `kind` when it is absent
+/// (and that the creation dialog writes as its default choice).
+fn implicit_default(kind: &str, key: &str) -> Option<&'static str> {
+    Some(match (kind, key) {
+        ("design.extrude" | "design.hole", "extent") => "blind",
+        ("design.extrude" | "design.revolve", "operation") => "new",
+        ("design.hole", "hole_type") => "simple",
+        ("design.hole", "fit") => "normal",
+        _ => return None,
+    })
+}
+
 fn is_blank(v: &Json) -> bool {
     match v {
         Json::Null | Json::Bool(false) => true,

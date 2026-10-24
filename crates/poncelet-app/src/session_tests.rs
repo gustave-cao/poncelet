@@ -2300,3 +2300,7 @@ mod vague_a {
 // Revue doc 19, vague de contrôle, lot C (textes et formats ; fichier propre au lot).
 #[path = "session_tests_vagueC.rs"]
 mod vague_c;
+// Revue doc 19, vague de contrôle, lot D (fichier propre au lot).
+mod vague_d {
+    include!("session_tests_vagueD.rs");
+}

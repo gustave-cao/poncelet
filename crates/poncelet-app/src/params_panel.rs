@@ -283,6 +283,11 @@ pub fn rename_error(doc: &Document, from: &str, to: &str) -> Option<String> {
     if !valid {
         return Some(Msg::ParamNameInvalid.text().to_string());
     }
+    // Mot réservé (`pi`, `sin`, `mm`…) : refusé au champ, pas par une notification du
+    // cœur loin de la ligne (R-1144).
+    if gustave_document::Object::is_reserved_name(to) {
+        return Some(Msg::ParamNameReserved.fmt(&[&to]));
+    }
     if to != from && doc.by_name(to).is_some() {
         return Some(Msg::ParamNameTaken.fmt(&[&to]));
     }
@@ -352,6 +357,10 @@ pub fn check_parameter_value(
         src.to_string()
     };
     if let Some(path) = cycle_path(doc, name, &value) {
+        // « p1 dépend de lui-même » plutôt que « p1 → p1 » (R-1144).
+        if path.len() == 2 {
+            return Err(Msg::ParamSelfReference.fmt(&[&name]));
+        }
         return Err(Msg::ParamCircular.fmt(&[&path.join(" → ")]));
     }
     let q = gustave_shell::doc_view::evaluate_text(doc, &value)?;
@@ -389,6 +398,10 @@ pub struct ParamTable {
 }
 
 const COL_NAME: f32 = 120.0;
+/// Width kept for the unit list in a card of the compact list (R-1144).
+const CARD_UNIT_W: f32 = 64.0;
+/// Margin left beside the fields of a card (their inner widgets are not measured).
+const CARD_MARGIN: f32 = 8.0;
 const COL_EXPR: f32 = 210.0;
 const COL_COMMENT: f32 = 170.0;
 
@@ -677,14 +690,23 @@ impl ParamTable {
         }
         let mut picked = None;
         ui.push_id(("param-unit", view, e.id), |ui| {
-            controls::dropdown(ui, "unit", &shown(&e.unit), |ui| {
-                for u in &units {
-                    if controls::choice_item(ui, *u == e.unit, &shown(u)) && *u != e.unit {
-                        picked = Some(u.to_string());
+            // Largeur fixe dans la carte (R-1144) : la liste ne pousse pas le panneau.
+            let combo = egui::ComboBox::from_id_salt("unit").selected_text(shown(&e.unit));
+            let combo = if view == View::List {
+                combo.width(CARD_UNIT_W - 8.0)
+            } else {
+                combo
+            };
+            combo
+                .show_ui(ui, |ui| {
+                    for u in &units {
+                        if controls::choice_item(ui, *u == e.unit, &shown(u)) && *u != e.unit {
+                            picked = Some(u.to_string());
+                        }
                     }
-                }
-            })
-            .on_hover_text(Msg::ParamUnit.text());
+                })
+                .response
+                .on_hover_text(Msg::ParamUnit.text());
         });
         picked.map(|u| ParamEdit::Set {
             name: e.name.clone(),
@@ -775,17 +797,27 @@ impl ParamTable {
         }
     }
 
-    /// One card of the compact list.
+    /// One card of the compact list: name, unit and delete button, then the expression,
+    /// then the value and the users; every row fits the panel's width, which stays the
+    /// same as for the tree (R-1144).
     fn card(&mut self, ui: &mut Ui, doc: &Document, e: &ParamEntry, edits: &mut Vec<ParamEdit>) {
+        // Conception : les boutons de droite sont posés d'abord (de droite à gauche), le
+        // champ prend ce qui reste, moins une marge ; un contenu plus large que le panneau
+        // l'élargirait d'image en image jusqu'à sa largeur maximale.
+        let right_first = egui::Layout::right_to_left(egui::Align::Min);
         controls::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 100.0).max(60.0);
-                edits.extend(self.name_field(ui, doc, e, w, View::List));
-                edits.extend(self.unit_field(ui, e, View::List));
+            let row = egui::vec2(ui.available_width(), 24.0);
+            ui.allocate_ui_with_layout(row, right_first, |ui| {
                 edits.extend(self.delete_button(ui, e, View::List));
+                edits.extend(self.unit_field(ui, e, View::List));
+                let w = (ui.available_width() - CARD_MARGIN).max(40.0);
+                edits.extend(self.name_field(ui, doc, e, w, View::List));
             });
-            let w = ui.available_width();
-            edits.extend(self.expr_field(ui, doc, e, w, View::List));
+            let w = (ui.available_width() - CARD_MARGIN).max(40.0);
+            ui.scope(|ui| {
+                ui.set_max_width(w);
+                edits.extend(self.expr_field(ui, doc, e, w, View::List));
+            });
             ui.horizontal_wrapped(|ui| {
                 if e.error.is_none() {
                     controls::mono(ui, format!("= {}", e.value));
@@ -934,7 +966,8 @@ mod tests {
         let err = check_parameter_value(doc, "largeur", "hauteur * 2", "mm").expect_err("cycle");
         assert!(err.contains("largeur → hauteur → largeur"), "{err}");
         let err = check_parameter_value(doc, "largeur", "largeur + 1 mm", "mm").expect_err("self");
-        assert!(err.contains("largeur → largeur"), "{err}");
+        // R-1144 : l'auto-référence est expliquée en clair.
+        assert!(err.contains("largeur dépend de lui-même"), "{err}");
         // Nombre nu : unité de la colonne ; virgule décimale acceptée.
         assert_eq!(
             check_parameter_value(doc, "largeur", "200", "mm").as_deref(),

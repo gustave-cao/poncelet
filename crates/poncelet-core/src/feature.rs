@@ -1006,21 +1006,31 @@ pub(crate) fn boolean_fault(
 /// [`crate::codes::KERNEL_FEATURE_FAILED`] (params `operation`, `body`, `reason`), with
 /// the English detail of the kernel in the message.
 pub(crate) fn feature_kernel_fault(e: KernelError, operation: &str, body: &str) -> Fault {
+    // R-1145 : l'arête en échec d'un congé ou d'un chanfrein est remontée en paramètre
+    // (`edge`), pour la désigner dans l'interface.
+    let edge = match &e {
+        KernelError::BlendFailed { edge, .. } => Some(edge.clone()),
+        _ => None,
+    };
     let reason = match &e {
-        KernelError::InvalidParameter(_) => "invalid_parameter",
+        KernelError::InvalidParameter(_) | KernelError::BlendFailed { .. } => "invalid_parameter",
         KernelError::Degenerate(_) => "degenerate",
         KernelError::Unsupported { .. } => "unsupported",
         KernelError::InvalidShape(_) => "invalid_shape",
         KernelError::EmptyResult => "empty_result",
         _ => "other",
     };
-    Fault::new(
+    let f = Fault::new(
         crate::codes::KERNEL_FEATURE_FAILED,
         format!("{operation} of body `{body}` failed: {}", kernel_error(e)),
     )
     .with("operation", operation)
     .with("body", body)
-    .with("reason", reason)
+    .with("reason", reason);
+    match edge {
+        Some(edge) => f.with("edge", edge),
+        None => f,
+    }
 }
 
 /// `true` when two volumes are equal within round-off (relative 1e-9).
