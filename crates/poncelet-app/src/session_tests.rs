@@ -1709,7 +1709,9 @@ fn first_user_session_from_an_empty_part() {
     let s = gustave_sketch_tools::sketch_of(app.shell.host().doc(), &plate_sketch).expect("s");
     let lines = s
         .entities()
-        .filter(|(_, e)| matches!(e.kind, gustave_sketch::EntityKind::Line { .. }))
+        .filter(|(_, e)| {
+            !e.is_external() && matches!(e.kind, gustave_sketch::EntityKind::Line { .. })
+        })
         .count();
     assert_eq!(lines, 4, "a rectangle");
 
@@ -2258,3 +2260,6 @@ fn thread_dialog_custom_thread_from_a_standard_size() {
         Some("M10x1.25")
     );
 }
+
+// Revue doc 19, lot 1b : esquisse (références, saisie, outils).
+mod lot1b;

@@ -60,6 +60,22 @@ fn mode(
     })
 }
 
+/// Interactive sketching tool without a single-key shortcut (palette and tool bar).
+fn mode_nokey(
+    icon: Icon,
+    label: Msg,
+    tool: Option<&'static str>,
+    command: &'static str,
+) -> ToolEntry {
+    ToolEntry::Mode(ModeItem {
+        icon,
+        label,
+        tool,
+        command,
+        key: None,
+    })
+}
+
 /// Id of the « Cut » action (`design.extrude` pre-filled with `operation = cut`).
 pub const CUT_ACTION: &str = "design.extrude.cut";
 
@@ -168,6 +184,45 @@ fn config(renderer: String) -> ShellConfig {
                 Key::C,
             ),
             mode(Icon::Arc, Msg::ToolArc, Some("arc"), "ui.tool.arc", Key::A),
+            // Revue doc 19, lot 1b (R-109) : arc 3 points, polygone, rainure, ajuster,
+            // prolonger, bascule Construction (X), accrochage à la grille.
+            mode_nokey(Icon::Arc, Msg::ToolArc3, Some("arc3"), "ui.tool.arc3"),
+            mode_nokey(
+                Icon::Polyline,
+                Msg::ToolPolygon,
+                Some("polygon"),
+                "ui.tool.polygon",
+            ),
+            mode_nokey(Icon::Hole, Msg::ToolSlot, Some("slot"), "ui.tool.slot"),
+            mode(
+                Icon::Trim,
+                Msg::ToolTrim,
+                Some(sketch2d::TRIM_TOOL),
+                "ui.tool.trim",
+                Key::T,
+            ),
+            mode_nokey(
+                Icon::Extend,
+                Msg::ToolExtend,
+                Some(sketch2d::EXTEND_TOOL),
+                "ui.tool.extend",
+            ),
+            command(
+                Icon::Axis,
+                Msg::ToolConstruction,
+                Msg::ToolConstructionHint,
+                workbench::CONSTRUCTION,
+                Some(KeyboardShortcut::new(Modifiers::NONE, Key::X)),
+                false,
+            ),
+            command(
+                Icon::Grid,
+                Msg::ToolGridSnap,
+                Msg::ToolGridSnapHint,
+                workbench::GRID_SNAP,
+                None,
+                false,
+            ),
             section(Msg::SectionSketchConstrain, SKETCH),
             // Cotation intelligente (doc 17, E-12) : géré par l'éditeur d'esquisse.
             mode(
