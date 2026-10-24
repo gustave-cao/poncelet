@@ -17,6 +17,12 @@
 use super::{Family, Status, Thread, ThreadSpec, fmt_num};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Values of a finding or a pairing verdict, by name, for an interface that words its
+/// own text from the code (review doc 19, R-402): `designation`, `diameter`,
+/// `expected`… Numbers are written with a dot (`fmt_num`).
+pub type TextParams = BTreeMap<String, serde_json::Value>;
 
 /// Severity of a thread issue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
@@ -35,10 +41,24 @@ pub enum Severity {
 pub struct ThreadIssue {
     /// Severity.
     pub severity: Severity,
-    /// Stable code: `diameter`, `taper`, `length`, `class`, `table_status`, `unknown`.
+    /// Stable code: `diameter`, `taper`, `length`, `class`, `table_status`, `unknown`,
+    /// `kind`, `custom`, `needs_repair`, `error`.
     pub code: &'static str,
-    /// Message.
+    /// Values used by the message (always `designation`; per code: `size`, `family`,
+    /// `class`, `expected`, `status`, `row`, `taper`, `face`, `diameter`, `candidates`,
+    /// `length`, `min`, `case`…), so that an interface words the finding itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: TextParams,
+    /// Message (English, for logs, the command line and the assistant).
     pub message: String,
+}
+
+impl ThreadIssue {
+    /// Adds a value to [`ThreadIssue::params`].
+    pub fn with(mut self, key: &str, value: impl Into<serde_json::Value>) -> Self {
+        self.params.insert(key.to_string(), value.into());
+        self
+    }
 }
 
 /// Measured geometry of the face carrying a thread.
@@ -58,6 +78,7 @@ fn issue(severity: Severity, code: &'static str, message: String) -> ThreadIssue
     ThreadIssue {
         severity,
         code,
+        params: TextParams::new(),
         message,
     }
 }
@@ -144,91 +165,129 @@ pub fn metric_engagement(d: f64, p: f64) -> (f64, f64) {
 
 /// Checks a thread attribute, optionally against the measured face.
 pub fn check_thread(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> {
+    let mut out = check_thread_issues(t, face);
+    for i in &mut out {
+        i.params
+            .insert("designation".into(), t.designation.clone().into());
+    }
+    out
+}
+
+fn check_thread_issues(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> {
     let mut out = Vec::new();
     let Some(spec) = t.spec() else {
-        out.push(issue(
-            Severity::Error,
-            "unknown",
-            format!(
-                "`{}`: size `{}` is no longer in the {} table",
-                t.designation, t.size, t.family
-            ),
-        ));
+        out.push(
+            issue(
+                Severity::Error,
+                "unknown",
+                format!(
+                    "`{}`: size `{}` is no longer in the {} table",
+                    t.designation, t.size, t.family
+                ),
+            )
+            .with("size", t.size.clone())
+            .with("family", t.family.clone()),
+        );
         return out;
     };
     let internal = t.is_internal();
     let fam = spec.family;
     if !fam.allows(internal) {
-        out.push(issue(
-            Severity::Error,
-            "kind",
-            format!(
-                "`{}`: {} is {} only",
-                t.designation,
-                fam.title(),
-                if internal { "external" } else { "internal" }
-            ),
-        ));
+        out.push(
+            issue(
+                Severity::Error,
+                "kind",
+                format!(
+                    "`{}`: {} is {} only",
+                    t.designation,
+                    fam.title(),
+                    if internal { "external" } else { "internal" }
+                ),
+            )
+            .with("family", fam.id())
+            .with("only", if internal { "external" } else { "internal" }),
+        );
     }
     if !fam
         .classes(internal)
         .iter()
         .any(|c| c.eq_ignore_ascii_case(&t.tolerance_class))
     {
-        out.push(issue(
-            Severity::Error,
-            "class",
-            format!(
-                "`{}`: tolerance class `{}` is not available (expected {})",
-                t.designation,
-                t.tolerance_class,
-                fam.classes(internal).join(" or ")
-            ),
-        ));
+        out.push(
+            issue(
+                Severity::Error,
+                "class",
+                format!(
+                    "`{}`: tolerance class `{}` is not available (expected {})",
+                    t.designation,
+                    t.tolerance_class,
+                    fam.classes(internal).join(" or ")
+                ),
+            )
+            .with("class", t.tolerance_class.clone())
+            .with("expected", fam.classes(internal).to_vec()),
+        );
     }
     // Statut de la table (un filetage personnalisé n'a pas de table : signalé).
     if fam == Family::Custom {
-        out.push(issue(
-            Severity::Info,
-            "custom",
-            format!(
-                "`{}`: custom thread{}, no normative check",
-                t.designation,
+        out.push(
+            issue(
+                Severity::Info,
+                "custom",
+                format!(
+                    "`{}`: custom thread{}, no normative check",
+                    t.designation,
+                    spec.custom
+                        .as_ref()
+                        .and_then(|c| c.base.as_deref())
+                        .map(|b| format!(" (derived from {b})"))
+                        .unwrap_or_default()
+                ),
+            )
+            .with(
+                "base",
                 spec.custom
                     .as_ref()
-                    .and_then(|c| c.base.as_deref())
-                    .map(|b| format!(" (derived from {b})"))
-                    .unwrap_or_default()
+                    .and_then(|c| c.base.clone())
+                    .unwrap_or_default(),
             ),
-        ));
+        );
     }
     match spec.status {
         _ if fam == Family::Custom => {}
-        Status::Draft => out.push(issue(
-            Severity::Warning,
-            "table_status",
-            format!(
-                "`{}`: table row {} is a draft ({}){}; check against the standard",
-                t.designation,
-                spec.row_name(),
-                spec.status,
-                if spec.note.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", spec.note)
-                }
-            ),
-        )),
-        Status::CrossChecked => out.push(issue(
-            Severity::Info,
-            "table_status",
-            format!(
-                "`{}`: table row {} is cross-checked between public sources, not yet \
+        Status::Draft => out.push(
+            issue(
+                Severity::Warning,
+                "table_status",
+                format!(
+                    "`{}`: table row {} is a draft ({}){}; check against the standard",
+                    t.designation,
+                    spec.row_name(),
+                    spec.status,
+                    if spec.note.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", spec.note)
+                    }
+                ),
+            )
+            .with("row", spec.row_name())
+            .with("status", "draft"),
+        ),
+        Status::CrossChecked => out.push(
+            issue(
+                Severity::Info,
+                "table_status",
+                format!(
+                    "`{}`: table row {} is cross-checked between public sources, not yet \
                  reviewed against the standard",
-                t.designation,
-                spec.row_name()
-            ),
-        )),
+                    t.designation,
+                    spec.row_name()
+                ),
+            )
+            .with("row", spec.row_name())
+            .with("status", "cross_checked"),
+        ),
         _ => {}
     }
     let Some(face) = face else {
@@ -239,29 +298,36 @@ pub fn check_thread(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> 
     match spec.taper {
         Some(tp) => {
             if (face.taper - tp.ratio).abs() > 0.004 {
-                out.push(issue(
-                    Severity::Error,
-                    "taper",
-                    format!(
-                        "`{}` needs a {} taper on the diameter; the face has {}",
-                        t.designation,
-                        super::custom::taper_text(tp.ratio),
-                        describe_taper(face.taper)
-                    ),
-                ));
+                out.push(
+                    issue(
+                        Severity::Error,
+                        "taper",
+                        format!(
+                            "`{}` needs a {} taper on the diameter; the face has {}",
+                            t.designation,
+                            super::custom::taper_text(tp.ratio),
+                            describe_taper(face.taper)
+                        ),
+                    )
+                    .with("taper", super::custom::taper_text(tp.ratio))
+                    .with("face", face_taper(face.taper)),
+                );
             }
         }
         None => {
             if face.taper.abs() > 0.004 {
-                out.push(issue(
-                    Severity::Error,
-                    "taper",
-                    format!(
-                        "`{}` is a parallel thread; the face is conical ({})",
-                        t.designation,
-                        describe_taper(face.taper)
-                    ),
-                ));
+                out.push(
+                    issue(
+                        Severity::Error,
+                        "taper",
+                        format!(
+                            "`{}` is a parallel thread; the face is conical ({})",
+                            t.designation,
+                            describe_taper(face.taper)
+                        ),
+                    )
+                    .with("face", face_taper(face.taper)),
+                );
             }
         }
     }
@@ -282,111 +348,155 @@ pub fn check_thread(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> 
             .take(3)
             .map(|s| s.row_name())
             .collect();
-        out.push(issue(
-            Severity::Error,
-            "diameter",
-            format!(
-                "`{}`: the face diameter Ø{} mm does not fit (expected {}){}",
-                t.designation,
-                fmt_num(face.diameter_mm),
-                zones.join(" or "),
-                if c.is_empty() {
-                    String::new()
-                } else {
-                    format!("; candidates: {}", c.join(", "))
-                }
-            ),
-        ));
+        out.push(
+            issue(
+                Severity::Error,
+                "diameter",
+                format!(
+                    "`{}`: the face diameter Ø{} mm does not fit (expected {}){}",
+                    t.designation,
+                    fmt_num(face.diameter_mm),
+                    zones.join(" or "),
+                    if c.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; candidates: {}", c.join(", "))
+                    }
+                ),
+            )
+            .with("diameter", fmt_num(face.diameter_mm))
+            .with("expected", zones)
+            .with("candidates", c),
+        );
     }
     // Longueur.
     let len = face.length_mm;
     match (fam, spec.taper) {
         (Family::R, Some(tp)) | (Family::Npt, Some(tp)) if !internal => {
             if len + 1e-6 < tp.useful_length_min_mm {
-                out.push(issue(
-                    Severity::Warning,
-                    "length",
-                    format!(
-                        "`{}`: thread length {} mm is below the minimum useful length {} mm",
-                        t.designation,
-                        fmt_num(len),
-                        fmt_num(tp.useful_length_min_mm)
-                    ),
-                ));
+                out.push(
+                    issue(
+                        Severity::Warning,
+                        "length",
+                        format!(
+                            "`{}`: thread length {} mm is below the minimum useful length {} mm",
+                            t.designation,
+                            fmt_num(len),
+                            fmt_num(tp.useful_length_min_mm)
+                        ),
+                    )
+                    .with("case", "useful")
+                    .with("length", fmt_num(len))
+                    .with("min", fmt_num(tp.useful_length_min_mm)),
+                );
             }
         }
         (Family::Npt, Some(tp)) => {
             let need = tp.gauge_length_mm + tp.wrench_mm;
             if len + 1e-6 < need {
-                out.push(issue(
-                    Severity::Warning,
-                    "length",
-                    format!(
-                        "`{}`: internal thread length {} mm is below L1 + L3 = {} mm",
-                        t.designation,
-                        fmt_num(len),
-                        fmt_num(need)
-                    ),
-                ));
+                out.push(
+                    issue(
+                        Severity::Warning,
+                        "length",
+                        format!(
+                            "`{}`: internal thread length {} mm is below L1 + L3 = {} mm",
+                            t.designation,
+                            fmt_num(len),
+                            fmt_num(need)
+                        ),
+                    )
+                    .with("case", "npt_internal")
+                    .with("length", fmt_num(len))
+                    .with("min", fmt_num(need)),
+                );
             }
         }
         (Family::Rc | Family::Rp, _) => {
             if let Some(tp) = super::pipe::iso7_taper(&spec.size) {
                 let need = 0.8 * tp.useful_length_min_mm;
                 if len + 1e-6 < need {
-                    out.push(issue(
-                        Severity::Warning,
-                        "length",
-                        format!(
-                            "`{}`: internal thread length {} mm is below 80 % of the minimum \
+                    out.push(
+                        issue(
+                            Severity::Warning,
+                            "length",
+                            format!(
+                                "`{}`: internal thread length {} mm is below 80 % of the minimum \
                              useful external length ({} mm)",
-                            t.designation,
-                            fmt_num(len),
-                            fmt_num(need)
-                        ),
-                    ));
+                                t.designation,
+                                fmt_num(len),
+                                fmt_num(need)
+                            ),
+                        )
+                        .with("case", "iso7_internal")
+                        .with("length", fmt_num(len))
+                        .with("min", fmt_num(need)),
+                    );
                 }
             }
         }
         (Family::MetricCoarse | Family::MetricFine, _) => {
             let (n, l) = metric_engagement(spec.major_mm, spec.pitch_mm);
             if len + 1e-6 < n {
-                out.push(issue(
-                    Severity::Warning,
-                    "length",
-                    format!(
-                        "`{}`: length {} mm is a short engagement (ISO 965-1 group S, below \
+                out.push(
+                    issue(
+                        Severity::Warning,
+                        "length",
+                        format!(
+                            "`{}`: length {} mm is a short engagement (ISO 965-1 group S, below \
                          {} mm); 6H/6g assume the normal group N",
-                        t.designation,
-                        fmt_num(len),
-                        fmt_num(super::family::round_to(n, 1))
-                    ),
-                ));
+                            t.designation,
+                            fmt_num(len),
+                            fmt_num(super::family::round_to(n, 1))
+                        ),
+                    )
+                    .with("case", "short_engagement")
+                    .with("length", fmt_num(len))
+                    .with("min", fmt_num(super::family::round_to(n, 1))),
+                );
             } else if len > l + 1e-6 {
-                out.push(issue(
-                    Severity::Info,
-                    "length",
-                    format!(
-                        "`{}`: length {} mm is a long engagement (ISO 965-1 group L, above \
+                out.push(
+                    issue(
+                        Severity::Info,
+                        "length",
+                        format!(
+                            "`{}`: length {} mm is a long engagement (ISO 965-1 group L, above \
                          {} mm)",
-                        t.designation,
-                        fmt_num(len),
-                        fmt_num(super::family::round_to(l, 1))
-                    ),
-                ));
+                            t.designation,
+                            fmt_num(len),
+                            fmt_num(super::family::round_to(l, 1))
+                        ),
+                    )
+                    .with("case", "long_engagement")
+                    .with("length", fmt_num(len))
+                    .with("min", fmt_num(super::family::round_to(l, 1))),
+                );
             }
         }
         _ => {
             if len + 1e-6 < spec.pitch_mm {
-                out.push(issue(
-                    Severity::Warning,
-                    "length",
-                    format!("`{}`: thread shorter than one pitch", t.designation),
-                ));
+                out.push(
+                    issue(
+                        Severity::Warning,
+                        "length",
+                        format!("`{}`: thread shorter than one pitch", t.designation),
+                    )
+                    .with("case", "below_pitch")
+                    .with("length", fmt_num(len))
+                    .with("min", fmt_num(spec.pitch_mm)),
+                );
             }
         }
     }
     out
+}
+
+/// Taper of a measured face for [`ThreadIssue::params`]: `1:16`, or `0` for a cylinder.
+fn face_taper(k: f64) -> String {
+    if k.abs() < 1e-4 {
+        "0".into()
+    } else {
+        format!("1:{}", fmt_num(super::family::round_to(1.0 / k.abs(), 1)))
+    }
 }
 
 fn describe_taper(k: f64) -> String {
@@ -416,14 +526,28 @@ pub struct Pairing {
     pub verdict: PairingVerdict,
     /// Pressure-tight on the threads.
     pub pressure_tight: bool,
-    /// Explanation.
+    /// Stable code of the explanation (`npt_iso`, `iso_npt`, `npt_npt`, `r_rc`, `r_rp`,
+    /// `r_g`, `g_g`, `g_iso7`, `custom`, `same_family`, `same_system`, `families`,
+    /// `sides`, `hand`, `starts`, `unknown_family`, `size`).
+    pub code: &'static str,
+    /// Values of the explanation (`external`, `internal`: families or designations).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: TextParams,
+    /// Explanation (English, for logs, the command line and the assistant).
     pub message: String,
 }
 
-fn pair(verdict: PairingVerdict, pressure_tight: bool, message: impl Into<String>) -> Pairing {
+fn pair(
+    verdict: PairingVerdict,
+    pressure_tight: bool,
+    code: &'static str,
+    message: impl Into<String>,
+) -> Pairing {
     Pairing {
         verdict,
         pressure_tight,
+        code,
+        params: TextParams::new(),
         message: message.into(),
     }
 }
@@ -440,65 +564,80 @@ pub fn pair_families(ext: Family, int: Family) -> Pairing {
         (Family::Npt, i) if pipe_iso(i) => pair(
             Error,
             false,
+            "npt_iso",
             "NPT (60°, ASME B1.20.1) and ISO pipe threads (55° Whitworth form) must not be \
              mixed",
         ),
         (e, Family::Npt) if pipe_iso(e) => pair(
             Error,
             false,
+            "iso_npt",
             "ISO pipe threads (55° Whitworth form) and NPT (60°) must not be mixed",
         ),
         (Family::Npt, Family::Npt) => pair(
             Ok,
             true,
+            "npt_npt",
             "NPT × NPT: pressure-tight with a sealant (tape or compound); a dry seal needs \
              NPTF (ASME B1.20.3) on both parts",
         ),
         (Family::R, Family::Rc) => pair(
             Ok,
             true,
+            "r_rc",
             "R × Rc: pressure-tight on the threads (ISO 7-1, R2/Rc of EN 10226), with a \
              sealant",
         ),
         (Family::R, Family::Rp) => pair(
             Ok,
             true,
+            "r_rp",
             "R × Rp: pressure-tight on the threads (ISO 7-1, R1/Rp of EN 10226), with a \
              sealant",
         ),
         (Family::R, Family::G) => pair(
             Warning,
             false,
+            "r_g",
             "R × G: screws together but does not seal on the threads (G is ISO 228-1: seal \
              with a gasket or a face)",
         ),
         (Family::G, Family::G) => pair(
             Ok,
             false,
+            "g_g",
             "G × G: mechanical joint, not pressure-tight on the threads (ISO 228-1: seal \
              with a gasket or a face)",
         ),
         (Family::G, Family::Rp) | (Family::G, Family::Rc) => pair(
             Warning,
             false,
+            "g_iso7",
             "G external into an ISO 7 internal thread: not a standard pressure-tight pairing",
         ),
         (Family::Custom, _) | (_, Family::Custom) => pair(
             Warning,
             false,
+            "custom",
             "custom thread: no standard pairing, check the profiles (angle, depth, taper) \
              yourself",
         ),
-        (e, i) if e == i => pair(Ok, false, "same thread family"),
+        (e, i) if e == i => pair(Ok, false, "same_family", "same thread family"),
         (Family::Unc | Family::Unf | Family::Unef, Family::Unc | Family::Unf | Family::Unef)
         | (Family::MetricCoarse | Family::MetricFine, Family::MetricCoarse | Family::MetricFine) => {
-            pair(Ok, false, "same thread system")
+            pair(Ok, false, "same_system", "same thread system")
         }
-        (e, i) => pair(
-            Error,
-            false,
-            format!("{} and {} threads do not mate", e.title(), i.title()),
-        ),
+        (e, i) => {
+            let mut p = pair(
+                Error,
+                false,
+                "families",
+                format!("{} and {} threads do not mate", e.title(), i.title()),
+            );
+            p.params.insert("external".into(), e.id().into());
+            p.params.insert("internal".into(), i.id().into());
+            p
+        }
     }
 }
 
@@ -512,18 +651,24 @@ pub fn pairing(a: &Thread, b: &Thread) -> Pairing {
             return pair(
                 Error,
                 false,
+                "sides",
                 "a pairing needs one external and one internal thread",
             );
         }
     };
     if a.hand != b.hand {
-        return pair(Error, false, "right-hand and left-hand threads do not mate");
+        return pair(
+            Error,
+            false,
+            "hand",
+            "right-hand and left-hand threads do not mate",
+        );
     }
     if a.starts != b.starts {
-        return pair(Error, false, "different numbers of starts");
+        return pair(Error, false, "starts", "different numbers of starts");
     }
     let (Some(fe), Some(fi)) = (Family::parse(&ext.family), Family::parse(&int.family)) else {
-        return pair(Error, false, "unknown thread family");
+        return pair(Error, false, "unknown_family", "unknown thread family");
     };
     let fam = pair_families(fe, fi);
     if fam.verdict == Error {
@@ -535,14 +680,20 @@ pub fn pairing(a: &Thread, b: &Thread) -> Pairing {
             _ => false,
         };
     if !same_size {
-        return pair(
+        let mut p = pair(
             Error,
             false,
+            "size",
             format!(
                 "`{}` and `{}` have different sizes or pitches",
                 ext.designation, int.designation
             ),
         );
+        p.params
+            .insert("external".into(), ext.designation.clone().into());
+        p.params
+            .insert("internal".into(), int.designation.clone().into());
+        return p;
     }
     fam
 }

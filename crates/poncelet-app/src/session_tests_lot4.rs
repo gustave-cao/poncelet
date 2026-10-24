@@ -320,3 +320,107 @@ fn deletion_reasons_read_in_french() {
         "{reasons:?}"
     );
 }
+
+/// A plate with one feature of each common kind (failures are ignored: only the
+/// objects that exist are inspected).
+fn many_features() -> gustave_shell::DocumentHost {
+    let mut h = plate_with_fillet();
+    for (op, p) in [
+        (
+            "design.chamfer",
+            json!({"target": "Fillet1", "faces": ["Plate/end"], "distance": "1 mm"}),
+        ),
+        (
+            "design.plane",
+            json!({"name": "Haut", "base": "XY", "distance": "20 mm"}),
+        ),
+        ("design.axis", json!({"points": [[0, 0, 0], [0, 0, 1]]})),
+        (
+            "design.point",
+            json!({"name": "P1", "x": 30, "y": 20, "z": 8}),
+        ),
+        (
+            "design.hole",
+            json!({"face": "Plate/end", "positions": [[10.0, 10.0]], "size": "M4", "depth": 5}),
+        ),
+        (
+            "design.shell",
+            json!({"faces": ["Plate/start"], "thickness": "1 mm"}),
+        ),
+        (
+            "design.pattern",
+            json!({"seeds": ["Fillet1"], "direction": "X", "count": 2, "spacing": "70 mm"}),
+        ),
+        ("design.mirror", json!({"plane": "YZ"})),
+    ] {
+        if let Err(e) = h.execute(op, p, ExecOptions::default()) {
+            eprintln!("{op}: {e}");
+        }
+    }
+    h
+}
+
+#[test]
+fn properties_show_no_internal_key_nor_json() {
+    // R-404 : Propriétés en mots métier — type, libellés, sélections résumées, listes
+    // fermées traduites, corps nommé — sans clé interne, JSON ni type `design.*`.
+    use gustave_widgets::property_grid::PropValue;
+    let h = many_features();
+    let mut seen = 0;
+    for o in h.doc().objects() {
+        let sel = gustave_shell::doc_view::Selection {
+            object: Some(o.id.to_string()),
+            entity: None,
+        };
+        let sections = gustave_shell::doc_view::property_sections_with(
+            h.doc(),
+            &sel,
+            &crate::present::PonceletPresenter,
+        );
+        for r in sections.into_iter().flat_map(|s| s.rows) {
+            seen += 1;
+            let what = format!("{} / {}", o.name, r.label);
+            assert!(
+                !r.label.contains('_') && r.label.chars().next().is_some_and(char::is_uppercase),
+                "{what}: internal key as label"
+            );
+            let shown = match &r.value {
+                PropValue::Json(j) => panic!("{what}: JSON shown: {j}"),
+                PropValue::Text(t) | PropValue::Mono(t) => t.clone(),
+                _ => String::new(),
+            };
+            if r.key != "name" {
+                assert_french(&what, &shown);
+                for raw in [
+                    "new",
+                    "join",
+                    "two_points",
+                    "offset",
+                    "coordinates",
+                    "blind",
+                ] {
+                    assert_ne!(shown, raw, "{what}: internal value");
+                }
+            }
+        }
+    }
+    assert!(seen > 40, "{seen} rows");
+    // Le corps est nommé par son nom, pas par la fonction qui porte sa version.
+    let chamfer = h.doc().by_name("Chamfer1").expect("chamfer");
+    let sel = gustave_shell::doc_view::Selection {
+        object: Some(chamfer.id.to_string()),
+        entity: None,
+    };
+    let rows: Vec<_> = gustave_shell::doc_view::property_sections_with(
+        h.doc(),
+        &sel,
+        &crate::present::PonceletPresenter,
+    )
+    .into_iter()
+    .flat_map(|s| s.rows)
+    .collect();
+    let body = rows.iter().find(|r| r.key == "target").expect("body row");
+    assert_eq!(body.value, PropValue::Text("Plate".into()));
+    let kind = rows.iter().find(|r| r.key == "kind").expect("kind row");
+    assert_eq!(kind.value, PropValue::Text("Chanfrein".into()));
+}

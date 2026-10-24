@@ -2584,7 +2584,7 @@ fn thread_list(ui: &mut Ui, doc: &Document) -> Vec<poncelet_core::ThreadCheckEnt
         }
         for i in &e.issues {
             let c = severity_color(ui, i.severity);
-            controls::colored(ui, format!("  • {}", i.message), c);
+            controls::colored(ui, format!("  • {}", crate::thread_texts::issue_text(i)), c);
         }
     }
     entries
@@ -2603,14 +2603,19 @@ fn pairing_verdict(ui: &mut Ui, doc: &Document, external: &str, internal: &str) 
                 PairingVerdict::Warning => p.warning,
                 PairingVerdict::Error => p.danger,
             };
-            let mut text = v.message.clone();
+            let mut text = crate::thread_texts::pairing_text(&v);
             if v.pressure_tight {
                 text = format!("{text} ({})", Msg::PairTight.text());
             }
             controls::colored(ui, text, color);
         }
         Err(e) => {
-            controls::colored(ui, e, p.danger);
+            // Raison anglaise du cœur seulement en anglais (R-402).
+            let text = match gustave_widgets::i18n::lang() {
+                gustave_widgets::i18n::Lang::En => e,
+                _ => Msg::PairingUnavailable.text().to_string(),
+            };
+            controls::colored(ui, text, p.danger);
         }
     }
 }

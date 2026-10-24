@@ -2383,7 +2383,7 @@ fn thread_properties(ui: &mut egui::Ui, doc: &Document, o: &gustave_document::Ob
             };
             controls::colored(
                 ui,
-                format!("• {}", i["message"].as_str().unwrap_or("")),
+                format!("• {}", crate::thread_texts::issue_text_json(&i)),
                 color,
             );
         }
@@ -2642,11 +2642,14 @@ impl PonceletWorkbench {
                 return false;
             }
         };
-        let label = support["face"]
-            .as_str()
-            .or(support["plane"].as_str())
-            .unwrap_or("")
-            .to_string();
+        // Support nommé en mots (« Face d'extrémité de Plaque »), jamais `Plaque/end`
+        // (R-405).
+        let label = crate::model::readable_element(
+            support["face"]
+                .as_str()
+                .or(support["plane"].as_str())
+                .unwrap_or(""),
+        );
         let (op, params) = match &choice {
             SupportChoice::New => {
                 // Arêtes de la face, origine et axes ajoutés à la création, même étape
@@ -4048,10 +4051,13 @@ mod lot7_tests {
                 None,
             ))
         } else {
-            Err(gustave_api::OpError::failed(gustave_document::Fault::new(
-                "generic",
-                "blocked by Pivot1",
-            )))
+            Err(gustave_api::OpError::failed(
+                gustave_document::Fault::new(
+                    "assembly.mates_over_constrained",
+                    "blocked by Pivot1",
+                )
+                .with("mate_names", json!(["Pivot1"])),
+            ))
         };
         let views: gustave_shell::Views = std::sync::Arc::new(crate::model::PartViews::default());
         PreviewOutcome {

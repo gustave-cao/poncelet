@@ -9,6 +9,7 @@ use gustave_document::{Document, Object, Value};
 use gustave_shell::ObjectPresenter;
 use gustave_shell::doc_view::default_property_row;
 use gustave_widgets::Msg;
+use gustave_widgets::i18n::enum_label;
 use gustave_widgets::property_grid::{PropRow, PropValue};
 
 /// Business label of a feature property (`None`: unknown key, shown as is).
@@ -62,6 +63,38 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "occurrence1" => Msg::FieldFirstOccurrence,
         "occurrence2" => Msg::FieldSecondOccurrence,
         "offset" => Msg::FieldOffset,
+        // Revue doc 19, lot 4 (R-404) : plus aucune clé interne affichée telle quelle.
+        "size" => Msg::FieldSize,
+        "hole_type" => Msg::FieldHoleType,
+        "fit" => Msg::FieldFit,
+        "diameter" => Msg::FieldDiameter,
+        "x" => Msg::FieldX,
+        "y" => Msg::FieldY,
+        "z" => Msg::FieldZ,
+        "sketch_points" => Msg::FieldPoints,
+        "flank_angle" => Msg::FieldFlankAngle,
+        "taper" => Msg::FieldTaper,
+        "hidden" => Msg::FieldHidden,
+        "direction2" => Msg::FieldSecondDirection,
+        "standard" => Msg::FieldStandard,
+        "hand" => Msg::FieldHand,
+        "tolerance_class" => Msg::FieldClass,
+        "representation" => Msg::FieldRepresentation,
+        "reverse" => Msg::FieldReverse,
+        "create_taper" => Msg::FieldCreateTaper,
+        "drill_practice" => Msg::FieldDrillPractice,
+        "drill_point" => Msg::FieldDrillPoint,
+        "thread_depth" => Msg::FieldThreadDepth,
+        "sizing" => Msg::FieldSizing,
+        "start_offset" => Msg::FieldStartOffset,
+        "runout" => Msg::FieldRunout,
+        "chamfer" => Msg::FieldChamfer,
+        "clearance" => Msg::FieldClearance,
+        "pitch" => Msg::FieldPitch,
+        "support" => Msg::FieldSupport,
+        "contours" => Msg::FieldContours,
+        "point" => Msg::FieldPoint,
+        "mesh" => Msg::FieldMesh,
         _ => return None,
     })
 }
@@ -74,21 +107,55 @@ pub const POSITIVE_KEYS: &[&str] = &["radius", "thickness", "length"];
 pub struct PonceletPresenter;
 
 impl ObjectPresenter for PonceletPresenter {
+    fn kind_label(&self, kind: &str) -> Option<String> {
+        // Nom métier du type (« Congé »), jamais `design.fillet` (R-404).
+        let l = crate::tree::kind_label(kind);
+        if l.is_empty() {
+            gustave_shell::doc_view::default_kind_label(kind).map(String::from)
+        } else {
+            Some(l.to_string())
+        }
+    }
+
     fn property_rows(
         &self,
         doc: &Document,
-        _object: &Object,
+        object: &Object,
         key: &str,
         value: &Value,
     ) -> Option<Vec<PropRow>> {
-        let label = field_label(key).map_or(key, |m| m.text());
+        let label = match (object.kind.as_str(), key) {
+            ("design.mirror", "plane") => Msg::FieldMirrorPlane.text(),
+            _ => field_label(key).map_or(key, |m| m.text()),
+        };
         match (key, value) {
+            // Corps de départ : le nom du corps, pas celui de la fonction qui en porte
+            // la version (« Plate » et non « Fillet1 ») ; la fonction en infobulle (R-404).
+            ("target", Value::Ref(id)) => {
+                let tip = doc.get(*id).map(|o| o.name.clone()).unwrap_or_default();
+                let body = poncelet_core::find_body(doc, &tip)
+                    .map(|b| b.name)
+                    .unwrap_or_else(|_| tip.clone());
+                let mut row = PropRow::read_only(key, label, PropValue::Text(body.clone()));
+                if body != tip && !tip.is_empty() {
+                    row = row.with_tooltip(&Msg::BodyBuiltOn.fmt(&[&tip]));
+                }
+                Some(vec![row])
+            }
             (_, Value::Ref(id)) => {
-                let name = doc
-                    .get(*id)
-                    .map(|o| o.name.clone())
-                    .unwrap_or_else(|| id.to_string());
+                let name = doc.get(*id).map(|o| o.name.clone()).unwrap_or_default();
                 Some(vec![PropRow::read_only(key, label, PropValue::Text(name))])
+            }
+            (_, Value::Refs(ids)) => {
+                let names: Vec<String> = ids
+                    .iter()
+                    .filter_map(|id| doc.get(*id).map(|o| o.name.clone()))
+                    .collect();
+                Some(vec![PropRow::read_only(
+                    key,
+                    label,
+                    PropValue::Text(names.join(", ")),
+                )])
             }
             ("mesh", Value::Json(j)) => {
                 let tris = j
@@ -97,7 +164,7 @@ impl ObjectPresenter for PonceletPresenter {
                     .map_or(0, |t| t.len() / 3);
                 Some(vec![PropRow::read_only(
                     key,
-                    key,
+                    label,
                     PropValue::Text(format!("{tris} triangles")),
                 )])
             }
@@ -122,13 +189,41 @@ impl ObjectPresenter for PonceletPresenter {
             )]),
             // Sélection d'arêtes : un résumé, les noms persistants restent dans l'arbre
             // de réparation et l'infobulle de la vue (pas d'identifiant interne affiché).
-            ("edges", Value::Json(serde_json::Value::Array(list))) => {
-                Some(vec![PropRow::read_only(
-                    "edges",
-                    label,
-                    PropValue::Text(Msg::EdgesCount.fmt(&[&list.len()])),
-                )])
+            // Sélections (faces, positions, points…) : un résumé « 3 faces » ; les noms
+            // persistants et coordonnées restent en infobulle, jamais du JSON (R-404).
+            (_, Value::Json(serde_json::Value::Array(list))) => {
+                let items: Vec<String> = list.iter().map(selection_item).collect();
+                Some(vec![
+                    PropRow::read_only(
+                        key,
+                        label,
+                        PropValue::Text(selection_summary(key, items.len())),
+                    )
+                    .with_tooltip(&items.join("\n")),
+                ])
             }
+            (_, Value::List(list)) => {
+                let items: Vec<String> = list
+                    .iter()
+                    .map(gustave_shell::doc_view::value_text)
+                    .collect();
+                Some(vec![
+                    PropRow::read_only(
+                        key,
+                        label,
+                        PropValue::Text(selection_summary(key, items.len())),
+                    )
+                    .with_tooltip(&items.join("\n")),
+                ])
+            }
+            // Valeur d'une liste fermée (opération, étendue, méthode…) : son libellé
+            // traduit, en lecture seule (la boîte de la fonction la modifie), jamais la
+            // valeur interne « new » ou « two_points » (R-404).
+            (_, Value::Text(t)) if enum_label(t).is_some() => Some(vec![PropRow::read_only(
+                key,
+                label,
+                PropValue::Text(enum_label(t).map(|m| m.text()).unwrap_or_default().into()),
+            )]),
             _ if field_label(key).is_some() => {
                 let mut row = default_property_row(key, value);
                 row.label = label.to_string();
@@ -139,8 +234,65 @@ impl ObjectPresenter for PonceletPresenter {
                 }
                 Some(vec![row])
             }
-            _ => None,
+            // Clé sans libellé connu : jamais la clé brute ni du JSON en clair ; la
+            // valeur résumée, la clé en infobulle (R-404).
+            _ => {
+                let mut row = default_property_row(key, value);
+                row.label = Msg::PropInternalKey.text().to_string();
+                if let PropValue::Json(j) = &row.value {
+                    row.value = PropValue::Text(gustave_shell::doc_view::value_text(&Value::Json(
+                        j.clone(),
+                    )));
+                }
+                Some(vec![row.with_tooltip(key)])
+            }
         }
+    }
+}
+
+/// Readable text of one selected item: a persistent name, a stored face selection
+/// (its name), or coordinates « (10, 0) ».
+fn selection_item(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Object(m) => m
+            .get("id")
+            .or_else(|| m.get("name"))
+            .and_then(|n| n.as_str())
+            .map(String::from)
+            .unwrap_or_default(),
+        serde_json::Value::Array(a) => {
+            let nums: Vec<String> = a
+                .iter()
+                .filter_map(|n| n.as_f64())
+                .map(|n| {
+                    let t = format!("{n:.3}");
+                    t.trim_end_matches('0').trim_end_matches('.').to_string()
+                })
+                .collect();
+            format!("({})", nums.join(" ; "))
+        }
+        other => other.to_string(),
+    }
+}
+
+/// « 1 face », « 3 faces », « 2 positions »… by the kind of the selection key.
+fn selection_summary(key: &str, n: usize) -> String {
+    let (one, many) = match key {
+        "face" | "faces" | "reference_face" | "up_to" | "up_to_face" => {
+            (Msg::SelFaceOne, Msg::SelFaceMany)
+        }
+        "edge" | "edges" => (Msg::SelEdgeOne, Msg::SelEdgeMany),
+        "positions" => (Msg::SelPositionOne, Msg::SelPositionMany),
+        "points" | "sketch_points" | "point" => (Msg::SelPointOne, Msg::SelPointMany),
+        "planes" => (Msg::SelPlaneOne, Msg::SelPlaneMany),
+        "seeds" => (Msg::SelFeatureOne, Msg::SelFeatureMany),
+        _ => (Msg::SelItemOne, Msg::SelItemMany),
+    };
+    if n == 1 {
+        one.text().to_string()
+    } else {
+        many.fmt(&[&n])
     }
 }
 
@@ -210,7 +362,7 @@ mod tests {
         assert!(radius.editable);
         assert_eq!(radius.label, Msg::FieldRadius.text());
         let edges = rows.iter().find(|r| r.key == "edges").expect("edges");
-        assert_eq!(edges.value, PropValue::Text(Msg::EdgesCount.fmt(&[&4])));
+        assert_eq!(edges.value, PropValue::Text(Msg::SelEdgeMany.fmt(&[&4])));
     }
 
     #[test]

@@ -31,6 +31,7 @@ mod session_tests;
 #[cfg(test)]
 mod session_tests_lot6;
 mod sketch2d;
+mod thread_texts;
 mod tree;
 mod workbench;
 

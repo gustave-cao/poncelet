@@ -1042,19 +1042,29 @@ pub fn assembly_rows(rows: &mut [FeatureRow], view: &AssemblyView) {
                 mate_label(&m.mate),
                 Msg::MateResidual.fmt(&[&format!("{:.4}", m.residual_mm)])
             );
+            // Verdict d'appariement et état de la liaison en mots, jamais la valeur
+            // interne ni le message anglais du solveur (revue doc 19, R-402).
             if let Some(v) = m
                 .thread_pairing
                 .as_ref()
                 .and_then(|p| p["verdict"].as_str())
             {
-                detail.push_str(&format!(" · {v}"));
+                let v = match v {
+                    "ok" => Msg::PairingVerdictOk,
+                    "warning" => Msg::PairingVerdictWarning,
+                    _ => Msg::PairingVerdictError,
+                };
+                detail.push_str(&format!(" · {}", v.text()));
             }
             r.detail = Some(detail);
             if r.state == RowState::Ok {
-                let msg = m.message.clone().unwrap_or_else(|| m.state.clone());
                 match m.state.as_str() {
-                    "conflicting" => r.state = RowState::Error(msg),
-                    "redundant" => r.state = RowState::Blocked(msg),
+                    "conflicting" => {
+                        r.state = RowState::Error(Msg::MateStateConflicting.text().to_string())
+                    }
+                    "redundant" => {
+                        r.state = RowState::Blocked(Msg::MateStateRedundant.text().to_string())
+                    }
                     _ => {}
                 }
             }
