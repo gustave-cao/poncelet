@@ -4230,7 +4230,8 @@ impl Workbench for PonceletWorkbench {
                         params[key] = json!(o.name);
                     }
                 }
-                for (key, other, want_closed) in [("profile", "path", true), ("path", "profile", false)]
+                for (key, other, want_closed) in
+                    [("profile", "path", true), ("path", "profile", false)]
                 {
                     if params.get(key).is_some() {
                         continue;

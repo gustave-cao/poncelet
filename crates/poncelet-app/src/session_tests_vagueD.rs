@@ -503,14 +503,14 @@ fn mate_sides_read_as_text_and_name_the_missing_field() {
         app.frame(Vec::new());
         app.shell.wait_idle();
     }
-    let err = app
+    let shown = app
         .shell
         .dialog()
         .expect("dialog")
         .preview_error()
         .unwrap_or_default()
         .to_string();
-    assert!(err.contains(Msg::FieldSecondEntity.text()), "{err}");
+    assert!(shown.contains(Msg::FieldSecondEntity.text()), "{shown}");
 }
 
 /// R-1150 : modifier seulement la distance d'une extrusion n'écrit pas les valeurs par
