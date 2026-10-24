@@ -1064,5 +1064,28 @@ fn r1116_polygon_sides_hint_shows_the_default_then_the_last_value() {
     h.frame(Vec::new());
     assert_eq!(sides_hint(&h, Point2::new(80.0, 0.0)).as_deref(), Some("5"));
 }
+// R-1117 : premier point posé, « abc » tapé. Échap 1 vide le champ, Échap 2 abandonne le
+// segment (pas un Échap « à vide » qui ne fait que retirer le focus).
+#[test]
+fn r1117_two_escapes_abandon_the_segment_being_typed() {
+    let mut h = Harness::new(Some("line"));
+    h.frame(Vec::new());
+    h.click(h.screen(0.0, 0.0), PointerButton::Primary);
+    h.frame(vec![Event::PointerMoved(h.screen(30.0, 10.0))]);
+    h.frame(Vec::new());
+    h.text("abc");
+    h.frame(Vec::new());
+    assert_eq!(h.wb.dyn_input.texts[0], "abc");
+    let placed = |h: &Harness| h.wb.sketcher.tool_state().map_or(0, |t| t.placed().len());
+    assert_eq!(placed(&h), 1);
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert!(h.wb.dyn_input.texts.iter().all(String::is_empty), "{:?}", h.wb.dyn_input.texts);
+    assert_eq!(placed(&h), 1, "first Esc only clears the field");
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    assert_eq!(placed(&h), 0, "second Esc abandons the segment");
+    assert!(h.tool.is_some(), "the tool stays active");
+}
 // FIN-DES-TESTS-VAGUE-B
 

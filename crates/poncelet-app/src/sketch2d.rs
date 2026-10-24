@@ -1650,12 +1650,13 @@ impl SketchEditor {
         let delete = delete || std::mem::take(&mut self.delete_requested);
         let mut esc = esc && !dialog_closing;
         // Échap dans un champ de saisie dynamique : le vider (il garde le focus), sans
-        // abandonner la forme ; dans un champ vide, seul le focus part (R-114).
-        if let Some(i) = self.dyn_input.focus_last.take().filter(|_| esc) {
-            if self.dyn_input.texts.get(i).is_some_and(|t| !t.is_empty()) {
-                self.dyn_input.texts[i].clear();
-                self.dyn_input.focus = Some(i);
-            }
+        // abandonner la forme (R-114) ; dans un champ vide, Échap abandonne la forme
+        // (vague de contrôle, R-1117 : il en fallait un troisième).
+        if let Some(i) = self.dyn_input.focus_last.take().filter(|_| esc)
+            && self.dyn_input.texts.get(i).is_some_and(|t| !t.is_empty())
+        {
+            self.dyn_input.texts[i].clear();
+            self.dyn_input.focus = Some(i);
             esc = false;
         }
         if !typing {
