@@ -551,7 +551,8 @@ fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
             let a1 = (at.y - first.y).atan2(at.x - first.x);
             (a1 - a0).rem_euclid(std::f64::consts::TAU)
         }
-        InputField::Sides => return None,
+        // Côtés : la valeur par défaut ou la dernière tapée, en texte d'aide (R-1116).
+        InputField::Sides => f64::from(t.sides()),
         InputField::SlotWidth => {
             let d = p.get(1)?.at - first;
             let v = at - first;

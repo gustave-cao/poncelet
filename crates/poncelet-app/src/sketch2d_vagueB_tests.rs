@@ -1030,5 +1030,39 @@ fn r1121_arc_length_dimension() {
     let s = h.sketch_named("S");
     assert!(!h.wb.dim_tool.kinds(&s).contains(&DimensionKind::ArcLength));
 }
+// R-1116 : le champ « Côtés » du polygone affiche 6 en texte d'aide, puis le dernier
+// nombre tapé pour le polygone suivant.
+#[test]
+fn r1116_polygon_sides_hint_shows_the_default_then_the_last_value() {
+    let mut h = Harness::new(Some("polygon"));
+    h.frame(Vec::new());
+    let sides_hint = |h: &Harness, at: Point2| {
+        let t = h.wb.sketcher.tool_state().expect("tool").clone();
+        assert_eq!(t.input_fields(), &[InputField::Sides]);
+        live_value(&t, InputField::Sides, at).map(|v| short(v, false))
+    };
+    let centre = h.screen(0.0, 0.0);
+    h.click(centre, PointerButton::Primary);
+    let at = h.screen(20.0, 0.0);
+    h.frame(vec![Event::PointerMoved(at)]);
+    h.frame(Vec::new());
+    assert_eq!(sides_hint(&h, Point2::new(20.0, 0.0)).as_deref(), Some("6"));
+    h.text("5");
+    h.frame(Vec::new());
+    assert_eq!(h.wb.dyn_input.texts, ["5"]);
+    h.click(at, PointerButton::Primary);
+    h.frame(Vec::new());
+    let lines = h
+        .sketch()
+        .entities()
+        .filter(|(_, e)| matches!(e.kind, EntityKind::Line { .. }))
+        .count();
+    assert_eq!(lines, 5, "pentagon");
+    let centre = h.screen(60.0, 0.0);
+    h.click(centre, PointerButton::Primary);
+    h.frame(vec![Event::PointerMoved(h.screen(80.0, 0.0))]);
+    h.frame(Vec::new());
+    assert_eq!(sides_hint(&h, Point2::new(80.0, 0.0)).as_deref(), Some("5"));
+}
 // FIN-DES-TESTS-VAGUE-B
 
