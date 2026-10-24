@@ -468,6 +468,27 @@ fn typed_preview(doc: &Document, p: &ParsedInput, angular: bool) -> Result<Strin
     eval_typed(doc, &text, angular).map(|v| short(v.value, angular))
 }
 
+/// Line under the value field of the dimension editor (R-1106): the computed value of an
+/// expression or a parameter, or why the text is refused (`true`).
+fn field_line(doc: &Document, text: &str, angular: bool) -> Option<(String, bool)> {
+    let text = text.trim();
+    let parsed = gustave_widgets::expr_field::classify(text);
+    match &parsed {
+        ParsedInput::Empty => None,
+        ParsedInput::Invalid(m) => Some((Msg::ExprInvalid.fmt(&[m]), true)),
+        ParsedInput::Expression(_) => match typed_preview(doc, &parsed, angular) {
+            Ok(v) if v.trim() != text => Some((
+                format!("= {}", gustave_widgets::numfmt::localize(&v)),
+                false,
+            )),
+            Ok(_) => None,
+            Err(e) if e.is_empty() => None,
+            Err(e) => Some((e, true)),
+        },
+        _ => None,
+    }
+}
+
 /// Value of a field measured from the cursor (shown greyed until a value is typed).
 fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
     let p = t.placed();
@@ -1038,18 +1059,25 @@ impl SketchEditor {
         let id = egui::Id::unique("sk-dim-editor");
         let infos = crate::dialogs::param_infos(doc);
         let (mut ok, mut driven, mut cancel) = (false, false, false);
+        // Bulle tenue dans le canevas (R-1106) : jamais par-dessus la barre d'outils.
+        let canvas = ui.max_rect();
         egui::Area::new(id.with("area"))
             .order(egui::Order::Foreground)
             .fixed_pos(at + egui::vec2(-60.0, -16.0))
+            .constrain_to(canvas)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     // Largeur fixe de la bulle : le message (erreur, sur-contrainte) passe à
                     // la ligne sur cette largeur au lieu d'un caractère par ligne (R-113).
                     ui.set_min_width(300.0);
                     ui.set_max_width(320.0);
+                    // Libellé et champ sur une rangée ; la valeur calculée ou l'erreur du
+                    // champ passent sous la rangée, à la largeur de la bulle (R-1106) :
+                    // dans la rangée, le message n'avait plus de largeur et s'écrivait un
+                    // caractère par ligne.
+                    let angular = ed.angular;
                     ui.horizontal(|ui| {
                         ui.label(Msg::SkDimValue.text());
-                        let angular = ed.angular;
                         let eval = |p: &ParsedInput| typed_preview(doc, p, angular);
                         // Champ de valeur commun (E-20/E-21) : complétion des paramètres,
                         // `fx`, valeur calculée, création d'un paramètre.
@@ -1057,6 +1085,7 @@ impl SketchEditor {
                             .params(&infos)
                             .evaluator(&eval)
                             .width(190.0)
+                            .hide_value()
                             .invalid(ed.error.is_some())
                             .create_parameter(Msg::SkDimParamBase.text())
                             .show(ui);
@@ -1088,6 +1117,19 @@ impl SketchEditor {
                             ed.create = Some((c.name, dim_source(&c.value, angular)));
                         }
                     });
+                    // Une seule erreur à la fois : celle du champ (« abc » n'est pas un
+                    // paramètre connu) dit mieux pourquoi que l'échec de la validation.
+                    let line = (!ed.over)
+                        .then(|| field_line(doc, &ed.text, angular))
+                        .flatten();
+                    let field_refused = line.as_ref().is_some_and(|(_, refused)| *refused);
+                    if let Some((text, refused)) = line {
+                        let p = gustave_widgets::style::theme(ui.ctx()).palette;
+                        let color = if refused { p.danger } else { p.text_muted }.to_egui();
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(text).small().color(color)).wrap(),
+                        );
+                    }
                     // Bascule pilotante ↔ référence (revue doc 19, R-116).
                     if gustave_widgets::controls::checkbox(
                         ui,
@@ -1098,6 +1140,8 @@ impl SketchEditor {
                     {
                         ed.error = None;
                         ed.over = false;
+                        // Le focus revient au champ : Entrée valide encore (R-1107).
+                        ed.focus = true;
                     }
                     if ed.over {
                         ui.label(
@@ -1115,7 +1159,7 @@ impl SketchEditor {
                                 .show(ui)
                                 .clicked();
                         });
-                    } else if let Some(e) = &ed.error {
+                    } else if let Some(e) = ed.error.as_ref().filter(|_| !field_refused) {
                         ui.label(
                             egui::RichText::new(Msg::SkDimFailed.fmt(&[e]))
                                 .small()
@@ -1130,6 +1174,15 @@ impl SketchEditor {
                     }
                 });
             });
+        // Entrée lue au niveau de la bulle (R-1107) : après un clic sur la case « Cote de
+        // référence », le focus n'est plus dans le champ, Entrée valide quand même.
+        let field = ValueField::edit_id("sk-dim-editor");
+        if !ok
+            && !ui.ctx().memory(|m| m.has_focus(field))
+            && ui.input(|i| i.key_pressed(Key::Enter))
+        {
+            ok = true;
+        }
         // Cote refusée (sur-contrainte) : Entrée crée la cote de référence proposée.
         let over = ed.over;
         (ok && !over, driven || (ok && over), cancel)
@@ -2870,6 +2923,11 @@ mod tests {
     // Tests de la revue doc 19, lot 1a (fichier propre au lot).
     mod lot1a {
         include!("sketch2d_lot1a_tests.rs");
+    }
+
+    // Tests de la vague de contrôle, lot A (éditeur de cote ; fichier propre au lot).
+    mod vague_a {
+        include!("sketch2d_vagueA_tests.rs");
     }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {

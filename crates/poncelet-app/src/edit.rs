@@ -142,6 +142,12 @@ fn prop_json(doc: &Document, v: &Value) -> Json {
     }
 }
 
+/// `true` for a property naming one element (`face`, `edge`, `vertex`, `axis_edge`,
+/// `up_to_face`…), as opposed to lists (`faces`, `edges`, `points`, `positions`).
+fn single_element_key(key: &str) -> bool {
+    !key.ends_with('s') || key.ends_with("axis")
+}
+
 /// Parameters of the creation dialog pre-filled from the object's properties.
 pub fn prefill_of(doc: &Document, o: &Object) -> Json {
     let mut m = Map::new();
@@ -149,7 +155,16 @@ pub fn prefill_of(doc: &Document, o: &Object) -> Json {
         if matches!(k.as_str(), "hidden" | "comment" | "mesh") {
             continue;
         }
-        m.insert(k.clone(), prop_json(doc, v));
+        let mut value = prop_json(doc, v);
+        // Sélection d'un seul élément (`face` d'un filetage, `edge` d'un axe…) : le cœur la
+        // stocke en liste, le dialogue la lit comme un nom (revue doc 19, R-1101).
+        if is_selection(v) && single_element_key(k) {
+            value = match value {
+                Json::Array(mut items) if items.len() == 1 => items.remove(0),
+                other => other,
+            };
+        }
+        m.insert(k.clone(), value);
     }
     m.insert("name".into(), json!(o.name));
     Json::Object(m)

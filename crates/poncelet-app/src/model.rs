@@ -1302,12 +1302,20 @@ fn length_mm(doc: &Document, v: Option<&Value>) -> f64 {
 /// reprise, en erreur), on retombe sur `plane` + `plane_offset` quand le plan est un plan
 /// de base, puis sur le plan de construction référencé (sa sortie `frame`).
 pub fn sketch_placement(doc: &Document, sketch: ObjectId) -> (Frame, bool) {
-    let Some(user) = profile_user(doc, sketch) else {
+    let user = profile_user(doc, sketch);
+    let used = user.is_some();
+    // Le support de l'esquisse elle-même d'abord (plan, face, plan de construction :
+    // celui de l'éditeur 2D), puis la fonction qui l'utilise (revue doc 19, R-1104 : une
+    // esquisse libre sur YZ ou sur une face n'est plus dessinée à plat sur XY).
+    if let Some(f) = poncelet_core::sketch_frame(doc, sketch) {
+        return (f, used);
+    }
+    let own = doc
+        .get(sketch)
+        .filter(|o| poncelet_core::sketch_place::has_placement(o));
+    let Some(user) = own.or(user) else {
         return (Frame::base(SketchPlane::XY, 0.0), false);
     };
-    if let Some(f) = poncelet_core::sketch_frame(doc, sketch) {
-        return (f, true);
-    }
     let offset = length_mm(doc, user.props.get("plane_offset"));
     let frame = match user.props.get("plane") {
         Some(Value::Text(t)) => Frame::base(t.parse().unwrap_or_default(), offset),

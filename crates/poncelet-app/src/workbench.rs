@@ -356,6 +356,8 @@ pub struct PonceletWorkbench {
     is_assembly: bool,
     /// Object edited by the open dialog (E-43), seen at the last viewport frame.
     editing: Option<String>,
+    /// Highlight of the 3D view at the last frame (revue doc 19, R-1103).
+    last_highlight: Highlight,
     /// Confirmation of a deletion with its impact (E-50).
     remove: Option<RemoveDialog>,
     /// The 3D view waits for the click choosing a sketch support (E-10).
@@ -742,6 +744,11 @@ impl PonceletWorkbench {
         &self.hidden.1
     }
 
+    /// Hover and selection highlighted in the 3D view at the last frame (R-1103).
+    pub fn last_highlight(&self) -> &Highlight {
+        &self.last_highlight
+    }
+
     /// Last measure of the thread dialog's face (diameter, inside / outside, taper).
     pub fn thread_face_measure(&self) -> Option<&Result<ThreadFace, String>> {
         self.thread_face.as_ref().map(|m| &m.1)
@@ -899,22 +906,39 @@ impl PonceletWorkbench {
 
     /// Measures the face of the thread dialog on the cached solid of its body (axis,
     /// diameter, taper, inside / outside), memoised by face name and shape key.
-    fn measure_thread_face(&mut self, params: &Json) -> Option<Result<ThreadFace, String>> {
-        let face = params.get("face").and_then(Json::as_str)?.to_string();
-        let target = params.get("target").and_then(Json::as_str).unwrap_or("");
-        let body = self
-            .bodies()
-            .iter()
-            .find(|b| {
-                b.mesh.face_index(&face).is_some()
-                    && (target.is_empty() || b.name == target || b.tip_name == target)
-            })
-            .or_else(|| {
-                self.bodies()
+    ///
+    /// In an edit dialog the face is measured on the solid the edited thread starts from
+    /// (revue doc 19, R-1101): once brought to size, the chosen face is no longer in the
+    /// final solid.
+    fn measure_thread_face(
+        &mut self,
+        params: &Json,
+        doc: &Document,
+    ) -> Option<Result<ThreadFace, String>> {
+        // Face stockée en liste d'un élément par le cœur, ou nom simple (R-1101).
+        let face = match params.get("face") {
+            Some(Json::String(s)) => s.clone(),
+            _ => crate::dialogs::single_listed_name(params, "face")?,
+        };
+        let (tip, key) = match self.editing.as_deref().and_then(|e| input_shape_of(doc, e)) {
+            Some(input) => input,
+            None => {
+                let target = params.get("target").and_then(Json::as_str).unwrap_or("");
+                let body = self
+                    .bodies()
                     .iter()
-                    .find(|b| b.mesh.face_index(&face).is_some())
-            })?;
-        let (tip, key) = (body.tip, body.key);
+                    .find(|b| {
+                        b.mesh.face_index(&face).is_some()
+                            && (target.is_empty() || b.name == target || b.tip_name == target)
+                    })
+                    .or_else(|| {
+                        self.bodies()
+                            .iter()
+                            .find(|b| b.mesh.face_index(&face).is_some())
+                    })?;
+                (body.tip, body.key)
+            }
+        };
         let memo = (face.clone(), key);
         if let Some((m, r)) = &self.thread_face
             && *m == memo
@@ -1177,6 +1201,29 @@ impl PonceletWorkbench {
             && let Some(why) = crate::dialogs::mate_pick_refusal(&field, ev, &params)
         {
             cx.toasts.push(ToastKind::Warning, why);
+            return true;
+        }
+        // Modification (R-1101) : une face produite par la fonction modifiée elle-même (la
+        // face mise aux cotes d'un filetage) désigne sa face d'entrée, celle qui est
+        // enregistrée ; elle ne devient jamais sa propre référence.
+        if let Some(edited) = d.editing
+            && feature_of_element(cx.doc(), &ev.picked.name).as_deref() == Some(edited)
+        {
+            let stored = cx
+                .doc()
+                .by_name(edited)
+                .and_then(|o| crate::edit::prefill_of(cx.doc(), o).get(&field).cloned())
+                .filter(|v| !v.is_null());
+            if let Some(v) = stored
+                && params.get(&field) != Some(&v)
+            {
+                params[field.as_str()] = v;
+                self.dialog_draft = Some((op.clone(), params.clone()));
+                cx.requests.push(ShellRequest::UpdateDialog {
+                    params,
+                    preview: true,
+                });
+            }
             return true;
         }
         if !crate::dialogs::apply_pick(&op, &field, ev, &mut params) {
@@ -1830,6 +1877,28 @@ impl PonceletWorkbench {
                 hl.selected.push(Pick { item, element });
             }
         }
+        // Éléments retenus par le dialogue ouvert (arêtes d'un chanfrein prises au
+        // rectangle, face d'un filetage…) : surlignés tant qu'ils sont dans ses listes
+        // (revue doc 19, R-1103), même quand la sélection 3D a été vidée.
+        if cx.dialog.is_some()
+            && let Some((_, params)) = &self.dialog_draft
+        {
+            for name in dialog_element_names(params) {
+                for (item, it) in scene.items.iter().enumerate() {
+                    let element = it
+                        .mesh
+                        .edge_index(name)
+                        .map(Element::Edge)
+                        .or_else(|| it.mesh.face_index(name).map(Element::Face));
+                    if let Some(element) = element {
+                        let p = Pick { item, element };
+                        if !hl.selected.contains(&p) {
+                            hl.selected.push(p);
+                        }
+                    }
+                }
+            }
+        }
         for name in &self.repair_highlight {
             for (item, it) in scene.items.iter().enumerate() {
                 if let Some(f) = it.mesh.face_index(name) {
@@ -1895,6 +1964,7 @@ impl PonceletWorkbench {
             self.regions.hover = None;
         }
         let out = self.view.show(ui, &scene, &style, &hl);
+        self.last_highlight = hl;
         let rect = out.rect;
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
         self.drag_occurrence(cx, &out, hovered_occ, local);
@@ -2662,6 +2732,43 @@ pub fn feature_of_element(doc: &Document, name: &str) -> Option<String> {
         }
     }
     owner.filter(|f| doc.by_name(f).is_some()).map(String::from)
+}
+
+/// Names of faces and edges held by the parameters of a dialog (strings with a `/`,
+/// alone or in lists), for their persistent highlight (revue doc 19, R-1103).
+fn dialog_element_names(params: &Json) -> Vec<&str> {
+    let mut out = Vec::new();
+    let Some(m) = params.as_object() else {
+        return out;
+    };
+    for v in m.values() {
+        match v {
+            Json::String(s) if s.contains('/') => out.push(s.as_str()),
+            Json::Array(items) => out.extend(
+                items
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .filter(|s| s.contains('/')),
+            ),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Cached solid the feature `edited` builds on: the feature before it in its body
+/// (revue doc 19, R-1101), as `(feature id, shape key)`.
+fn input_shape_of(doc: &Document, edited: &str) -> Option<(ObjectId, u64)> {
+    let body = poncelet_core::bodies(doc)
+        .into_iter()
+        .find(|b| b.features.iter().any(|f| f == edited))?;
+    let pos = body.features.iter().position(|f| f == edited)?;
+    let input = doc.by_name(body.features.get(pos.checked_sub(1)?)?)?;
+    let key = match doc.outputs(input.id)?.get("shape_key")? {
+        gustave_document::Value::Text(k) => poncelet_core::key_from_text(k)?,
+        _ => return None,
+    };
+    Some((input.id, key))
 }
 
 /// Coordinates of `point` in the canonical frame of the planar face `face` of `mesh`
@@ -4371,7 +4478,7 @@ impl Workbench for PonceletWorkbench {
         }
         let datums = datum_views(doc);
         let thread_face = if op == "design.thread" {
-            self.measure_thread_face(params)
+            self.measure_thread_face(params, doc)
         } else {
             None
         };

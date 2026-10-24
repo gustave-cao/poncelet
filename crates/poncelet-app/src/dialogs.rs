@@ -194,6 +194,15 @@ fn text_of(params: &Json, key: &str) -> String {
     }
 }
 
+/// The name of a one-element list (`["Revolve1/rev[9:15]"]`), as a persistent selection
+/// of one element is stored (revue doc 19, R-1101).
+pub(crate) fn single_listed_name(params: &Json, key: &str) -> Option<String> {
+    match params.get(key)?.as_array()?.as_slice() {
+        [Json::String(s)] => Some(s.clone()),
+        _ => None,
+    }
+}
+
 fn str_list(params: &Json, key: &str) -> Vec<String> {
     params
         .get(key)
@@ -681,6 +690,14 @@ fn element_picker(
     key: &str,
     want: PickedKind,
 ) -> bool {
+    // Un élément stocké en liste d'un seul nom se lit comme ce nom (revue doc 19, R-1101).
+    let normalized = match single_listed_name(params, key) {
+        Some(one) => {
+            set(params, key, json!(one));
+            true
+        }
+        None => false,
+    };
     let cur = text_of(params, key);
     let items: Vec<String> = if cur.is_empty() {
         Vec::new()
@@ -702,7 +719,7 @@ fn element_picker(
         active,
         hint,
     );
-    let mut changed = false;
+    let mut changed = normalized;
     if r.activated {
         *cx.active = Some(key.to_string());
     }
@@ -710,7 +727,13 @@ fn element_picker(
         remove(params, key);
         changed = true;
     }
-    if let Some(p) = cx.picks.iter().find(|p| p.kind == want)
+    // En modification, une face produite par la fonction modifiée n'est pas proposée
+    // (R-1101).
+    let own = |p: &Picked| {
+        cx.editing.is_some()
+            && crate::workbench::feature_of_element(cx.doc, &p.name).as_deref() == cx.editing
+    };
+    if let Some(p) = cx.picks.iter().find(|p| p.kind == want && !own(p))
         && p.name != cur
         && Button::new(Msg::PickFromSelection.text())
             .ghost()
@@ -3605,6 +3628,11 @@ fn import_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             0.01,
         );
         controls::muted(ui, Msg::TessellationToleranceHint.text());
+    } else if params.get("tolerance").is_some_and(|t| !t.is_null()) {
+        // Champ masqué : il ne reste pas dans les paramètres, où personne ne pourrait le
+        // corriger (revue doc 19, R-1102). Le maillage importé n'a pas de surface courbe.
+        remove(params, "tolerance");
+        changed = true;
     }
     changed |= material_combo(ui, params);
     changed
