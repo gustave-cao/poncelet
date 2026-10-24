@@ -859,10 +859,11 @@ impl SketchEditor {
             .by_name(&scene.name)
             .and_then(|o| o.props.get(&format!("dim_{}", d.constraint)))
         {
-            Some(Value::Expr(src)) if !driven => src.clone(),
+            // Angle littéral affiché avec « ° » (R-406) ; relu tel quel par l'analyseur.
+            Some(Value::Expr(src)) if !driven => gustave_shell::doc_view::degree_sign(src),
             _ => s
                 .measure(c)
-                .map(|v| measured_text(v, angular))
+                .map(|v| gustave_shell::doc_view::degree_sign(&measured_text(v, angular)))
                 .unwrap_or_default(),
         };
         let at = scene
@@ -1954,7 +1955,10 @@ impl SketchEditor {
                             .ok()
                             .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
                         let (text, angular) = match measured {
-                            Some((v, a)) => (measured_text(v, a), a),
+                            Some((v, a)) => (
+                                gustave_shell::doc_view::degree_sign(&measured_text(v, a)),
+                                a,
+                            ),
                             None => (String::new(), false),
                         };
                         self.editor = Some(DimEditor {

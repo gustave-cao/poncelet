@@ -931,11 +931,37 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
                 c |= expr(ui, doc, op, "tolerance", Msg::FieldTolerance, params);
             }
             "design.chamfer" => c |= body_combo(ui, "chamfer-target", doc, params),
+            "design.thread" => c |= starts_field(ui, params),
             _ => {}
         }
         c | name_field(ui, params)
     })
     .unwrap_or(false)
+}
+
+/// Number of starts of a thread (`starts`): an integer from 1 (default) to 8, never a
+/// value with a unit (R-407).
+fn starts_field(ui: &mut Ui, params: &mut Json) -> bool {
+    field_label(ui, Msg::FieldStarts.text());
+    let current = params
+        .get("starts")
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))
+        })
+        .unwrap_or(1)
+        .clamp(1, 8) as u32;
+    let mut n = current;
+    ui.add(egui::DragValue::new(&mut n).range(1..=8).speed(0.05));
+    if n == current {
+        return false;
+    }
+    if n == 1 {
+        remove(params, "starts");
+    } else {
+        params["starts"] = serde_json::json!(n);
+    }
+    true
 }
 
 /// `true` when the sketch `name` has its own support (a plane or a face: `frame` output),
@@ -1946,7 +1972,9 @@ fn pipe_thread_help(ui: &mut Ui) {
                 .info
                 .to_egui();
             gustave_widgets::Icon::Info.show(ui, 14.0, c);
-            controls::muted(ui, Msg::PipeThreadHelp.text());
+            // Une phrase visible, le détail en infobulle (R-409).
+            controls::muted(ui, Msg::PipeThreadHelpShort.text())
+                .on_hover_text(Msg::PipeThreadHelp.text());
         });
     });
 }
@@ -2471,7 +2499,7 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         &hands,
         "right",
     );
-    changed |= expr(ui, doc, op, "starts", Msg::FieldStarts, params);
+    // Nombre d'entrées : entier, rangé sous « Options » (revue doc 19, R-407).
     let tapered = family.is_some_and(Family::tapered);
     let mut extents = vec![
         ("full", Msg::ThreadExtentFull.text()),

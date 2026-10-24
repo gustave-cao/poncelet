@@ -424,3 +424,16 @@ fn properties_show_no_internal_key_nor_json() {
     let kind = rows.iter().find(|r| r.key == "kind").expect("kind row");
     assert_eq!(kind.value, PropValue::Text("Chanfrein".into()));
 }
+
+#[test]
+fn angles_read_with_the_degree_sign() {
+    // R-406 : « 30° » et non « 30 deg » dans Propriétés et l'éditeur de cote ; une
+    // expression reste telle quelle.
+    use gustave_shell::doc_view::degree_sign;
+    assert_eq!(degree_sign("30 deg"), "30°");
+    assert_eq!(degree_sign("25.016893 deg"), "25.016893°");
+    assert_eq!(degree_sign("angle / 2"), "angle / 2");
+    assert_eq!(degree_sign("12 mm"), "12 mm");
+    // Le texte affiché est relu par l'analyseur.
+    assert!("30°".parse::<gustave_units::Quantity>().is_ok());
+}

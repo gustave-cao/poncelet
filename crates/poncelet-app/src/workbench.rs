@@ -991,7 +991,7 @@ impl PonceletWorkbench {
         };
         let rows = feature_rows(cx.host.doc());
         let label = match k.min(rows.len()) {
-            k if k == rows.len() => Msg::RollForward.text().to_string(),
+            k if k == rows.len() => Msg::RollbackEndOfTree.text().to_string(),
             0 => Msg::RollbackStart.text().to_string(),
             k => rows[k - 1].name.clone(),
         };
