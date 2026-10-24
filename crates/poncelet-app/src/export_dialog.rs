@@ -1,0 +1,279 @@
+//! Export dialog of Poncelet (revue doc 19, R-604 / R-605): list of formats, absolute
+//! path in the document's folder with a file chooser, body, what the format keeps exact,
+//! and the toasts reporting the written file.
+
+use gustave_document::Document;
+use gustave_shell::file_dialog::{FileDialog, FileOutcome};
+use gustave_widgets::Msg;
+use gustave_widgets::controls::{self, Button};
+use gustave_widgets::style::theme;
+use gustave_widgets::toast::ToastKind;
+use serde_json::{Value as Json, json};
+use std::path::{Path, PathBuf};
+
+/// Formats of `design.export`: (value, extensions, label).
+pub const FORMATS: &[(&str, &[&str], Msg)] = &[
+    ("step", &["step", "stp"], Msg::FormatStep214),
+    ("step-ap242", &["step", "stp"], Msg::FormatStep242),
+    ("stl", &["stl"], Msg::FormatStl),
+    ("stl-ascii", &["stl"], Msg::FormatStlAscii),
+    ("obj", &["obj"], Msg::FormatObj),
+    ("glb", &["glb"], Msg::FormatGlb),
+    ("3mf", &["3mf"], Msg::Format3mf),
+];
+
+/// File name (without extension) proposed for an export: the document title, else the
+/// name of its file, else `piece`.
+pub fn export_stem(doc: &Document, path: Option<&Path>) -> String {
+    let title = doc.meta.title.trim();
+    if !title.is_empty() {
+        return title.to_string();
+    }
+    path.and_then(Path::file_stem)
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "piece".to_string())
+}
+
+/// Format of the parameters: `format`, else deduced from the path's extension (as the
+/// operation does), else STEP.
+pub fn format_of(params: &Json) -> &'static str {
+    if let Some(f) = params.get("format").and_then(Json::as_str)
+        && let Some((v, _, _)) = FORMATS.iter().find(|(v, _, _)| *v == f)
+    {
+        return v;
+    }
+    let path = params
+        .get("path")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let ext = Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    FORMATS
+        .iter()
+        .find(|(_, exts, _)| exts.contains(&ext.as_str()))
+        .map_or("step", |(v, _, _)| v)
+}
+
+/// `path` with the extension of `format` (unchanged when it already has one of them).
+pub fn with_format_extension(path: &str, format: &str) -> String {
+    let Some((_, exts, _)) = FORMATS.iter().find(|(v, _, _)| *v == format) else {
+        return path.to_string();
+    };
+    let p = Path::new(path);
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if exts.contains(&ext.as_str()) {
+        return path.to_string();
+    }
+    p.with_extension(exts[0]).display().to_string()
+}
+
+/// Absolute form of a written path (the operation writes relative paths in the folder
+/// of the process).
+fn absolute(path: &str) -> PathBuf {
+    let p = PathBuf::from(path);
+    std::fs::canonicalize(&p).unwrap_or_else(|_| {
+        if p.is_absolute() {
+            p
+        } else {
+            std::env::current_dir().map(|d| d.join(&p)).unwrap_or(p)
+        }
+    })
+}
+
+/// Toasts after an export: the absolute path written, the exact cylinders and, when
+/// curved surfaces stay as facets, a warning (R-604, R-605).
+pub fn export_toasts(result: &Json) -> Vec<(ToastKind, String)> {
+    let path = absolute(result["path"].as_str().unwrap_or_default());
+    let mut done = Msg::ExportedTo.fmt(&[&path.display()]);
+    let cylinders = result["cylindrical_faces"].as_u64().unwrap_or(0);
+    if cylinders > 0 {
+        done = format!("{done} · {}", Msg::ExportCylinders.fmt(&[&cylinders]));
+    }
+    let mut out = vec![(ToastKind::Success, done)];
+    let faceted = result["faceted_curved"].as_u64().unwrap_or(0);
+    if faceted > 0 {
+        out.push((ToastKind::Warning, Msg::ExportApproximated.fmt(&[&faceted])));
+    } else if !result["format"]
+        .as_str()
+        .unwrap_or_default()
+        .starts_with("step")
+    {
+        out.push((ToastKind::Info, Msg::ExportMeshNote.text().to_string()));
+    }
+    out
+}
+
+fn browse_id() -> egui::Id {
+    egui::Id::unique("poncelet.export.browse")
+}
+
+/// Dedicated form of `design.export`.
+pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool {
+    let mut changed = false;
+    // Format : liste fermée ; changer de format change l'extension du fichier.
+    let format = format_of(params);
+    if params.get("format").and_then(Json::as_str) != Some(format) {
+        params["format"] = json!(format);
+        changed = true;
+    }
+    controls::label(ui, Msg::FieldExportFormat.text());
+    let shown = FORMATS
+        .iter()
+        .find(|(v, _, _)| *v == format)
+        .map_or("", |(_, _, l)| l.text());
+    controls::dropdown(ui, "export-format", shown, |ui| {
+        for (v, _, label) in FORMATS {
+            if controls::choice_item(ui, *v == format, label.text()) && *v != format {
+                params["format"] = json!(v);
+                let path = params["path"].as_str().unwrap_or_default().to_string();
+                params["path"] = json!(with_format_extension(&path, v));
+                changed = true;
+            }
+        }
+    });
+    let format = format_of(params);
+    // Fichier : chemin absolu, sélecteur de fichiers.
+    controls::label(ui, Msg::FieldExportFile.text());
+    let mut path = params["path"].as_str().unwrap_or_default().to_string();
+    ui.horizontal(|ui| {
+        let w = (ui.available_width() - 110.0).max(120.0);
+        if controls::text_input(ui, &mut path, "piece.step", w).changed() {
+            params["path"] = json!(path.trim());
+            changed = true;
+        }
+        if Button::new(Msg::Browse.text()).show(ui).clicked() {
+            let current = PathBuf::from(path.trim());
+            let dir = current
+                .parent()
+                .filter(|d| d.is_dir())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let name = current
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let exts = FORMATS
+                .iter()
+                .find(|(v, _, _)| *v == format)
+                .map_or(&["step"][..], |(_, e, _)| e);
+            let label = Msg::FileOfType.fmt(&[&exts.join(", ")]);
+            let fd = FileDialog::save(Msg::ExportTitle.text(), dir, &name, exts, &label);
+            ui.ctx().data_mut(|d| d.insert_temp(browse_id(), fd));
+        }
+    });
+    if let Some(mut fd) = ui.ctx().data_mut(|d| d.get_temp::<FileDialog>(browse_id())) {
+        match fd.show(ui.ctx()) {
+            FileOutcome::Pending => {
+                ui.ctx().data_mut(|d| d.insert_temp(browse_id(), fd));
+            }
+            outcome => {
+                ui.ctx().data_mut(|d| d.remove::<FileDialog>(browse_id()));
+                if let FileOutcome::Chosen(p) = outcome {
+                    params["path"] = json!(p.display().to_string());
+                    changed = true;
+                }
+            }
+        }
+    }
+    // Corps : tous (un fichier) ou un seul.
+    controls::label(ui, Msg::FieldExportBody.text());
+    let bodies: Vec<String> = poncelet_core::bodies(doc)
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    let body = params
+        .get("body")
+        .and_then(Json::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let shown = if body.is_empty() {
+        Msg::ExportAllBodies.text().to_string()
+    } else {
+        body.clone()
+    };
+    controls::dropdown(ui, "export-body", &shown, |ui| {
+        if controls::choice_item(ui, body.is_empty(), Msg::ExportAllBodies.text())
+            && !body.is_empty()
+        {
+            if let Some(m) = params.as_object_mut() {
+                m.remove("body");
+            }
+            changed = true;
+        }
+        for b in &bodies {
+            if controls::choice_item(ui, *b == body, b) && *b != body {
+                params["body"] = json!(b);
+                changed = true;
+            }
+        }
+    });
+    // Ce que le format garde exact (R-605).
+    let warning = theme(ui.ctx()).palette.warning;
+    if format.starts_with("step") {
+        let mut faceted = params["faceted"].as_bool().unwrap_or(false);
+        if controls::checkbox(ui, &mut faceted, Msg::ExportFaceted.text()).changed() {
+            params["faceted"] = json!(faceted);
+            changed = true;
+        }
+        controls::colored(ui, Msg::ExportStepNote.text(), warning);
+    } else {
+        if params.get("faceted").is_some()
+            && let Some(m) = params.as_object_mut()
+        {
+            m.remove("faceted");
+            changed = true;
+        }
+        controls::colored(ui, Msg::ExportMeshNote.text(), warning);
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_export_is_named_after_the_document() {
+        assert_eq!(export_stem(&Document::new("equerre"), None), "equerre");
+        assert_eq!(
+            export_stem(&Document::new(""), Some(Path::new("/a/plaque.gustave"))),
+            "plaque"
+        );
+        assert_eq!(export_stem(&Document::new("  "), None), "piece");
+    }
+
+    #[test]
+    fn the_format_follows_the_path_and_changes_its_extension() {
+        assert_eq!(format_of(&json!({"path": "/a/p.STL"})), "stl");
+        assert_eq!(format_of(&json!({"path": "/a/p"})), "step");
+        assert_eq!(
+            format_of(&json!({"path": "/a/p.stl", "format": "obj"})),
+            "obj"
+        );
+        assert_eq!(with_format_extension("/a/p.step", "3mf"), "/a/p.3mf");
+        assert_eq!(with_format_extension("/a/p.stp", "step-ap242"), "/a/p.stp");
+        assert_eq!(with_format_extension("/a/p", "glb"), "/a/p.glb");
+    }
+
+    #[test]
+    fn export_toasts_give_the_path_and_warn_about_facets() {
+        let t = export_toasts(&json!({
+            "path": "/tmp/p.step", "format": "step",
+            "cylindrical_faces": 4, "faceted_curved": 2
+        }));
+        assert_eq!(t[0].0, ToastKind::Success);
+        assert!(t[0].1.contains("/tmp/p.step"), "{}", t[0].1);
+        assert!(t[0].1.contains('4'));
+        assert_eq!(t[1].0, ToastKind::Warning);
+        let t = export_toasts(&json!({"path": "rel.stl", "format": "stl"}));
+        let cwd = std::env::current_dir().expect("cwd");
+        assert!(t[0].1.contains(&cwd.display().to_string()), "{}", t[0].1);
+        assert_eq!(t[1].0, ToastKind::Info);
+    }
+}

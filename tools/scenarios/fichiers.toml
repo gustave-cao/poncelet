@@ -1,0 +1,46 @@
+# Fichiers (revue doc 19, lot 6) : fermeture de la fenêtre avec un document modifié,
+# menu ☰ (Nouveau, Récents, Importer / Exporter), Nouvel assemblage gardé par la question
+# des modifications, sélecteur de fichiers d'« Enregistrer sous ».
+#
+#   tools/ux-run.sh tools/scenarios/fichiers.toml --demo
+#
+# Les captures sont écrites dans ./fichiers/ (dossier courant).
+
+[[step]]
+comment = "Démo modifiée : la croix pose la question au lieu de fermer"
+close_window = true
+[[step]]
+capture = "fichiers/01-fermeture.png"
+[[step]]
+click_label = "Annuler"
+[[step]]
+click_label = "Fichier"
+role = "Button"
+[[step]]
+capture = "fichiers/02-menu.png"
+[[step]]
+click_label = "Nouvel assemblage"
+[[step]]
+capture = "fichiers/03-question.png"
+[[step]]
+click_label = "Ne pas enregistrer"
+[[step]]
+wait_idle = true
+[[step]]
+dump = "fichiers/04-assemblage.txt"
+[[step]]
+capture = "fichiers/04-assemblage.png"
+[[step]]
+comment = "Enregistrer (Ctrl+S) : document sans fichier → sélecteur, nom présélectionné"
+key = "S"
+mods = ["ctrl"]
+[[step]]
+capture = "fichiers/05-enregistrer-sous.png"
+[[step]]
+text = "/nexistepas/essai"
+[[step]]
+key = "Enter"
+[[step]]
+capture = "fichiers/06-dossier-inexistant.png"
+[[step]]
+dump = "fichiers/07-fin.txt"

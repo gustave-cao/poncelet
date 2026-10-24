@@ -54,6 +54,7 @@ capture), origine en haut à gauche de la fenêtre.
 | `wait_idle = true` | attend que le travailleur de calcul, l'aperçu du dialogue et les commandes en attente soient au repos (trois images de suite) ; délai maximal `timeout` (60 s par défaut) |
 | `capture = "sortie/etape.png"` | capture PNG de la fenêtre |
 | `dump = "sortie/etape.txt"` | vidage texte de l'état de l'interface (voir plus bas) |
+| `close_window = true` | demande de fermeture de la fenêtre, comme sa croix : document modifié → la question « Enregistrer / Ne pas enregistrer / Annuler » s'affiche (capturable) ; document non modifié → la fenêtre se ferme et le scénario s'arrête avant son terme |
 
 | Option | Valeurs |
 |---|---|
