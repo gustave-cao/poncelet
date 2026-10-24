@@ -105,8 +105,21 @@ pub fn row_state(doc: &Document, o: &Object) -> RowState {
         ObjectState::Error(f) if poncelet_core::dressup::is_needs_repair(&f) => {
             RowState::NeedsRepair(fault_text(&f))
         }
-        ObjectState::Error(f) => RowState::Error(fault_text(&f)),
+        ObjectState::Error(f) => RowState::Error(fault_with_edge(&f)),
         ObjectState::Blocked(f) => RowState::Blocked(fault_text(&f)),
+    }
+}
+
+/// Text of a fault, followed by the readable name of the failing edge of a fillet or a
+/// chamfer when the core designates it (`edge` parameter, R-1145).
+pub fn fault_with_edge(f: &gustave_document::Fault) -> String {
+    let text = fault_text(f);
+    match f.params.get("edge").and_then(serde_json::Value::as_str) {
+        Some(edge) => format!(
+            "{text} {}",
+            gustave_widgets::Msg::FailingEdge.fmt(&[&readable_element(edge)])
+        ),
+        None => text,
     }
 }
 

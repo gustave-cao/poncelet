@@ -546,3 +546,30 @@ fn editing_the_distance_writes_no_phantom_default() {
     let (_, p) = (d.translate)(&edited, host.doc()).expect("translate");
     assert_eq!(p["steps"].as_array().map(Vec::len), Some(2), "{p}");
 }
+
+/// R-1145 : un congé ou un chanfrein refusé par le noyau désigne l'arête en cause, en
+/// clair, dans l'état de la fonction (paramètre `edge` de l'erreur).
+#[test]
+fn a_refused_blend_names_the_failing_edge() {
+    let mut h = crate::model::tests_support::plate_with_fillet();
+    h.execute(
+        "core.property.set",
+        json!({"object": "Fillet1", "key": "radius", "value": "30 mm"}),
+        ExecOptions::default(),
+    )
+    .expect("set");
+    let gustave_document::ObjectState::Error(f) =
+        h.doc().state(h.doc().by_name("Fillet1").expect("fillet").id)
+    else {
+        panic!("the fillet should fail");
+    };
+    let edge = f.params.get("edge").and_then(|e| e.as_str()).expect("edge param");
+    let rows = crate::model::feature_rows(h.doc());
+    let fillet = rows.iter().find(|r| r.name == "Fillet1").expect("fillet");
+    let crate::model::RowState::Error(m) = &fillet.state else {
+        panic!("{:?}", fillet.state);
+    };
+    let readable = crate::model::readable_element(edge);
+    assert!(m.contains(&readable), "{m} / {readable}");
+    assert!(!m.contains(edge), "no internal name: {m}");
+}
