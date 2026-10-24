@@ -112,6 +112,9 @@ pub struct FeatureTree {
     row_drag: Option<(usize, usize)>,
     /// Row being renamed and its edit buffer.
     renaming: Option<(ObjectId, String)>,
+    /// Names shown in the tree at this frame (features and parameters): a rename to one
+    /// of them is refused in the field (R-316).
+    taken: Vec<String>,
     /// Rectangle of the bar at the last frame (tests, scripted sessions).
     pub last_bar: Option<Rect>,
     /// Top of the feature rows at the last frame.
@@ -259,6 +262,11 @@ impl FeatureTree {
         let has_asm = feat_rows.len() != all.len();
         let rows: &[FeatureRow] = if has_asm { &feat_rows } else { all };
         let bar = if has_asm { shown_bar_of(all, bar) } else { bar };
+        self.taken = params
+            .iter()
+            .map(|p| p.name.clone())
+            .chain(all.iter().map(|r| r.name.clone()))
+            .collect();
         let p = theme.palette;
         let text = p.text.to_egui();
         let muted = p.text_muted.to_egui();
@@ -361,7 +369,7 @@ impl FeatureTree {
                     );
                     let renaming = self.renaming.as_ref().is_some_and(|(id, _)| *id == row.id);
                     if renaming {
-                        self.rename_field(ui, r, row.id, &mut ev);
+                        self.rename_field(ui, r, row.id, &row.name, &mut ev);
                     } else {
                         ui.painter().text(
                             pos2(r.left() + 32.0, r.center().y),
@@ -633,7 +641,7 @@ impl FeatureTree {
             muted,
         );
         if self.renaming.as_ref().is_some_and(|(id, _)| *id == row.id) {
-            self.rename_field(ui, r, row.id, ev);
+            self.rename_field(ui, r, row.id, &row.name, ev);
         } else {
             ui.painter().text(
                 pos2(x + 14.0, r.center().y),
@@ -702,10 +710,29 @@ impl FeatureTree {
     }
 
     /// In-place rename of a row.
-    fn rename_field(&mut self, ui: &mut Ui, r: Rect, id: ObjectId, ev: &mut TreeEvents) {
+    fn rename_field(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        id: ObjectId,
+        current: &str,
+        ev: &mut TreeEvents,
+    ) {
         let Some((_, buf)) = self.renaming.as_mut() else {
             return;
         };
+        // Nom déjà pris : le champ reste ouvert, bordé de rouge, avec la raison (R-316).
+        let typed = buf.trim().to_string();
+        let taken = typed != current && self.taken.contains(&typed);
+        if taken {
+            let danger = gustave_widgets::style::theme(ui.ctx())
+                .palette
+                .danger
+                .to_egui();
+            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.5, danger);
+            ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::new(1.5, danger);
+            ui.visuals_mut().selection.stroke = egui::Stroke::new(1.5, danger);
+        }
         let edit_rect = Rect::from_min_max(
             pos2(r.left() + 28.0, r.top() + 1.0),
             r.right_bottom() - vec2(30.0, 1.0),
@@ -714,12 +741,29 @@ impl FeatureTree {
             edit_rect,
             egui::TextEdit::singleline(buf).id(ui.scope_id().with(("rename", id))),
         );
+        if taken {
+            resp.clone().on_hover_text(Msg::NameTaken.text());
+            let danger = gustave_widgets::style::theme(ui.ctx())
+                .palette
+                .danger
+                .to_egui();
+            ui.painter().text(
+                pos2(edit_rect.left(), edit_rect.bottom() + 2.0),
+                Align2::LEFT_TOP,
+                Msg::NameTaken.text(),
+                FontId::proportional(typography::SMALL),
+                danger,
+            );
+        }
         if !resp.has_focus() && !resp.lost_focus() {
             resp.request_focus();
         }
         let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
         if escape {
             self.renaming = None;
+        } else if taken && (enter || resp.lost_focus()) {
+            // Refusé : la saisie est gardée, le champ reprend le focus.
+            resp.request_focus();
         } else if enter || resp.lost_focus() {
             let name = buf.trim().to_string();
             self.renaming = None;
@@ -727,6 +771,12 @@ impl FeatureTree {
                 ev.action = Some((id, TreeAction::Rename(name)));
             }
         }
+    }
+
+    /// Text of the rename field, while a row is being renamed (tests).
+    #[cfg(test)]
+    pub fn renaming_text(&self) -> Option<&str> {
+        self.renaming.as_ref().map(|(_, t)| t.as_str())
     }
 
     /// Starts the in-place rename of a row (tests, context menu).

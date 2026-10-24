@@ -210,9 +210,9 @@ fn expr_json(text: &str) -> Json {
     if let Ok(i) = t.parse::<i64>() {
         return json!(i);
     }
-    match t.replace(',', ".").parse::<f64>() {
-        Ok(n) if n.is_finite() => json!(n),
-        _ => json!(text.trim()),
+    match gustave_units::parse_number(t) {
+        Some(n) => json!(n),
+        None => json!(text.trim()),
     }
 }
 
@@ -298,7 +298,7 @@ fn holds(v: &gustave_document::Value, text: &str) -> bool {
     match v {
         Value::Expr(s) | Value::Text(s) => s.trim() == t,
         Value::Quantity(q) => q.to_string() == t,
-        Value::Real(r) => t.parse::<f64>().is_ok_and(|x| x == *r),
+        Value::Real(r) => gustave_units::parse_number(t).is_some_and(|x| x == *r),
         Value::Int(i) => t.parse::<i64>().is_ok_and(|x| x == *i),
         _ => false,
     }
@@ -336,31 +336,112 @@ pub fn take_creations(
         .collect()
 }
 
+/// Dimension expected by a value field of the dedicated dialogs (`None`: not checked,
+/// e.g. counts). A plain number is in mm (lengths) or degrees (angles).
+pub(crate) fn expected_dimension(key: &str) -> Option<gustave_units::Dimension> {
+    use gustave_units::Dimension;
+    match key {
+        "angle" | "draft" | "flank_angle" => Some(Dimension::ANGLE),
+        "distance" | "radius" | "thickness" | "depth" | "plane_offset" | "x" | "y" | "z"
+        | "spacing" | "spacing2" | "tolerance" | "length" | "pitch" | "chamfer" | "clearance"
+        | "runout" | "start_offset" | "thread_depth" => Some(Dimension::LENGTH),
+        _ => None,
+    }
+}
+
+/// Length beyond which a value field warns (R-314): 10 m, far beyond a usual part.
+const HUGE_LENGTH_MM: f64 = 10_000.0;
+
+/// Evaluated value of a field text in the document (a plain number is taken in the
+/// unit of `expected`), checked against the expected dimension (R-314: no angle in a
+/// length).
+pub(crate) fn field_quantity(
+    doc: &Document,
+    text: &str,
+    expected: Option<gustave_units::Dimension>,
+) -> Result<gustave_units::Quantity, String> {
+    use gustave_units::{Dimension, Quantity};
+    let t = text.trim().strip_prefix('=').map_or(text.trim(), str::trim);
+    let q = match gustave_units::parse_number(t) {
+        Some(n) => match expected {
+            Some(d) if d == Dimension::ANGLE => {
+                Quantity::new(n, "deg").map_err(|e| e.to_string())?
+            }
+            Some(d) if d == Dimension::LENGTH => Quantity::mm(n),
+            _ => Quantity::new(n, "").map_err(|e| e.to_string())?,
+        },
+        None => EvalContext::evaluate_in(doc, t)?,
+    };
+    match expected {
+        // Sans unité : nombre pris dans l'unité du champ (cotes et propriétés, R-010).
+        Some(d) if q.dimension() != d && !q.dimension().is_none() => {
+            let what = if d == Dimension::ANGLE {
+                Msg::FieldExpectsAngle
+            } else {
+                Msg::FieldExpectsLength
+            };
+            Err(what.text().to_string())
+        }
+        _ => Ok(q),
+    }
+}
+
 /// Value field (doc 17 E-20): value with unit, expression or parameter name; every valid
-/// keystroke updates the parameters (live preview).
+/// keystroke updates the parameters (live preview). A text that does not evaluate, or
+/// whose dimension is not the field's (an angle in a length), is refused in the field
+/// (in red, with the reason) and not sent (R-304, R-314).
 fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &mut Json) -> bool {
     field_label(ui, label.text());
     let src = text_of(params, key);
     let infos = param_infos(doc);
+    let expected = expected_dimension(key);
     let eval = |p: &gustave_widgets::expr_field::ParsedInput| -> Result<String, String> {
         use gustave_widgets::expr_field::ParsedInput;
         let text = match p {
-            ParsedInput::Number(n) => return Ok(format!("{n}")),
-            ParsedInput::Quantity(q) => return Ok(q.to_string()),
+            ParsedInput::Number(n) => format!("{n}"),
+            ParsedInput::Quantity(q) => q.to_string(),
             ParsedInput::Expression(e) => e.clone(),
             _ => return Err(String::new()),
         };
-        EvalContext::evaluate_in(doc, &text).map(|q| q.to_string())
+        field_quantity(doc, &text, expected).map(|q| q.to_string())
     };
     let r = ValueField::new((op, key), &src)
         .params(&infos)
         .evaluator(&eval)
         .live(true)
+        .strict(true)
+        .keep_invalid(true)
         .create_parameter(label.text())
         .show(ui);
+    // Valeur démesurée : signalée sans être refusée (R-314).
+    if expected == Some(gustave_units::Dimension::LENGTH)
+        && let Ok(q) = field_quantity(doc, &r.text, expected)
+        && q.base_value().abs() > HUGE_LENGTH_MM
+    {
+        let p = gustave_widgets::style::theme(ui.ctx()).palette;
+        controls::colored(
+            ui,
+            Msg::FieldHugeLength.fmt(&[&gustave_widgets::numfmt::mm(q.base_value(), 0)]),
+            p.warning,
+        );
+    }
     if let Some(c) = r.create_parameter {
         queue_creation(ui.ctx(), key, &c.name, &c.value);
         set(params, key, json!(c.name));
+        return true;
+    }
+    // Distance négative d'une extrusion (R-314) : à la validation du champ, le signe
+    // passe dans « Sens » (le champ garde la distance, « Sens » dit le côté).
+    if op == "design.extrude"
+        && key == "distance"
+        && let Some(abs) = r.committed.as_deref().and_then(negative_literal)
+    {
+        set(params, key, expr_json(&abs));
+        let flipped = match text_of(params, "direction").as_str() {
+            "reverse" => "normal",
+            _ => "reverse",
+        };
+        set(params, "direction", json!(flipped));
         return true;
     }
     if let Some(t) = r.changed.or(r.committed) {
@@ -371,6 +452,15 @@ fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &m
         }
     }
     false
+}
+
+/// `5 mm` for `-5 mm` (a negative number or quantity typed in a field); `None` for
+/// anything else (positive values, expressions).
+pub(crate) fn negative_literal(text: &str) -> Option<String> {
+    let rest = text.trim().strip_prefix('-')?.trim();
+    let literal = gustave_units::parse_number(rest).is_some()
+        || rest.parse::<gustave_units::Quantity>().is_ok();
+    literal.then(|| rest.to_string())
 }
 
 #[cfg(test)]
@@ -636,13 +726,15 @@ fn element_picker(
 fn item_text(it: &Json) -> String {
     match it {
         Json::String(s) => readable_element(s),
-        Json::Array(a) => format!(
-            "({})",
-            a.iter()
-                .map(|v| v.as_f64().map_or("?".into(), |f| format!("{f:.2}")))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        // Coordonnées selon la langue : « (38,32 ; 0,87) » en français (R-301, R-317).
+        Json::Array(a) => {
+            let coords: Vec<f64> = a.iter().filter_map(Json::as_f64).collect();
+            if coords.len() == a.len() {
+                gustave_widgets::numfmt::point(&coords, 2)
+            } else {
+                it.to_string()
+            }
+        }
         other => other.to_string(),
     }
 }
@@ -789,7 +881,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
             } else {
                 changed |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
             }
-            changed |= seeds_form(ui, params, cx);
+            changed |= seeds_form(ui, "design.mirror", params, cx);
         }
         "design.delete" => changed |= delete_form(ui, params, cx),
         "design.thread" => changed |= thread_form(ui, params, cx),
@@ -844,6 +936,14 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
         c | name_field(ui, params)
     })
     .unwrap_or(false)
+}
+
+/// `true` when the sketch `name` has its own support (a plane or a face: `frame` output),
+/// so that a feature using it as profile needs no sketch plane of its own.
+pub(crate) fn sketch_has_support(doc: &Document, name: &str) -> bool {
+    doc.by_name(name)
+        .and_then(|o| doc.outputs(o.id))
+        .is_some_and(|out| out.get("frame").is_some())
 }
 
 /// Sketches of the document (profile choices).
@@ -1214,13 +1314,25 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         expr(ui, doc, op, "draft", Msg::FieldDraft, params)
     });
     changed |= draft.unwrap_or(false);
+    // Plan d'esquisse (R-322) : inutile quand l'esquisse a son propre support (plan ou
+    // face), sauf s'il est déjà renseigné (il remplace alors ce support : on le dit).
+    let profile = text_of(params, "profile");
+    let supported = !profile.is_empty() && sketch_has_support(doc, &profile);
+    let overridden = !text_of(params, "plane").is_empty() || !text_of(params, "face").is_empty();
+    if supported && !overridden {
+        return changed;
+    }
     let plane = form_layout::fold(
         ui,
         ("ex-plane", op),
         Msg::FieldSketchPlane.text(),
-        false,
+        supported,
         |ui| {
             let mut c = false;
+            if supported {
+                let p = gustave_widgets::style::theme(ui.ctx()).palette;
+                controls::colored(ui, Msg::SketchPlaneOverride.text(), p.warning);
+            }
             if text_of(params, "face").is_empty() {
                 let planes = plane_options(cx);
                 c |= ref_combo_with(
@@ -1398,6 +1510,19 @@ pub const HOLE_SIZES: &[&str] = &[
     "M24",
 ];
 
+/// Default depth of a blind hole: twice the nominal diameter of its size (`M6`,
+/// `M6x1-6H` → `12 mm`); `None` when the size gives no diameter.
+pub(crate) fn default_hole_depth(size: &str) -> Option<String> {
+    let digits: String = size
+        .trim()
+        .strip_prefix('M')?
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let d: f64 = digits.parse().ok().filter(|d: &f64| *d > 0.0)?;
+    Some(format!("{} mm", 2.0 * d))
+}
+
 fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.hole";
@@ -1512,6 +1637,14 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         .unwrap_or("blind")
         == "blind"
     {
+        // Profondeur par défaut : deux fois le diamètre nominal (R-317), au lieu d'un
+        // champ vide qui met l'aperçu en erreur.
+        if text_of(params, "depth").trim().is_empty()
+            && let Some(d) = default_hole_depth(&text_of(params, "size"))
+        {
+            set(params, "depth", json!(d));
+            changed = true;
+        }
         changed |= expr(ui, doc, op, "depth", Msg::FieldDepth, params);
         changed |= expr(ui, doc, op, "drill_point", Msg::FieldDrillPoint, params);
     }
@@ -1858,7 +1991,7 @@ fn base_value(doc: &Document, params: &Json, key: &str) -> Option<(f64, bool)> {
         Json::Number(n) => n.as_f64().map(|x| (x, false)),
         Json::String(t) if !t.trim().is_empty() => {
             let t = t.trim().strip_prefix('=').unwrap_or(t.trim());
-            if let Ok(x) = t.replace(',', ".").parse::<f64>() {
+            if let Some(x) = gustave_units::parse_number(t) {
                 return Some((x, false));
             }
             let q = EvalContext::evaluate_in(doc, t).ok()?;
@@ -2597,9 +2730,20 @@ fn pair_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed
 }
 
-fn seeds_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+/// Kinds of feature a pattern or a mirror can repeat (seeds).
+pub(crate) fn is_seed_kind(kind: &str) -> bool {
+    matches!(kind, "design.extrude" | "design.revolve" | "design.hole")
+}
+
+fn seeds_form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
-    field_label(ui, Msg::FieldSeeds.text());
+    // Libellé propre à l'opération (R-319) : on symétrise, on répète.
+    let label = if op == "design.mirror" {
+        Msg::FieldMirrorSeeds
+    } else {
+        Msg::FieldSeeds
+    };
+    field_label(ui, label.text());
     let target = text_of(params, "target");
     let body = poncelet_core::bodies(doc)
         .into_iter()
@@ -2608,14 +2752,13 @@ fn seeds_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let mut seeds = str_list(params, "seeds");
     let mut changed = false;
     if seeds.is_empty() {
-        controls::muted(ui, Msg::FieldWholeBody.text());
+        // Sans fonction cochée, tout le corps est repris : dit clairement (R-319).
+        let warning = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+        controls::colored(ui, Msg::SeedsWholeBody.text(), warning);
     }
     for f in body.map(|b| b.features).unwrap_or_default() {
         let Some(o) = doc.by_name(&f) else { continue };
-        if !matches!(
-            o.kind.as_str(),
-            "design.extrude" | "design.revolve" | "design.hole"
-        ) {
+        if !is_seed_kind(&o.kind) {
             continue;
         }
         let mut on = seeds.contains(&f);
@@ -2683,24 +2826,24 @@ fn pattern_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         changed |= expr(ui, doc, op, "count", Msg::FieldCount, params);
         changed |= expr(ui, doc, op, "spacing", Msg::FieldSpacing, params);
         controls::section_header(ui, Msg::FieldSecondDirection.text());
-        let mut opts = vec![String::new()];
-        opts.extend(axes);
-        changed |= ref_combo(
+        // Pas de ligne vide : « Aucune » dit qu'il n'y a pas de seconde direction (R-319).
+        changed |= ref_combo_with(
             ui,
             cx,
             "pat-dir2",
             Msg::FieldDirection,
             params,
             "direction2",
-            &opts,
+            &axes,
             "",
+            Msg::SeedsNoSecondDirection,
         );
         if !text_of(params, "direction2").is_empty() {
             changed |= expr(ui, doc, op, "count2", Msg::FieldCount, params);
             changed |= expr(ui, doc, op, "spacing2", Msg::FieldSpacing, params);
         }
     }
-    changed |= seeds_form(ui, params, cx);
+    changed |= seeds_form(ui, op, params, cx);
     changed
 }
 

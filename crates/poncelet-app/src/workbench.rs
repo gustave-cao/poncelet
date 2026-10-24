@@ -3022,6 +3022,13 @@ impl Workbench for PonceletWorkbench {
             self.run_script(cx, cmds);
         }
         cx.requests.append(&mut self.pending);
+        // Dialogue fermé : son champ actif, son brouillon et la mesure de la face filetée
+        // ne valent plus (R-307) ; la prochaine ouverture repart de son préremplissage.
+        if cx.dialog.is_none() {
+            self.active_field = None;
+            self.dialog_draft = None;
+            self.thread_face = None;
+        }
         // Commandes de la barre d'outils (doc 17 E-13) : « Terminer l'esquisse ».
         for c in cx.commands {
             match *c {
@@ -3664,6 +3671,17 @@ impl Workbench for PonceletWorkbench {
                     });
                 // Enlèvement / ajout / intersection (R-001) : la cible est le corps qui
                 // porte la face d'esquisse.
+                // Extrusion d'une esquisse posée sur une face d'un corps (R-318) : « Ajouter »
+                // à ce corps par défaut, pas un corps séparé.
+                let face_support = sketch
+                    .as_deref()
+                    .and_then(|s| crate::model::sketch_face_support(doc, s));
+                if op == "design.extrude"
+                    && params.get("operation").is_none()
+                    && face_support.is_some()
+                {
+                    params["operation"] = json!("join");
+                }
                 let combines = params
                     .get("operation")
                     .and_then(Json::as_str)
@@ -3676,11 +3694,15 @@ impl Workbench for PonceletWorkbench {
                 {
                     params["target"] = json!(body);
                 }
+                let supported = sketch
+                    .as_deref()
+                    .is_some_and(|s| crate::dialogs::sketch_has_support(doc, s));
                 if let Some(s) = sketch {
                     params["profile"] = json!(s);
                 }
-                // Plan d'esquisse depuis la sélection 3D : plan de construction ou face.
-                if op == "design.extrude" {
+                // Plan d'esquisse depuis la sélection 3D : plan de construction ou face —
+                // seulement pour une esquisse sans support propre (R-322).
+                if op == "design.extrude" && !supported {
                     if let Some(p) = self.picks.iter().find(|p| p.kind == PickedKind::Plane) {
                         params["plane"] = json!(p.name);
                     } else if let Some(f) = self.picks.iter().find(|p| p.kind == PickedKind::Face) {
@@ -3741,6 +3763,7 @@ impl Workbench for PonceletWorkbench {
                         }
                     }
                     "design.mirror" => {
+                        seed_from_selection(params, selected);
                         if let Some(p) = plane {
                             params["plane"] = json!(p.name);
                         } else if let Some(f) = face {
@@ -3748,6 +3771,7 @@ impl Workbench for PonceletWorkbench {
                         }
                     }
                     "design.pattern" => {
+                        seed_from_selection(params, selected);
                         if let Some(a) = axis {
                             params["direction"] = json!(a.name);
                         }
@@ -3842,6 +3866,11 @@ impl Workbench for PonceletWorkbench {
         op.starts_with("design.")
     }
 
+    fn modal_open(&self) -> bool {
+        // Boîte de suppression : modale pour le shell (raccourcis, Ctrl+Z, R-305).
+        self.remove.is_some()
+    }
+
     fn status(&self) -> Option<String> {
         self.view.renderer().map(|r| r.describe())
     }
@@ -3854,6 +3883,18 @@ impl Workbench for PonceletWorkbench {
 
     fn problems(&self) -> Vec<(String, String)> {
         self.problems.clone()
+    }
+}
+
+/// Feature selected in the tree as the seed of a pattern or a mirror (R-319): the
+/// dialog repeats it, not the whole body.
+fn seed_from_selection(params: &mut Json, selected: Option<&gustave_document::Object>) {
+    if params
+        .get("seeds")
+        .is_none_or(|v| v.as_array().is_none_or(Vec::is_empty))
+        && let Some(o) = selected.filter(|o| crate::dialogs::is_seed_kind(&o.kind))
+    {
+        params["seeds"] = json!([o.name]);
     }
 }
 

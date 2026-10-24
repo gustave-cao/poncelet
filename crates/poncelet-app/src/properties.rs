@@ -211,12 +211,14 @@ pub fn scaled_mass(u: &UnitMass, density: f64) -> (f64, [f64; 3]) {
 }
 
 fn fmt3(v: f64) -> String {
+    // Séparateur décimal de la langue (R-301).
+    use gustave_widgets::numfmt::fixed;
     if v.abs() >= 1000.0 {
-        format!("{v:.0}")
+        fixed(v, 0)
     } else if v.abs() >= 1.0 {
-        format!("{v:.2}")
+        fixed(v, 2)
     } else {
-        format!("{v:.4}")
+        fixed(v, 4)
     }
 }
 

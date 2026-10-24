@@ -1634,7 +1634,8 @@ fn readable_names_of_picked_elements() {
     assert_eq!(end, Msg::FaceOf.fmt(&[&Msg::FaceEnd.text(), &"Plate"]));
     let edge = readable_element("Plate/end & Plate/side[1:3]");
     assert!(edge.contains("Plate") && !edge.contains('['), "{edge}");
-    assert!(readable_element("Trous/P3").contains('3'));
+    // Numérotation affichée depuis 1 (R-317) : P3 est le 4e point.
+    assert!(readable_element("Trous/P3").contains('4'));
     assert_eq!(readable_element("Plan1"), "Plan1");
     let four: Vec<(bool, String, String)> = (0..4)
         .map(|i| {
@@ -1957,11 +1958,11 @@ fn cut_action_opens_a_cut_into_the_body_of_the_sketch_face() {
     assert_eq!(p["operation"], "cut", "{p}");
     assert_eq!(p["profile"], "Poche", "{p}");
     assert_eq!(p["target"], "Plate", "{p}");
-    // L'extrusion, elle, reste « Nouveau corps ».
+    // L'extrusion d'une esquisse posée sur une face ajoute au corps (R-318).
     app.shell.trigger_action(&app.ctx.clone(), "design.extrude");
     app.frame(Vec::new());
     let d = app.shell.dialog().expect("dialog");
-    assert_eq!(d.draft_params()["operation"], "new");
+    assert_eq!(d.draft_params()["operation"], "join");
     assert_ne!(d.title(), gustave_widgets::Msg::ToolCut.text());
 }
 
@@ -2265,5 +2266,8 @@ fn thread_dialog_custom_thread_from_a_standard_size() {
 #[path = "session_tests_lot2.rs"]
 mod lot2;
 // Revue doc 19, lot 7 (assemblage).
+/// Sessions du lot 3 de la revue doc 19 (dialogues et saisie).
+#[path = "session_tests_lot3.rs"]
+mod lot3;
 #[path = "session_tests_lot7.rs"]
 mod lot7;
