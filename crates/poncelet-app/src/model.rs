@@ -63,6 +63,8 @@ pub struct FeatureRow {
     /// Designations of the threads the feature records (thread, tapped hole), for its
     /// tooltip.
     pub detail: Option<String>,
+    /// Component of an assembly occurrence (the occurrence is shown under it).
+    pub parent: Option<ObjectId>,
 }
 
 /// State of an object for the tree.
@@ -103,6 +105,10 @@ pub fn feature_rows(doc: &Document) -> Vec<FeatureRow> {
             state: row_state(doc, o),
             rolled_back: doc.is_rolled_back(o.id),
             detail: thread_designations(doc, o.id),
+            parent: match o.props.get("component") {
+                Some(Value::Ref(c)) if o.kind == OCCURRENCE_KIND => Some(*c),
+                _ => None,
+            },
         })
         .collect()
 }
@@ -709,6 +715,39 @@ pub fn body_of_feature(doc: &Document, id: ObjectId) -> Option<String> {
 
 // ---------------------------------------------------------------------- assemblies
 
+/// Part file of a component, or of the component of an occurrence, as stored
+/// (`path` property).
+pub fn part_path(doc: &Document, id: ObjectId) -> Option<String> {
+    let o = doc.get(id)?;
+    let comp = if o.kind == OCCURRENCE_KIND {
+        match o.props.get("component") {
+            Some(Value::Ref(c)) => doc.get(*c)?,
+            _ => return None,
+        }
+    } else {
+        o
+    };
+    match comp.props.get("path") {
+        Some(Value::Text(t)) if comp.kind == poncelet_core::assembly::COMPONENT_KIND => {
+            Some(t.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Where a stored part path points: as is when absolute or found from the current
+/// folder, else relative to the folder of the assembly.
+pub fn resolve_part_path(stored: &str, doc_dir: Option<&std::path::Path>) -> std::path::PathBuf {
+    let p = std::path::PathBuf::from(stored);
+    if p.is_absolute() || p.exists() {
+        return p;
+    }
+    match doc_dir {
+        Some(d) if d.join(&p).exists() => d.join(p),
+        _ => p,
+    }
+}
+
 /// Separator between an occurrence and a body of its part in display keys
 /// (`Axe1/Axe`): occurrence names never contain it.
 pub const OCCURRENCE_SEP: char = '/';
@@ -788,7 +827,56 @@ pub struct AssemblyView {
     pub meshes: Vec<Arc<ViewMesh>>,
 }
 
+/// How serious the state of an assembly is (colour of its summary, revue doc 19 R-705).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssemblySeverity {
+    /// Interference, mate in conflict or redundant, reference to repair…: red.
+    Problem,
+    /// Degrees of freedom left: the normal state while assembling (orange).
+    Free,
+    /// Fully constrained (or empty), no interference.
+    Done,
+}
+
+/// « 1 degré de liberté », « 3 degrés de liberté ».
+pub fn dof_text(n: usize) -> String {
+    use gustave_widgets::Msg;
+    if n == 1 {
+        Msg::AssemblyDofOne.text().to_string()
+    } else {
+        Msg::AssemblyDofMany.fmt(&[&n])
+    }
+}
+
+/// Volume of an interference, rounded for people (« 61 mm³ », « 0,4 mm³ »).
+pub fn volume_text(v: f64) -> String {
+    let t = if v >= 10.0 {
+        format!("{v:.0}")
+    } else if v >= 1.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    };
+    format!("{} mm³", t.replace('.', ","))
+}
+
 impl AssemblyView {
+    /// Interfering pairs that are not expected (threaded pairs left out).
+    pub fn real_interferences(&self) -> impl Iterator<Item = &Interference> {
+        self.interferences.iter().filter(|i| !i.threaded)
+    }
+
+    /// How serious the state is.
+    pub fn severity(&self) -> AssemblySeverity {
+        if self.real_interferences().next().is_some() || !self.status.problems.is_empty() {
+            AssemblySeverity::Problem
+        } else if self.status.dof > 0 {
+            AssemblySeverity::Free
+        } else {
+            AssemblySeverity::Done
+        }
+    }
+
     /// One-line summary for the status of the view.
     pub fn summary(&self) -> String {
         use gustave_widgets::Msg;
@@ -801,25 +889,24 @@ impl AssemblyView {
         };
         let mut state = word.text().to_string();
         if s.dof > 0 {
-            state.push_str(&format!(" · {}", Msg::AssemblyDof.fmt(&[&s.dof])));
+            state.push_str(&format!(" · {}", dof_text(s.dof)));
         }
-        if !s.problems.is_empty() {
-            state.push_str(&format!(
-                " · {}",
-                Msg::AssemblyProblems.fmt(&[&s.problems.len()])
-            ));
+        match s.problems.len() {
+            0 => {}
+            1 => state.push_str(&format!(" · {}", Msg::AssemblyProblemOne.text())),
+            n => state.push_str(&format!(" · {}", Msg::AssemblyProblemMany.fmt(&[&n]))),
         }
         let mut text = Msg::AssemblyStatus.fmt(&[&state]);
-        let real: Vec<&Interference> = self.interferences.iter().filter(|i| !i.threaded).collect();
+        let real: Vec<&Interference> = self.real_interferences().collect();
         text.push_str(" · ");
-        if real.is_empty() {
-            text.push_str(Msg::AssemblyNoInterference.text());
-        } else {
-            let pairs: Vec<String> = real
-                .iter()
-                .map(|i| format!("{} ∩ {} ({:.0} mm³)", i.a, i.b, i.volume_mm3))
-                .collect();
-            text.push_str(&Msg::AssemblyInterferences.fmt(&[&real.len(), &pairs.join(", ")]));
+        let pairs: Vec<String> = real
+            .iter()
+            .map(|i| format!("{} ∩ {} ({})", i.a, i.b, volume_text(i.volume_mm3)))
+            .collect();
+        match real.len() {
+            0 => text.push_str(Msg::AssemblyNoInterference.text()),
+            1 => text.push_str(&Msg::AssemblyInterferenceOne.fmt(&[&pairs.join(", ")])),
+            n => text.push_str(&Msg::AssemblyInterferenceMany.fmt(&[&n, &pairs.join(", ")])),
         }
         text
     }
@@ -832,6 +919,41 @@ impl AssemblyView {
             .find(|o| o.name == name)
             .map(|o| (o.fixed, o.dof))
     }
+}
+
+/// Problems of an assembly for the status bar (revue doc 19, R-705), in plain words:
+/// interferences, mates in conflict, redundant or to repair, missing part files —
+/// `(id of the object to select, text)`.
+pub fn assembly_problems(doc: &Document, view: &AssemblyView) -> Vec<(String, String)> {
+    use gustave_widgets::Msg;
+    let id_of = |name: &str| doc.by_name(name).map(|o| o.id.to_string());
+    let mut out = Vec::new();
+    for i in view.real_interferences() {
+        if let Some(id) = id_of(&i.a) {
+            out.push((
+                id,
+                Msg::InterferenceRow.fmt(&[&i.a, &i.b, &volume_text(i.volume_mm3)]),
+            ));
+        }
+    }
+    for m in &view.status.mates {
+        let state = match m.state.as_str() {
+            "conflicting" => Msg::MateStateConflicting,
+            "redundant" => Msg::MateStateRedundant,
+            "needs repair" => Msg::MateStateNeedsRepair,
+            "error" => Msg::MateStateError,
+            _ => continue,
+        };
+        if let Some(id) = id_of(&m.name) {
+            out.push((id, format!("{} · {}", m.name, state.text())));
+        }
+    }
+    for p in poncelet_core::assembly::missing_parts(doc) {
+        if let Some(id) = id_of(&p.component) {
+            out.push((id, Msg::CheckMissingPart.fmt(&[&p.component, &p.path])));
+        }
+    }
+    out
 }
 
 /// Last assembly view of the worker, reused while the occurrences, their parts and their
@@ -907,7 +1029,7 @@ pub fn assembly_rows(rows: &mut [FeatureRow], view: &AssemblyView) {
                 r.detail = Some(if fixed {
                     Msg::AssemblyFixed.text().to_string()
                 } else {
-                    Msg::AssemblyDof.fmt(&[&dof])
+                    dof_text(dof)
                 });
             }
         } else if r.kind == MATE_KIND

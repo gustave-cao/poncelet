@@ -66,6 +66,9 @@ pub const SHOW_PARAMETERS: &str = "ui.parameters.show";
 
 /// Tool-bar command (Del) deleting the selection with its impact dialog (doc 17 E-50).
 pub const DELETE: &str = "ui.delete";
+/// Workbench command: open the part file of the selected component or occurrence in a
+/// new window (revue doc 19, R-701).
+pub const OPEN_PART: &str = "poncelet.part.open";
 
 /// Tool-bar command « New sketch » (doc 17 E-10): on the selected planar face or plane,
 /// else after choosing the support in the 3D view.
@@ -322,10 +325,26 @@ pub struct PonceletWorkbench {
     /// Drawing tool chosen without a targeted sketch (R-013): given back once the new
     /// sketch is created on the chosen support.
     pending_tool: Option<&'static str>,
+    /// « Ouvrir la pièce » starts a new Poncelet window (off in scripted sessions and
+    /// tests, which only record the path).
+    spawn_windows: bool,
+    /// Part files opened by « Ouvrir la pièce » (tests, scripted sessions).
+    opened_parts: Vec<std::path::PathBuf>,
+    /// Assembly state of the last frame (dedicated dialogs of the assembly).
+    assembly: Option<std::sync::Arc<AssemblyView>>,
+    /// Problems of the assembly for the status bar (R-705): (object id, text).
+    problems: Vec<(String, String)>,
 }
+
+/// Operation of an occurrence drag in the 3D view.
+const DRAG_OP: &str = "design.occurrence.drag";
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
 /// worker at every move — the last request wins — and executed once on release).
+///
+/// Revue doc 19, R-709 : seule la dernière requête **réussie** est exécutée au
+/// relâchement ; l'erreur de la dernière requête (liaison qui bloque…) s'affiche près du
+/// curseur, et la vue garde la dernière position réussie.
 #[derive(Debug, Clone)]
 struct OccurrenceDrag {
     /// Occurrence.
@@ -336,6 +355,74 @@ struct OccurrenceDrag {
     normal: Vec3,
     /// Last requested parameters.
     last: Option<Json>,
+    /// Number of the first preview request of this drag (older outcomes belong to an
+    /// earlier drag).
+    first_request: Option<u64>,
+    /// Last parameters whose preview succeeded, with the bodies it computed.
+    last_ok: Option<(u64, Json, Vec<BodyView>)>,
+    /// Why the newest preview failed (shown near the cursor).
+    error: Option<String>,
+}
+
+/// Plane in which the grabbed point of an occurrence can move (R-703): perpendicular to
+/// its only rotation axis (a pivot turns like a knob under the cursor), or the plane of
+/// its two free translations (plane on plane). `None`: the plane facing the eye — also
+/// when the plane of motion is seen almost edge-on (`back`: towards the eye).
+fn drag_plane_normal(o: &poncelet_core::assembly::OccurrenceStatus, back: Vec3) -> Option<Vec3> {
+    let v = |a: &[f64; 3]| Vec3::new(a[0], a[1], a[2]);
+    let n = match (
+        o.rotation_axes.as_slice(),
+        o.translation_directions.as_slice(),
+    ) {
+        ([axis], []) => v(axis),
+        ([] | [_], [a, b]) => v(a).cross(v(b)),
+        _ => return None,
+    }
+    .normalized()?;
+    // Plan vu par la tranche : la projection du curseur y serait instable.
+    let n = if n.dot(back) < 0.0 { n * -1.0 } else { n };
+    (n.dot(back) > 0.25).then_some(n)
+}
+
+impl OccurrenceDrag {
+    fn new(occurrence: String, grab: Vec3, normal: Vec3) -> OccurrenceDrag {
+        OccurrenceDrag {
+            occurrence,
+            grab,
+            normal,
+            last: None,
+            first_request: None,
+            last_ok: None,
+            error: None,
+        }
+    }
+
+    /// Takes the newest preview outcome of the worker into account.
+    fn absorb(&mut self, o: &gustave_shell::PreviewOutcome) {
+        let Some(first) = self.first_request else {
+            return;
+        };
+        if o.op != DRAG_OP || o.request < first {
+            return;
+        }
+        match &o.result {
+            Ok(_) => {
+                if self.last_ok.as_ref().is_none_or(|(n, _, _)| o.request > *n)
+                    && let Some(v) = part_views(o.views.as_ref())
+                {
+                    self.last_ok = Some((o.request, o.params.clone(), v.bodies.clone()));
+                }
+                self.error = None;
+            }
+            Err(gustave_api::OpError::Cancelled(_)) => {}
+            Err(e) => self.error = Some(Msg::OccurrenceDragBlocked.fmt(&[&e.fault().message])),
+        }
+    }
+
+    /// Parameters to execute on release: those of the last successful preview.
+    fn release_params(&self) -> Option<Json> {
+        self.last_ok.as_ref().map(|(_, p, _)| p.clone())
+    }
 }
 
 fn rgba(c: gustave_design_tokens::Rgba) -> [u8; 4] {
@@ -407,6 +494,11 @@ impl PonceletWorkbench {
     /// « Move » mode of the assembly (a drag on a free occurrence moves it).
     pub fn set_move_mode(&mut self, on: bool) {
         self.move_mode = on;
+    }
+
+    /// Part files opened by « Ouvrir la pièce » (R-701).
+    pub fn opened_parts(&self) -> &[std::path::PathBuf] {
+        &self.opened_parts
     }
 
     /// The 3D viewport (camera, renderer).
@@ -795,6 +887,15 @@ impl PonceletWorkbench {
             Some((o, p)) if *o == op => p.clone(),
             _ => json!({}),
         };
+        // Liaison (R-702) : une arête, une face hors occurrence ou une face de
+        // l'occurrence déjà choisie de l'autre côté est refusée dès le clic ; le clic est
+        // consommé (il ne part pas dans la sélection 3D) et la raison s'affiche.
+        if op == "design.mate"
+            && let Some(why) = crate::dialogs::mate_pick_refusal(&field, ev, &params)
+        {
+            cx.toasts.push(ToastKind::Warning, why);
+            return true;
+        }
         if !crate::dialogs::apply_pick(&op, &field, ev, &mut params) {
             return false;
         }
@@ -855,7 +956,7 @@ impl PonceletWorkbench {
         hovered: Option<String>,
         local: impl Fn(egui::Pos2) -> (f64, f64),
     ) {
-        const OP: &str = "design.occurrence.drag";
+        const OP: &str = DRAG_OP;
         if self.view.grab
             && self.drag.is_none()
             && out.response.drag_started()
@@ -871,12 +972,13 @@ impl PonceletWorkbench {
                 cx.toasts
                     .push(ToastKind::Warning, Msg::OccurrenceIsFixed.fmt(&[&occ]));
             } else {
-                self.drag = Some(OccurrenceDrag {
-                    occurrence: occ,
-                    grab: h.point,
-                    normal: out.frame.back,
-                    last: None,
-                });
+                let normal = self
+                    .assembly
+                    .as_ref()
+                    .and_then(|a| a.status.occurrences.iter().find(|o| o.name == occ))
+                    .and_then(|o| drag_plane_normal(o, out.frame.back))
+                    .unwrap_or(out.frame.back);
+                self.drag = Some(OccurrenceDrag::new(occ, h.point, normal));
             }
         }
         let Some(d) = self.drag.as_mut() else {
@@ -896,19 +998,28 @@ impl PonceletWorkbench {
                     "target": [r(q.x), r(q.y), r(q.z)],
                 });
                 if d.last.as_ref() != Some(&params) {
-                    cx.host
+                    let n = cx
+                        .host
                         .request_preview(OP, params.clone(), PreviewKind::Interactive);
+                    d.first_request.get_or_insert(n);
                     d.last = Some(params);
                 }
             }
         }
         if out.response.drag_stopped() || !out.response.dragged() && !out.response.drag_started() {
+            // Dernier aperçu arrivé entre-temps, puis seule la dernière requête réussie
+            // est exécutée (R-709) : jamais une requête en échec.
+            if let Some(o) = cx.host.preview_outcome().cloned() {
+                d.absorb(&o);
+            }
             cx.host.cancel_preview();
-            if let Some(params) = d.last.take() {
+            if let Some(params) = d.release_params() {
                 cx.requests.push(ShellRequest::Execute {
                     op: OP.into(),
                     params,
                 });
+            } else if let Some(e) = d.error.take() {
+                cx.toasts.push(ToastKind::Warning, e);
             }
             self.drag = None;
         }
@@ -1138,6 +1249,12 @@ impl PonceletWorkbench {
         // Navigation (préférence, doc 17 E-32) et filtre de sélection (E-31).
         self.view.navigation = Navigation::from_id(&cx.prefs.navigation).unwrap_or_default();
         self.view.filter = self.filter.pick_filter();
+        // Liaison (R-702) : seules les faces servent ; une arête proche (celle d'une pièce
+        // dessinée en arêtes) ne doit pas prendre le clic destiné à la face.
+        if cx.dialog.as_ref().is_some_and(|d| d.op == "design.mate") {
+            self.view.filter.edges = false;
+            self.view.filter.faces = true;
+        }
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
         self.doc_dir = cx
@@ -1149,13 +1266,16 @@ impl PonceletWorkbench {
             part_views(cx.host.views()).and_then(|v| v.assembly.clone());
         // Glisser d'une occurrence : les corps viennent de l'aperçu à blanc du worker
         // (« le dernier gagne »), sinon de l'état courant.
-        let dragged: Option<Vec<BodyView>> = self.drag.as_ref().and_then(|_| {
-            let o = cx.host.preview_outcome()?;
-            if o.op != "design.occurrence.drag" || o.result.is_err() {
-                return None;
-            }
-            part_views(o.views.as_ref()).map(|v| v.bodies.clone())
-        });
+        // R-709 : la dernière position réussie reste affichée quand un aperçu échoue.
+        if let Some(d) = self.drag.as_mut()
+            && let Some(o) = cx.host.preview_outcome()
+        {
+            d.absorb(o);
+        }
+        let dragged: Option<Vec<BodyView>> = self
+            .drag
+            .as_ref()
+            .and_then(|d| d.last_ok.as_ref().map(|(_, _, b)| b.clone()));
         let shown: Vec<BodyView> = dragged.unwrap_or_else(|| self.bodies().to_vec());
         // Interférences en surbrillance : corps concernés en arêtes, volumes communs en
         // couleur d'erreur.
@@ -1531,6 +1651,11 @@ impl PonceletWorkbench {
                 out.response
                     .clone()
                     .on_hover_text_at_pointer(format!("{name}\n{role}"));
+            } else if let Some(occ) = occurrence_of_key(cx.host.doc(), &it.key) {
+                // Assemblage (R-702) : nom de l'occurrence survolée et de sa face.
+                out.response
+                    .clone()
+                    .on_hover_text_at_pointer(format!("{occ} · {name}"));
             }
         }
         if !self.picks.is_empty() {
@@ -1580,11 +1705,12 @@ impl PonceletWorkbench {
             );
         }
         if let Some(a) = &assembly {
-            let clash = a.interferences.iter().any(|i| !i.threaded);
-            let color = if clash || !a.status.problems.is_empty() {
-                p.danger.to_egui()
-            } else {
-                p.text_muted.to_egui()
+            // R-705 : rouge pour un problème (interférence, liaison en conflit…), orange
+            // pour des degrés de liberté restants (état normal en cours de travail).
+            let color = match a.severity() {
+                crate::model::AssemblySeverity::Problem => p.danger.to_egui(),
+                crate::model::AssemblySeverity::Free => p.warning.to_egui(),
+                crate::model::AssemblySeverity::Done => p.text_muted.to_egui(),
             };
             let galley = painter.layout(
                 a.summary(),
@@ -1596,6 +1722,24 @@ impl PonceletWorkbench {
             let bg = Rect::from_min_size(at, galley.size()).expand(5.0);
             painter.rect_filled(bg, 4.0, p.bg_elevated.to_egui().gamma_multiply(0.92));
             painter.galley(at, galley, color);
+        }
+        // Glisser d'occurrence bloqué (R-709) : la raison près du curseur.
+        if let Some(e) = self.drag.as_ref().and_then(|d| d.error.as_deref())
+            && let Some(at) = out
+                .response
+                .interact_pointer_pos()
+                .or(out.response.hover_pos())
+        {
+            let galley = painter.layout(
+                e.to_string(),
+                FontId::proportional(typography::SMALL),
+                p.danger.to_egui(),
+                320.0,
+            );
+            let at = at + vec2(18.0, 18.0);
+            let bg = Rect::from_min_size(at, galley.size()).expand(5.0);
+            painter.rect_filled(bg, 4.0, p.bg_elevated.to_egui());
+            painter.galley(at, galley, p.danger.to_egui());
         }
         painter.text(
             pos2(rect.center().x, rect.bottom() - 12.0),
@@ -1766,6 +1910,47 @@ impl PonceletWorkbench {
     }
 }
 
+impl PonceletWorkbench {
+    /// « Ouvrir la pièce » (R-701): starts a new Poncelet window on the part file of the
+    /// component or occurrence `id` (the assembly stays open in this one). A missing
+    /// file is reported in plain words.
+    fn open_part(&mut self, cx: &mut ViewportContext<'_>, id: ObjectId) {
+        let doc = cx.host.doc();
+        let Some(stored) = crate::model::part_path(doc, id) else {
+            return;
+        };
+        let path = crate::model::resolve_part_path(&stored, self.doc_dir.as_deref());
+        if !path.is_file() {
+            cx.toasts
+                .push(ToastKind::Warning, Msg::PartFileMissing.fmt(&[&stored]));
+            return;
+        }
+        self.opened_parts.push(path.clone());
+        if !self.spawn_windows {
+            cx.toasts
+                .push(ToastKind::Info, Msg::PartOpened.fmt(&[&path.display()]));
+            return;
+        }
+        let spawned = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
+        match spawned {
+            Ok(_) => cx
+                .toasts
+                .push(ToastKind::Info, Msg::PartOpened.fmt(&[&path.display()])),
+            Err(e) => cx
+                .toasts
+                .push(ToastKind::Error, Msg::PartOpenFailed.fmt(&[&e])),
+        }
+    }
+
+    /// « Ouvrir la pièce » starts a new window (the interactive application) instead of
+    /// only recording the path (scripted sessions, tests).
+    pub fn spawning_windows(mut self, on: bool) -> PonceletWorkbench {
+        self.spawn_windows = on;
+        self
+    }
+}
+
 /// Properties of an assembly object: « fixed » box and remaining degrees of freedom of
 /// an occurrence, reload of the part of an occurrence or a component.
 fn assembly_properties(
@@ -1779,6 +1964,36 @@ fn assembly_properties(
         return;
     }
     ui.add_space(6.0);
+    // Pièce de l'occurrence ou du composant (R-701) : chemin, ouverture, déplacement.
+    if let Some(path) = crate::model::part_path(doc, o.id) {
+        controls::muted(ui, Msg::FieldPartFile.text());
+        controls::mono(ui, &path).on_hover_text(&path);
+        ui.horizontal_wrapped(|ui| {
+            if Button::new(Msg::OpenPart.text())
+                .icon(Icon::Open)
+                .height(24.0)
+                .show(ui)
+                .clicked()
+            {
+                requests.push(ShellRequest::Command(OPEN_PART));
+            }
+            if o.kind == OCCURRENCE_KIND
+                && Button::new(Msg::MoveOccurrenceBy.text())
+                    .icon(Icon::Move)
+                    .ghost()
+                    .height(24.0)
+                    .show(ui)
+                    .clicked()
+            {
+                requests.push(ShellRequest::Invoke {
+                    op: "design.occurrence.move".into(),
+                    params: json!({"occurrence": o.name}),
+                    preview: true,
+                });
+            }
+        });
+        ui.add_space(4.0);
+    }
     if o.kind == OCCURRENCE_KIND {
         let mut fixed = is_fixed(o);
         if controls::checkbox(ui, &mut fixed, Msg::FieldFixed.text()).changed() {
@@ -2311,6 +2526,16 @@ impl Workbench for PonceletWorkbench {
                     self.open_remove(cx, target);
                 }
                 NEW_SKETCH => self.new_sketch(cx),
+                OPEN_PART => {
+                    if let Some(id) = cx
+                        .selection
+                        .object
+                        .as_ref()
+                        .and_then(|s| s.parse::<ObjectId>().ok())
+                    {
+                        self.open_part(cx, id);
+                    }
+                }
                 _ => {}
             }
         }
@@ -2334,7 +2559,12 @@ impl Workbench for PonceletWorkbench {
         }
         self.revision = cx.host.revision();
         self.editing = cx.dialog.as_ref().and_then(|d| d.editing).map(String::from);
-        self.is_assembly = part_views(cx.host.views()).is_some_and(|v| v.assembly.is_some());
+        self.assembly = part_views(cx.host.views()).and_then(|v| v.assembly.clone());
+        self.is_assembly = self.assembly.is_some();
+        self.problems = match &self.assembly {
+            Some(a) => crate::model::assembly_problems(cx.host.doc(), a),
+            None => Vec::new(),
+        };
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
         // Choosing a sketching tool enters the 2D sketch editor — of the targeted sketch,
@@ -2471,6 +2701,13 @@ impl Workbench for PonceletWorkbench {
             self.picks.clear();
             match cx.host.doc().get(id) {
                 Some(o) if o.kind == "sketch.sketch" => self.mode = Mode::Sketch,
+                // Composant ou occurrence (R-701) : ouvrir la pièce.
+                Some(o)
+                    if o.kind == poncelet_core::assembly::OCCURRENCE_KIND
+                        || o.kind == poncelet_core::assembly::COMPONENT_KIND =>
+                {
+                    self.open_part(cx, id);
+                }
                 // Double-clic sur une fonction : son dialogue, pré-rempli, avec aperçu (E-43).
                 Some(o) if crate::edit::editable(&o.kind) => {
                     cx.requests.push(ShellRequest::Edit(o.name.clone()));
@@ -2534,6 +2771,15 @@ impl Workbench for PonceletWorkbench {
                     if let Some(i) = rows.iter().position(|r| r.id == id) {
                         self.move_bar(cx, i + 1);
                     }
+                }
+                TreeAction::OpenPart => self.open_part(cx, id),
+                TreeAction::MoveOccurrence => {
+                    select(cx, id);
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: "design.occurrence.move".into(),
+                        params: json!({"occurrence": name}),
+                        preview: true,
+                    });
                 }
             }
         }
@@ -2948,6 +3194,7 @@ impl Workbench for PonceletWorkbench {
             requests: &mut pending,
             dir: self.doc_dir.as_deref(),
             editing: self.editing.as_deref(),
+            assembly: self.assembly.as_deref(),
         };
         let r = crate::dialogs::form(ui, op, params, &mut cx);
         self.pair = pair;
@@ -2964,6 +3211,10 @@ impl Workbench for PonceletWorkbench {
 
     fn status(&self) -> Option<String> {
         self.view.renderer().map(|r| r.describe())
+    }
+
+    fn problems(&self) -> Vec<(String, String)> {
+        self.problems.clone()
     }
 }
 
@@ -3002,5 +3253,102 @@ mod tests {
             p,
             json!({"feature": "Fillet1", "reference": 0, "face": "E/start"})
         );
+    }
+}
+
+/// Revue doc 19, lot 7 (R-709): an occurrence drag executes only its last successful
+/// preview and keeps the reason of a failed one.
+#[cfg(test)]
+mod lot7_tests {
+    use super::*;
+    use gustave_shell::PreviewOutcome;
+
+    fn outcome(request: u64, x: f64, ok: bool) -> PreviewOutcome {
+        let params = json!({"occurrence": "Support2", "grab": [0, 0, 0], "target": [x, 0, 0]});
+        let result = if ok {
+            Ok((
+                gustave_api::ExecResult {
+                    op: DRAG_OP.into(),
+                    result: json!({}),
+                    changes: Vec::new(),
+                    dry_run: true,
+                    errors: Vec::new(),
+                    created: Vec::new(),
+                },
+                None,
+            ))
+        } else {
+            Err(gustave_api::OpError::failed(gustave_document::Fault::new(
+                "generic",
+                "blocked by Pivot1",
+            )))
+        };
+        let views: gustave_shell::Views = std::sync::Arc::new(crate::model::PartViews::default());
+        PreviewOutcome {
+            request,
+            op: DRAG_OP.into(),
+            params,
+            base_revision: 1,
+            result,
+            views: Some(views),
+        }
+    }
+
+    /// R-703: a pivot is dragged in the plane perpendicular to its axis, a plane-on-plane
+    /// occurrence in its plane, anything else in the plane facing the eye.
+    #[test]
+    fn the_drag_plane_follows_the_degrees_of_freedom() {
+        let status =
+            |rot: Vec<[f64; 3]>, tr: Vec<[f64; 3]>| poncelet_core::assembly::OccurrenceStatus {
+                name: "A".into(),
+                component: "a".into(),
+                fixed: false,
+                hidden: false,
+                state: "ok".into(),
+                message: None,
+                dof: rot.len() + tr.len(),
+                rotations: rot.len(),
+                translations: tr.len(),
+                rotation_axes: rot,
+                translation_directions: tr,
+            };
+        let iso = Vec3::new(1.0, -1.0, 1.0).normalized().expect("unit");
+        let pivot = status(vec![[0.0, 0.0, 1.0]], Vec::new());
+        assert_eq!(drag_plane_normal(&pivot, iso), Some(Vec3::Z));
+        let planar = status(
+            vec![[0.0, 0.0, 1.0]],
+            vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        );
+        assert_eq!(drag_plane_normal(&planar, iso), Some(Vec3::Z));
+        // Vu par la tranche : plan face à l'œil.
+        assert_eq!(drag_plane_normal(&pivot, Vec3::new(0.0, -1.0, 0.0)), None);
+        let free = status(
+            vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        );
+        assert_eq!(drag_plane_normal(&free, iso), None);
+    }
+
+    #[test]
+    fn a_drag_releases_its_last_successful_preview_only() {
+        let mut d = OccurrenceDrag::new("Support2".into(), Vec3::ZERO, Vec3::Z);
+        // Aperçu d'un glisser précédent : ignoré.
+        d.first_request = Some(10);
+        d.absorb(&outcome(9, 1.0, true));
+        assert!(d.release_params().is_none());
+        d.absorb(&outcome(10, 2.0, true));
+        assert_eq!(d.release_params().expect("ok")["target"][0], 2.0);
+        // La requête suivante échoue : la raison est gardée, la position réussie aussi.
+        d.absorb(&outcome(11, 3.0, false));
+        assert!(
+            d.error.as_deref().is_some_and(|e| e.contains("Pivot1")),
+            "{:?}",
+            d.error
+        );
+        assert_eq!(d.release_params().expect("ok")["target"][0], 2.0);
+        // Une requête réussie efface l'erreur.
+        d.absorb(&outcome(12, 4.0, true));
+        assert!(d.error.is_none());
+        assert_eq!(d.release_params().expect("ok")["target"][0], 4.0);
     }
 }

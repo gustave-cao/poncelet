@@ -79,16 +79,14 @@ pub fn editable(kind: &str) -> bool {
             | "design.axis"
             | "design.point"
             | "design.mate"
-            | "design.occurrence"
     )
 }
 
-/// Operation whose dialog edits an object of `kind`.
+/// Operation whose dialog edits an object of `kind`. An occurrence is not edited by
+/// the insertion dialog (revue doc 19, R-701): a double click opens its part, and its
+/// position changes through « Déplacer… » (`design.occurrence.move`).
 fn dialog_op(kind: &str) -> &str {
-    match kind {
-        "design.occurrence" => "design.occurrence.insert",
-        k => k,
-    }
+    kind
 }
 
 /// Text of an element of a persistent selection (`{"id": …}` or a plain string).

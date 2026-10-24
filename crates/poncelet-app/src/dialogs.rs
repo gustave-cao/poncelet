@@ -69,6 +69,11 @@ pub const DEDICATED: &[&str] = &[
     "design.thread.check",
     "design.mate",
     "design.occurrence.insert",
+    // Revue doc 19, lot 7 (R-704, R-701) : plus de formulaire générique en JSON.
+    "design.interference",
+    "design.import",
+    "design.export",
+    "design.occurrence.move",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -122,6 +127,8 @@ pub struct FormCx<'a> {
     pub dir: Option<&'a std::path::Path>,
     /// Existing object edited by the dialog (doc 17 E-43), if any.
     pub editing: Option<&'a str>,
+    /// Assembly state and interferences of the document, when it is an assembly.
+    pub assembly: Option<&'a crate::model::AssemblyView>,
 }
 
 /// Field that receives the 3D clicks when the dialog of `op` opens.
@@ -789,6 +796,10 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.thread.check" => changed |= pair_form(ui, params, cx),
         "design.mate" => changed |= mate_form(ui, params, cx),
         "design.occurrence.insert" => changed |= insert_form(ui, params, cx),
+        "design.interference" => changed |= interference_form(ui, params, cx),
+        "design.import" => changed |= import_form(ui, params, cx),
+        "design.export" => changed |= export_form(ui, params, cx),
+        "design.occurrence.move" => changed |= move_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -807,7 +818,15 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
 /// « Options » section, closed by default (E-41): secondary settings of the operation
 /// and the name of the new feature.
 fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
-    if matches!(op, "design.delete" | "design.check" | "design.thread.check") {
+    if matches!(
+        op,
+        "design.delete"
+            | "design.check"
+            | "design.thread.check"
+            | "design.interference"
+            | "design.export"
+            | "design.occurrence.move"
+    ) {
         return false;
     }
     let doc = cx.doc;
@@ -2499,6 +2518,11 @@ fn pair_combo(ui: &mut Ui, id: &str, label: Msg, options: &[String], value: &mut
 fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let names = body_names(doc);
+    // Assemblage sans corps propre (R-707) : ni choix de corps, ni filetages de pièce.
+    if cx.assembly.is_some() && names.is_empty() {
+        assembly_check(ui, cx);
+        return false;
+    }
     let mut opts: Vec<(&str, &str)> = vec![("", Msg::FieldWholeBody.text())];
     opts.extend(names.iter().map(|n| (n.as_str(), n.as_str())));
     let mut b = json!({"b": text_of(params, "body")});
@@ -2510,6 +2534,8 @@ fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         }
         changed = true;
     }
+    // Assemblage (R-707) : liaisons, interférences, fichiers des pièces.
+    assembly_check(ui, cx);
     let entries = thread_list(ui, doc);
     ui.add_space(4.0);
     controls::section_header(ui, Msg::ChecksPairing.text());
@@ -2825,6 +2851,28 @@ fn mate_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed
 }
 
+/// Why a 3D click cannot fill the side `field` (`first` / `second`) of the mate being
+/// defined (revue doc 19, R-702): an edge or a construction object instead of a face, a
+/// face that belongs to no occurrence, or a face of the occurrence already chosen for
+/// the other side. `None`: the click is accepted.
+pub fn mate_pick_refusal(field: &str, ev: &PickEvent, params: &Json) -> Option<String> {
+    if !matches!(field, "first" | "second") {
+        return None;
+    }
+    let p = &ev.picked;
+    if p.kind != PickedKind::Face {
+        return Some(Msg::MatePickFaceOnly.text().to_string());
+    }
+    let Some((occ, _)) = p.body.split_once('/') else {
+        return Some(Msg::MatePickNotOccurrence.text().to_string());
+    };
+    let other = if field == "first" { "second" } else { "first" };
+    match params[other]["occurrence"].as_str() {
+        Some(o) if o == occ => Some(Msg::MatePickSameOccurrence.fmt(&[&occ])),
+        _ => None,
+    }
+}
+
 /// Part files (`.gustave`, `.gustaveproj`) of a folder, sorted.
 pub fn part_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
@@ -2850,7 +2898,17 @@ fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         set(params, "path", json!(t.trim()));
         changed = true;
     }
+    // R-708 : fichier absent dit en clair, avant l'aperçu.
+    if !t.trim().is_empty() && !std::path::Path::new(t.trim()).is_file() {
+        let p = gustave_widgets::style::theme(ui.ctx()).palette;
+        controls::colored(ui, Msg::PartFileMissing.fmt(&[&t.trim()]), p.danger);
+    }
     controls::muted(ui, Msg::PartPathHint.text());
+    if poncelet_core::assembly::occurrences(cx.doc).is_empty() {
+        controls::muted(ui, Msg::InsertFirstHint.text());
+    } else {
+        controls::muted(ui, Msg::InsertBesideHint.text());
+    }
     if let Some(dir) = cx.dir {
         let files = part_files(dir);
         if !files.is_empty() {
@@ -2870,6 +2928,533 @@ fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     }
     changed |= checkbox(ui, Msg::FieldFixed, params, "fixed", false);
     changed
+}
+
+// ------------------------------------------------------------------ revue doc 19, lot 7
+
+/// Length field in mm stored as a plain number (`tolerance` of the interference and
+/// import operations): a typed quantity or expression is evaluated, an absent value
+/// takes `default` as soon as the field is drawn (what is shown is what is written).
+fn mm_number(
+    ui: &mut Ui,
+    doc: &Document,
+    op: &str,
+    key: &str,
+    label: Msg,
+    params: &mut Json,
+    default: f64,
+) -> bool {
+    let mut changed = false;
+    if params.get(key).is_none_or(Json::is_null) {
+        set(params, key, json!(default));
+        changed = true;
+    }
+    field_label(ui, label.text());
+    let current = params.get(key).and_then(Json::as_f64).unwrap_or(default);
+    let src = format!("{} mm", fmt_mm(current));
+    let eval = |p: &gustave_widgets::expr_field::ParsedInput| -> Result<String, String> {
+        use gustave_widgets::expr_field::ParsedInput;
+        let text = match p {
+            ParsedInput::Number(n) => return Ok(format!("{n} mm")),
+            ParsedInput::Quantity(q) => return Ok(q.to_string()),
+            ParsedInput::Expression(e) => e.clone(),
+            _ => return Err(String::new()),
+        };
+        EvalContext::evaluate_in(doc, &text).map(|q| q.to_string())
+    };
+    let r = ValueField::new((op, key), &src)
+        .evaluator(&eval)
+        .live(true)
+        .show(ui);
+    if let Some(t) = r.changed.or(r.committed) {
+        let t = t.trim().replace(',', ".");
+        let mm = match t.parse::<f64>() {
+            Ok(n) => Some(n),
+            Err(_) => EvalContext::evaluate_in(doc, &t)
+                .ok()
+                .map(|q| q.base_value()),
+        };
+        if let Some(mm) = mm.filter(|v| v.is_finite())
+            && params.get(key).and_then(Json::as_f64) != Some(mm)
+        {
+            set(params, key, json!(mm));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Occurrences of the assembly, in document order.
+fn occurrence_names(doc: &Document) -> Vec<String> {
+    poncelet_core::assembly::occurrences(doc)
+        .into_iter()
+        .map(|o| o.name.clone())
+        .collect()
+}
+
+/// Clickable list of interfering pairs: pair and rounded volume; a click selects the
+/// first occurrence of the pair.
+fn interference_table(
+    ui: &mut Ui,
+    list: &[&poncelet_core::assembly::Interference],
+    doc: &Document,
+    requests: &mut Vec<ShellRequest>,
+) {
+    let p = gustave_widgets::style::theme(ui.ctx()).palette;
+    if list.is_empty() {
+        controls::colored(ui, Msg::AssemblyNoInterference.text(), p.success);
+        return;
+    }
+    for i in list {
+        let text =
+            Msg::InterferenceRow.fmt(&[&i.a, &i.b, &crate::model::volume_text(i.volume_mm3)]);
+        if controls::choice_item(ui, false, &text)
+            && let Some(o) = doc.by_name(&i.a)
+        {
+            requests.push(ShellRequest::Select(gustave_shell::Selection {
+                object: Some(o.id.to_string()),
+                entity: None,
+            }));
+        }
+    }
+}
+
+/// `design.interference` (R-704): pieces to check, contact tolerance, hidden pieces;
+/// the interferences of the assembly as computed for the view, in a table.
+fn interference_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let mut changed = false;
+    group_title(ui, Msg::GroupSelections.text());
+    field_label(ui, Msg::FieldOccurrencesToCheck.text());
+    let mut chosen = str_list(params, "occurrences");
+    for name in occurrence_names(doc) {
+        let mut on = chosen.contains(&name);
+        if controls::checkbox(ui, &mut on, &name).changed() {
+            if on {
+                chosen.push(name.clone());
+            } else {
+                chosen.retain(|n| *n != name);
+            }
+            set(params, "occurrences", json!(chosen));
+            changed = true;
+        }
+    }
+    controls::muted(ui, Msg::OccurrencesAllHint.text());
+    group_title(ui, Msg::GroupParameters.text());
+    changed |= mm_number(
+        ui,
+        doc,
+        "design.interference",
+        "tolerance",
+        Msg::FieldContactTolerance,
+        params,
+        poncelet_core::assembly::CONTACT_TOLERANCE,
+    );
+    controls::muted(ui, Msg::ContactToleranceHint.text());
+    changed |= checkbox(ui, Msg::FieldVisibleOnly, params, "visible_only", false);
+    // Interférences de l'assemblage (calculées pour la vue, pièces visibles, tolérance
+    // par défaut), filtrées par la sélection et la tolérance.
+    if let Some(a) = cx.assembly {
+        ui.add_space(4.0);
+        controls::section_header(ui, Msg::InterferencesFound.text());
+        let tol = params
+            .get("tolerance")
+            .and_then(Json::as_f64)
+            .unwrap_or(poncelet_core::assembly::CONTACT_TOLERANCE);
+        let list: Vec<&poncelet_core::assembly::Interference> = a
+            .real_interferences()
+            .filter(|i| chosen.is_empty() || chosen.contains(&i.a) || chosen.contains(&i.b))
+            .filter(|i| i.depth_mm > tol)
+            .collect();
+        interference_table(ui, &list, doc, cx.requests);
+    }
+    changed
+}
+
+/// Import formats: value of `format`, label.
+const IMPORT_FORMATS: [(&str, &str); 6] = [
+    ("step", "STEP (.step, .stp)"),
+    ("stl", "STL"),
+    ("obj", "OBJ"),
+    ("3mf", "3MF"),
+    ("glb", "glTF binaire (.glb)"),
+    ("gltf", "glTF (.gltf)"),
+];
+
+/// Format of a file from its extension (as the import and export operations infer it).
+fn format_of_path(path: &str) -> String {
+    std::path::Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// Files of a folder with one of the `extensions`, sorted.
+fn files_with(dir: &std::path::Path, extensions: &[&str]) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|it| {
+            it.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension().is_some_and(|e| {
+                        extensions.contains(&e.to_string_lossy().to_ascii_lowercase().as_str())
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// Path field with the files of the folder offered below it; « Fichier introuvable »
+/// when `must_exist` and nothing is there.
+#[allow(clippy::too_many_arguments)]
+fn path_field(
+    ui: &mut Ui,
+    params: &mut Json,
+    label: Msg,
+    hint: &str,
+    dir: Option<&std::path::Path>,
+    extensions: &[&str],
+    must_exist: bool,
+) -> bool {
+    let mut changed = false;
+    field_label(ui, label.text());
+    let mut t = text_of(params, "path");
+    if controls::text_input(ui, &mut t, hint, f32::INFINITY).changed() {
+        set(params, "path", json!(t.trim()));
+        changed = true;
+    }
+    let p = gustave_widgets::style::theme(ui.ctx()).palette;
+    if must_exist && !t.trim().is_empty() && !std::path::Path::new(t.trim()).is_file() {
+        controls::colored(ui, Msg::PartFileMissing.fmt(&[&t.trim()]), p.danger);
+    }
+    if let Some(dir) = dir {
+        let files = files_with(dir, extensions);
+        if !files.is_empty() {
+            field_label(ui, Msg::FilesNearby.text());
+            for f in files.iter().take(12) {
+                let name = f
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let path = f.display().to_string();
+                if controls::choice_item(ui, t == path, &name) {
+                    set(params, "path", json!(path));
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// Material choice (`material`, default steel).
+fn material_combo(ui: &mut Ui, params: &mut Json) -> bool {
+    let labels: Vec<(String, String)> = poncelet_core::MATERIALS
+        .iter()
+        .map(|m| {
+            (
+                m.id.to_string(),
+                crate::properties::material_label(m.id, m.name).to_string(),
+            )
+        })
+        .collect();
+    let opts: Vec<(&str, &str)> = labels
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    combo(
+        ui,
+        "import-material",
+        Msg::FieldMaterial,
+        params,
+        "material",
+        &opts,
+        poncelet_core::DEFAULT_MATERIAL,
+    )
+}
+
+/// `design.import` (R-704): file, format (from the extension by default), unit of the
+/// formats without one, tessellation tolerance (0,01 mm by default), material, name.
+fn import_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    group_title(ui, Msg::GroupFile.text());
+    let mut changed = path_field(
+        ui,
+        params,
+        Msg::FieldImportPath,
+        "/chemin/vers/piece.step",
+        cx.dir,
+        &["step", "stp", "stl", "obj", "3mf", "glb", "gltf"],
+        true,
+    );
+    changed |= combo_with(
+        ui,
+        "import-format",
+        Msg::FieldFileFormat,
+        params,
+        "format",
+        &IMPORT_FORMATS,
+        "",
+        Msg::FormatFromExtension,
+    );
+    let format = match text_of(params, "format") {
+        f if f.is_empty() => format_of_path(&text_of(params, "path")),
+        f => f,
+    };
+    group_title(ui, Msg::GroupParameters.text());
+    if matches!(format.as_str(), "stl" | "obj") {
+        changed |= combo(
+            ui,
+            "import-unit",
+            Msg::FieldFileUnit,
+            params,
+            "unit",
+            &[
+                ("mm", Msg::UnitMillimetre.text()),
+                ("cm", Msg::UnitCentimetre.text()),
+                ("m", Msg::UnitMetre.text()),
+                ("in", Msg::UnitInch.text()),
+                ("um", Msg::UnitMicrometre.text()),
+            ],
+            "mm",
+        );
+    } else if params.get("unit").is_some_and(|u| !u.is_null()) {
+        // Les autres formats portent leur unité : le cœur refuse `unit`.
+        remove(params, "unit");
+        changed = true;
+    }
+    if !matches!(format.as_str(), "stl" | "obj") {
+        changed |= mm_number(
+            ui,
+            doc,
+            "design.import",
+            "tolerance",
+            Msg::FieldTessellationTolerance,
+            params,
+            0.01,
+        );
+        controls::muted(ui, Msg::TessellationToleranceHint.text());
+    }
+    changed |= material_combo(ui, params);
+    changed
+}
+
+/// Export formats: value of `format`, label.
+const EXPORT_FORMATS: [(&str, &str); 8] = [
+    ("step", "STEP AP214 (.step)"),
+    ("step-ap242", "STEP AP242 (.step)"),
+    ("stl", "STL binaire"),
+    ("stl-ascii", "STL texte"),
+    ("obj", "OBJ"),
+    ("3mf", "3MF"),
+    ("glb", "glTF binaire (.glb)"),
+    ("gltf", "glTF (.gltf)"),
+];
+
+/// `design.export` (R-704): file, format (from the extension by default), body (all
+/// by default), planar facets for STEP.
+fn export_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    group_title(ui, Msg::GroupFile.text());
+    let mut changed = path_field(
+        ui,
+        params,
+        Msg::FieldExportPath,
+        "/chemin/vers/piece.step",
+        None,
+        &[],
+        false,
+    );
+    controls::muted(ui, Msg::ExportPathHint.text());
+    changed |= combo_with(
+        ui,
+        "export-format",
+        Msg::FieldFileFormat,
+        params,
+        "format",
+        &EXPORT_FORMATS,
+        "",
+        Msg::FormatFromExtension,
+    );
+    let format = match text_of(params, "format") {
+        f if f.is_empty() => format_of_path(&text_of(params, "path")),
+        f => f,
+    };
+    group_title(ui, Msg::GroupParameters.text());
+    let names = body_names(doc);
+    let mut opts: Vec<(&str, &str)> = Vec::new();
+    opts.extend(names.iter().map(|n| (n.as_str(), n.as_str())));
+    changed |= combo_with(
+        ui,
+        "export-body",
+        Msg::FieldExportBody,
+        params,
+        "body",
+        &opts,
+        "",
+        Msg::ExportEverything,
+    );
+    if matches!(format.as_str(), "step" | "stp" | "step-ap242") {
+        changed |= checkbox(ui, Msg::FieldFaceted, params, "faceted", false);
+        controls::muted(ui, Msg::FacetedHint.text());
+    } else if params.get("faceted").and_then(Json::as_bool) == Some(true) {
+        remove(params, "faceted");
+        changed = true;
+    }
+    changed
+}
+
+/// `design.occurrence.move` (R-701): occurrence, translation (mm) and rotation about a
+/// world axis through the centre of the occurrence.
+fn move_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let names = occurrence_names(doc);
+    let opts: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    group_title(ui, Msg::GroupSelections.text());
+    let mut changed = combo(
+        ui,
+        "move-occurrence",
+        Msg::KindOccurrence,
+        params,
+        "occurrence",
+        &opts,
+        names.first().map_or("", String::as_str),
+    );
+    group_title(ui, Msg::GroupParameters.text());
+    field_label(ui, Msg::FieldTranslation.text());
+    let mut t: [f64; 3] = params
+        .get("translate")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or([0.0; 3]);
+    let mut moved = false;
+    ui.horizontal(|ui| {
+        for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
+            controls::muted(ui, *axis);
+            moved |= ui
+                .add(
+                    egui::DragValue::new(&mut t[i])
+                        .speed(0.5)
+                        .suffix(" mm")
+                        .max_decimals(3),
+                )
+                .changed();
+        }
+    });
+    if moved {
+        if t == [0.0; 3] {
+            remove(params, "translate");
+        } else {
+            set(params, "translate", json!(t));
+        }
+        changed = true;
+    }
+    let rot = params.get("rotate").cloned().unwrap_or(Json::Null);
+    let mut axis = match rot["axis"].as_array().map(|a| {
+        a.iter()
+            .map(|v| v.as_f64().unwrap_or(0.0))
+            .collect::<Vec<f64>>()
+    }) {
+        Some(a) if a == [1.0, 0.0, 0.0] => "x",
+        Some(a) if a == [0.0, 1.0, 0.0] => "y",
+        _ => "z",
+    }
+    .to_string();
+    let mut angle = rot["angle"].as_f64().unwrap_or(0.0);
+    // Liste locale (pas un paramètre de l'opération) : l'axe ne s'écrit qu'avec un angle.
+    field_label(ui, Msg::FieldRotationAxis.text());
+    let mut turned = false;
+    controls::dropdown(ui, "move-axis", &axis.to_uppercase(), |ui| {
+        for a in ["x", "y", "z"] {
+            if controls::choice_item(ui, axis == a, &a.to_uppercase()) && axis != a {
+                axis = a.to_string();
+                turned = rot.is_object();
+            }
+        }
+    });
+    field_label(ui, Msg::FieldRotationAngle.text());
+    turned |= ui
+        .add(
+            egui::DragValue::new(&mut angle)
+                .speed(1.0)
+                .suffix(" °")
+                .max_decimals(2),
+        )
+        .changed();
+    if turned {
+        let v = match axis.as_str() {
+            "x" => [1.0, 0.0, 0.0],
+            "y" => [0.0, 1.0, 0.0],
+            _ => [0.0, 0.0, 1.0],
+        };
+        if angle == 0.0 {
+            remove(params, "rotate");
+        } else {
+            set(params, "rotate", json!({"axis": v, "angle": angle}));
+        }
+        changed = true;
+    }
+    controls::muted(ui, Msg::MoveOccurrenceFormHint.text());
+    changed
+}
+
+/// Assembly section of `design.check` (R-707): mates to fix, interferences, missing
+/// part files, as known by the view (the run gives the same list).
+fn assembly_check(ui: &mut Ui, cx: &mut FormCx<'_>) {
+    let Some(a) = cx.assembly else {
+        return;
+    };
+    let p = gustave_widgets::style::theme(ui.ctx()).palette;
+    let doc = cx.doc;
+    ui.add_space(4.0);
+    controls::section_header(ui, Msg::CheckAssembly.text());
+    let missing = poncelet_core::assembly::missing_parts(doc);
+    let real: Vec<&poncelet_core::assembly::Interference> = a.real_interferences().collect();
+    if a.status.problems.is_empty() && real.is_empty() && missing.is_empty() {
+        controls::colored(ui, Msg::CheckAssemblyOk.text(), p.success);
+    }
+    for m in &a.status.mates {
+        if matches!(
+            m.state.as_str(),
+            "conflicting" | "redundant" | "needs repair" | "error"
+        ) {
+            let state = match m.state.as_str() {
+                "conflicting" => Msg::MateStateConflicting,
+                "redundant" => Msg::MateStateRedundant,
+                "needs repair" => Msg::MateStateNeedsRepair,
+                _ => Msg::MateStateError,
+            };
+            let text = format!("{} · {}", m.name, state.text());
+            if controls::choice_item(ui, false, &text)
+                && let Some(o) = doc.by_name(&m.name)
+            {
+                cx.requests
+                    .push(ShellRequest::Select(gustave_shell::Selection {
+                        object: Some(o.id.to_string()),
+                        entity: None,
+                    }));
+            }
+        }
+    }
+    if !real.is_empty() {
+        interference_table(ui, &real, doc, cx.requests);
+    }
+    for m in &missing {
+        controls::colored(
+            ui,
+            Msg::CheckMissingPart.fmt(&[&m.component, &m.path]),
+            p.danger,
+        );
+    }
+    if a.status.dof > 0 {
+        controls::colored(
+            ui,
+            Msg::CheckAssemblyFree.fmt(&[&crate::model::dof_text(a.status.dof)]),
+            p.warning,
+        );
+    }
 }
 
 // ------------------------------------------------------------------ 3D picks
