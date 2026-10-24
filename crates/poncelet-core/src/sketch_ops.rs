@@ -39,6 +39,10 @@ struct CreateParams {
     /// Support (default: the base plane `XY`).
     #[serde(flatten)]
     support: SupportArgs,
+    /// Also add the reference geometry (origin, axes, edges of the support face), as
+    /// design.sketch.references does, in the same undo step.
+    #[serde(default)]
+    references: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -457,7 +461,24 @@ pub(crate) fn register(r: &mut Registry) {
             );
             o = support_object(s, o, &p.support, None)?;
             let created = vec![Created::object(&o)];
-            let id = add_checked(s, o, format!("Create sketch {name}"))?;
+            // Références dans la même étape d'annulation que la création (R-102).
+            let mark = s.doc.begin_group();
+            let id = match add_checked(s, o, format!("Create sketch {name}")).and_then(|id| {
+                if p.references {
+                    s.doc.recompute(&s.features);
+                    crate::sketch_refs::sync_references(s, id)?;
+                }
+                Ok(id)
+            }) {
+                Ok(id) => {
+                    s.doc.commit_group_merged(mark)?;
+                    id
+                }
+                Err(e) => {
+                    s.doc.abort_group(mark)?;
+                    return Err(e);
+                }
+            };
             Ok(SketchPlaced {
                 name,
                 support: sketch_support(s, id),
