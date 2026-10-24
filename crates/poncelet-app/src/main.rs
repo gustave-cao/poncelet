@@ -416,6 +416,7 @@ fn main() -> ExitCode {
     let select = args.demo.then_some(demo::SELECTED);
 
     let (renderer, renderer_name) = renderer::choose(args.renderer.as_deref());
+    let interactive = args.script.is_none() && args.screenshot.is_none();
     let (screenshot, outcome) = match &args.screenshot {
         Some(p) => {
             let (plan, outcome) = ScreenshotPlan::new(p.clone());
@@ -483,7 +484,8 @@ fn main() -> ExitCode {
             let mut shell = Shell::new(
                 &cc.egui_ctx,
                 config(renderer_name),
-                workbench::PonceletWorkbench::default(),
+                // « Ouvrir la pièce » (R-701) : nouvelle fenêtre, sauf en scénario.
+                workbench::PonceletWorkbench::default().spawning_windows(interactive),
                 host,
                 options,
             );

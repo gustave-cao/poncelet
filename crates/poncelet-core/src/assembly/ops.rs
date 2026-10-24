@@ -496,6 +496,16 @@ pub(crate) fn register(r: &mut Registry) {
                     match existing {
                         Some(o) => (None, Some(o.id)),
                         None => {
+                            // Fichier absent : code stable, message court (R-708).
+                            if !std::path::Path::new(path).is_file() {
+                                return Err(OpError::Failed(
+                                    gustave_document::Fault::new(
+                                        crate::codes::PART_NOT_FOUND,
+                                        format!("part file not found: {path}"),
+                                    )
+                                    .with("path", path.as_str()),
+                                ));
+                            }
                             let snapshot =
                                 snapshot_part(std::path::Path::new(path)).map_err(fail)?;
                             let base = name_from_stem(path);
@@ -555,11 +565,12 @@ pub(crate) fn register(r: &mut Registry) {
                 occ = occ.with("fixed", Value::Bool(true));
             }
             let occ_id = occ.id;
-            let mut created = Vec::new();
+            // L'occurrence d'abord : l'interface sélectionne le premier objet créé, et
+            // c'est l'occurrence que l'on place ensuite (revue doc 19, R-708).
+            let mut created = vec![Created::object(&occ)];
             if let Some(o) = &comp_obj {
                 created.push(Created::object(o));
             }
-            created.push(Created::object(&occ));
             let origin = s.origin.clone();
             let features = &s.features;
             let label = format!("Insert {name}");

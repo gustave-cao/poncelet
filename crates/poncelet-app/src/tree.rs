@@ -17,6 +17,13 @@
 //! (dialogue de la fonction, R-210), renommer (en place), supprimer (boîte d'impact de
 //! `design.remove`, E-50), désactiver / réactiver, masquer / afficher, placer la barre de
 //! reprise. La touche Suppr ouvre la suppression de la ligne sélectionnée.
+//!
+//! Assemblage (revue doc 19, R-706) : les objets d'assemblage ne sont pas des fonctions.
+//! Ils ont leurs propres groupes au-dessus des fonctions : « Composants » (chaque pièce
+//! insérée, ses occurrences en retrait dessous, icônes distinctes) puis « Liaisons ». La
+//! barre de reprise reste dans le groupe des fonctions (sa position est traduite entre
+//! la liste affichée et la liste complète du document) ; « Placer la barre ici » reste
+//! au menu contextuel des lignes d'assemblage.
 
 use crate::model::{FeatureRow, RowState};
 use egui::{Align2, Color32, CursorIcon, FontId, Key, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -24,6 +31,7 @@ use gustave_design_tokens::{Theme, typography};
 use gustave_document::ObjectId;
 use gustave_widgets::controls;
 use gustave_widgets::{Icon, Msg};
+use poncelet_core::assembly::{COMPONENT_KIND, MATE_KIND, OCCURRENCE_KIND, is_assembly_kind};
 use std::collections::HashSet;
 
 /// Height of a row (points).
@@ -79,6 +87,10 @@ pub enum TreeAction {
     ChangeSupport,
     /// Put the rollback bar right below this row.
     RollHere,
+    /// Open the part file of a component or an occurrence (revue doc 19, R-701).
+    OpenPart,
+    /// Move an occurrence by a translation / rotation typed in a dialog.
+    MoveOccurrence,
 }
 
 /// A parameter line (name, value).
@@ -138,7 +150,10 @@ fn icon_of(kind: &str) -> Icon {
         "design.pattern" => Icon::Pattern,
         "design.mirror" => Icon::Mirror,
         "design.thread" => Icon::Thread,
-        "design.component" | "design.occurrence" => Icon::Component,
+        // Composant (la pièce insérée) et occurrence (une instance placée) : icônes
+        // distinctes (R-706).
+        "design.component" => Icon::Component,
+        "design.occurrence" => Icon::Body,
         "design.mate" => Icon::Mate,
         _ => Icon::Object,
     }
@@ -233,6 +248,17 @@ impl FeatureTree {
         blocked: &dyn Fn(usize, usize) -> Option<String>,
     ) -> TreeEvents {
         let mut ev = TreeEvents::default();
+        // Assemblage (R-706) : les objets d'assemblage ont leurs groupes ; la liste des
+        // fonctions et la position de la barre portent sur les autres objets.
+        let all = rows;
+        let feat_rows: Vec<FeatureRow> = all
+            .iter()
+            .filter(|r| !is_assembly_kind(&r.kind))
+            .cloned()
+            .collect();
+        let has_asm = feat_rows.len() != all.len();
+        let rows: &[FeatureRow] = if has_asm { &feat_rows } else { all };
+        let bar = if has_asm { shown_bar_of(all, bar) } else { bar };
         let p = theme.palette;
         let text = p.text.to_egui();
         let muted = p.text_muted.to_egui();
@@ -294,6 +320,13 @@ impl FeatureTree {
                         if resp.clicked() {
                             ev.clicked = Some(pr.id);
                         }
+                    }
+                    ui.add_space(6.0);
+                }
+                if has_asm {
+                    self.assembly_groups(ui, theme, all, selected, hidden, &mut ev);
+                    if rows.is_empty() {
+                        return;
                     }
                     ui.add_space(6.0);
                 }
@@ -512,7 +545,7 @@ impl FeatureTree {
                 // F2 : renommer la ligne sélectionnée.
                 if !typing
                     && ui.input(|i| i.key_pressed(Key::F2))
-                    && let Some(r) = selected.and_then(|s| rows.iter().find(|r| r.id == s))
+                    && let Some(r) = selected.and_then(|s| all.iter().find(|r| r.id == s))
                 {
                     self.renaming = Some((r.id, r.name.clone()));
                 }
@@ -520,7 +553,152 @@ impl FeatureTree {
                     self.bar(ui, theme, w, bar, rows.len(), top, &mut ev);
                 }
             });
+        if has_asm {
+            ev.bar_to = ev.bar_to.map(|k| full_bar_of(all, rows, k));
+        }
         ev
+    }
+
+    /// Groups of an assembly (R-706): « Composants » with the occurrences of each
+    /// component indented below it, then « Liaisons ».
+    fn assembly_groups(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        all: &[FeatureRow],
+        selected: Option<ObjectId>,
+        hidden: &HashSet<ObjectId>,
+        ev: &mut TreeEvents,
+    ) {
+        let comps: Vec<&FeatureRow> = all.iter().filter(|r| r.kind == COMPONENT_KIND).collect();
+        let occs: Vec<&FeatureRow> = all.iter().filter(|r| r.kind == OCCURRENCE_KIND).collect();
+        let mates: Vec<&FeatureRow> = all.iter().filter(|r| r.kind == MATE_KIND).collect();
+        if !comps.is_empty() || !occs.is_empty() {
+            group_header(ui, theme, Msg::TreeComponents.text());
+            for c in &comps {
+                self.assembly_row(ui, theme, c, 0, selected, hidden, ev);
+                for o in occs.iter().filter(|o| o.parent == Some(c.id)) {
+                    self.assembly_row(ui, theme, o, 1, selected, hidden, ev);
+                }
+            }
+            // Occurrences dont le composant est introuvable.
+            for o in occs
+                .iter()
+                .filter(|o| o.parent.is_none_or(|p| !comps.iter().any(|c| c.id == p)))
+            {
+                self.assembly_row(ui, theme, o, 0, selected, hidden, ev);
+            }
+        }
+        if !mates.is_empty() {
+            ui.add_space(6.0);
+            group_header(ui, theme, Msg::TreeMates.text());
+            for m in &mates {
+                self.assembly_row(ui, theme, m, 0, selected, hidden, ev);
+            }
+        }
+    }
+
+    /// One row of an assembly group (`indent` levels to the right).
+    #[allow(clippy::too_many_arguments)]
+    fn assembly_row(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        row: &FeatureRow,
+        indent: usize,
+        selected: Option<ObjectId>,
+        hidden: &HashSet<ObjectId>,
+        ev: &mut TreeEvents,
+    ) {
+        let p = theme.palette;
+        let w = ui.available_width();
+        let (r, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+        if selected == Some(row.id) {
+            ui.painter()
+                .rect_filled(r, 3.0, p.accent.to_egui().gamma_multiply(0.18));
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, 3.0, p.bg_hover.to_egui());
+        }
+        let muted = p.text_muted.to_egui();
+        let dim = row.rolled_back || row.state == RowState::Suppressed;
+        let ink = if dim {
+            muted.gamma_multiply(0.75)
+        } else {
+            p.text.to_egui()
+        };
+        let x = r.left() + 18.0 + 18.0 * indent as f32;
+        icon_of(&row.kind).paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(x, r.center().y), vec2(16.0, 16.0)),
+            muted,
+        );
+        if self.renaming.as_ref().is_some_and(|(id, _)| *id == row.id) {
+            self.rename_field(ui, r, row.id, ev);
+        } else {
+            ui.painter().text(
+                pos2(x + 14.0, r.center().y),
+                Align2::LEFT_CENTER,
+                &row.name,
+                FontId::proportional(typography::BODY),
+                ink,
+            );
+        }
+        let mut right = r.right() - 8.0;
+        if hideable(&row.kind) {
+            let is_hidden = hidden.contains(&row.id);
+            let er = Rect::from_center_size(pos2(right - 8.0, r.center().y), vec2(16.0, 16.0));
+            let b = ui.interact(er, ui.scope_id().with(("asm-eye", row.id)), Sense::click());
+            if b.hovered() || is_hidden || resp.hovered() {
+                let icon = if is_hidden {
+                    Icon::Hidden
+                } else {
+                    Icon::Visible
+                };
+                icon.paint(ui.painter(), er.shrink(1.0), muted);
+            }
+            let tip = if is_hidden {
+                Msg::TreeShow.text()
+            } else {
+                Msg::TreeHide.text()
+            };
+            if b.on_hover_text(tip).clicked() {
+                ev.action = Some((row.id, TreeAction::ToggleHidden));
+            }
+            right -= 22.0;
+        }
+        if let Some((icon, color, tip)) = state_icon(&row.state, theme) {
+            let ir = Rect::from_center_size(pos2(right - 7.0, r.center().y), vec2(14.0, 14.0));
+            icon.paint(ui.painter(), ir, color);
+            ui.interact(
+                ir,
+                ui.scope_id().with(("asm-state", row.id)),
+                Sense::hover(),
+            )
+            .on_hover_text(tip);
+            right -= 20.0;
+        }
+        if row.rolled_back {
+            ui.painter().text(
+                pos2(right, r.center().y),
+                Align2::RIGHT_CENTER,
+                Msg::RolledBack.text(),
+                FontId::proportional(typography::SMALL),
+                muted,
+            );
+        }
+        let tip = row_tooltip(row);
+        let resp = if tip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(tip)
+        };
+        if resp.double_clicked() {
+            ev.double_clicked = Some(row.id);
+        } else if resp.clicked() {
+            ev.clicked = Some(row.id);
+        }
+        self.context_menu(ui, &resp, row, hidden.contains(&row.id), ev);
+        self.row_rects.push((row.id, r));
     }
 
     /// In-place rename of a row.
@@ -571,6 +749,26 @@ impl FeatureTree {
                 && controls::menu_item(ui, None, Msg::TreeEdit.text(), None, true).clicked()
             {
                 ev.action = Some((row.id, TreeAction::Edit));
+            }
+            // Assemblage (R-701) : ouvrir la pièce d'un composant ou d'une occurrence ;
+            // déplacer une occurrence par des valeurs saisies.
+            if matches!(row.kind.as_str(), COMPONENT_KIND | OCCURRENCE_KIND)
+                && controls::menu_item(ui, Some(Icon::Open), Msg::OpenPart.text(), None, true)
+                    .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::OpenPart));
+            }
+            if row.kind == OCCURRENCE_KIND
+                && controls::menu_item(
+                    ui,
+                    Some(Icon::Move),
+                    Msg::MoveOccurrenceBy.text(),
+                    None,
+                    true,
+                )
+                .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::MoveOccurrence));
             }
             if row.kind == "sketch.sketch"
                 && controls::menu_item(
@@ -689,6 +887,37 @@ impl FeatureTree {
             self.dragging = None;
         }
     }
+}
+
+/// Title of a group of the tree (upper case, muted).
+fn group_header(ui: &mut Ui, theme: &Theme, label: &str) {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+    ui.painter().text(
+        pos2(r.left() + 10.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label.to_uppercase(),
+        FontId::proportional(typography::SMALL),
+        theme.palette.text_muted.to_egui(),
+    );
+}
+
+/// Position of the bar among the non-assembly rows of `all` (R-706): the number of
+/// such rows above it.
+pub fn shown_bar_of(all: &[FeatureRow], bar: usize) -> usize {
+    all.iter()
+        .take(bar)
+        .filter(|r| !is_assembly_kind(&r.kind))
+        .count()
+}
+
+/// Position in `all` of the bar dropped at `k` among the shown rows `shown`: right
+/// above the `k`-th shown row, or at the end.
+pub fn full_bar_of(all: &[FeatureRow], shown: &[FeatureRow], k: usize) -> usize {
+    shown
+        .get(k)
+        .and_then(|r| all.iter().position(|a| a.id == r.id))
+        .unwrap_or(all.len())
 }
 
 /// Target of the row `from` dropped in the gap `gap` (`None` when it does not move).

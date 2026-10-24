@@ -32,10 +32,10 @@ pub use analysis::{
     doc_problem, solve_document,
 };
 pub use component::{
-    COMPONENT_KIND, ComponentBody, ComponentData, ComponentFeature, MATE_KIND, OCCURRENCE_KIND,
-    OccurrenceFeature, PartDatum, PartThread, component_data, component_of, is_assembly_kind,
-    is_fixed, load_part_document, occurrence_pose, occurrences, snapshot_document, snapshot_part,
-    world_bbox,
+    COMPONENT_KIND, ComponentBody, ComponentData, ComponentFeature, MATE_KIND, MissingPart,
+    OCCURRENCE_KIND, OccurrenceFeature, PartDatum, PartThread, component_data, component_of,
+    is_assembly_kind, is_fixed, load_part_document, missing_parts, occurrence_pose, occurrences,
+    snapshot_document, snapshot_part, world_bbox,
 };
 pub use interference::{
     CONTACT_TOLERANCE, Interference, InterferenceOptions, InterferenceReport, interferences,

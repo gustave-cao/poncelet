@@ -140,6 +140,26 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
     avant toute réécriture, avec un avertissement exact (R-606).
   - Pilote de scénarios : action `close_window` (croix de la fenêtre sans arrêter le
     scénario, revue doc 19 P-3) ; scénario `tools/scenarios/fichiers.toml`.
+- **Revue doc 19, lot 7** (assemblage) :
+  - Double-clic sur une occurrence ou un composant, menu contextuel et Propriétés :
+    « Ouvrir la pièce » (nouvelle fenêtre sur le fichier source, « Fichier introuvable »
+    sinon) et « Déplacer… » ; plus de dialogue d'édition d'occurrence vide en erreur (R-701).
+  - Liaison : un corps en fil de fer ne masque plus la pièce du dessous ; survol
+    « occurrence · face » ; une 2ᵉ face de la même occurrence est refusée au clic (R-702).
+  - Glisser d'occurrence : l'occurrence sous le curseur suit le pointeur dans le plan de
+    ses degrés de liberté, sans rotation parasite (le solveur garde d'abord
+    l'orientation) (R-703) ; erreur d'aperçu affichée près du curseur, seule la dernière
+    requête réussie est exécutée au relâchement (R-709).
+  - Dialogues dédiés en français pour les interférences (tableau cliquable), l'import,
+    l'export, l'insertion et le déplacement d'occurrence ; tolérance d'import 0,01 mm
+    par défaut (R-704).
+  - Statut d'assemblage cohérent : DDL en orange, problèmes comptés dans la barre d'état
+    (« 1 problème », cliquable), accord du pluriel (R-705).
+  - Arbre d'assemblage : groupes « Composants » (occurrences en retrait) et « Liaisons » (R-706).
+  - `design.check` contrôle aussi l'assemblage : interférences, fichiers source absents
+    (`missing_parts`), liaisons non résolues dans le dialogue (R-707).
+  - Insertion : l'occurrence créée est sélectionnée ; fichier absent → code
+    `assembly.part_not_found`, chemin cité une fois (R-708).
 - **Intégrité de l'interface (revue doc 19, lot 0a)** :
   - « Enlèvement » ouvre bien un enlèvement (titre « Enlèvement », `operation = cut`,
     cible = corps de la face d'esquisse) et non une extrusion « Nouveau corps » : chaque

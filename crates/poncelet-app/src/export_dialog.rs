@@ -192,15 +192,19 @@ pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
         .and_then(Json::as_str)
         .unwrap_or_default()
         .to_string();
+    // Dans un assemblage, « tout » comprend aussi les pièces visibles (lot 7, R-704).
+    let all = if poncelet_core::assembly::occurrences(doc).is_empty() {
+        Msg::ExportAllBodies
+    } else {
+        Msg::ExportEverything
+    };
     let shown = if body.is_empty() {
-        Msg::ExportAllBodies.text().to_string()
+        all.text().to_string()
     } else {
         body.clone()
     };
     controls::dropdown(ui, "export-body", &shown, |ui| {
-        if controls::choice_item(ui, body.is_empty(), Msg::ExportAllBodies.text())
-            && !body.is_empty()
-        {
+        if controls::choice_item(ui, body.is_empty(), all.text()) && !body.is_empty() {
             if let Some(m) = params.as_object_mut() {
                 m.remove("body");
             }

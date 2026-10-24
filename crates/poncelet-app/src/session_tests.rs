@@ -1003,8 +1003,10 @@ fn assembly_occurrences_are_shown_and_dragged_within_their_freedom() {
     };
     let mesh = app.wb().bodies()[2].mesh.clone();
     let top = mesh.face_index("Plaque/end").expect("top face");
-    let spots: Vec<Vec3> = (0..16)
-        .map(|i| world(60.0 + i as f64, 8.0 + f64::from(i % 4) * 7.0))
+    // Hors de l'aplomb de Support1 : Support2, dessiné en arêtes (il interfère avec
+    // l'axe), laisse passer les clics vers la pièce du dessous (R-702).
+    let spots: Vec<Vec3> = (0..24)
+        .map(|i| world(62.0 + f64::from(i % 6) * 3.0, 31.0 + f64::from(i / 6) * 2.0))
         .collect();
     let from = app
         .find_spot(&spots, Element::Face(top))
@@ -2262,3 +2264,6 @@ fn thread_dialog_custom_thread_from_a_standard_size() {
 // Revue doc 19, lot 2 (sélection, arbre, suppression).
 #[path = "session_tests_lot2.rs"]
 mod lot2;
+// Revue doc 19, lot 7 (assemblage).
+#[path = "session_tests_lot7.rs"]
+mod lot7;

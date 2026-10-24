@@ -778,6 +778,20 @@ struct CheckResult {
     /// refused thread pairings — see design.assembly.status); any makes `ok` false.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     assembly: Vec<String>,
+    /// Occurrences of the assembly checked (0 for a part).
+    #[serde(skip_serializing_if = "is_zero")]
+    occurrences: usize,
+    /// Interfering occurrences (visible ones; expected thread overlaps left out, see
+    /// design.interference); any makes `ok` false.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    interferences: Vec<crate::assembly::Interference>,
+    /// Components whose part file is missing; any makes `ok` false.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_parts: Vec<crate::assembly::MissingPart>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1849,11 +1863,13 @@ pub fn register_design_ops(r: &mut Registry) {
 
     r.register(TypedOp::new(
         "design.check",
-        "Check the part",
+        "Check the part or the assembly",
         "Recomputes and checks every body (or one): closed, 2-manifold and consistently \
          oriented boundary; also lists design features and sketches in error with their \
-         messages, and checks the recorded threads (see design.thread.check). `ok` is \
-         false if anything is wrong.",
+         messages, and checks the recorded threads (see design.thread.check). In an \
+         assembly, also checks the mates (conflicting, redundant, to repair), the \
+         interferences between visible occurrences and the part files of the components. \
+         `ok` is false if anything is wrong.",
         Risk::Read,
         vec![("Whole part", json!({}))],
         |s, p: BodyParam| {
@@ -1896,15 +1912,39 @@ pub fn register_design_ops(r: &mut Registry) {
                     .all(|i| i.severity != crate::threads::check::Severity::Error)
             });
             let assembly = crate::assembly::assembly_status(&s.doc).problems;
+            // Assemblage (revue doc 19, R-707) : interférences et fichiers des pièces.
+            let occurrences = crate::assembly::occurrences(&s.doc).len();
+            let interferences = if occurrences > 1 && p.body.is_none() {
+                crate::assembly::interferences(
+                    &s.doc,
+                    &crate::assembly::InterferenceOptions {
+                        visible_only: true,
+                        ..crate::assembly::InterferenceOptions::default()
+                    },
+                )
+                .map(|r| r.interferences)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|i| !i.threaded)
+                .collect()
+            } else {
+                Vec::new()
+            };
+            let missing_parts = crate::assembly::missing_parts(&s.doc);
             Ok(CheckResult {
                 ok: errors.is_empty()
                     && out.iter().all(|b| b.valid)
                     && threads_ok
-                    && assembly.is_empty(),
+                    && assembly.is_empty()
+                    && interferences.is_empty()
+                    && missing_parts.is_empty(),
                 bodies: out,
                 errors,
                 threads,
                 assembly,
+                occurrences,
+                interferences,
+                missing_parts,
             })
         },
     ));
