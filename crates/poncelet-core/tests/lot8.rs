@@ -263,3 +263,76 @@ fn a_reference_can_be_added_to_an_existing_fillet() {
     );
     assert!(dup.is_err());
 }
+
+/// R-804 : a hole placed from a sketch made of circles uses their centres by default.
+#[test]
+fn a_hole_from_a_sketch_of_circles_uses_their_centres() {
+    let mut s = session();
+    block(&mut s);
+    run(
+        &mut s,
+        "design.sketch.create",
+        json!({"name": "Holes", "face": "Extrude1/end"}),
+    );
+    for x in [15.0, 45.0] {
+        run(
+            &mut s,
+            "sketch.add_circle",
+            json!({"sketch": "Holes", "center": [x, 20], "radius": 3}),
+        );
+    }
+    run(
+        &mut s,
+        "design.hole",
+        json!({"face": "Extrude1/end", "sketch": "Holes", "diameter": "5 mm", "depth": "8 mm"}),
+    );
+    assert_eq!(state(&s, "Hole1"), ObjectState::Ok);
+    let hole = s.doc.by_name("Hole1").expect("hole");
+    assert_eq!(
+        hole.props.get("sketch_points"),
+        Some(&Value::Text("isolated_and_centers".into()))
+    );
+    // Règle explicite sans point : code dédié (phrase française côté interface).
+    let id = hole.id.to_string();
+    run(
+        &mut s,
+        "core.property.set",
+        json!({"object": id, "key": "sketch_points", "value": {"text": "isolated"}}),
+    );
+    match state(&s, "Hole1") {
+        ObjectState::Error(f) => {
+            assert!(f.is(poncelet_core::codes::HOLE_NO_POINTS), "{f:?}");
+            assert_eq!(f.param_str("rule"), Some("isolated"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// R-806 : two bodies meeting along an edge give a dedicated code, not the kernel's
+/// technical report.
+#[test]
+fn bodies_touching_along_an_edge_get_a_dedicated_code() {
+    let mut s = session();
+    block(&mut s);
+    run(&mut s, "sketch.create", json!({"name": "Corner"}));
+    run(
+        &mut s,
+        "sketch.rectangle",
+        json!({"sketch": "Corner", "corner": [60, 40], "width": "10 mm", "height": "10 mm"}),
+    );
+    let fault = match exec(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Corner", "distance": "h", "operation": "join"}),
+    ) {
+        Err(e) => e.fault().clone(),
+        Ok(r) => match state(&s, "Extrude2") {
+            ObjectState::Error(f) => f,
+            other => panic!("{other:?} {:?}", r.errors),
+        },
+    };
+    assert!(
+        fault.is(poncelet_core::codes::KERNEL_BODIES_TOUCHING),
+        "{fault:?}"
+    );
+}

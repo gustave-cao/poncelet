@@ -350,11 +350,11 @@ fn sketch_points_are_references_for_holes_and_construction_points() {
         &json_out(&s, "Hole1", "hole_axes")[0]["origin"],
         [40.0, 10.0, 20.0]
     ));
-    // Every isolated point, then the centres.
+    // Every isolated point, then the centres (default: both, review R-804).
     run(
         &mut s,
         "design.hole",
-        json!({"face": "Extrude1/end", "sketch": "Holes", "size": "M3", "depth": 5}),
+        json!({"face": "Extrude1/end", "sketch": "Holes", "sketch_points": "isolated", "size": "M3", "depth": 5}),
     );
     assert_eq!(
         json_out(&s, "Hole2", "hole_axes").as_array().map(Vec::len),

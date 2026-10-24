@@ -927,10 +927,48 @@ struct Prepared {
     closed_only: bool,
 }
 
+/// `true` when the boxes of two solids only touch: in at least one axis their overlap
+/// has no thickness (bodies meeting along a face, an edge or a point).
+fn boxes_only_touch(a: &MeshSolid, b: &MeshSolid) -> bool {
+    let (p, q) = (a.mesh().bbox(), b.mesh().bbox());
+    let size = (p.max - p.min)
+        .length()
+        .max((q.max - q.min).length())
+        .max(1.0);
+    let overlap = |lo1: f64, hi1: f64, lo2: f64, hi2: f64| hi1.min(hi2) - lo1.max(lo2);
+    [
+        overlap(p.min.x, p.max.x, q.min.x, q.max.x),
+        overlap(p.min.y, p.max.y, q.min.y, q.max.y),
+        overlap(p.min.z, p.max.z, q.min.z, q.max.z),
+    ]
+    .iter()
+    .any(|o| o.abs() <= 1e-6 * size)
+}
+
 /// Error of a failed boolean with a target body: [`crate::codes::KERNEL_EMPTY_RESULT`]
-/// when nothing is left, [`crate::codes::KERNEL_BOOLEAN_FAILED`] when the kernel fails
-/// (params `operation`, `body`), a generic fault for other kernel errors.
-pub(crate) fn boolean_error(e: KernelError, operation: Operation, body: &str) -> Fault {
+/// when nothing is left, [`crate::codes::KERNEL_BODIES_TOUCHING`] when the kernel fails
+/// on operands (`base`, `tool`) that only touch (revue R-806 ; décidé sur la géométrie,
+/// jamais sur le texte du noyau), [`crate::codes::KERNEL_BOOLEAN_FAILED`] for another
+/// kernel failure (params `operation`, `body`), a generic fault for other errors.
+pub(crate) fn boolean_fault(
+    e: KernelError,
+    operation: Operation,
+    body: &str,
+    operands: Option<(&MeshSolid, &MeshSolid)>,
+) -> Fault {
+    if matches!(e, KernelError::BooleanFailed(_))
+        && operands.is_some_and(|(a, b)| boxes_only_touch(a, b))
+    {
+        return Fault::new(
+            crate::codes::KERNEL_BODIES_TOUCHING,
+            format!(
+                "{operation} with body `{body}` failed: the volumes only touch along an edge \
+                 or at a point, which the kernel does not support yet ({e})"
+            ),
+        )
+        .with("operation", operation.as_str())
+        .with("body", body);
+    }
     match e {
         KernelError::EmptyResult => Fault::new(
             crate::codes::KERNEL_EMPTY_RESULT,
@@ -1285,7 +1323,9 @@ impl Engine {
                 let r = self
                     .kernel
                     .boolean(&base.solid, &tool_solid, kind, &o.name)
-                    .map_err(|e| boolean_error(e, operation, &t.body))?;
+                    .map_err(|e| {
+                        boolean_fault(e, operation, &t.body, Some((&base.solid, &tool_solid)))
+                    })?;
                 history.extend(r.history);
                 Some((r.shape, base))
             }
