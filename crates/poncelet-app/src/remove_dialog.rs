@@ -283,6 +283,26 @@ impl RemoveDialog {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let extra = self.cascade_extra();
+        // R-1148 : avec des dépendantes à supprimer en plus, deux colonnes, chacune avec
+        // son bouton ; sinon une seule colonne et un seul bouton.
+        let two_columns = matches!(self.impact, Impact::Ready(_)) && !extra.is_empty();
+        let rebuild_button = |ui: &mut egui::Ui| {
+            Button::new(Msg::RemoveRebuild.text())
+                .icon(Icon::Erase)
+                .primary()
+                .height(28.0)
+                .tooltip(Msg::RemoveRebuildHint.text())
+                .show(ui)
+                .clicked()
+        };
+        let cascade_button = |ui: &mut egui::Ui| {
+            Button::new(&Msg::RemoveCascade.fmt(&[&extra.len()]))
+                .danger()
+                .height(28.0)
+                .tooltip(&Msg::RemoveCascadeHint.fmt(&[&extra.join(", ")]))
+                .show(ui)
+                .clicked()
+        };
         let resp = dialog(ctx, "poncelet-remove", 640.0, Placement::Center, |ui| {
             let mut choice = None;
             ui.horizontal(|ui| {
@@ -301,18 +321,33 @@ impl RemoveDialog {
                         controls::muted(ui, Msg::RemoveComputing.text());
                     });
                 }
-                Impact::Ready(j) => {
-                    // Deux colonnes : ce que fait chaque mode, avec la raison courte.
+                Impact::Ready(j) if two_columns => {
+                    // Deux colonnes : ce que fait chaque mode, avec la raison courte, et le
+                    // bouton de ce mode dessous. Texte aligné à gauche (une colonne
+                    // « justifiée » étirait les espaces entre les mots).
+                    let left = egui::Layout::top_down(egui::Align::Min);
                     ui.columns(2, |cols| {
-                        controls::section_header(&mut cols[0], Msg::RemoveColRebuild.text());
-                        impact_list(&mut cols[0], &j["rebuild"], "rebuild-impact", &[]);
-                        controls::section_header(&mut cols[1], Msg::RemoveColCascade.text());
-                        if extra.is_empty() {
-                            controls::muted(&mut cols[1], Msg::RemoveCascadeNothingMore.text());
-                        } else {
-                            impact_list(&mut cols[1], &j["cascade"], "cascade-impact", &extra);
-                        }
+                        cols[0].with_layout(left, |ui| {
+                            controls::section_header(ui, Msg::RemoveColRebuild.text());
+                            impact_list(ui, &j["rebuild"], "rebuild-impact", &[]);
+                            ui.add_space(6.0);
+                            if rebuild_button(ui) {
+                                choice = Some(RemoveChoice::Rebuild);
+                            }
+                        });
+                        cols[1].with_layout(left, |ui| {
+                            controls::section_header(ui, Msg::RemoveColCascade.text());
+                            impact_list(ui, &j["cascade"], "cascade-impact", &extra);
+                            ui.add_space(6.0);
+                            if cascade_button(ui) {
+                                choice = Some(RemoveChoice::Cascade);
+                            }
+                        });
                     });
+                }
+                Impact::Ready(j) => {
+                    controls::section_header(ui, Msg::RemoveColRebuild.text());
+                    impact_list(ui, &j["rebuild"], "rebuild-impact", &[]);
                 }
             }
             ui.add_space(10.0);
@@ -326,28 +361,13 @@ impl RemoveDialog {
                 {
                     choice = Some(RemoveChoice::Cancel);
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if Button::new(Msg::RemoveRebuild.text())
-                        .icon(Icon::Erase)
-                        .primary()
-                        .height(28.0)
-                        .tooltip(Msg::RemoveRebuildHint.text())
-                        .show(ui)
-                        .clicked()
-                    {
-                        choice = Some(RemoveChoice::Rebuild);
-                    }
-                    if !extra.is_empty()
-                        && Button::new(&Msg::RemoveCascade.fmt(&[&extra.len()]))
-                            .danger()
-                            .height(28.0)
-                            .tooltip(&Msg::RemoveCascadeHint.fmt(&[&extra.join(", ")]))
-                            .show(ui)
-                            .clicked()
-                    {
-                        choice = Some(RemoveChoice::Cascade);
-                    }
-                });
+                if !two_columns {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if rebuild_button(ui) {
+                            choice = Some(RemoveChoice::Rebuild);
+                        }
+                    });
+                }
             });
             controls::muted(
                 ui,
@@ -517,6 +537,62 @@ mod tests {
             impact: Impact::Ready(json!({"rebuild": {"impacts": []}, "cascade": {"removed": []}})),
         };
         assert_eq!(choice_on_enter(&mut ready), Some(RemoveChoice::Rebuild));
+    }
+
+    /// Texts painted by the dialog in one frame.
+    fn painted(d: &mut RemoveDialog) -> Vec<String> {
+        fn walk(shape: &egui::Shape, texts: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => texts.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                d.show(ui.ctx());
+            });
+            out.textures_delta.clear();
+            texts.clear();
+            for c in &out.shapes {
+                walk(&c.shape, &mut texts);
+            }
+        }
+        texts
+    }
+
+    /// R-1148 : une colonne par mode proposé, chacune avec son bouton ; pas de colonne
+    /// « Si je supprime tout » sans bouton.
+    #[test]
+    fn each_column_of_the_impact_has_its_button() {
+        let has = |texts: &[String], t: &str| texts.iter().any(|s| s.contains(t));
+        let mut alone = RemoveDialog {
+            target: RemoveTarget::objects(vec!["Fillet1".into()]),
+            impact: Impact::Ready(
+                json!({"rebuild": {"impacts": []}, "cascade": {"removed": ["Fillet1"]}}),
+            ),
+        };
+        let t = painted(&mut alone);
+        assert!(has(&t, Msg::RemoveRebuild.text()), "{t:?}");
+        assert!(!has(&t, Msg::RemoveColCascade.text()), "{t:?}");
+        let mut with_dependants = RemoveDialog {
+            target: RemoveTarget::objects(vec!["Plate_sketch".into()]),
+            impact: Impact::Ready(json!({
+                "rebuild": {"impacts": []},
+                "cascade": {"removed": ["Plate_sketch", "Plate"]}
+            })),
+        };
+        let t = painted(&mut with_dependants);
+        for m in [
+            Msg::RemoveColRebuild.text().to_string(),
+            Msg::RemoveColCascade.text().to_string(),
+            Msg::RemoveRebuild.text().to_string(),
+            Msg::RemoveCascade.fmt(&[&1]),
+        ] {
+            assert!(has(&t, &m), "{m} in {t:?}");
+        }
     }
 
     #[test]
