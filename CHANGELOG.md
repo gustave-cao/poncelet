@@ -6,6 +6,35 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot 4 (textes et erreurs)
+
+- **Erreurs en français, rédigées à partir des codes** (R-402) : toasts, aperçus, éditeur
+  de cote, arbre, barre de reprise, panneau de paramètres, réparation et boîte de
+  suppression affichent une phrase française qui dit quoi faire, construite à partir du
+  code et des valeurs de l'erreur (ADR-0021 §6), jamais le message anglais du cœur
+  (gardé pour les journaux, la ligne de commande et l'assistant). Nouveaux codes
+  `kernel.empty_result`, `kernel.boolean_failed`, `kernel.feature_failed` (congé,
+  chanfrein, coque, perçage), `face.not_planar`, notes `remove.*` de
+  `design.remove.impact` ; liaisons incompatibles nommées (`mate_names`). Contrôles de
+  filetage et verdicts d'appariement portent un code et des valeurs (`ThreadIssue::params`,
+  `Pairing::code`).
+- **Historique en français** (R-403) : chaque étape d'annulation garde son appel
+  (`TransactionRecord.call`) ; libellés « Tracer une ligne (Esquisse1) », « Modifier le
+  paramètre largeur » dans les toasts Annulé/Rétabli, les infobulles, la liste et la frise ;
+  toutes les opérations ont un titre français.
+- **Propriétés sans clé interne ni JSON** (R-404, R-405) : type en nom métier, libellés
+  pour toutes les clés, sélections résumées (« 1 face »), listes fermées traduites, nom du
+  corps (et non de sa dernière fonction), libellés coupés avec infobulle ; cotes nommées
+  « Distance 2 » au lieu de « C8 » ; suggestions de contraintes sans numéro d'entité ;
+  support d'esquisse lisible dans le toast de création.
+- **Unités** (R-406) : longueurs affichées dans l'unité du document ; « 30° » au lieu de
+  « 30 deg ».
+- **Filetage** (R-407) : « Nombre d'entrées », champ entier (1 par défaut) sous « Options ».
+- **Vocabulaire et icônes** (R-408) : « Symétrie », « Nouvelle esquisse », « Afficher les
+  interférences », « Avancer la barre à la fin » ; icônes Enlèvement, Interférences,
+  Vérifier ; glossaire dans le doc 19.
+- **Aides** (R-409) : infinitif partout ; aide des filetages gaz ISO 7 en une phrase.
+
 ### Revue doc 19, lot 1b (esquisse : références, accrochages, outils, saisie)
 
 - **Références d'esquisse** (R-102, R-107) : origine, axes et arêtes de la face support
