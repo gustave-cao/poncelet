@@ -255,3 +255,98 @@ fn right_click_in_the_tree_selects_the_row() {
     ));
     assert!(crate::tree::offers_roll_here("design.extrude"));
 }
+
+/// R-1151 : le bandeau d'état de l'assemblage s'empile au-dessus de l'encadré de tâche.
+#[test]
+fn the_assembly_banner_stays_above_the_task_box() {
+    use egui::{Rect, pos2};
+    let view = Rect::from_min_max(pos2(0.0, 0.0), pos2(1000.0, 700.0));
+    let task = Rect::from_min_max(pos2(200.0, 650.0), pos2(800.0, 690.0));
+    let bottom = crate::workbench::assembly_banner_bottom(view, Some(task));
+    // Fond du bandeau (5 px de marge) au-dessus de l'encadré.
+    assert!(bottom + 5.0 < task.top(), "{bottom}");
+    assert_eq!(crate::workbench::assembly_banner_bottom(view, None), 670.0);
+}
+
+/// R-1144 : l'onglet Paramètres garde la largeur du panneau (la vue 3D ne recule pas) ;
+/// définition circulaire et mot réservé sont expliqués à la ligne.
+#[test]
+fn the_parameter_tab_keeps_the_panel_width_and_explains_refusals() {
+    let mut app = App::new(crate::demo::demo_host());
+    let left = |app: &App| app.wb().view().last_rect().expect("view").left();
+    let before = left(&app);
+    app.shell.workbench_mut().show_parameters(true);
+    for _ in 0..4 {
+        app.frame(Vec::new());
+    }
+    assert!(
+        (left(&app) - before).abs() < 1.0,
+        "panel grew from {before} to {}",
+        left(&app)
+    );
+    let doc = app.shell.host().doc();
+    let e = crate::params_panel::check_parameter_value(doc, "largeur", "largeur + 1 mm", "mm")
+        .expect_err("circular");
+    assert_eq!(e, "Définition circulaire : largeur dépend de lui-même");
+    let e = crate::params_panel::rename_error(doc, "largeur", "pi").expect("reserved");
+    assert!(e.contains("réservé"), "{e}");
+    assert!(crate::params_panel::rename_error(doc, "largeur", "L").is_none());
+}
+
+/// Texts painted in one frame of `width` × 800.
+fn painted_at(app: &mut App, width: f32) -> Vec<String> {
+    fn walk(shape: &egui::Shape, texts: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => texts.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    // Quelques images : les largeurs du ruban se mesurent d'image en image.
+    for _ in 0..6 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(width, 800.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        app.shell.wait_idle();
+        let shell = &mut app.shell;
+        let mut out = app.ctx.run_ui(input, |ui| shell.frame_ui(ui));
+        out.textures_delta.clear();
+        app.shell.wait_idle();
+        texts.clear();
+        for c in &out.shapes {
+            walk(&c.shape, &mut texts);
+        }
+    }
+    texts
+}
+
+/// R-1143 : le ruban ne coupe jamais un libellé ; à 1600 px tout tient avec les
+/// libellés, à 1280 px les dernières sections se replient en boutons à menu titrés.
+#[test]
+fn the_ribbon_never_cuts_a_label() {
+    let mut app = App::new(crate::demo::demo_host());
+    let wide = painted_at(&mut app, 1600.0);
+    for t in ["Extrusion", "Enlèvement", "Filetage", "Paramètres", "Exporter"] {
+        assert!(wide.iter().any(|s| s == t), "{t} in {wide:?}");
+    }
+    let narrow = painted_at(&mut app, 1280.0);
+    for t in ["Extrusion", "Enlèvement", "Filetage", "Perçage"] {
+        assert!(narrow.iter().any(|s| s == t), "{t} in {narrow:?}");
+    }
+    assert!(
+        narrow.iter().any(|s| s.starts_with("Fichier") && s.ends_with('▾')),
+        "{narrow:?}"
+    );
+    for texts in [&wide, &narrow] {
+        let cut: Vec<&String> = texts
+            .iter()
+            .filter(|s| s.ends_with('…') && s.chars().count() <= 8)
+            .collect();
+        assert!(cut.is_empty(), "{cut:?}");
+    }
+}

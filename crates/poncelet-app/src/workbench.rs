@@ -2217,6 +2217,24 @@ impl PonceletWorkbench {
                 p.text_faint.to_egui(),
             );
         }
+        // Encadré de la tâche en cours (R-514), mesuré d'abord : le bandeau d'état de
+        // l'assemblage s'empile au-dessus, sans être recouvert (R-1151).
+        let task = self
+            .task_hint(cx.dialog.as_ref().map(|d| d.op))
+            .map(|task| {
+                let galley = painter.layout(
+                    task,
+                    FontId::proportional(typography::SMALL),
+                    p.text.to_egui(),
+                    (rect.width() - 40.0).max(100.0),
+                );
+                let at = pos2(
+                    rect.center().x - galley.size().x / 2.0,
+                    rect.bottom() - 16.0 - galley.size().y,
+                );
+                let bg = Rect::from_min_size(at, galley.size()).expand2(vec2(10.0, 5.0));
+                (galley, at, bg)
+            });
         if let Some(a) = &assembly {
             // R-705 : rouge pour un problème (interférence, liaison en conflit…), orange
             // pour des degrés de liberté restants (état normal en cours de travail).
@@ -2231,7 +2249,8 @@ impl PonceletWorkbench {
                 color,
                 (rect.width() - 24.0).max(100.0),
             );
-            let at = pos2(rect.left() + 12.0, rect.bottom() - 30.0 - galley.size().y);
+            let bottom = assembly_banner_bottom(rect, task.as_ref().map(|t| t.2));
+            let at = pos2(rect.left() + 12.0, bottom - galley.size().y);
             let bg = Rect::from_min_size(at, galley.size()).expand(5.0);
             painter.rect_filled(bg, 4.0, p.bg_elevated.to_egui().gamma_multiply(0.92));
             painter.galley(at, galley, color);
@@ -2261,19 +2280,8 @@ impl PonceletWorkbench {
             Navigation::Right => Msg::NavigationRight.text(),
             Navigation::Left => Msg::NavigationLeft.text(),
         };
-        match self.task_hint(cx.dialog.as_ref().map(|d| d.op)) {
-            Some(task) => {
-                let galley = painter.layout(
-                    task,
-                    FontId::proportional(typography::SMALL),
-                    p.text.to_egui(),
-                    (rect.width() - 40.0).max(100.0),
-                );
-                let at = pos2(
-                    rect.center().x - galley.size().x / 2.0,
-                    rect.bottom() - 16.0 - galley.size().y,
-                );
-                let bg = Rect::from_min_size(at, galley.size()).expand2(vec2(10.0, 5.0));
+        match task {
+            Some((galley, at, bg)) => {
                 painter.rect_filled(bg, 6.0, p.bg_elevated.to_egui().gamma_multiply(0.95));
                 painter.rect_stroke(
                     bg,
@@ -4439,6 +4447,14 @@ impl Workbench for PonceletWorkbench {
 
 /// Feature selected in the tree as the seed of a pattern or a mirror (R-319): the
 /// dialog repeats it, not the whole body.
+/// Bottom of the assembly status banner in the 3D view `rect`: above the box of the
+/// current task when there is one (revue doc 19, R-1151), else near the bottom edge.
+pub fn assembly_banner_bottom(rect: Rect, task_box: Option<Rect>) -> f32 {
+    task_box.map_or(rect.bottom() - 30.0, |bg| {
+        bg.top().min(rect.bottom() - 30.0) - 10.0
+    })
+}
+
 /// Absolute form of a document path (revue doc 19, R-1138): resolved when the file
 /// exists, else joined to the current folder.
 pub fn absolute_path(p: &std::path::Path) -> std::path::PathBuf {
