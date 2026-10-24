@@ -2275,3 +2275,7 @@ mod lot3;
 mod lot7;
 // Revue doc 19, lot 1b : esquisse (références, saisie, outils).
 mod lot1b;
+// Revue doc 19, lot 1a (fichier propre au lot).
+mod lot1a {
+    include!("session_tests_lot1a.rs");
+}

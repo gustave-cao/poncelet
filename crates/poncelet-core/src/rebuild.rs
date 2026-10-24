@@ -180,6 +180,9 @@ pub struct RemoveReport {
 pub(crate) struct Removal {
     objects: Vec<ObjectId>,
     entities: Option<(ObjectId, Vec<u32>)>,
+    /// Constraints (dimensions included) of the sketch of `entities`, deleted with them
+    /// (revue doc 19, R-121).
+    constraints: Vec<u32>,
 }
 
 /// Outcomes gathered during a deletion, by object.
@@ -701,7 +704,21 @@ fn remove_in_place(
         let skname = sko.name.clone();
         let mut sketch = load_sketch(sko).map_err(fail)?;
         let gone = entity_closure(&sketch, ids).map_err(|e| fail(format!("{skname}: {e}")))?;
-        let constraints = remove_entities(&mut sketch, &gone).map_err(fail)?;
+        // Contraintes choisies explicitement (avec les entités, R-121), puis celles des
+        // entités supprimées.
+        let mut constraints = Vec::new();
+        for c in &rm.constraints {
+            if sketch
+                .constraint(gustave_sketch::ConstraintId(*c))
+                .is_some()
+            {
+                sketch
+                    .remove_constraint(gustave_sketch::ConstraintId(*c))
+                    .map_err(|e| fail(e.to_string()))?;
+                constraints.push(*c);
+            }
+        }
+        constraints.extend(remove_entities(&mut sketch, &gone).map_err(fail)?);
         gone_entities = gone.iter().copied().collect();
         edits.push((
             *sk,
@@ -1066,6 +1083,9 @@ struct RemoveTarget {
     /// point and points left unused go with them.
     #[serde(default)]
     entities: Vec<serde_json::Value>,
+    /// Constraints and dimensions of `sketch` (ids) deleted in the same step.
+    #[serde(default)]
+    constraints: Vec<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1116,7 +1136,8 @@ fn removal_of(s: &Session, p: &RemoveTarget) -> Result<Removal, OpError> {
             rm.objects.push(id);
         }
     }
-    if !p.entities.is_empty() {
+    rm.constraints = p.constraints.clone();
+    if !p.entities.is_empty() || !p.constraints.is_empty() {
         let mut sketch = p.sketch.clone();
         let mut ids = Vec::new();
         for v in &p.entities {
@@ -1170,7 +1191,8 @@ pub(crate) fn register(r: &mut Registry) {
         "design.remove",
         "Delete and rebuild",
         "Deletes objects (features, sketches, construction geometry…) or entities of a \
-         sketch; always possible, one undo step. `rebuild` (default): the next feature of \
+         sketch (with constraints and dimensions of that sketch listed in `constraints`); \
+         always possible, one undo step. `rebuild` (default): the next feature of \
          the body is re-attached to the previous version (the first `join` extrusion \
          starts the body if its first feature goes); extrusions and revolutions keep the \
          closed contours left in their profile; fillets, chamfers and shells keep the \

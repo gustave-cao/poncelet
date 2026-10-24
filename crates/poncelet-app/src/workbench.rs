@@ -3015,6 +3015,24 @@ impl PonceletWorkbench {
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default()
     }
+
+    /// [`Self::finish_sketch`] from the viewport, warning when the sketch stays
+    /// over-constrained (revue doc 19, R-105): the extra constraints stay highlighted.
+    fn finish_sketch_warned(&mut self, cx: &mut ViewportContext<'_>) {
+        if let Some(name) = self.sketch.current_sketch()
+            && let Some(scene) = gustave_canvas2d::sketch_scenes(cx.host.doc())
+                .into_iter()
+                .find(|s| s.name == name)
+            && scene.status == gustave_canvas2d::ConstraintStatus::Over
+        {
+            let extra = scene.faulty.len().max(1);
+            cx.toasts.push(
+                ToastKind::Warning,
+                Msg::SkFinishOverConstrained.fmt(&[&scene.name, &extra]),
+            );
+        }
+        self.finish_sketch(cx.active_tool);
+    }
 }
 
 impl Workbench for PonceletWorkbench {
@@ -3052,7 +3070,8 @@ impl Workbench for PonceletWorkbench {
         // Commandes de la barre d'outils (doc 17 E-13) : « Terminer l'esquisse ».
         for c in cx.commands {
             match *c {
-                FINISH_SKETCH => self.finish_sketch(cx.active_tool),
+                FINISH_SKETCH => self.finish_sketch_warned(cx),
+                crate::sketch2d::CONSTRAIN_COMMAND => self.sketch.request_constrain(),
                 SHOW_PARAMETERS => self.params.window = true,
                 // En esquisse, Supprimer vise les entités choisies (éditeur d'esquisse).
                 DELETE if self.mode == Mode::Sketch => self.sketch.request_delete(),
@@ -3152,7 +3171,7 @@ impl Workbench for PonceletWorkbench {
                 // « Terminer l'esquisse » (E-13) : bouton de la barre contextuelle
                 // (Ctrl+Entrée), ou Entrée / Échap sans rien en cours dans l'esquisse.
                 if self.sketch.take_finish_request() {
-                    self.finish_sketch(cx.active_tool);
+                    self.finish_sketch_warned(cx);
                 }
             }
             Mode::Model => self.model_view(ui, cx),
@@ -3495,6 +3514,12 @@ impl Workbench for PonceletWorkbench {
             }
             let list = self.suggestions.get(doc, o, self.revision).to_vec();
             crate::properties::sketch_section(ui, doc, o, &list, requests);
+            // Contraintes en trop et contraintes de l'entité sélectionnée (revue doc 19,
+            // R-104, R-105).
+            crate::constraint_list::faulty_section(ui, doc, o, requests);
+            if let Some(entity) = selection.entity {
+                crate::constraint_list::entity_section(ui, doc, o, entity, requests);
+            }
         }
         // Matériau et propriétés physiques du corps de la fonction sélectionnée.
         if let Some(body) = crate::model::body_of_feature(doc, o.id) {
