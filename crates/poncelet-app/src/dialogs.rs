@@ -75,6 +75,9 @@ pub const DEDICATED: &[&str] = &[
     "design.interference",
     "design.import",
     "design.occurrence.move",
+    // Revue doc 19, lot 9 (R-903).
+    "design.sweep",
+    "design.loft",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -163,6 +166,8 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
             }
         }
         "design.mirror" => "plane",
+        // Axe de révolution : un clic sur une ligne de l'esquisse ou une arête (R-903).
+        "design.revolve" => "axis",
         "design.point" if params.get("vertex").is_none() => "xyz",
         "design.mate" => {
             if params["first"]["occurrence"].is_string() {
@@ -953,6 +958,8 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.import" => changed |= import_form(ui, params, cx),
         "design.export" => changed |= crate::export_dialog::export_form(ui, params, doc),
         "design.occurrence.move" => changed |= move_form(ui, params, cx),
+        "design.sweep" => changed |= sweep_form(ui, params, cx),
+        "design.loft" => changed |= loft_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1091,16 +1098,20 @@ fn revolve_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if !current.is_empty() && !axes.contains(&current) {
         axes.push(current);
     }
-    changed |= ref_combo(
-        ui,
-        cx,
-        "rev-axis",
-        Msg::FieldAxis,
-        params,
-        "axis",
-        &axes,
-        "X",
-    );
+    // Axe sur une arête (R-903) : la liste est remplacée par l'arête choisie.
+    if text_of(params, "axis_edge").is_empty() {
+        changed |= ref_combo(
+            ui,
+            cx,
+            "rev-axis",
+            Msg::FieldAxis,
+            params,
+            "axis",
+            &axes,
+            "X",
+        );
+    }
+    changed |= axis_edge_box(ui, cx, params);
     controls::muted(ui, Msg::RevolveAxisHint.text());
     group_title(ui, Msg::GroupParameters.text());
     changed |= expr(ui, doc, op, "angle", Msg::FieldAngle, params);
@@ -1133,6 +1144,120 @@ fn revolve_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         },
     );
     changed | opened.unwrap_or(false)
+}
+
+/// Revolution axis on a body edge (R-903): the picked straight edge, removable; a click
+/// on a straight edge or a sketch line in the view (field « Axis » active) sets it.
+fn axis_edge_box(ui: &mut Ui, cx: &mut FormCx<'_>, params: &mut Json) -> bool {
+    let edge = text_of(params, "axis_edge");
+    let active = cx.active.as_deref() == Some("axis");
+    if edge.is_empty() {
+        if active {
+            controls::muted(ui, Msg::AxisPickHint.text());
+        }
+        return false;
+    }
+    let shown = vec![Msg::AxisOnEdge.fmt(&[&readable_element(&edge)])];
+    let r = selection_box_with_tips(
+        ui,
+        ("pick", "axis_edge"),
+        Msg::FieldAxis.text(),
+        &shown,
+        std::slice::from_ref(&edge),
+        active,
+        Msg::AxisPickHint.text(),
+    );
+    if r.activated {
+        *cx.active = Some("axis".into());
+    }
+    if r.removed.is_some() || r.cleared {
+        remove(params, "axis_edge");
+        remove(params, "axis_body");
+        return true;
+    }
+    false
+}
+
+/// Sweep (R-903): profile and its regions, path; operation.
+fn sweep_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    group_title(ui, Msg::GroupSelections.text());
+    let sketches = sketch_names(doc);
+    let sk: Vec<(&str, &str)> = sketches.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    let mut changed = combo(
+        ui,
+        "sweep-profile",
+        Msg::FieldProfile,
+        params,
+        "profile",
+        &sk,
+        "",
+    );
+    changed |= regions_picker(ui, cx, params);
+    let profile = text_of(params, "profile");
+    let paths: Vec<(&str, &str)> = sk
+        .iter()
+        .copied()
+        .filter(|(n, _)| *n != profile.as_str())
+        .collect();
+    changed |= combo(ui, "sweep-path", Msg::FieldPath, params, "path", &paths, "");
+    group_title(ui, Msg::GroupParameters.text());
+    changed |= operation_combo(ui, "sweep", params, doc);
+    changed
+}
+
+/// Loft (R-903): ordered section sketches (a list with a combo to add one); operation.
+fn loft_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    group_title(ui, Msg::GroupSelections.text());
+    let chosen = str_list(params, "sections");
+    let r = selection_box_with_tips(
+        ui,
+        ("list", "sections"),
+        Msg::FieldSections.text(),
+        &chosen,
+        &chosen,
+        false,
+        Msg::SectionsHint.text(),
+    );
+    let mut changed = false;
+    if let Some(i) = r.removed {
+        let mut l = chosen.clone();
+        l.remove(i);
+        set(params, "sections", json!(l));
+        changed = true;
+    }
+    if r.cleared {
+        set(params, "sections", json!([]));
+        changed = true;
+    }
+    let free: Vec<String> = sketch_names(doc)
+        .into_iter()
+        .filter(|n| !chosen.contains(n))
+        .collect();
+    if !free.is_empty() {
+        let opts: Vec<(&str, &str)> = free.iter().map(|n| (n.as_str(), n.as_str())).collect();
+        let mut pick = json!({});
+        if combo_with(
+            ui,
+            "loft-add",
+            Msg::AddSection,
+            &mut pick,
+            "s",
+            &opts,
+            "",
+            Msg::ComboChoose,
+        ) && let Some(n) = pick.get("s").and_then(Json::as_str)
+        {
+            let mut l = str_list(params, "sections");
+            l.push(n.to_string());
+            set(params, "sections", json!(l));
+            changed = true;
+        }
+    }
+    group_title(ui, Msg::GroupParameters.text());
+    changed |= operation_combo(ui, "loft", params, doc);
+    changed
 }
 
 /// Fillet: edges (and faces for all their edges), radius; tolerance in « Options ».
@@ -3694,9 +3819,19 @@ pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> b
             remove(params, "up_to");
         }
         ("axis" | "direction" | "direction2", PickedKind::Axis) => {
-            set(params, field, json!(p.name))
+            set(params, field, json!(p.name));
+            if op == "design.revolve" {
+                remove(params, "axis_edge");
+                remove(params, "axis_body");
+            }
         }
         ("axis", PickedKind::Edge) if op == "design.plane" => set(params, field, json!(p.name)),
+        // Révolution autour d'une arête droite d'un corps (R-903).
+        ("axis", PickedKind::Edge) if op == "design.revolve" => {
+            set(params, "axis_edge", json!(p.name));
+            set(params, "axis_body", json!(p.body));
+            remove(params, "axis");
+        }
         ("edge", PickedKind::Edge) => {
             set(params, "edge", json!(p.name));
             set(params, "body", json!(p.body));
@@ -3996,6 +4131,7 @@ mod tests {
             Some("positions")
         );
         assert_eq!(default_active("design.fillet", &json!({})), Some("edges"));
-        assert_eq!(default_active("design.revolve", &json!({})), None);
+        // Lot 9 (R-903) : l'axe de révolution se choisit d'un clic dès l'ouverture.
+        assert_eq!(default_active("design.revolve", &json!({})), Some("axis"));
     }
 }

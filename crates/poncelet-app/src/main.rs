@@ -310,6 +310,15 @@ fn config(renderer: String) -> ShellConfig {
                 "design.thread",
                 None,
             ),
+            // Balayage et lissage (revue doc 19, R-903).
+            action(
+                Icon::Sweep,
+                Msg::ToolSweep,
+                Msg::TipSweep,
+                "design.sweep",
+                None,
+            ),
+            action(Icon::Loft, Msg::ToolLoft, Msg::TipLoft, "design.loft", None),
             section(Msg::SectionDressUp, PART),
             // Sans raccourci : F est « Tout voir » partout (revue doc 19, R-503).
             action(

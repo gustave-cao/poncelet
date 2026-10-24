@@ -401,3 +401,221 @@ fn a_true_open_end_is_still_reported_as_open() {
         .expect("open");
     assert_eq!(open["params"]["at"], json!([10.0, 5.0]));
 }
+
+// ------------------------------------------------------------------ R-903
+
+fn placed_sketch(s: &mut Session, name: &str, support: J) {
+    let mut p = support;
+    p["name"] = json!(name);
+    run(s, "design.sketch.create", p);
+}
+
+fn arc(s: &mut Session, sketch: &str, c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> u64 {
+    run(
+        s,
+        "sketch.add_arc",
+        json!({"sketch": sketch, "center": c, "start": a, "end": b}),
+    )["entity"]
+        .as_u64()
+        .expect("id")
+}
+
+fn error_code(s: &Session, name: &str) -> String {
+    match state(s, name) {
+        ObjectState::Error(f) => f.code.clone(),
+        other => panic!("{name} should be in error, got {other:?}"),
+    }
+}
+
+#[test]
+fn revolution_about_a_straight_body_edge_follows_the_edge() {
+    let mut s = session();
+    rect(&mut s, "Sketch1", [0.0, 0.0], "60 mm", "40 mm");
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": "20 mm", "name": "Bloc"}),
+    );
+    // Arête du bas le long de X (y = 0, z = 0).
+    let edges = run(&mut s, "design.edge.list", json!({"body": "Bloc"}))["edges"]
+        .as_array()
+        .expect("edges")
+        .clone();
+    let along_x = edges
+        .iter()
+        .find(|e| {
+            let d = &e["direction"];
+            let pts = e["points"].as_array().cloned().unwrap_or_default();
+            d[0].as_f64().is_some_and(|x| x.abs() > 0.99)
+                && pts.iter().all(|p| {
+                    p[1].as_f64().is_some_and(|y| y.abs() < 1e-9)
+                        && p[2].as_f64().is_some_and(|z| z.abs() < 1e-9)
+                })
+        })
+        .and_then(|e| e["id"].as_str())
+        .expect("bottom edge along X")
+        .to_string();
+    // Section dans le plan XZ, sous le bloc : anneau autour de l'arête.
+    placed_sketch(&mut s, "Sec", json!({"plane": "XZ"}));
+    rect(&mut s, "Sec", [10.0, -30.0], "10 mm", "10 mm");
+    run(
+        &mut s,
+        "design.revolve",
+        json!({"profile": "Sec", "axis_edge": along_x, "axis_body": "Bloc", "name": "Ring"}),
+    );
+    let v = volume(&mut s, "Ring");
+    let exact = std::f64::consts::PI * (900.0 - 400.0) * 10.0;
+    assert!((v - exact).abs() / exact < 2e-3, "{v} {exact}");
+    // Une arête courbe est refusée dès la création.
+    let mut s = session();
+    holed_block(&mut s);
+    let round = run(&mut s, "design.edge.list", json!({"body": "Bloc"}))["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .find(|e| e["closed"].as_bool() == Some(true))
+        .and_then(|e| e["id"].as_str())
+        .expect("hole edge")
+        .to_string();
+    placed_sketch(&mut s, "Sec", json!({"plane": "XZ"}));
+    rect(&mut s, "Sec", [10.0, -30.0], "10 mm", "10 mm");
+    let f = refused(
+        &mut s,
+        "design.revolve",
+        json!({"profile": "Sec", "axis_edge": round, "axis_body": "Bloc"}),
+    );
+    assert_eq!(f.code, codes::REVOLVE_AXIS_NOT_STRAIGHT);
+}
+
+/// Profile: circle r = 2 on XZ at the origin.
+fn tube_profile(s: &mut Session) {
+    placed_sketch(s, "Sec", json!({"plane": "XZ"}));
+    circle(s, "Sec", [0.0, 0.0], 2.0);
+}
+
+#[test]
+fn sweep_along_a_line_and_a_tangent_arc() {
+    let mut s = session();
+    tube_profile(&mut s);
+    // Chemin : ligne (0,0)→(0,30) puis arc tangent de rayon 20 (quart de tour).
+    line(&mut s, "Path", [0.0, 0.0], [0.0, 30.0]);
+    arc(&mut s, "Path", [-20.0, 30.0], [0.0, 30.0], [-20.0, 50.0]);
+    run(
+        &mut s,
+        "design.sweep",
+        json!({"profile": "Sec", "path": "Path", "name": "Tube"}),
+    );
+    let v = volume(&mut s, "Tube");
+    let exact = std::f64::consts::PI * 4.0 * (30.0 + 10.0 * std::f64::consts::PI);
+    assert!((v - exact).abs() / exact < 1e-2, "{v} {exact}");
+    let names: Vec<String> = run(&mut s, "design.face.list", json!({"body": "Tube"}))["faces"]
+        .as_array()
+        .expect("faces")
+        .iter()
+        .filter_map(|f| f["id"].as_str().map(String::from))
+        .collect();
+    for want in ["Tube/start", "Tube/end"] {
+        assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
+    }
+    assert!(
+        names.iter().any(|n| n.starts_with("Tube/side[")),
+        "{names:?}"
+    );
+    // Déterminisme : un second document identique donne le même solide, bit à bit.
+    let mut t = session();
+    tube_profile(&mut t);
+    line(&mut t, "Path", [0.0, 0.0], [0.0, 30.0]);
+    arc(&mut t, "Path", [-20.0, 30.0], [0.0, 30.0], [-20.0, 50.0]);
+    run(
+        &mut t,
+        "design.sweep",
+        json!({"profile": "Sec", "path": "Path", "name": "Tube"}),
+    );
+    assert_eq!(volume(&mut t, "Tube").to_bits(), v.to_bits());
+}
+
+#[test]
+fn sweep_refuses_corners_and_accepts_a_closed_circle() {
+    let mut s = session();
+    tube_profile(&mut s);
+    line(&mut s, "Path", [0.0, 0.0], [0.0, 30.0]);
+    line(&mut s, "Path", [0.0, 30.0], [20.0, 30.0]);
+    let r = run_any(
+        &mut s,
+        "design.sweep",
+        json!({"profile": "Sec", "path": "Path", "name": "Bent"}),
+    );
+    assert!(!r.errors.is_empty());
+    assert_eq!(error_code(&s, "Bent"), codes::SWEEP_NOT_TANGENT);
+    s.doc.undo().expect("undo");
+    // Cercle fermé : tore.
+    circle(&mut s, "Ring", [20.0, 0.0], 20.0);
+    run(
+        &mut s,
+        "design.sweep",
+        json!({"profile": "Sec", "path": "Ring", "name": "Torus"}),
+    );
+    let v = volume(&mut s, "Torus");
+    let exact = 2.0 * std::f64::consts::PI.powi(2) * 20.0 * 4.0;
+    assert!((v - exact).abs() / exact < 1e-2, "{v} {exact}");
+    let f = refused(
+        &mut s,
+        "design.sweep",
+        json!({"profile": "Sec", "path": "Sec"}),
+    );
+    assert_eq!(f.code, codes::SWEEP_PATH_INVALID);
+}
+
+#[test]
+fn loft_between_two_squares_and_invalid_sections() {
+    let mut s = session();
+    rect(&mut s, "Base", [-10.0, -10.0], "20 mm", "20 mm");
+    placed_sketch(
+        &mut s,
+        "Top",
+        json!({"plane": "XY", "plane_offset": "10 mm"}),
+    );
+    rect(&mut s, "Top", [-5.0, -5.0], "10 mm", "10 mm");
+    run(
+        &mut s,
+        "design.loft",
+        json!({"sections": ["Base", "Top"], "name": "Frustum"}),
+    );
+    let v = volume(&mut s, "Frustum");
+    let exact = 10.0 / 3.0 * (400.0 + 100.0 + 200.0);
+    assert!((v - exact).abs() < 1e-6, "{v} {exact}");
+    // Vers un cercle : entre le cône et le tronc de pyramide.
+    placed_sketch(
+        &mut s,
+        "Round",
+        json!({"plane": "XY", "plane_offset": "25 mm"}),
+    );
+    circle(&mut s, "Round", [0.0, 0.0], 5.0);
+    run(
+        &mut s,
+        "design.loft",
+        json!({"sections": ["Top", "Round"], "name": "Transition"}),
+    );
+    let v = volume(&mut s, "Transition");
+    assert!(
+        v > 15.0 / 3.0 * 25.0 * std::f64::consts::PI && v < 15.0 * 100.0,
+        "{v}"
+    );
+    let f = refused(&mut s, "design.loft", json!({"sections": ["Base"]}));
+    assert_eq!(f.code, codes::LOFT_SECTION_INVALID);
+    // Section trouée : refusée à l'évaluation.
+    placed_sketch(
+        &mut s,
+        "Holed",
+        json!({"plane": "XY", "plane_offset": "40 mm"}),
+    );
+    rect(&mut s, "Holed", [-10.0, -10.0], "20 mm", "20 mm");
+    circle(&mut s, "Holed", [0.0, 0.0], 3.0);
+    let r = run_any(
+        &mut s,
+        "design.loft",
+        json!({"sections": ["Round", "Holed"], "name": "Bad"}),
+    );
+    assert!(!r.errors.is_empty());
+    assert_eq!(error_code(&s, "Bad"), codes::LOFT_SECTION_INVALID);
+}

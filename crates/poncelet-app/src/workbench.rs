@@ -786,8 +786,9 @@ impl PonceletWorkbench {
         }
     }
 
-    /// Sketch whose regions the open dialog picks (field « Regions » active, R-902).
-    fn region_target(&self, cx: &ViewportContext<'_>) -> Option<ObjectId> {
+    /// Sketch whose regions (field « Regions », R-902) or axis line (field « Axis » of a
+    /// revolution, R-903) the open dialog picks.
+    fn region_target(&self, cx: &ViewportContext<'_>) -> Option<crate::region_pick::PickTarget> {
         let d = cx.dialog?;
         let (op, field) = self.active_field.as_ref()?;
         if *op != d.op {
@@ -801,7 +802,12 @@ impl PonceletWorkbench {
     }
 
     /// Adds the region `name` to the open dialog's regions or removes it.
-    fn toggle_region(&mut self, cx: &mut ViewportContext<'_>, name: &str) -> bool {
+    fn toggle_region(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        t: crate::region_pick::PickTarget,
+        name: &str,
+    ) -> bool {
         let Some(d) = cx.dialog else {
             return false;
         };
@@ -810,7 +816,7 @@ impl PonceletWorkbench {
             Some((o, p)) if *o == op => p.clone(),
             _ => json!({}),
         };
-        crate::region_pick::toggle(&mut params, name);
+        crate::region_pick::apply(t, &mut params, name);
         self.dialog_draft = Some((op, params.clone()));
         cx.requests.push(ShellRequest::UpdateDialog {
             params,
@@ -1873,15 +1879,15 @@ impl PonceletWorkbench {
         // Régions d'un profil (R-902) : hachures des régions choisies et survolée.
         let region_target = self.region_target(cx);
         if let Some(sk) = region_target {
-            let picked = self
+            let params = self
                 .dialog_draft
                 .as_ref()
-                .map(|(_, p)| crate::region_pick::chosen(p))
+                .map(|(_, p)| p.clone())
                 .unwrap_or_default();
             scene.lines.extend(self.regions.lines(
                 cx.host.doc(),
                 sk,
-                &picked,
+                &params,
                 rgba(cx.theme.palette.success),
                 rgba(cx.theme.palette.accent),
             ));
@@ -1935,7 +1941,7 @@ impl PonceletWorkbench {
             && region_target.is_some_and(|sk| {
                 let at = out.response.interact_pointer_pos().map(local);
                 at.and_then(|(sx, sy)| self.regions.at(cx.host.doc(), sk, &out.frame, sx, sy))
-                    .is_some_and(|name| self.toggle_region(cx, &name))
+                    .is_some_and(|name| self.toggle_region(cx, sk, &name))
             });
         let wants_points = self.wants_sketch_points(cx);
         let hovered_point = out.response.hover_pos().and_then(|p| {

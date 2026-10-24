@@ -53,6 +53,7 @@ pub fn is_design_kind(kind: &str) -> bool {
     kind == EXTRUDE_KIND
         || kind == REVOLVE_KIND
         || kind == crate::import::IMPORT_KIND
+        || crate::sweep::is_sweep_kind(kind)
         || always_modifies(kind)
 }
 
@@ -922,7 +923,7 @@ pub(crate) fn same_volume(a: f64, b: f64) -> bool {
 /// Fails when a cut left its target unchanged (R-008): the tool does not reach the body,
 /// e.g. a pocket extruded away from the face it is sketched on. A feature with no effect
 /// must not be reported as a success.
-fn check_material_removed(
+pub(crate) fn check_material_removed(
     before: &kernel_api::MassProperties,
     after: &kernel_api::MassProperties,
     feature: &str,
@@ -1057,7 +1058,16 @@ impl Engine {
         let target = target_input(ctx, o, operation)?;
         let tool = match o.kind.as_str() {
             EXTRUDE_KIND => extrude_tool(self, ctx, o, &frame, &sketch, target.as_ref(), depth)?,
-            REVOLVE_KIND => revolve_tool(ctx, o, &sketch)?,
+            REVOLVE_KIND => {
+                let mut t = revolve_tool(ctx, o, &sketch)?;
+                // Axe sur une arête droite d'un corps (revue doc 19, R-903).
+                if let (Some(w), Tool::Revolve { axis, .. }) =
+                    (crate::revolve_axis::edge_axis(self, ctx, o, depth)?, &mut t)
+                {
+                    *axis = RevolveAxis::World(w);
+                }
+                t
+            }
             other => return Err(format!("`{other}` is not a design feature").into()),
         };
         let material = material_of(ctx, o, target.as_ref())?;
@@ -1206,6 +1216,10 @@ impl Engine {
         }
         if crate::dressup::is_dressup_kind(&o.kind) {
             return self.evaluate_dressup(ctx, o, depth);
+        }
+        // Balayage et lissage (revue doc 19, R-903).
+        if crate::sweep::is_sweep_kind(&o.kind) {
+            return self.evaluate_sweep(ctx, o, depth);
         }
         if o.kind == crate::thread_feature::THREAD_KIND {
             return self.evaluate_thread(ctx, o, depth);

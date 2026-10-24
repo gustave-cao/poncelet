@@ -91,6 +91,17 @@ pub const PROFILE_REGION_LOST: &str = "profile.region_lost";
 /// Issue: the sketch curves cross or branch, but they bound closed regions: choose
 /// them with `regions`. Params: `regions` (names), `count`.
 pub const PROFILE_REGIONS_AVAILABLE: &str = "profile.regions_available";
+/// The edge chosen as revolution axis is not straight. Params: `edge`.
+pub const REVOLVE_AXIS_NOT_STRAIGHT: &str = "revolve.axis_not_straight";
+/// The path of a sweep is not one chain of lines and arcs. Params: `path`, `reason`
+/// (`empty`, `branching`, `disconnected`, `same_sketch`).
+pub const SWEEP_PATH_INVALID: &str = "sweep.path_invalid";
+/// The path of a sweep has a corner (two curves not tangent). Params: `path`, `at`
+/// (`[x, y]` mm, path sketch), `entities`.
+pub const SWEEP_NOT_TANGENT: &str = "sweep.not_tangent";
+/// A loft section is unusable. Params: `reason` (`count`: fewer than two sections,
+/// param `count`; `several_loops`; `holes`), `section` (sketch name) when relevant.
+pub const LOFT_SECTION_INVALID: &str = "loft.section_invalid";
 
 // --- Notes de suppression (`design.remove`, champ `reasons` de chaque impact) : ce qui
 // arrive à un objet quand on en supprime un autre. Ce ne sont pas des erreurs ; elles

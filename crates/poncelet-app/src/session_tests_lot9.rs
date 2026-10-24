@@ -276,3 +276,192 @@ fn r902_regions_are_picked_by_clicks_in_the_view_and_extruded() {
         "only the left region is extruded: {b:?}"
     );
 }
+
+fn host_with(steps: &[(&str, serde_json::Value)]) -> DocumentHost {
+    let mut h = crate::demo::new_host(gustave_document::Document::new("t"));
+    for (op, p) in steps {
+        h.execute(op, p.clone(), ExecOptions::default())
+            .unwrap_or_else(|e| panic!("{op}: {e}"));
+    }
+    h
+}
+
+fn apply_and_close(app: &mut App) {
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    let undo = app.shell.host().doc().undo_depth();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(app));
+    assert_eq!(
+        app.shell.host().doc().undo_depth(),
+        undo + 1,
+        "one undo step"
+    );
+}
+
+#[test]
+fn r903_revolution_axis_picked_on_a_sketch_line() {
+    let mut app = App::new(host_with(&[
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "S", "corner": [10, 0], "width": "10 mm", "height": "10 mm"}),
+        ),
+        (
+            "sketch.add_line",
+            json!({"sketch": "S", "start": [0, -5], "end": [0, 20], "construction": true}),
+        ),
+    ]));
+    app.shell.run_entry(&app.ctx.clone(), "design.revolve");
+    app.frame(Vec::new());
+    app.shell.update_dialog(&json!({"profile": "S"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert_eq!(app.wb().active_field(), Some("axis"));
+    let on_line = app.screen_of(Vec3::new(0.0, 15.0, 0.0));
+    app.click(on_line);
+    app.frame(Vec::new());
+    let axis = dialog_params(&app)["axis"].clone();
+    assert!(
+        axis.as_str().is_some_and(|a| a.starts_with('E')),
+        "{}",
+        dialog_params(&app)
+    );
+    apply_and_close(&mut app);
+    let b = app.wb().bodies()[0].mesh.bounds();
+    assert!(
+        (b.min.x + 20.0).abs() < 0.05 && (b.max.z - 20.0).abs() < 0.05,
+        "revolved about the line x = 0: {b:?}"
+    );
+}
+
+#[test]
+fn r903_revolution_axis_picked_on_a_body_edge() {
+    let mut app = App::new(host_with(&[
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "S", "corner": [0, 0], "width": "60 mm", "height": "40 mm"}),
+        ),
+        (
+            "design.extrude",
+            json!({"profile": "S", "distance": "20 mm", "name": "Bloc"}),
+        ),
+        (
+            "design.sketch.create",
+            json!({"name": "Sec", "plane": "XZ"}),
+        ),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "Sec", "corner": [10, -30], "width": "10 mm", "height": "10 mm"}),
+        ),
+    ]));
+    // Arête du haut, le long de X (y = 0, z = 20) ; celle du bas est sous l'axe X de
+    // construction, qui serait pris en premier.
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let edge = (0..mesh.edges.len() as u32)
+        .find(|&e| {
+            let pts = &mesh.edges[e as usize].points;
+            pts.len() >= 2
+                && pts
+                    .iter()
+                    .all(|p| p[1].abs() < 1e-4 && (p[2] - 20.0).abs() < 1e-4)
+                && pts.iter().any(|p| p[0] > 50.0)
+        })
+        .expect("top edge along X");
+    app.shell.run_entry(&app.ctx.clone(), "design.revolve");
+    app.frame(Vec::new());
+    app.shell
+        .update_dialog(&json!({"profile": "Sec", "operation": "new"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let spots: Vec<Vec3> = (0..30)
+        .map(|i| Vec3::new(30.0 + f64::from(i), 0.0, 20.0))
+        .collect();
+    let at = app
+        .find_spot(&spots, Element::Edge(edge))
+        .expect("visible edge");
+    app.click(at);
+    app.frame(Vec::new());
+    let params = dialog_params(&app);
+    assert!(
+        params["axis_edge"].as_str().is_some(),
+        "{params} {:?} {:?}",
+        app.wb().active_field(),
+        app.wb().picks()
+    );
+    assert_eq!(params["axis_body"], "Bloc");
+    apply_and_close(&mut app);
+    let ring = app
+        .wb()
+        .bodies()
+        .iter()
+        .find(|b| b.name != "Bloc")
+        .expect("new body")
+        .mesh
+        .bounds();
+    assert!(
+        (ring.min.y + 50.0).abs() < 0.05 && (ring.max.z - 70.0).abs() < 0.05,
+        "ring about the edge: {ring:?}"
+    );
+}
+
+#[test]
+fn r903_sweep_and_loft_dialogs_build_their_solids() {
+    let mut app = App::new(host_with(&[
+        (
+            "design.sketch.create",
+            json!({"name": "Sec", "plane": "XZ"}),
+        ),
+        (
+            "sketch.add_circle",
+            json!({"sketch": "Sec", "center": [0, 0], "radius": 2}),
+        ),
+        ("sketch.create", json!({"name": "Path"})),
+        (
+            "sketch.add_line",
+            json!({"sketch": "Path", "start": [0, 0], "end": [0, 30]}),
+        ),
+        (
+            "sketch.add_arc",
+            json!({"sketch": "Path", "center": [-20, 30], "start": [0, 30], "end": [-20, 50]}),
+        ),
+        ("sketch.create", json!({"name": "Base"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "Base", "corner": [40, -10], "width": "20 mm", "height": "20 mm"}),
+        ),
+        (
+            "design.sketch.create",
+            json!({"name": "Top", "plane": "XY", "plane_offset": "10 mm"}),
+        ),
+        (
+            "sketch.add_circle",
+            json!({"sketch": "Top", "center": [50, 0], "radius": 5}),
+        ),
+    ]));
+    // Entrées de la barre et de la palette, en français.
+    let items = app.shell.palette_entries(&app.ctx);
+    for t in ["Balayage", "Lissage", "Mesurer"] {
+        assert!(items.iter().any(|i| i.title == t), "{t} in the palette");
+    }
+    app.shell.run_entry(&app.ctx.clone(), "design.sweep");
+    app.frame(Vec::new());
+    assert_eq!(app.shell.dialog().expect("d").op_id(), "design.sweep");
+    app.shell
+        .update_dialog(&json!({"profile": "Sec", "path": "Path"}), true);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    apply_and_close(&mut app);
+    assert_eq!(app.wb().bodies().len(), 1);
+    app.shell.run_entry(&app.ctx.clone(), "design.loft");
+    app.frame(Vec::new());
+    app.shell
+        .update_dialog(&json!({"sections": ["Base", "Top"]}), true);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    apply_and_close(&mut app);
+    assert_eq!(app.wb().bodies().len(), 2);
+}

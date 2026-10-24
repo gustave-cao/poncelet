@@ -6,6 +6,10 @@
 //! un clic l'ajoute à la liste `regions` du dialogue ou l'en retire. Les régions déjà
 //! choisies restent hachurées dans la couleur de sélection. L'arrangement est gardé tant
 //! que la sortie de l'esquisse ne change pas.
+//!
+//! Même mécanique pour l'axe d'une révolution (R-903) : champ « Axe » actif, la ligne de
+//! l'esquisse du profil la plus proche du curseur (6 px, lignes de construction
+//! comprises) est surlignée ; un clic la prend comme axe (`axis = "E<id>"`).
 
 use gustave_document::{Document, ObjectId};
 use gustave_viewport::{SceneLine, Vec3, ViewFrame};
@@ -15,7 +19,19 @@ use serde_json::Value as Json;
 use std::sync::Arc;
 
 /// Operations whose dialog has a « Regions » field.
-pub const REGION_OPS: &[&str] = &["design.extrude", "design.revolve"];
+pub const REGION_OPS: &[&str] = &["design.extrude", "design.revolve", "design.sweep"];
+
+/// Distance (pixels) under which a sketch line is picked as revolution axis.
+const LINE_PX: f64 = 6.0;
+
+/// What a click in the view gives to the open dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickTarget {
+    /// A region of the profile sketch (field `regions`).
+    Regions(ObjectId),
+    /// A line of the profile sketch as revolution axis (field `axis`).
+    AxisLine(ObjectId),
+}
 
 /// Arrangement cache and hovered region.
 #[derive(Default)]
@@ -27,12 +43,50 @@ pub struct RegionPicker {
 
 /// Sketch whose regions the dialog `op` / `params` picks, when its field `regions` is
 /// active.
-pub fn target(doc: &Document, op: &str, field: Option<&str>, params: &Json) -> Option<ObjectId> {
-    if !REGION_OPS.contains(&op) || field != Some("regions") {
-        return None;
-    }
+pub fn target(doc: &Document, op: &str, field: Option<&str>, params: &Json) -> Option<PickTarget> {
     let name = params.get("profile").and_then(Json::as_str)?;
-    doc.by_name(name).map(|o| o.id)
+    let sk = doc.by_name(name).map(|o| o.id)?;
+    match field {
+        Some("regions") if REGION_OPS.contains(&op) => Some(PickTarget::Regions(sk)),
+        Some("axis") if op == "design.revolve" => Some(PickTarget::AxisLine(sk)),
+        _ => None,
+    }
+}
+
+/// Applies a click on `name` (region name, or `E<id>` line) to the dialog parameters.
+pub fn apply(t: PickTarget, params: &mut Json, name: &str) {
+    match t {
+        PickTarget::Regions(_) => toggle(params, name),
+        PickTarget::AxisLine(_) => {
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("axis".into(), Json::String(name.to_string()));
+                obj.remove("axis_edge");
+                obj.remove("axis_body");
+            }
+        }
+    }
+}
+
+/// Lines of the solved sketch `sketch` (construction included): `(id, a, b)` in sketch
+/// coordinates.
+fn sketch_lines(doc: &Document, sketch: ObjectId) -> Vec<(u32, [f64; 2], [f64; 2])> {
+    use gustave_document::Value;
+    use gustave_sketch::{EntityKind, LineId};
+    let solved: gustave_sketch::Sketch = match doc.outputs(sketch).and_then(|o| o.get("solved")) {
+        Some(Value::Json(j)) => match serde_json::from_value(j.clone()) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    solved
+        .entities()
+        .filter(|(_, e)| matches!(e.kind, EntityKind::Line { .. }))
+        .filter_map(|(id, _)| {
+            let (a, b) = solved.line(LineId(id)).ok()?;
+            Some((id.0, [a.x, a.y], [b.x, b.y]))
+        })
+        .collect()
 }
 
 /// Names of the regions chosen in the dialog parameters.
@@ -139,15 +193,19 @@ impl RegionPicker {
         Some(a)
     }
 
-    /// Region of `sketch` under the screen point (`sx`, `sy`) of the view.
+    /// Region (or axis line `E<id>`) of the target under the screen point (`sx`, `sy`).
     pub fn at(
         &mut self,
         doc: &Document,
-        sketch: ObjectId,
+        t: PickTarget,
         view: &ViewFrame,
         sx: f64,
         sy: f64,
     ) -> Option<String> {
+        let sketch = match t {
+            PickTarget::Regions(sk) => sk,
+            PickTarget::AxisLine(sk) => return line_at(doc, sk, view, sx, sy),
+        };
         let arr = self.arrangement(doc, sketch)?;
         let (f, _) = crate::model::sketch_placement(doc, sketch);
         let ray = view.ray(sx, sy);
@@ -169,11 +227,40 @@ impl RegionPicker {
     pub fn lines(
         &mut self,
         doc: &Document,
-        sketch: ObjectId,
-        picked: &[String],
+        t: PickTarget,
+        params: &Json,
         chosen_color: [u8; 4],
         hover_color: [u8; 4],
     ) -> Vec<SceneLine> {
+        let sketch = match t {
+            PickTarget::Regions(sk) => sk,
+            PickTarget::AxisLine(sk) => {
+                let (f, _) = crate::model::sketch_placement(doc, sk);
+                let current = params
+                    .get("axis")
+                    .and_then(Json::as_str)
+                    .map(|a| a.trim().trim_start_matches(['E', 'e']).to_string());
+                return sketch_lines(doc, sk)
+                    .into_iter()
+                    .filter_map(|(id, a, b)| {
+                        let name = format!("E{id}");
+                        let color = if self.hover.as_deref() == Some(name.as_str()) {
+                            hover_color
+                        } else if current.as_deref() == Some(id.to_string().as_str()) {
+                            chosen_color
+                        } else {
+                            return None;
+                        };
+                        Some(SceneLine {
+                            points: vec![to3(&f, a), to3(&f, b)],
+                            color,
+                            on_top: true,
+                        })
+                    })
+                    .collect();
+            }
+        };
+        let picked = chosen(params);
         let Some(arr) = self.arrangement(doc, sketch) else {
             return Vec::new();
         };
@@ -200,6 +287,29 @@ impl RegionPicker {
         }
         out
     }
+}
+
+/// Line of `sketch` nearest the screen point (`sx`, `sy`) within [`LINE_PX`]: `E<id>`.
+fn line_at(doc: &Document, sketch: ObjectId, view: &ViewFrame, sx: f64, sy: f64) -> Option<String> {
+    let (f, _) = crate::model::sketch_placement(doc, sketch);
+    let mut best: Option<(f64, u32)> = None;
+    for (id, a, b) in sketch_lines(doc, sketch) {
+        let (Some(p), Some(q)) = (view.project(to3(&f, a)), view.project(to3(&f, b))) else {
+            continue;
+        };
+        let (dx, dy) = (q.x - p.x, q.y - p.y);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 {
+            (((sx - p.x) * dx + (sy - p.y) * dy) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let d = (sx - (p.x + t * dx)).hypot(sy - (p.y + t * dy));
+        if d <= LINE_PX && best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, id));
+        }
+    }
+    best.map(|(_, id)| format!("E{id}"))
 }
 
 #[cfg(test)]

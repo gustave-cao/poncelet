@@ -108,7 +108,11 @@ struct Region {
 /// Curve of half-edge `h` in its traversal direction.
 fn half_curve(pieces: &[Piece], h: usize) -> Curve2 {
     let c = &pieces[h / 2].curve;
-    if h.is_multiple_of(2) { c.clone() } else { c.reversed() }
+    if h.is_multiple_of(2) {
+        c.clone()
+    } else {
+        c.reversed()
+    }
 }
 
 /// Unit tangent at the start of a curve and its signed curvature (left = positive).

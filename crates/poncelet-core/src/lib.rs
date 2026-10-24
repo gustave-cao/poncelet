@@ -48,9 +48,11 @@ pub mod placement;
 mod profile;
 pub mod rebuild;
 pub mod regions;
+mod revolve_axis;
 mod sketch_ops;
 pub mod sketch_place;
 pub mod sketch_refs;
+pub mod sweep;
 pub mod thread_feature;
 mod thread_ops;
 pub mod threads;
@@ -124,6 +126,9 @@ pub fn features() -> gustave_document::FeatureRegistry {
         PATTERN_KIND,
         MIRROR_KIND,
         thread_feature::THREAD_KIND,
+        // Revue doc 19, lot 9 : balayage et lissage.
+        sweep::SWEEP_KIND,
+        sweep::LOFT_KIND,
     ] {
         f.register(BodyOpFeature::global(kind));
     }

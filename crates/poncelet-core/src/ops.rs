@@ -342,6 +342,13 @@ struct RevolveOpParams {
     /// Material of a new body.
     #[serde(default)]
     material: Option<String>,
+    /// Axis on a straight edge of a body instead of `axis` (persistent edge name, see
+    /// design.edge.list); the axis follows the edge when the body changes.
+    #[serde(default)]
+    axis_edge: Option<String>,
+    /// Body holding `axis_edge` (default: the latest body).
+    #[serde(default)]
+    axis_body: Option<String>,
     /// Regions of the sketch to use (names from design.profile.regions; several are
     /// merged); default: every closed loop of the sketch.
     #[serde(default)]
@@ -1274,6 +1281,7 @@ pub fn register_design_ops(r: &mut Registry) {
     // Revue doc 19, lot 9 : mesure, régions, balayage, lissage.
     crate::measure::register(r);
     crate::regions::register(r);
+    crate::sweep::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",
@@ -1375,6 +1383,12 @@ pub fn register_design_ops(r: &mut Registry) {
                 Some(_) => {
                     return Err(fail("`axis` must be `X`, `Y` or a sketch line id"));
                 }
+            }
+            if let Some(e) = &p.axis_edge {
+                let tip =
+                    crate::feature_ops::target_tip(s, p.axis_body.as_deref(), "revolution axis")?;
+                let built = shape(s, tip)?;
+                o = crate::revolve_axis::edge_props(o, tip, &built, e)?;
             }
             if let Some(a) = &p.angle {
                 o = o.with("angle", expr_value(a, "angle", "deg")?);
