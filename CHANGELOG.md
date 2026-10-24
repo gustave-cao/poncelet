@@ -6,6 +6,38 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, vague de contrôle, lot A (régressions et bloquants)
+
+Changements de Poncelet et du socle `gustave-ui` (qui n'a pas de journal propre).
+
+- **Modifier un filetage** (R-1101) : la face enregistrée en liste d'un élément se relit
+  comme un nom (préremplissage des dialogues de modification, sélecteur d'élément, mesure
+  de la face) ; en modification, la face est mesurée sur le solide d'entrée du filetage
+  (elle n'existe plus dans le solide final après la mise aux cotes) : « Face mesurée »,
+  « Filetages proposés » et la case de mise aux cotes reviennent, Valider est actif. Un
+  clic sur une face produite par la fonction modifiée reprend sa face d'entrée.
+- **Défauts décimaux des formulaires** (R-1102) : un formulaire incomplet donne ses
+  valeurs typées comme la validation les lit (`FormModel::draft_json`) : « 0,01 » reste le
+  nombre 0,01, plus jamais la chaîne `"0,01"` (import STL / OBJ bloqué). Un champ refusé
+  que le dialogue dédié ne dessine pas apparaît sous lui, « À corriger », et se corrige
+  sur place. La tolérance des surfaces courbes, masquée pour un maillage, quitte les
+  paramètres.
+- **Prise d'arête** (R-1103, régression de R-203) : en perspective, le test de visibilité
+  d'une arête utilise le point 3D exact sous le curseur (intersection du rayon et de
+  l'arête) au lieu du point interpolé à l'écran : les arêtes intérieures entre deux faces
+  visibles se prennent et se pré-surlignent de nouveau, en filtres Tout et Arêtes. Les
+  arêtes et faces retenues par le dialogue ouvert (chanfrein au rectangle…) restent
+  surlignées.
+- **Esquisses hors XY** (R-1104) : une esquisse libre est dessinée dans la vue 3D sur son
+  propre support (plan, face, plan de construction), plus à plat sur XY.
+- **Échap sur « Abandonner … ? »** (R-1105) : vaut « Continuer » ; le dialogue de dessous
+  ne lit plus Entrée ni Échap tant que la question est posée.
+- **Bulle de cote** (R-1106, régression de R-113) : la valeur calculée ou l'erreur du champ
+  passe sous la rangée « Valeur de la cote », repliée à la largeur de la bulle, et la
+  bulle reste dans le canevas.
+- **Cote de référence puis Entrée** (R-1107) : le focus revient au champ après un clic sur
+  la case, et Entrée est lue au niveau de la bulle.
+
 ### Revue doc 19, lot 9 (nouvelles fonctions)
 
 Changements de Poncelet, du socle `gustave-ui` et du noyau `kernel-mesh` (qui n'ont pas
