@@ -244,6 +244,8 @@ fn a_blind_hole_has_a_default_depth() {
     open(&mut app, "design.hole");
     let p = app.shell.dialog().expect("hole").draft_params();
     assert_eq!(p["depth"], "12 mm", "{p}");
+    // R-304 : face obligatoire manquante → Valider refusé.
+    assert!(app.shell.dialog().expect("hole").blocked().is_some());
 }
 
 #[test]
