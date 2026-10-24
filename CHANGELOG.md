@@ -8,6 +8,16 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ### Ajouté
 
+- **Filetages : proposition, mise aux cotes, filetage personnalisé** (doc 19, lot 10 ;
+  ADR 0020). `design.thread.suggest` (lecture) mesure une face et classe les filetages
+  par écart (arbre Ø11 → M10 avec enlèvement, trou Ø8,5 → M10, cône 1:16 → R / Rc / NPT) ;
+  le dialogue préremplit la désignation et liste les candidats. `design.thread` accepte
+  `sizing` (faux par défaut) : la face est ramenée aux cotes du filetage (tournage,
+  ajout de matière, alésage, rebouchage) en une seule étape, sortie `face_sizing` et
+  résumé dans le dialogue. `standard: custom` (`major_diameter`, `pitch` / `tpi`,
+  `flank_angle`, `taper`, `depth`, `base`) décrit un filetage hors tables (désignation
+  `Ø10x1.1`, signalé par le contrôle de pièce) ; famille « Personnalisé » et section
+  « Dimensions » dans le dialogue.
 - **Pilote de scénarios d'interface** (`poncelet --script scenario.toml`) : étapes TOML
   injectant de vrais événements egui (clics, glisser, molette, touches, texte, clic sur
   un widget désigné par son nom accessible), attente du calcul, captures PNG et vidages

@@ -284,6 +284,10 @@ pub enum Family {
     Rp,
     /// American national pipe taper thread (ASME B1.20.1).
     Npt,
+    /// Custom thread: diameter, pitch, flank angle, taper and depth chosen by the user
+    /// (no table, no normative check; see [`crate::threads::custom`]). Not in
+    /// [`FAMILIES`].
+    Custom,
 }
 
 /// Every family, in table order.
@@ -327,6 +331,7 @@ impl Family {
             Family::Rc => "rc",
             Family::Rp => "rp",
             Family::Npt => "npt",
+            Family::Custom => "custom",
         }
     }
 
@@ -347,6 +352,7 @@ impl Family {
             "rc" => Family::Rc,
             "rp" | "ps" | "jis-ps" => Family::Rp,
             "npt" | "nptf" => Family::Npt,
+            "custom" | "special" | "personnalise" | "personnalisé" => Family::Custom,
             _ => return None,
         })
     }
@@ -359,6 +365,7 @@ impl Family {
             Family::G => "ISO 228-1",
             Family::R | Family::Rc | Family::Rp => "ISO 7-1",
             Family::Npt => "ASME B1.20.1",
+            Family::Custom => "custom (no standard)",
         }
     }
 
@@ -375,6 +382,7 @@ impl Family {
             Family::Rc => "Taper internal pipe thread Rc (ISO 7-1)",
             Family::Rp => "Parallel internal pipe thread Rp (ISO 7-1)",
             Family::Npt => "American pipe taper thread NPT",
+            Family::Custom => "Custom thread",
         }
     }
 
@@ -394,30 +402,37 @@ impl Family {
             Family::Rc => &["JIS B 0203 (Rc, formerly PT)", "GB/T 7306.2"],
             Family::Rp => &["JIS B 0203 (Rp, formerly PS)", "GB/T 7306.1"],
             Family::Npt => &["GB/T 12716 (NPT)", "JIS B 0203 does not cover NPT"],
+            Family::Custom => &[],
         }
     }
 
-    /// Basic profile.
+    /// Basic profile (a custom thread has its own flank angle and depth: use the
+    /// methods of [`crate::threads::ThreadSpec`], which follow it).
     pub fn form(self) -> Form {
         match self {
             Family::MetricCoarse
             | Family::MetricFine
             | Family::Unc
             | Family::Unf
-            | Family::Unef => Form::Iso60,
+            | Family::Unef
+            | Family::Custom => Form::Iso60,
             Family::G | Family::R | Family::Rc | Family::Rp => Form::Whitworth55,
             Family::Npt => Form::Npt60,
         }
     }
 
-    /// `true` for tapered (1:16) families.
+    /// `true` for tapered (1:16) families (a custom thread may be tapered on its own:
+    /// see `ThreadSpec::taper`).
     pub fn tapered(self) -> bool {
         matches!(self, Family::R | Family::Rc | Family::Npt)
     }
 
     /// `true` for families specified in threads per inch.
     pub fn inch(self) -> bool {
-        !matches!(self, Family::MetricCoarse | Family::MetricFine)
+        !matches!(
+            self,
+            Family::MetricCoarse | Family::MetricFine | Family::Custom
+        )
     }
 
     /// Whether the family exists as an internal (`true`) / external (`false`) thread.
@@ -463,6 +478,7 @@ impl Family {
             Family::G => crate::threads::pipe::G_TABLE,
             Family::R | Family::Rc | Family::Rp => crate::threads::pipe::ISO7_TABLE,
             Family::Npt => crate::threads::npt::TABLE,
+            Family::Custom => crate::threads::custom::TABLE,
         }
     }
 }

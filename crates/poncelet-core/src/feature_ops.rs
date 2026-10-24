@@ -431,6 +431,7 @@ pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCr
             "thread_check",
             "gauge_plane",
             "face_measure",
+            "face_sizing",
             "thread_axis",
             "instances",
             "volume",

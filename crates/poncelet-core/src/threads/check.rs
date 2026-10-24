@@ -72,7 +72,7 @@ pub fn accepted_diameters(spec: &ThreadSpec, internal: bool, class: &str) -> Vec
         // Petit bout du mâle : jauge − L1/16 ; entrée du taraudage : diamètre de jauge.
         let span = (t.gauge_length_mm + t.gauge_tolerance_mm) * t.ratio;
         if internal {
-            let minor = t.gauge_major_mm - spec.family.form().major_to_minor(spec.pitch_mm);
+            let minor = t.gauge_major_mm - spec.major_to_minor();
             out.push((minor - span, t.gauge_major_mm + span));
         } else {
             out.push((t.gauge_major_mm - 2.0 * span, t.gauge_major_mm + span));
@@ -186,8 +186,24 @@ pub fn check_thread(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> 
             ),
         ));
     }
-    // Statut de la table.
+    // Statut de la table (un filetage personnalisé n'a pas de table : signalé).
+    if fam == Family::Custom {
+        out.push(issue(
+            Severity::Info,
+            "custom",
+            format!(
+                "`{}`: custom thread{}, no normative check",
+                t.designation,
+                spec.custom
+                    .as_ref()
+                    .and_then(|c| c.base.as_deref())
+                    .map(|b| format!(" (derived from {b})"))
+                    .unwrap_or_default()
+            ),
+        ));
+    }
     match spec.status {
+        _ if fam == Family::Custom => {}
         Status::Draft => out.push(issue(
             Severity::Warning,
             "table_status",
@@ -227,8 +243,9 @@ pub fn check_thread(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> 
                     Severity::Error,
                     "taper",
                     format!(
-                        "`{}` needs a 1:16 taper on the diameter; the face has {}",
+                        "`{}` needs a {} taper on the diameter; the face has {}",
                         t.designation,
+                        super::custom::taper_text(tp.ratio),
                         describe_taper(face.taper)
                     ),
                 ));
@@ -249,8 +266,8 @@ pub fn check_thread(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> 
         }
     }
     // Diamètre.
-    if !diameter_fits(spec, internal, &t.tolerance_class, face.diameter_mm, tol) {
-        let zones: Vec<String> = accepted_diameters(spec, internal, &t.tolerance_class)
+    if !diameter_fits(&spec, internal, &t.tolerance_class, face.diameter_mm, tol) {
+        let zones: Vec<String> = accepted_diameters(&spec, internal, &t.tolerance_class)
             .iter()
             .map(|(a, b)| {
                 if (a - b).abs() < 1e-9 {
@@ -260,7 +277,7 @@ pub fn check_thread(t: &Thread, face: Option<&FaceMeasure>) -> Vec<ThreadIssue> 
                 }
             })
             .collect();
-        let c: Vec<String> = candidates(face.diameter_mm, internal, fam.tapered(), tol)
+        let c: Vec<String> = candidates(face.diameter_mm, internal, spec.taper.is_some(), tol)
             .iter()
             .take(3)
             .map(|s| s.row_name())
@@ -465,6 +482,12 @@ pub fn pair_families(ext: Family, int: Family) -> Pairing {
             Warning,
             false,
             "G external into an ISO 7 internal thread: not a standard pressure-tight pairing",
+        ),
+        (Family::Custom, _) | (_, Family::Custom) => pair(
+            Warning,
+            false,
+            "custom thread: no standard pairing, check the profiles (angle, depth, taper) \
+             yourself",
         ),
         (e, i) if e == i => pair(Ok, false, "same thread family"),
         (Family::Unc | Family::Unf | Family::Unef, Family::Unc | Family::Unf | Family::Unef)

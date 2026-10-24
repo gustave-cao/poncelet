@@ -201,6 +201,7 @@ fn spec(row: &Row) -> ThreadSpec {
         tap_drill_mm: 0.0,
         tap_drill_practice: "",
         taper: None,
+        custom: None,
         // Recoupé : deux éditeurs indépendants (American Fastener et Engineers Edge).
         status: if lim.contains(&"ee-un") && lim.iter().any(|x| x.starts_with("af-")) {
             Status::CrossChecked

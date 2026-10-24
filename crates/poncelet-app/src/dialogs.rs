@@ -19,6 +19,12 @@
 //! désignations vient des tables de `design.thread.sizes` (`poncelet_core::thread_sizes`),
 //! filtrée par famille et par le diamètre mesuré (zones de diamètre acceptées par le
 //! cœur). La famille n'est pas un paramètre : elle se déduit de la désignation.
+//! Doc 19, lot 10 : à l'ouverture et au changement de face, la désignation est
+//! préremplie par la meilleure proposition (`poncelet_core::threads::suggest`, celle de
+//! `design.thread.suggest`), liste des candidats classés avec l'écart ; l'option « Mettre
+//! la face aux cotes du filetage » (`sizing`) suit le besoin quand la désignation change
+//! et affiche le résumé (Ø avant → après, volume) ; la famille « Personnalisé » et la
+//! section « Dimensions » décrivent un filetage hors tables (ADR-0020).
 //!
 //! Disposition (doc 17 E-41 / E-42) : sélections en tête, sous forme de boîtes remplies
 //! par les clics dans la vue (la boîte active est surlignée ; un clic sur une boîte
@@ -74,6 +80,8 @@ pub struct ThreadFace {
     pub internal: bool,
     /// Taper on the diameter (0 for a cylinder, 1/16 for a pipe taper).
     pub taper: f64,
+    /// Axial length of the face (mm).
+    pub length_mm: f64,
 }
 
 impl ThreadFace {
@@ -83,6 +91,7 @@ impl ThreadFace {
             diameter_mm: 2.0 * g.radius(0.5 * (g.s_min + g.s_max)),
             internal: g.internal,
             taper: 2.0 * g.k.abs(),
+            length_mm: g.s_max - g.s_min,
         }
     }
 
@@ -1507,6 +1516,7 @@ pub fn family_label(f: Family) -> &'static str {
         Family::Rc => Msg::FamilyRc,
         Family::Rp => Msg::FamilyRp,
         Family::Npt => Msg::FamilyNpt,
+        Family::Custom => Msg::FamilyCustom,
     }
     .text()
 }
@@ -1576,7 +1586,24 @@ pub fn family_and_size(
     internal: Option<bool>,
     face: Option<&ThreadFace>,
 ) -> bool {
+    family_and_size_with(ui, params, id, key, internal, face, false)
+}
+
+/// [`family_and_size`]; with `thread` (thread dialog) the families end with « Custom »
+/// (`standard = "custom"`, dimensions in the « Dimensions » section) and, when the face
+/// is brought to size (`sizing`), every size of the family is listed.
+fn family_and_size_with(
+    ui: &mut Ui,
+    params: &mut Json,
+    id: &str,
+    key: &str,
+    internal: Option<bool>,
+    face: Option<&ThreadFace>,
+    thread: bool,
+) -> bool {
     let sizes = thread_sizes();
+    let custom = thread && is_custom_thread(params);
+    let all_rows = thread && params.get("sizing").and_then(Json::as_bool) == Some(true);
     let mut families: Vec<Family> = FAMILIES
         .iter()
         .copied()
@@ -1602,6 +1629,7 @@ pub fn family_and_size(
     let fitting = |f: Family| -> Vec<&poncelet_core::SizeRow> {
         let rows = rows_of(f);
         match face {
+            Some(_) if all_rows => rows,
             Some(face) => rows
                 .into_iter()
                 .filter(|r| row_fits(&r.row, face))
@@ -1609,8 +1637,12 @@ pub fn family_and_size(
             None => rows,
         }
     };
+    if thread {
+        families.push(Family::Custom);
+    }
     let current = text_of(params, key);
-    let family = family_of_designation(&current)
+    let family = (if custom { Some(Family::Custom) } else { None })
+        .or_else(|| family_of_designation(&current))
         .filter(|f| families.contains(f))
         .or_else(|| {
             // Première famille qui a une taille adaptée à la face.
@@ -1634,7 +1666,60 @@ pub fn family_and_size(
         }
     });
     let family = match chosen.filter(|f| *f != family) {
+        Some(Family::Custom) => {
+            // Personnalisé : part de la taille choisie (ou du Ø mesuré).
+            let spec = poncelet_core::threads::parse_designation(&current)
+                .ok()
+                .map(|d| d.spec.clone());
+            let (major, pitch, tpi, angle, taper) = match &spec {
+                Some(s) => {
+                    let major = match s.taper {
+                        Some(t) if internal == Some(true) => t.gauge_major_mm,
+                        Some(t) => t.gauge_major_mm - t.gauge_length_mm * t.ratio,
+                        None => s.major_mm,
+                    };
+                    (
+                        major,
+                        s.pitch_mm,
+                        s.tpi,
+                        s.angle_deg(),
+                        s.taper
+                            .map(|t| poncelet_core::threads::custom::taper_text(t.ratio)),
+                    )
+                }
+                None => (face.map_or(10.0, |f| f.diameter_mm), 1.5, None, 60.0, None),
+            };
+            remove(params, key);
+            remove(params, "tolerance_class");
+            set(params, "standard", json!("custom"));
+            set(
+                params,
+                "major_diameter",
+                json!(format!("{} mm", fmt_mm(major))),
+            );
+            match tpi {
+                Some(n) => set(params, "tpi", json!(n)),
+                None => set(params, "pitch", json!(format!("{} mm", fmt_mm(pitch)))),
+            }
+            set(
+                params,
+                "flank_angle",
+                json!(format!("{} deg", fmt_mm(angle))),
+            );
+            if let Some(t) = taper {
+                set(params, "taper", json!(t));
+            }
+            if let Some(s) = &spec {
+                set(params, "base", json!(s.row_name()));
+            }
+            return true;
+        }
         Some(f) => {
+            if custom {
+                for k in CUSTOM_KEYS {
+                    remove(params, k);
+                }
+            }
             // Nouvelle famille : sa première taille adaptée (ou sa première taille).
             let first = fitting(f)
                 .first()
@@ -1648,6 +1733,9 @@ pub fn family_and_size(
         }
         None => family,
     };
+    if custom {
+        return changed;
+    }
     let mut rows = fitting(family);
     let none_fit = face.is_some() && rows.is_empty();
     if none_fit {
@@ -1715,10 +1803,443 @@ fn fmt_mm(v: f64) -> String {
     t.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// Signed millimetres: `+1`, `−0.2`.
+fn signed_mm(v: f64) -> String {
+    if v.abs() < 5e-4 {
+        "0".into()
+    } else if v > 0.0 {
+        format!("+{}", fmt_mm(v))
+    } else {
+        format!("−{}", fmt_mm(-v))
+    }
+}
+
+/// Properties of a custom thread (`standard = "custom"`), removed when the dialog goes
+/// back to a standard size.
+const CUSTOM_KEYS: &[&str] = &[
+    "standard",
+    "major_diameter",
+    "pitch",
+    "tpi",
+    "flank_angle",
+    "taper",
+    "depth",
+    "base",
+];
+
+/// `true` when the parameters describe a custom thread.
+pub fn is_custom_thread(params: &Json) -> bool {
+    Family::parse(&text_of(params, "standard")) == Some(Family::Custom)
+}
+
+/// Value of an expression field in base units (mm, rad), evaluated in the document.
+fn base_value(doc: &Document, params: &Json, key: &str) -> Option<(f64, bool)> {
+    match params.get(key)? {
+        Json::Number(n) => n.as_f64().map(|x| (x, false)),
+        Json::String(t) if !t.trim().is_empty() => {
+            let t = t.trim().strip_prefix('=').unwrap_or(t.trim());
+            if let Ok(x) = t.replace(',', ".").parse::<f64>() {
+                return Some((x, false));
+            }
+            let q = EvalContext::evaluate_in(doc, t).ok()?;
+            Some((
+                q.base_value(),
+                q.dimension() == gustave_units::Dimension::ANGLE,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Thread row described by the dialog: the designation (an `R` designation in a hole
+/// reads as Rp / Rc, as in the core), or the custom properties.
+pub fn dialog_spec(
+    doc: &Document,
+    params: &Json,
+    internal: bool,
+) -> Option<poncelet_core::threads::ThreadSpec> {
+    use poncelet_core::threads::{CustomInput, custom::parse_taper, custom_spec};
+    if is_custom_thread(params) {
+        let len = |k: &str| base_value(doc, params, k).map(|v| v.0);
+        let angle = base_value(doc, params, "flank_angle")
+            .map(|(x, is_angle)| if is_angle { x.to_degrees() } else { x });
+        let taper = match params.get("taper") {
+            Some(Json::String(t)) => parse_taper(t).ok().flatten(),
+            Some(Json::Number(n)) => n.as_f64().filter(|r| *r != 0.0),
+            _ => None,
+        };
+        return custom_spec(&CustomInput {
+            major_mm: len("major_diameter")?,
+            pitch_mm: if params.get("tpi").is_some_and(|v| !v.is_null()) {
+                None
+            } else {
+                len("pitch")
+            },
+            tpi: len("tpi"),
+            flank_angle_deg: angle,
+            taper_ratio: taper,
+            depth_mm: len("depth"),
+            base: None,
+        })
+        .ok();
+    }
+    let text = text_of(params, "designation");
+    if text.trim().is_empty() {
+        return None;
+    }
+    let d = if internal {
+        poncelet_core::threads::internal_designation(&text).ok()?.0
+    } else {
+        poncelet_core::threads::parse_designation(&text).ok()?
+    };
+    Some(d.spec.clone())
+}
+
+/// Sets a standard designation (leaving the custom properties) and the sizing option.
+fn set_designation(params: &mut Json, row: &str, sizing: bool) {
+    for k in CUSTOM_KEYS {
+        remove(params, k);
+    }
+    remove(params, "tolerance_class");
+    set(params, "designation", json!(row));
+    set(params, "sizing", json!(sizing));
+}
+
+/// Label of a suggestion in the list.
+fn suggestion_label(c: &poncelet_core::threads::suggest::ThreadSuggestion) -> String {
+    let dev = signed_mm(c.deviation_mm);
+    if c.fits {
+        Msg::ThreadSuggestFits.fmt(&[&c.designation, &dev])
+    } else if c.sizing.is_some() {
+        Msg::ThreadSuggestSizing.fmt(&[&c.designation, &dev])
+    } else {
+        Msg::ThreadSuggestOff.fmt(&[&c.designation, &dev])
+    }
+}
+
+/// Automatic choice of the thread (doc 19 R-1001): at the opening and when the face
+/// changes, the best candidate of `design.thread.suggest` fills the designation (and the
+/// sizing option); when the designation changes, the sizing option follows the need.
+/// Then the ranked list, to pick another candidate. Never a lock: every field stays
+/// editable.
+fn thread_suggestions(
+    ui: &mut Ui,
+    doc: &Document,
+    params: &mut Json,
+    editing: Option<&str>,
+    face: Option<&ThreadFace>,
+) -> bool {
+    let Some(f) = face else {
+        return false;
+    };
+    let preferred = family_of_designation(&text_of(params, "designation"));
+    let list = poncelet_core::threads::suggest::suggest(
+        f.diameter_mm,
+        f.internal,
+        f.taper,
+        preferred,
+        poncelet_core::face_tolerance(f.diameter_mm),
+    );
+    let snapshot = |p: &Json| {
+        (
+            text_of(p, "face"),
+            text_of(p, "designation"),
+            text_of(p, "standard"),
+        )
+    };
+    let id = egui::Id::unique(("poncelet.thread-auto", editing.unwrap_or("")));
+    let prev: Option<(String, String, String)> = ui.ctx().data(|d| d.get_temp(id));
+    let now = snapshot(params);
+    let custom = is_custom_thread(params);
+    let empty = now.1.trim().is_empty() && !custom;
+    let face_changed = prev.as_ref().is_some_and(|p| p.0 != now.0);
+    let mut changed = false;
+    if (empty || face_changed) && !custom {
+        if let Some(best) = list.first() {
+            set_designation(params, &best.designation, best.sizing.is_some());
+            changed = true;
+        }
+    } else if !custom && prev.as_ref().is_some_and(|p| p.1 != now.1) {
+        // Nouvelle désignation : la mise aux cotes suit le besoin (cochée si la face ne
+        // convient pas, décochée sinon).
+        if let Some(spec) = dialog_spec(doc, params, f.internal) {
+            let need = poncelet_core::threads::suggest::sizing_for(
+                &spec,
+                f.internal,
+                f.diameter_mm,
+                poncelet_core::face_tolerance(f.diameter_mm),
+            )
+            .is_some();
+            if params.get("sizing").and_then(Json::as_bool) != Some(need) {
+                set(params, "sizing", json!(need));
+                changed = true;
+            }
+        }
+    }
+    let after = snapshot(params);
+    ui.ctx().data_mut(|d| d.insert_temp(id, after));
+    field_label(ui, Msg::FieldThreadSuggest.text());
+    if list.is_empty() {
+        controls::muted(ui, Msg::ThreadSuggestNone.text());
+        return changed;
+    }
+    let current = row_of_designation(&text_of(params, "designation"));
+    let shown = list
+        .iter()
+        .find(|c| current.as_deref() == Some(c.designation.as_str()))
+        .unwrap_or(&list[0]);
+    let mut picked = None;
+    controls::dropdown(ui, "thread-suggest", &suggestion_label(shown), |ui| {
+        for c in &list {
+            let selected = current.as_deref() == Some(c.designation.as_str());
+            if controls::choice_item(ui, selected, &suggestion_label(c)) {
+                picked = Some(c.clone());
+            }
+        }
+    });
+    if let Some(c) = picked {
+        set_designation(params, &c.designation, c.sizing.is_some());
+        ui.ctx().data_mut(|d| d.insert_temp(id, snapshot(params)));
+        changed = true;
+    }
+    changed
+}
+
+/// A metric row equal to a custom thread (60°, parallel, default depth, pitch in mm):
+/// its designation (`Ø10 × 1.25` → `M10x1.25`).
+pub(crate) fn matching_standard(doc: &Document, params: &Json) -> Option<String> {
+    let set_and_not_null = |k: &str| params.get(k).is_some_and(|v| !v.is_null());
+    if set_and_not_null("taper") || set_and_not_null("depth") || set_and_not_null("tpi") {
+        return None;
+    }
+    if let Some((a, is_angle)) = base_value(doc, params, "flank_angle") {
+        let deg = if is_angle { a.to_degrees() } else { a };
+        if (deg - 60.0).abs() > 1e-9 {
+            return None;
+        }
+    }
+    let d = base_value(doc, params, "major_diameter")?.0;
+    let p = base_value(doc, params, "pitch")?.0;
+    poncelet_core::threads::lookup(Family::MetricCoarse, &format!("M{d}"), Some(p), None)
+        .ok()
+        .map(|s| s.row_name())
+}
+
+/// « Dimensions » section (doc 19 R-1003): the values of the chosen size — major
+/// diameter (at the start for a taper), pitch or TPI, flank angle, taper, depth.
+/// Changing one switches to a custom thread starting from the size; for a custom thread
+/// the fields are its properties, and equal metric values offer « Use M10x1.25 ».
+fn thread_dimensions(
+    ui: &mut Ui,
+    doc: &Document,
+    params: &mut Json,
+    spec: Option<&poncelet_core::threads::ThreadSpec>,
+    internal: bool,
+) -> bool {
+    let op = "design.thread";
+    let custom = is_custom_thread(params);
+    if !custom && spec.is_none() {
+        return false;
+    }
+    form_layout::fold(
+        ui,
+        ("thread-dims", op),
+        Msg::SectionThreadDimensions.text(),
+        custom,
+        |ui| {
+            // Valeurs affichées : les propriétés (personnalisé) ou celles de la taille.
+            let mut dims = if custom {
+                params.clone()
+            } else {
+                let s = spec.expect("spec");
+                let mut d = json!({});
+                let major = match s.taper {
+                    Some(t) if internal => t.gauge_major_mm,
+                    Some(t) => t.gauge_major_mm - t.gauge_length_mm * t.ratio,
+                    None => s.major_mm,
+                };
+                d["major_diameter"] = json!(format!("{} mm", fmt_mm(major)));
+                match s.tpi {
+                    Some(n) if n.fract() == 0.0 => d["tpi"] = json!(n as i64),
+                    Some(n) => d["tpi"] = json!(n),
+                    None => d["pitch"] = json!(format!("{} mm", fmt_mm(s.pitch_mm))),
+                }
+                d["flank_angle"] = json!(format!("{} deg", fmt_mm(s.angle_deg())));
+                if let Some(t) = s.taper {
+                    d["taper"] = json!(poncelet_core::threads::custom::taper_text(t.ratio));
+                }
+                d
+            };
+            let mut c = false;
+            c |= expr(
+                ui,
+                doc,
+                op,
+                "major_diameter",
+                Msg::FieldMajorDiameter,
+                &mut dims,
+            );
+            if dims.get("tpi").is_some_and(|v| !v.is_null()) {
+                c |= expr(ui, doc, op, "tpi", Msg::FieldTpi, &mut dims);
+            } else {
+                c |= expr(ui, doc, op, "pitch", Msg::FieldPitch, &mut dims);
+            }
+            c |= expr(ui, doc, op, "flank_angle", Msg::FieldFlankAngle, &mut dims);
+            field_label(ui, Msg::FieldTaper.text());
+            let mut taper = text_of(&dims, "taper");
+            if controls::text_input(ui, &mut taper, "none / 1:16", f32::INFINITY).changed() {
+                let t = taper.trim();
+                if t.is_empty() {
+                    remove(&mut dims, "taper");
+                } else {
+                    set(&mut dims, "taper", json!(t));
+                }
+                c = true;
+            }
+            c |= expr(ui, doc, op, "depth", Msg::FieldProfileDepth, &mut dims);
+            if text_of(&dims, "depth").trim().is_empty()
+                && let Some(s) = spec
+            {
+                controls::muted(ui, format!("= {} mm", fmt_mm(0.5 * s.major_to_minor())));
+            }
+            if custom {
+                controls::muted(ui, Msg::ThreadCustomNote.text());
+                // Valeurs d'une taille métrique : retour proposé (pas de bascule pendant
+                // la frappe, « 1 » de « 1.25 » serait déjà M10x1).
+                if !c
+                    && let Some(row) = matching_standard(doc, params)
+                    && Button::new(&Msg::ThreadUse.fmt(&[&row]))
+                        .ghost()
+                        .height(22.0)
+                        .show(ui)
+                        .clicked()
+                {
+                    let sizing = params
+                        .get("sizing")
+                        .and_then(Json::as_bool)
+                        .unwrap_or(false);
+                    set_designation(params, &row, sizing);
+                    return true;
+                }
+            } else {
+                controls::muted(ui, Msg::ThreadDimensionsHint.text());
+            }
+            if !c {
+                return false;
+            }
+            // Bascule en personnalisé, à partir de la taille choisie.
+            if !custom {
+                let base = spec.map(|s| s.row_name()).unwrap_or_default();
+                remove(params, "designation");
+                remove(params, "tolerance_class");
+                set(params, "standard", json!("custom"));
+                set(params, "base", json!(base));
+            }
+            for k in [
+                "major_diameter",
+                "pitch",
+                "tpi",
+                "flank_angle",
+                "taper",
+                "depth",
+            ] {
+                match dims.get(k) {
+                    Some(v) if !v.is_null() => set(params, k, v.clone()),
+                    _ => remove(params, k),
+                }
+            }
+            true
+        },
+    )
+    .unwrap_or(false)
+}
+
+/// « Bring the face to size » option (doc 19 R-1002) and its summary: diameters before
+/// and after, what is done, analytic volume.
+fn sizing_option(
+    ui: &mut Ui,
+    params: &mut Json,
+    spec: Option<&poncelet_core::threads::ThreadSpec>,
+    face: Option<&ThreadFace>,
+) -> bool {
+    let (Some(f), Some(spec)) = (face, spec) else {
+        return false;
+    };
+    let changed = checkbox(ui, Msg::FieldSizing, params, "sizing", false);
+    if !params
+        .get("sizing")
+        .and_then(Json::as_bool)
+        .unwrap_or(false)
+    {
+        return changed;
+    }
+    if spec.taper.is_some() {
+        controls::muted(ui, Msg::ThreadSizingTaper.text());
+        return changed;
+    }
+    let tol = poncelet_core::face_tolerance(f.diameter_mm);
+    let Some(z) = poncelet_core::threads::suggest::sizing_for(spec, f.internal, f.diameter_mm, tol)
+    else {
+        controls::muted(ui, Msg::ThreadSizingFits.text());
+        return changed;
+    };
+    use poncelet_core::threads::suggest::SizingAction;
+    let offset = match params.get("start_offset") {
+        Some(Json::Number(n)) => n.as_f64().unwrap_or(0.0),
+        _ => 0.0,
+    };
+    let length = match (
+        params.get("extent").and_then(Json::as_str),
+        params.get("length"),
+    ) {
+        (Some("length"), Some(Json::Number(n))) => n.as_f64().unwrap_or(f.length_mm),
+        _ => (f.length_mm - offset).max(0.0),
+    };
+    let span = if z.action.removes() {
+        length + offset
+    } else {
+        length
+    };
+    let cm3 = std::f64::consts::FRAC_PI_4
+        * (z.to_diameter_mm.powi(2) - z.from_diameter_mm.powi(2)).abs()
+        * span
+        / 1000.0;
+    let (what, sign) = match z.action {
+        SizingAction::Remove => (Msg::SizingRemove, "−"),
+        SizingAction::Add => (Msg::SizingAdd, "+"),
+        SizingAction::Bore => (Msg::SizingBore, "−"),
+        SizingAction::Fill => (Msg::SizingFill, "+"),
+    };
+    let color = if z.action.removes() {
+        gustave_widgets::style::theme(ui.ctx()).palette.warning
+    } else {
+        gustave_widgets::style::theme(ui.ctx()).palette.info
+    };
+    controls::colored(
+        ui,
+        Msg::ThreadSizingSummary.fmt(&[
+            &fmt_mm(z.from_diameter_mm),
+            &fmt_mm(z.to_diameter_mm),
+            &what.text(),
+            &format!("{sign}{:.2}", cm3),
+        ]),
+        color,
+    );
+    changed
+}
+
 fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.thread";
     let mut changed = element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
+    // Un filetage personnalisé n'a pas de classe de tolérance normalisée : une classe
+    // restée de la taille précédente (écrite par sa liste) serait refusée par le cœur.
+    if params.get("standard").and_then(Json::as_str) == Some("custom")
+        && params.get("tolerance_class").is_some_and(|c| !c.is_null())
+    {
+        remove(params, "tolerance_class");
+        changed = true;
+    }
     let face = match &cx.thread_face {
         Some(Ok(f)) => {
             let mut what = if f.internal {
@@ -1748,16 +2269,22 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         }
         None => None,
     };
-    changed |= family_and_size(
+    changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
+    changed |= family_and_size_with(
         ui,
         params,
         "thread",
         "designation",
         face.map(|f| f.internal),
         face.as_ref(),
+        true,
     );
-    let family = family_of_designation(&text_of(params, "designation"));
     let internal = face.is_some_and(|f| f.internal);
+    let spec = dialog_spec(doc, params, internal);
+    changed |= thread_dimensions(ui, doc, params, spec.as_ref(), internal);
+    let spec = dialog_spec(doc, params, internal);
+    changed |= sizing_option(ui, params, spec.as_ref(), face.as_ref());
+    let family = family_of_designation(&text_of(params, "designation"));
     if let Some(f) = family {
         let classes: Vec<&str> = f
             .classes(internal)
@@ -1863,7 +2390,7 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             changed |= expr(ui, doc, op, "clearance", Msg::FieldClearance, params);
         }
     }
-    if tapered && !face.is_some_and(|f| f.tapered()) {
+    if spec.as_ref().is_some_and(|s| s.taper.is_some()) && !face.is_some_and(|f| f.tapered()) {
         changed |= checkbox(ui, Msg::FieldCreateTaper, params, "create_taper", false);
     }
     changed |= checkbox(ui, Msg::FieldReverse, params, "reverse", false);

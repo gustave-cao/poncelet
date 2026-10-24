@@ -2130,3 +2130,131 @@ fn new_sketch_support_prefers_the_visible_face_over_a_plane_behind() {
     assert_eq!(info["kind"], "face", "{info}");
     assert_eq!(info["support"], "Plate/end", "{info}");
 }
+
+/// Opens the thread dialog on `host` and clicks the side face of the shaft (radius `r`
+/// along Z, 25 mm high).
+fn thread_dialog_on_side(host: DocumentHost, r: f64) -> App {
+    let mut app = App::new(host);
+    app.shell.run_entry(&app.ctx.clone(), "design.thread");
+    app.frame(Vec::new());
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let side = (0..256)
+        .find(|&f| mesh.face_name(f).contains("side"))
+        .expect("side");
+    let spots: Vec<Vec3> = (0..24)
+        .map(|i| {
+            let a = f64::from(i) * std::f64::consts::TAU / 24.0;
+            Vec3::new(r * a.cos(), r * a.sin(), 12.5)
+        })
+        .collect();
+    let at = app
+        .find_spot(&spots, Element::Face(side))
+        .expect("side face");
+    app.click(at);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    app
+}
+
+fn dialog_params(app: &App) -> serde_json::Value {
+    app.shell
+        .dialog()
+        .expect("dialog")
+        .params_json()
+        .expect("params")
+}
+
+/// Host with a shaft Ø`2r` × 25 (`Shaft`) along Z.
+fn shaft_host_r(r: f64) -> DocumentHost {
+    let mut h = crate::demo::new_host(gustave_document::Document::new("t"));
+    for (op, p) in [
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.add_circle",
+            json!({"sketch": "S", "center": [0, 0], "radius": r}),
+        ),
+        (
+            "design.extrude",
+            json!({"name": "Shaft", "profile": "S", "distance": "25 mm"}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    h
+}
+
+#[test]
+fn thread_dialog_proposes_the_size_and_brings_the_face_to_size() {
+    // Arbre Ø11 : M10 proposé, mise aux cotes cochée (enlèvement).
+    let mut app = thread_dialog_on_side(shaft_host_r(5.5), 5.5);
+    let params = dialog_params(&app);
+    assert_eq!(params["designation"], "M10x1.5", "{params}");
+    assert_eq!(params["sizing"], true, "{params}");
+    // M12 : ajout de matière, la mise aux cotes reste cochée ; retour à M10.
+    app.shell
+        .update_dialog(&json!({"designation": "M12x1.75"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert_eq!(
+        dialog_params(&app)["sizing"],
+        true,
+        "M12 needs material added"
+    );
+    app.shell
+        .update_dialog(&json!({"designation": "M10x1.5"}), true);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    let undo_before = app.shell.host().doc().undo_labels().len();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    let doc = app.shell.host().doc();
+    assert_eq!(doc.undo_labels().len(), undo_before + 1);
+    let t = doc.by_name("Thread1").expect("Thread1");
+    match doc.outputs(t.id).and_then(|o| o.get("face_sizing")) {
+        Some(gustave_document::Value::Json(z)) => {
+            assert_eq!(z["action"], "remove");
+            assert_eq!(z["to_diameter_mm"], 10.0);
+        }
+        other => panic!("face_sizing: {other:?}"),
+    }
+}
+
+#[test]
+fn thread_dialog_custom_thread_from_a_standard_size() {
+    let mut app = thread_dialog_on_side(shaft_host_r(5.0), 5.0);
+    let params = dialog_params(&app);
+    assert_eq!(params["designation"], "M10x1.5", "{params}");
+    assert_eq!(params["sizing"], false, "{params}");
+    // Personnalisé à partir de M10 : pas 1,1.
+    app.shell.update_dialog(
+        &json!({"designation": null, "standard": "custom", "major_diameter": 10, "pitch": 1.1,
+                "flank_angle": 60, "base": "M10x1.5"}),
+        true,
+    );
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let params = dialog_params(&app);
+    assert_eq!(params["standard"], "custom", "{params}");
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    let doc = app.shell.host().doc();
+    let t = doc.by_name("Thread1").expect("Thread1");
+    match doc.outputs(t.id).and_then(|o| o.get("threads")) {
+        Some(gustave_document::Value::Json(j)) => {
+            assert_eq!(j[0]["designation"], "Ø10x1.1");
+            assert_eq!(j[0]["family"], "custom");
+        }
+        other => panic!("threads: {other:?}"),
+    }
+    // Un pas normalisé ramène à la désignation de la table.
+    let p = json!({"standard": "custom", "major_diameter": 10, "pitch": 1.25, "flank_angle": 60});
+    assert_eq!(
+        crate::dialogs::matching_standard(app.shell.host().doc(), &p).as_deref(),
+        Some("M10x1.25")
+    );
+}

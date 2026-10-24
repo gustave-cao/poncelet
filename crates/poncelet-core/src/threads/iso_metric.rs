@@ -349,6 +349,7 @@ fn spec(d: f64, p: f64, coarse: bool, with_cells: bool) -> ThreadSpec {
             "d − P (ISO 2306 rule, about 77 % thread engagement)"
         },
         taper: None,
+        custom: None,
         status,
         sources,
         note: if with_cells && cells(d, p).is_some() {

@@ -83,7 +83,10 @@ pub use sketch_place::{
     PlacedSketchFeature, PointRole, PointRule, SketchPoint, display_frame, has_placement,
     parse_point_ref, sketch_points,
 };
-pub use thread_feature::{FaceGeom, THREAD_KIND, analyse_face, designation_candidates};
+pub use thread_feature::{
+    FaceGeom, SIZING_LOOP, THREAD_KIND, analyse_face, designation_candidates, face_tolerance,
+    suggest_for_face,
+};
 pub use thread_ops::{
     SizeRow, SizesResult, ThreadCheckEntry, thread_checks, thread_pairing, thread_sizes,
 };
