@@ -214,6 +214,11 @@ pub fn translate(
         if old == new || (new.is_null() && !before.contains_key(key)) {
             continue;
         }
+        // Clé absente du préremplissage que le formulaire écrit à sa valeur vide ou par
+        // défaut (`faces = []`, `symmetric = false`) : ce n'est pas une modification (R-311).
+        if !before.contains_key(key) && is_blank(new) {
+            continue;
+        }
         match key.as_str() {
             "name" => {
                 if let Some(n) = new.as_str().map(str::trim).filter(|n| !n.is_empty()) {
@@ -265,6 +270,17 @@ pub fn translate(
         "core.batch".into(),
         json!({"label": format!("Modifier {object}"), "steps": steps}),
     ))
+}
+
+/// Empty or default value written by a form for a key it did not receive.
+fn is_blank(v: &Json) -> bool {
+    match v {
+        Json::Null | Json::Bool(false) => true,
+        Json::String(s) => s.trim().is_empty(),
+        Json::Array(a) => a.is_empty(),
+        Json::Object(m) => m.is_empty(),
+        Json::Number(_) | Json::Bool(true) => false,
+    }
 }
 
 /// `{"ref": id}` (or `{"refs": […]}`) for object names.

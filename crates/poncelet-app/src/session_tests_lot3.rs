@@ -188,6 +188,36 @@ fn renaming_to_a_taken_name_keeps_the_field_open() {
 }
 
 #[test]
+fn validating_an_unchanged_edit_writes_nothing() {
+    // R-311 : double-clic sur Congé1 puis Valider sans rien changer → aucune étape.
+    use egui::Event;
+    let mut app = App::new(crate::model::tests_support::plate_with_fillet());
+    let at = super::row_center(&app, "Fillet1");
+    app.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..2 {
+        app.button(at, true);
+        app.button(at, false);
+    }
+    for _ in 0..3 {
+        app.frame(Vec::new());
+    }
+    let d = app.shell.dialog().expect("edit dialog");
+    assert_eq!(d.edited(), Some("Fillet1"));
+    assert!(
+        d.is_noop_edit(app.shell.host().doc()),
+        "{:?}",
+        d.draft_params()
+    );
+    assert!(d.preview_error().is_none(), "{:?}", d.preview_error());
+    let undo = app.shell.host().doc().undo_labels().len();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none());
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo);
+}
+
+#[test]
 fn a_check_result_is_cleared_when_a_parameter_changes() {
     // R-320 : le résultat d'une lecture ne survit pas à un changement de paramètre.
     let mut app = App::new(plate_host());
