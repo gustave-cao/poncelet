@@ -75,6 +75,12 @@ pub const KERNEL_BOOLEAN_FAILED: &str = "kernel.boolean_failed";
 /// `unsupported`, `invalid_shape`, `empty_result`, `other`).
 pub const KERNEL_FEATURE_FAILED: &str = "kernel.feature_failed";
 
+// --- Revue doc 19, lot 9 (nouvelles fonctions : mesure, régions, balayage, lissage).
+
+/// `design.measure`: the element is not a body, face, edge or vertex of the part.
+/// Params: `element` (the text given).
+pub const MEASURE_UNKNOWN_ELEMENT: &str = "measure.unknown_element";
+
 // --- Notes de suppression (`design.remove`, champ `reasons` de chaque impact) : ce qui
 // arrive à un objet quand on en supprime un autre. Ce ne sont pas des erreurs ; elles
 // portent un code pour que l'interface rédige son propre texte (R-402).

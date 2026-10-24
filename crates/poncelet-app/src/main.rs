@@ -19,6 +19,7 @@ mod demo;
 mod dialogs;
 mod edit;
 mod export_dialog;
+mod measure_tool;
 mod model;
 mod params_panel;
 mod present;
@@ -396,6 +397,15 @@ fn config(renderer: String) -> ShellConfig {
                 Msg::TipCheck,
                 "design.check",
                 None,
+            ),
+            // Mesure (revue doc 19, R-901) : outil non modal de la vue 3D.
+            command(
+                Icon::Measure,
+                Msg::ToolMeasure,
+                Msg::TipMeasure,
+                workbench::MEASURE,
+                Some(KeyboardShortcut::new(Modifiers::NONE, Key::M)),
+                false,
             ),
             // Suppression avec reconstruction (doc 17 E-50) : boîte d'impact du workbench.
             command(

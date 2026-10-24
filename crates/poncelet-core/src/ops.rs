@@ -1257,6 +1257,8 @@ pub fn register_design_ops(r: &mut Registry) {
     crate::sketch_ops::register(r);
     crate::sketch_refs::register(r);
     crate::rebuild::register(r);
+    // Revue doc 19, lot 9 : mesure, régions, balayage, lissage.
+    crate::measure::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",

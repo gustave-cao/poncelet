@@ -42,6 +42,7 @@ mod feature_ops;
 pub mod hole_std;
 mod import;
 mod material;
+pub mod measure;
 mod ops;
 pub mod placement;
 mod profile;

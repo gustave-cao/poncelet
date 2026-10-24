@@ -617,6 +617,18 @@ pub fn view_mesh_of(mesh: &Mesh) -> ViewMesh {
                 .collect(),
         })
         .collect();
+    // Sommets nommés (revue doc 19, R-904) : pickables avec le filtre « Sommets ».
+    let vertices: Vec<gustave_viewport::ViewVertex> = topo
+        .vertices
+        .iter()
+        .map(|v| {
+            let p = v.descriptor.position;
+            gustave_viewport::ViewVertex {
+                name: v.descriptor.id.to_string(),
+                point: [p.x as f32, p.y as f32, p.z as f32],
+            }
+        })
+        .collect();
     match ViewMesh::new(
         rb.positions,
         rb.normals,
@@ -624,7 +636,7 @@ pub fn view_mesh_of(mesh: &Mesh) -> ViewMesh {
         rb.triangle_faces,
         names,
     ) {
-        Ok(m) => m.with_edges(edges),
+        Ok(m) => m.with_edges(edges).with_vertices(vertices),
         Err(_) => ViewMesh::empty(),
     }
 }

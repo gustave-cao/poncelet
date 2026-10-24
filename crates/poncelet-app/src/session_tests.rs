@@ -2276,6 +2276,9 @@ mod lot4;
 // Revue doc 19, lot 7 (assemblage).
 #[path = "session_tests_lot7.rs"]
 mod lot7;
+// Revue doc 19, lot 9 : nouvelles fonctions (fichier propre au lot).
+#[path = "session_tests_lot9.rs"]
+mod lot9;
 // Revue doc 19, lot 1b : esquisse (références, saisie, outils).
 mod lot1b;
 // Revue doc 19, lot 1a (fichier propre au lot).

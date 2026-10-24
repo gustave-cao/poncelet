@@ -93,6 +93,9 @@ pub const CONSTRUCTION: &str = "ui.sketch.construction";
 /// grid shown is not forced, revue doc 19, R-107).
 pub const GRID_SNAP: &str = "ui.sketch.grid_snap";
 
+/// Tool-bar command turning the « Measure » tool on or off (revue doc 19, R-901).
+pub const MEASURE: &str = "ui.measure";
+
 /// What the support chosen in the 3D view is for (doc 17 E-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupportChoice {
@@ -127,6 +130,8 @@ pub enum PickedKind {
     Point,
     /// A whole body (selection filter « Bodies »).
     Body,
+    /// A named vertex of a body (selection filter « Vertices », R-904).
+    Vertex,
     /// A point of a sketch (`body` holds the sketch name, `name` the reference
     /// `<sketch>/P<id>`), pickable when a dialog asks for points (doc 17 E-15).
     SketchPoint,
@@ -144,14 +149,17 @@ pub enum SelFilter {
     Edges,
     /// Whole bodies.
     Bodies,
+    /// Named vertices (revue doc 19, R-904).
+    Vertices,
 }
 
 impl SelFilter {
     /// Every filter, in the order of the overlay.
-    pub const ALL: [SelFilter; 4] = [
+    pub const ALL: [SelFilter; 5] = [
         SelFilter::All,
         SelFilter::Faces,
         SelFilter::Edges,
+        SelFilter::Vertices,
         SelFilter::Bodies,
     ];
 
@@ -162,14 +170,18 @@ impl SelFilter {
             SelFilter::Faces => Msg::FilterFaces,
             SelFilter::Edges => Msg::FilterEdges,
             SelFilter::Bodies => Msg::FilterBodies,
+            SelFilter::Vertices => Msg::FilterVertices,
         }
     }
 
     /// Ray-cast filter of the viewport.
     pub fn pick_filter(self) -> PickFilter {
-        PickFilter {
-            faces: !matches!(self, SelFilter::Edges),
-            edges: matches!(self, SelFilter::All | SelFilter::Edges),
+        match self {
+            SelFilter::All => PickFilter::default(),
+            SelFilter::Faces => PickFilter::faces_only(),
+            SelFilter::Edges => PickFilter::edges_only(),
+            SelFilter::Vertices => PickFilter::vertices_only(),
+            SelFilter::Bodies => PickFilter::bodies_only(),
         }
     }
 }
@@ -367,6 +379,10 @@ pub struct PonceletWorkbench {
     assembly: Option<std::sync::Arc<AssemblyView>>,
     /// Problems of the assembly for the status bar (R-705): (object id, text).
     problems: Vec<(String, String)>,
+    /// « Measure » tool (R-901).
+    measure: crate::measure_tool::MeasureTool,
+    /// Selection rectangles take only the visible elements (R-904).
+    visible_only: bool,
 }
 
 /// An action of the context menu of the 3D view (R-210).
@@ -973,6 +989,9 @@ impl PonceletWorkbench {
         self.picks.retain(|p| match p.kind {
             PickedKind::Face => body(&p.body).is_some_and(|b| b.mesh.face_index(&p.name).is_some()),
             PickedKind::Edge => body(&p.body).is_some_and(|b| b.mesh.edge_index(&p.name).is_some()),
+            PickedKind::Vertex => {
+                body(&p.body).is_some_and(|b| b.mesh.vertex_index(&p.name).is_some())
+            }
             PickedKind::Body => body(&p.body).is_some(),
             PickedKind::Plane | PickedKind::Axis | PickedKind::Point => {
                 datums.iter().any(|d| d.name == p.name)
@@ -1146,7 +1165,10 @@ impl PonceletWorkbench {
         let Some((feature, key, index)) = self.repair_pick.clone() else {
             return false;
         };
-        if !matches!(p.kind, PickedKind::Face | PickedKind::Edge) {
+        if !matches!(
+            p.kind,
+            PickedKind::Face | PickedKind::Edge | PickedKind::Vertex
+        ) {
             return false;
         }
         cx.requests.push(ShellRequest::Execute {
@@ -1409,7 +1431,11 @@ impl PonceletWorkbench {
         frame: &ViewFrame,
         b: BoxSelection,
     ) {
-        let found = pick_in_rect(scene, frame, b.rect, b.mode, self.filter.pick_filter());
+        let filter = PickFilter {
+            visible_only: self.visible_only,
+            ..self.filter.pick_filter()
+        };
+        let found = pick_in_rect(scene, frame, b.rect, b.mode, filter);
         let real = |key: &str| !key.starts_with("ghost:") && !key.starts_with("interference:");
         let mut picked: Vec<Picked> = Vec::new();
         if self.filter == SelFilter::Bodies {
@@ -1433,6 +1459,10 @@ impl PonceletWorkbench {
                     Element::Face(f) => (PickedKind::Face, it.mesh.face_name(f).to_string()),
                     Element::Edge(e) => match it.mesh.edges.get(e as usize) {
                         Some(edge) => (PickedKind::Edge, edge.name.clone()),
+                        None => continue,
+                    },
+                    Element::Vertex(v) => match it.mesh.vertices.get(v as usize) {
+                        Some(vx) => (PickedKind::Vertex, vx.name.clone()),
                         None => continue,
                     },
                 };
@@ -1507,11 +1537,11 @@ impl PonceletWorkbench {
 
     /// Selection filter overlay (Tout / Faces / Arêtes / Corps).
     fn filter_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let bar = Rect::from_min_size(rect.min + vec2(10.0, 46.0), vec2(360.0, 26.0));
+        let bar = Rect::from_min_size(rect.min + vec2(10.0, 46.0), vec2(520.0, 26.0));
         // Fond de la barre de filtre : le filtre actif se lit d'un coup d'œil (R-514).
         let p = gustave_widgets::style::theme(ui.ctx()).palette;
         ui.painter().rect_filled(
-            Rect::from_min_size(bar.min - vec2(4.0, 0.0), vec2(290.0, 26.0)),
+            Rect::from_min_size(bar.min - vec2(4.0, 0.0), vec2(480.0, 26.0)),
             6.0,
             p.bg_elevated.to_egui().gamma_multiply(0.9),
         );
@@ -1536,9 +1566,37 @@ impl PonceletWorkbench {
                     SelFilter::Faces => p.kind == PickedKind::Face || p.kind.is_datum(),
                     SelFilter::Edges => p.kind == PickedKind::Edge || p.kind.is_datum(),
                     SelFilter::Bodies => p.kind == PickedKind::Body || p.kind.is_datum(),
+                    SelFilter::Vertices => p.kind == PickedKind::Vertex || p.kind.is_datum(),
                 });
             }
         }
+        // « Visibles seulement » (R-904) : rectangles sans les éléments cachés.
+        controls::muted(&mut child, "·");
+        if Button::new(Msg::FilterVisibleOnly.text())
+            .ghost()
+            .selected(self.visible_only)
+            .height(22.0)
+            .show(&mut child)
+            .on_hover_text(Msg::FilterVisibleOnlyHint.text())
+            .clicked()
+        {
+            self.visible_only = !self.visible_only;
+        }
+    }
+
+    /// Turns the « visible only » option of the selection rectangles on or off.
+    pub fn set_visible_only(&mut self, on: bool) {
+        self.visible_only = on;
+    }
+
+    /// The « Measure » tool is active (R-901).
+    pub fn measuring(&self) -> bool {
+        self.measure.on
+    }
+
+    /// Last measure of the « Measure » tool.
+    pub fn measure_result(&self) -> Option<&Result<poncelet_core::measure::MeasureResult, String>> {
+        self.measure.last()
     }
 
     fn model_view(&mut self, ui: &mut egui::Ui, cx: &mut ViewportContext<'_>) {
@@ -1547,6 +1605,7 @@ impl PonceletWorkbench {
         // Navigation (préférence, doc 17 E-32) et filtre de sélection (E-31).
         self.view.navigation = Navigation::from_id(&cx.prefs.navigation).unwrap_or_default();
         self.view.filter = self.filter.pick_filter();
+        self.view.filter.visible_only = self.visible_only;
         // Liaison (R-702) : seules les faces servent ; une arête proche (celle d'une pièce
         // dessinée en arêtes) ne doit pas prendre le clic destiné à la face.
         if cx.dialog.as_ref().is_some_and(|d| d.op == "design.mate") {
@@ -1719,6 +1778,7 @@ impl PonceletWorkbench {
             let element = match p.kind {
                 PickedKind::Face => m.face_index(&p.name).map(Element::Face),
                 PickedKind::Edge => m.edge_index(&p.name).map(Element::Edge),
+                PickedKind::Vertex => m.vertex_index(&p.name).map(Element::Vertex),
                 PickedKind::Body => {
                     hl.selected_items.push(item);
                     None
@@ -1762,6 +1822,19 @@ impl PonceletWorkbench {
             .and_then(|it| occurrence_of_key(cx.host.doc(), &it.key))
             .map(String::from);
         self.view.grab = self.move_mode && (self.drag.is_some() || hovered_occ.is_some());
+        // Mesure (R-901) : cote temporaire entre les deux points les plus proches.
+        let measured = if self.measure.on {
+            let bodies = self.bodies().to_vec();
+            self.measure.result(&self.picks, &bodies).cloned()
+        } else {
+            None
+        };
+        if let Some(Ok(r)) = &measured {
+            scene.lines.extend(crate::measure_tool::MeasureTool::lines(
+                r,
+                rgba(cx.theme.palette.accent),
+            ));
+        }
         let out = self.view.show(ui, &scene, &style, &hl);
         let rect = out.rect;
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
@@ -1888,7 +1961,9 @@ impl PonceletWorkbench {
                         // s'affiche dans le dialogue) : il ne reste pas sélectionné.
                         self.picks.clear();
                     } else {
-                        if add {
+                        if self.measure.on && !p.kind.is_datum() {
+                            crate::measure_tool::MeasureTool::click(&mut self.picks, p.clone());
+                        } else if add {
                             if let Some(i) = self.picks.iter().position(|q| *q == p) {
                                 self.picks.remove(i);
                             } else {
@@ -1975,6 +2050,19 @@ impl PonceletWorkbench {
         // Points d'esquisse (E-15) : tous quand un dialogue les demande, sinon celui
         // qui est survolé.
         self.paint_sketch_points(ui, rect, &out.frame, cx, wants_points);
+        self.paint_vertices(ui, rect, &out.frame, &scene, cx);
+        if self.measure.on {
+            let close =
+                crate::measure_tool::MeasureTool::paint(ui, rect, &out.frame, measured.as_ref());
+            // Échap sans élément choisi, ou le bouton du panneau : l'outil se ferme.
+            let esc = cx.dialog.is_none()
+                && self.picks.is_empty()
+                && !ui.ctx().text_edit_focused()
+                && ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if close || esc {
+                self.measure.toggle();
+            }
+        }
 
         // Overlays.
         self.mode_buttons(ui, rect, cx);
@@ -2239,6 +2327,52 @@ impl PonceletWorkbench {
                 painter.rect_filled(bg, 3.0, cx.theme.palette.bg_elevated.to_egui());
                 painter.galley(pos, galley, cx.theme.palette.text.to_egui());
             }
+        }
+    }
+
+    /// Named vertices (R-904): the hovered and the picked ones are drawn as dots (the
+    /// renderers draw faces and edges only).
+    fn paint_vertices(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        frame: &gustave_viewport::ViewFrame,
+        scene: &Scene,
+        cx: &ViewportContext<'_>,
+    ) {
+        let vp = &cx.theme.viewport;
+        let painter = ui.painter_at(rect);
+        let mut dots: Vec<(Vec3, bool)> = Vec::new();
+        if let Some(h) = self.view.hovered()
+            && let Element::Vertex(v) = h.pick.element
+            && let Some(vx) = scene
+                .items
+                .get(h.pick.item)
+                .and_then(|it| it.mesh.vertices.get(v as usize))
+        {
+            dots.push((Vec3::from_f32(vx.point), false));
+        }
+        for p in self.picks.iter().filter(|p| p.kind == PickedKind::Vertex) {
+            if let Some(vx) = scene.item_index(&p.body).and_then(|i| {
+                scene.items[i]
+                    .mesh
+                    .vertices
+                    .iter()
+                    .find(|v| v.name == p.name)
+            }) {
+                dots.push((Vec3::from_f32(vx.point), true));
+            }
+        }
+        for (q, picked) in dots {
+            let Some(s) = frame.project(q) else { continue };
+            let at = pos2(rect.left() + s.x as f32, rect.top() + s.y as f32);
+            let color = if picked { vp.selection } else { vp.hover };
+            painter.circle_filled(at, 4.5, color.to_egui());
+            painter.circle_stroke(
+                at,
+                4.5,
+                egui::Stroke::new(1.0, cx.theme.palette.bg_surface.to_egui()),
+            );
         }
     }
 
@@ -2644,7 +2778,7 @@ pub fn repair_params(
     let kind_key = match kind {
         PickedKind::Face | PickedKind::Plane | PickedKind::Body => "face",
         PickedKind::Edge | PickedKind::Axis => "edge",
-        PickedKind::Point | PickedKind::SketchPoint => "vertex",
+        PickedKind::Point | PickedKind::SketchPoint | PickedKind::Vertex => "vertex",
     };
     let mut p = json!({"feature": feature, "reference": index});
     p[kind_key] = json!(id);
@@ -2674,7 +2808,7 @@ impl PonceletWorkbench {
                         .into_iter()
                         .collect(),
                 },
-                PickedKind::SketchPoint => Vec::new(),
+                PickedKind::SketchPoint | PickedKind::Vertex => Vec::new(),
             };
             for n in found {
                 if !names.contains(&n) {
@@ -2980,10 +3114,14 @@ impl PonceletWorkbench {
                 PickedKind::Edge,
                 it.mesh.edges.get(e as usize)?.name.clone(),
             ),
+            Element::Vertex(v) => (
+                PickedKind::Vertex,
+                it.mesh.vertices.get(v as usize)?.name.clone(),
+            ),
         };
         let face_uv = match h.pick.element {
             Element::Face(f) => face_uv(&it.mesh, f, h.point),
-            Element::Edge(_) => None,
+            _ => None,
         };
         Some((
             Picked {
@@ -3275,6 +3413,7 @@ impl Workbench for PonceletWorkbench {
                 }
                 CONSTRUCTION => self.sketch.toggle_construction(),
                 GRID_SNAP => self.sketch.toggle_grid_snap(),
+                MEASURE => self.measure.toggle(),
                 _ => {}
             }
         }
