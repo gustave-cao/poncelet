@@ -1124,5 +1124,37 @@ fn r1118_typed_dimension_is_placed_30_px_from_the_shape() {
     let gap = egui::pos2(t.x, t.y).distance(mid);
     assert!(gap < 35.0, "text {gap} px from the line middle");
 }
+// R-1120 : clic sur un symbole « H » : la sélection désigne la contrainte et Propriétés
+// titre « Contrainte : Horizontale · Ligne 3 » (numéro de l'arbre, hors références).
+#[test]
+fn r1120_selected_constraint_symbol_has_a_properties_title() {
+    let (mut h, drawn) = setup(&[line([0.0, 0.0], [30.0, 5.0])]);
+    let l = drawn[0]["entities"][0].clone();
+    h.exec(
+        "sketch.constrain",
+        json!({"sketch": "S", "kind": "horizontal", "entities": [l]}),
+    );
+    h.tool = None;
+    h.frame(Vec::new());
+    let scenes = sketch_scenes(h.host.doc());
+    let g = gustave_canvas2d::display::glyph_layouts(&scenes[0], &h.wb.view.transform);
+    assert_eq!(g.len(), 1);
+    h.click(egui::pos2(g[0].center.x, g[0].center.y), PointerButton::Primary);
+    let (sketch, entities, dims) = h.wb.selection().expect("selection");
+    assert_eq!((sketch.as_str(), entities.len(), dims.len()), ("S", 0, 1));
+    let s = h.sketch_named("S");
+    let c = s
+        .constraint(gustave_sketch::ConstraintId(dims[0]))
+        .expect("constraint");
+    let line_id = l.as_u64().expect("id") as u32;
+    let n = gustave_shell::doc_view::entity_number(&s, line_id).expect("number");
+    assert_eq!(
+        crate::constraint_list::constraint_title(&s, c),
+        format!(
+            "Contrainte : {} · Ligne {n}",
+            Msg::SkConstrainHorizontal.text()
+        )
+    );
+}
 // FIN-DES-TESTS-VAGUE-B
 

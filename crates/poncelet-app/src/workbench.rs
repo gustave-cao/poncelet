@@ -4035,6 +4035,22 @@ impl Workbench for PonceletWorkbench {
             // Contraintes en trop et contraintes de l'entité sélectionnée (revue doc 19,
             // R-104, R-105).
             crate::constraint_list::faulty_section(ui, doc, o, requests);
+            // Symbole de contrainte sélectionné dans le canevas (vague de contrôle,
+            // R-1120) : sa section, retirable.
+            if self.mode == Mode::Sketch
+                && let Some((sketch, entities, dims)) = self.sketch.selection()
+                && sketch == o.name
+                && entities.is_empty()
+                && let [c] = dims[..]
+                && gustave_sketch_tools::sketch_of(doc, &o.name)
+                    .and_then(|s| {
+                        s.constraint(gustave_sketch::ConstraintId(c))
+                            .map(|c| c.value().is_none())
+                    })
+                    .unwrap_or(false)
+            {
+                crate::constraint_list::constraint_section(ui, doc, o, c, requests);
+            }
             if let Some(entity) = selection.entity {
                 crate::constraint_list::entity_section(ui, doc, o, entity, requests);
             }

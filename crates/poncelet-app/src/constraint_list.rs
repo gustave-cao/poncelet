@@ -16,6 +16,11 @@ use serde_json::json;
 
 /// Label of a constraint in the lists.
 pub fn constraint_label(s: &Sketch, id: ConstraintId, c: &Constraint) -> String {
+    format!("#{} · {}", id.0, kind_text(s, c))
+}
+
+/// Kind of a constraint in the interface language (« Horizontale », « Cote 12 mm »).
+fn kind_text(s: &Sketch, c: &Constraint) -> String {
     let geometric = match c {
         Constraint::Horizontal { .. } => Some(Msg::SkConstrainHorizontal),
         Constraint::Vertical { .. } => Some(Msg::SkConstrainVertical),
@@ -36,15 +41,59 @@ pub fn constraint_label(s: &Sketch, id: ConstraintId, c: &Constraint) -> String 
         Constraint::Fixed { .. } => Some(Msg::SkConstrainFix),
         _ => None,
     };
-    let text = match geometric {
+    match geometric {
         Some(m) => m.text().to_string(),
         None if c.value().is_some() => {
             let v = s.measure(c).or(c.value()).unwrap_or_default();
             Msg::SkConstraintDimension.fmt(&[&measured_text(v, c.is_angular())])
         }
         None => Msg::SkConstraintOther.fmt(&[&c.kind_name()]),
+    }
+}
+
+/// Readable name of an entity (« Ligne 2 », « Axe X (référence) »), numbered as in the
+/// tree (R-1110).
+fn entity_name(s: &Sketch, entity: EntityId) -> String {
+    let Some(e) = s.entity(entity) else {
+        return format!("#{}", entity.0);
     };
-    format!("#{} · {text}", id.0)
+    let kind = match e.kind {
+        EntityKind::Point { .. } => Msg::Point,
+        EntityKind::Line { .. } => Msg::Line,
+        EntityKind::Circle { .. } => Msg::Circle,
+        EntityKind::Arc { .. } => Msg::Arc,
+    }
+    .text();
+    match gustave_shell::doc_view::entity_number(s, entity.0) {
+        Some(n) => format!("{kind} {n}"),
+        None => Msg::EntityReference.fmt(&[&kind]),
+    }
+}
+
+/// Title of the section of a selected constraint: « Contrainte : Horizontale · Ligne 2 »
+/// (revue doc 19, vague de contrôle, R-1120).
+pub fn constraint_title(s: &Sketch, c: &Constraint) -> String {
+    let names: Vec<String> = c.entities().into_iter().map(|e| entity_name(s, e)).collect();
+    Msg::SkConstraintSection.fmt(&[&kind_text(s, c), &names.join(", ")])
+}
+
+/// Section of the constraint symbol selected in the canvas, removable (R-1120).
+pub fn constraint_section(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    o: &Object,
+    constraint: u32,
+    requests: &mut Vec<ShellRequest>,
+) {
+    let Some(s) = gustave_sketch_tools::sketch_of(doc, &o.name) else {
+        return;
+    };
+    let Some(c) = s.constraint(ConstraintId(constraint)) else {
+        return;
+    };
+    ui.add_space(10.0);
+    controls::section_header(ui, &constraint_title(&s, c));
+    rows(ui, o, &s, &[ConstraintId(constraint)], requests);
 }
 
 /// Constraints of `entity` (directly, or through its end points) in `s`, sorted by id.
