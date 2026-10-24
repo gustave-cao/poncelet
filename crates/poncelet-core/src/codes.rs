@@ -56,5 +56,7 @@ pub const PROFILE_BAD_ENTITY: &str = "profile.bad_entity";
 /// The mates of an assembly cannot all be satisfied (refused). Params: `mates`
 /// (descriptions of the unsatisfied mates).
 pub const MATES_OVER_CONSTRAINED: &str = "assembly.mates_over_constrained";
+/// The part file to insert in an assembly does not exist. Params: `path`.
+pub const PART_NOT_FOUND: &str = "assembly.part_not_found";
 /// The revolution axis does not lie in the sketch plane. Params: `profile`.
 pub const REVOLVE_AXIS_OFF_PLANE: &str = "revolve.axis_off_plane";

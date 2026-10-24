@@ -27,6 +27,8 @@ use gustave_units::{Dimension, Quantity};
 use kernel_api::gustave_math::{BBox3, Point3, Vec3};
 use kernel_api::{Kernel, Mesh, TopoHistory, TopoId};
 use kernel_mesh::{MeshKernel, MeshSolid};
+use schemars::JsonSchema;
+use serde::Serialize;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -631,6 +633,31 @@ impl Feature for OccurrenceFeature {
             }
         }
     }
+}
+
+/// A component whose part file cannot be found any more (revue doc 19, R-707): the
+/// frozen copy still works, but the part can no longer be reloaded nor opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct MissingPart {
+    /// Component name.
+    pub component: String,
+    /// Stored path of its part file.
+    pub path: String,
+}
+
+/// Components of the assembly whose part file is missing (paths relative to the
+/// current folder, as for `design.occurrence.insert` and `design.component.reload`).
+pub fn missing_parts(doc: &Document) -> Vec<MissingPart> {
+    doc.objects()
+        .filter(|o| o.kind == COMPONENT_KIND && !o.suppressed && !doc.is_rolled_back(o.id))
+        .filter_map(|o| match o.props.get("path") {
+            Some(Value::Text(p)) if !Path::new(p).is_file() => Some(MissingPart {
+                component: o.name.clone(),
+                path: p.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Occurrences of the document in order (not suppressed, not rolled back).

@@ -36,6 +36,10 @@ const MU_MAX: f64 = 1e10;
 const RANK_TOLERANCE: f64 = 1e-7;
 /// Weight of the drag goal with respect to the mates.
 const GOAL_WEIGHT: f64 = 1e-2;
+/// Weight (relative to the drag goal, per unit of the characteristic length) of the
+/// orientation kept during the first phase of a drag: a free occurrence is translated
+/// rather than turned, a pivot still turns (revue doc 19, R-703).
+const DRAG_ORIENTATION_WEIGHT: f64 = 0.1;
 
 /// Geometric primitive referenced by a mate, in the local frame of its occurrence.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -508,12 +512,37 @@ fn rows_of(c: &Constraint, bodies: &[SolverBody], length: f64) -> Vec<Ds> {
     rows
 }
 
-fn goal_rows(g: &Goal, bodies: &[SolverBody], length: f64) -> Vec<Ds> {
-    let p = world_point(&bodies[g.body], 0, g.local, length);
-    p.sub(constant_vec(g.target.to_vec()))
+/// A drag goal as used by one phase of the solve.
+#[derive(Debug, Clone, Copy)]
+struct DragPhase<'a> {
+    /// The goal.
+    goal: &'a Goal,
+    /// Orientation of the dragged occurrence to keep softly (first phase).
+    keep: Option<Pose>,
+}
+
+fn goal_rows(d: DragPhase<'_>, bodies: &[SolverBody], length: f64) -> Vec<Ds> {
+    let g = d.goal;
+    let body = &bodies[g.body];
+    let p = world_point(body, 0, g.local, length);
+    let mut rows = p
+        .sub(constant_vec(g.target.to_vec()))
         .scale(GOAL_WEIGHT)
         .components()
-        .to_vec()
+        .to_vec();
+    // Orientation gardée : les axes X et Y locaux restent proches de leur direction au
+    // début du glisser (rotation parasite d'une pièce libre évitée).
+    if let Some(keep) = d.keep {
+        for e in [Vec3::X, Vec3::Y] {
+            let v = world_vec(body, 0, e, length);
+            rows.extend(
+                v.sub(constant_vec(keep.apply_vec(e)))
+                    .scale(length * GOAL_WEIGHT * DRAG_ORIENTATION_WEIGHT)
+                    .components(),
+            );
+        }
+    }
+    rows
 }
 
 /// Column offset of each body in the unknown vector (`None` for fixed bodies).
@@ -534,16 +563,20 @@ fn columns(bodies: &[SolverBody]) -> (Vec<Option<usize>>, usize) {
 }
 
 /// Residual rows of every constraint (and of the goal), with their bodies.
-fn all_rows(p: &Problem, bodies: &[SolverBody], goal: Option<&Goal>) -> Vec<(Ds, [usize; 2])> {
+fn all_rows(
+    p: &Problem,
+    bodies: &[SolverBody],
+    goal: Option<DragPhase<'_>>,
+) -> Vec<(Ds, [usize; 2])> {
     let mut out = Vec::new();
     for c in &p.constraints {
         for r in rows_of(c, bodies, p.length) {
             out.push((r, c.bodies));
         }
     }
-    if let Some(g) = goal {
-        for r in goal_rows(g, bodies, p.length) {
-            out.push((r, [g.body, g.body]));
+    if let Some(d) = goal {
+        for r in goal_rows(d, bodies, p.length) {
+            out.push((r, [d.goal.body, d.goal.body]));
         }
     }
     out
@@ -637,7 +670,7 @@ fn cholesky_solve(a: &[f64], n: usize, mu: f64, b: &[f64]) -> Option<Vec<f64>> {
 fn levenberg_marquardt(
     p: &Problem,
     start: Vec<SolverBody>,
-    goal: Option<&Goal>,
+    goal: Option<DragPhase<'_>>,
 ) -> (Vec<SolverBody>, usize) {
     let (cols, n) = columns(&start);
     let mut bodies = start;
@@ -714,16 +747,20 @@ pub fn residuals(p: &Problem, bodies: &[SolverBody]) -> Vec<f64> {
 
 /// Solves the placements: every mate satisfied, moving the occurrences as little as
 /// possible. With a `goal` (drag), the grabbed point is first pulled towards its target
-/// within the remaining degrees of freedom, then the mates are enforced exactly.
+/// within the remaining degrees of freedom — first keeping the orientation of the
+/// dragged occurrence softly (a free part is translated, not turned), then without —
+/// and the mates are enforced exactly.
 pub fn solve(p: &Problem, goal: Option<&Goal>) -> Solution {
     let mut bodies = p.bodies.clone();
     let mut iterations = 0;
     if let Some(g) = goal
         && !bodies[g.body].fixed
     {
-        let (b, it) = levenberg_marquardt(p, bodies, Some(g));
-        bodies = b;
-        iterations += it;
+        for keep in [Some(p.bodies[g.body].pose), None] {
+            let (b, it) = levenberg_marquardt(p, bodies, Some(DragPhase { goal: g, keep }));
+            bodies = b;
+            iterations += it;
+        }
     }
     let (bodies, it) = levenberg_marquardt(p, bodies, None);
     iterations += it;
@@ -1124,6 +1161,31 @@ mod tests {
         q.bodies[1].pose = sol.poses[1];
         let a = analyze(&q);
         assert!(a.constraints.iter().any(ConstraintStatus::conflicting));
+    }
+
+    /// Revue doc 19, R-703: a free occurrence pulled by a point far from its centre is
+    /// translated, not turned.
+    #[test]
+    fn drag_translates_a_free_occurrence_without_turning_it() {
+        let mut p = problem(Vec::new(), Pose::IDENTITY);
+        p.bodies[1].center = Point3::new(0.0, 0.0, 0.0);
+        let goal = Goal {
+            body: 1,
+            local: Point3::new(60.0, 0.0, 0.0),
+            target: Point3::new(60.0, 40.0, 0.0),
+        };
+        let sol = solve(&p, Some(&goal));
+        let pose = sol.poses[1];
+        let at = pose.apply_point(goal.local);
+        assert!((at - goal.target).length() < 1e-6, "{at:?}");
+        assert!(
+            (pose.apply_vec(Vec3::X) - Vec3::X).length() < 1e-6,
+            "turned: {pose:?}"
+        );
+        assert!(
+            (pose.apply_vec(Vec3::Y) - Vec3::Y).length() < 1e-6,
+            "turned: {pose:?}"
+        );
     }
 
     #[test]
