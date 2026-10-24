@@ -266,8 +266,14 @@ pub(crate) fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchIn
     if sk.kind != SKETCH_KIND {
         return Err(format!("profile `{}` is a {}, not a sketch", sk.name, sk.kind).into());
     }
+    // Contraintes redondantes mais cohérentes : la géométrie est juste, le profil sert
+    // (revue R-803 ; l'esquisse garde son état « surcontrainte » pour avertir). Seul un
+    // conflit arrête la fonction.
+    let conflicting = matches!(ctx.output(id, "conflicting"),
+        Some(Value::Json(serde_json::Value::Array(l))) if !l.is_empty());
     if let Some(Value::Text(code)) = ctx.output(id, "status_code")
         && code == "over_constrained"
+        && conflicting
     {
         let status = match ctx.output(id, "status") {
             Some(Value::Text(t)) => t.as_str(),
