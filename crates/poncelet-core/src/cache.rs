@@ -47,11 +47,21 @@ impl BuiltShape {
             validity,
         })
     }
+
+    /// Approximate memory held by the shape (mesh, its derived topology, face
+    /// descriptors), in bytes: what the [`ShapeCache`] budget counts.
+    pub fn approx_bytes(&self) -> usize {
+        let mesh = self.solid.mesh();
+        // Sommets (position, normale, soudure) et triangles (indices, face, normale),
+        // topologie dérivée comprise ; une estimation, pas un décompte exact.
+        mesh.vertex_count() * 64 + mesh.triangle_count() * 96 + self.faces.len() * 256 + 1024
+    }
 }
 
 struct Entry {
     shape: Arc<BuiltShape>,
     last_use: u64,
+    bytes: usize,
 }
 
 #[derive(Default)]
@@ -60,6 +70,7 @@ struct Inner {
     tick: u64,
     hits: u64,
     misses: u64,
+    bytes: usize,
 }
 
 /// Cache statistics.
@@ -71,20 +82,25 @@ pub struct CacheStats {
     pub hits: u64,
     /// Failed lookups.
     pub misses: u64,
+    /// Approximate memory held by the stored shapes (bytes, [`BuiltShape::approx_bytes`]).
+    pub bytes: usize,
 }
 
 /// Thread-safe, bounded (least recently used) cache of built shapes; cheap to clone
-/// (clones share the same storage).
+/// (clones share the same storage). Bounded both in number of shapes and in memory
+/// (revue R-810): the least recently used shapes go first, the newest always stays.
 #[derive(Clone)]
 pub struct ShapeCache {
     inner: Arc<Mutex<Inner>>,
     capacity: usize,
+    budget: usize,
 }
 
 impl std::fmt::Debug for ShapeCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ShapeCache")
             .field("capacity", &self.capacity)
+            .field("budget", &self.budget)
             .field("stats", &self.stats())
             .finish()
     }
@@ -94,18 +110,41 @@ impl ShapeCache {
     /// Default capacity of the global cache (number of shapes).
     pub const DEFAULT_CAPACITY: usize = 512;
 
-    /// Creates an empty cache holding at most `capacity` shapes (at least 1).
+    /// Default memory budget of the global cache (bytes; override with the
+    /// `GUSTAVE_SHAPE_CACHE_MB` environment variable).
+    pub const DEFAULT_BUDGET: usize = 1 << 30;
+
+    /// Creates an empty cache holding at most `capacity` shapes (at least 1), within the
+    /// default memory budget.
     pub fn new(capacity: usize) -> Self {
+        Self::with_budget(capacity, Self::DEFAULT_BUDGET)
+    }
+
+    /// Creates an empty cache holding at most `capacity` shapes and about `budget` bytes
+    /// ([`BuiltShape::approx_bytes`]); the most recent shape is kept even beyond.
+    pub fn with_budget(capacity: usize, budget: usize) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner::default())),
             capacity: capacity.max(1),
+            budget,
         }
     }
 
     /// The process-wide cache used by [`crate::features`] and the `design.*` operations.
     pub fn global() -> &'static ShapeCache {
         static GLOBAL: OnceLock<ShapeCache> = OnceLock::new();
-        GLOBAL.get_or_init(|| ShapeCache::new(Self::DEFAULT_CAPACITY))
+        GLOBAL.get_or_init(|| {
+            let budget = std::env::var("GUSTAVE_SHAPE_CACHE_MB")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .map_or(Self::DEFAULT_BUDGET, |mb| mb.saturating_mul(1 << 20));
+            ShapeCache::with_budget(Self::DEFAULT_CAPACITY, budget)
+        })
+    }
+
+    /// Approximate memory held by the stored shapes (bytes).
+    pub fn bytes(&self) -> usize {
+        self.lock().bytes
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -135,26 +174,29 @@ impl ShapeCache {
 
     /// Stores a shape (evicting the least recently used entries beyond the capacity).
     pub fn insert(&self, object: ObjectId, key: u64, shape: Arc<BuiltShape>) {
+        let bytes = shape.approx_bytes();
         let mut g = self.lock();
         g.tick += 1;
         let tick = g.tick;
-        g.map.insert(
+        g.bytes += bytes;
+        if let Some(old) = g.map.insert(
             (object, key),
             Entry {
                 shape,
                 last_use: tick,
+                bytes,
             },
-        );
-        while g.map.len() > self.capacity {
+        ) {
+            g.bytes -= old.bytes;
+        }
+        while g.map.len() > 1 && (g.map.len() > self.capacity || g.bytes > self.budget) {
             let oldest = g
                 .map
                 .iter()
                 .min_by_key(|(_, e)| e.last_use)
                 .map(|(k, _)| *k);
-            match oldest {
-                Some(k) => {
-                    g.map.remove(&k);
-                }
+            match oldest.and_then(|k| g.map.remove(&k)) {
+                Some(e) => g.bytes -= e.bytes,
                 None => break,
             }
         }
@@ -162,7 +204,9 @@ impl ShapeCache {
 
     /// Removes every entry.
     pub fn clear(&self) {
-        self.lock().map.clear();
+        let mut g = self.lock();
+        g.map.clear();
+        g.bytes = 0;
     }
 
     /// Current statistics.
@@ -172,6 +216,7 @@ impl ShapeCache {
             entries: g.map.len(),
             hits: g.hits,
             misses: g.misses,
+            bytes: g.bytes,
         }
     }
 }
@@ -288,6 +333,29 @@ mod tests {
         assert_eq!((st.hits, st.misses), (3, 1));
         c.clear();
         assert_eq!(c.stats().entries, 0);
+        assert_eq!(c.stats().bytes, 0);
+    }
+
+    #[test]
+    fn memory_budget_evicts_least_recently_used() {
+        // Revue R-810 : budget mémoire, la forme la plus récente reste toujours.
+        let s = shape();
+        let one = s.approx_bytes();
+        let c = ShapeCache::with_budget(100, 2 * one + one / 2);
+        let (a, b, d) = (ObjectId::new(), ObjectId::new(), ObjectId::new());
+        c.insert(a, 1, s.clone());
+        c.insert(b, 1, s.clone());
+        assert_eq!(c.bytes(), 2 * one);
+        c.insert(d, 1, s.clone());
+        assert!(c.get(a, 1).is_none());
+        assert_eq!(c.stats().entries, 2);
+        assert_eq!(c.bytes(), 2 * one);
+        // Remplacer une entrée ne compte pas deux fois.
+        c.insert(d, 1, s.clone());
+        assert_eq!(c.bytes(), 2 * one);
+        let tiny = ShapeCache::with_budget(100, 1);
+        tiny.insert(a, 1, s);
+        assert!(tiny.get(a, 1).is_some());
     }
 
     #[test]

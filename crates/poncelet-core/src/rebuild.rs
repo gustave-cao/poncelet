@@ -1166,10 +1166,21 @@ struct RemoveParams {
 
 #[derive(Serialize, JsonSchema)]
 struct ImpactResult {
-    /// What `rebuild` would do.
-    rebuild: RemoveReport,
-    /// What `cascade` would do.
-    cascade: RemoveReport,
+    /// What `rebuild` would do (absent when only `cascade` was asked).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rebuild: Option<RemoveReport>,
+    /// What `cascade` would do (absent when only `rebuild` was asked).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cascade: Option<RemoveReport>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ImpactParams {
+    #[serde(flatten)]
+    target: RemoveTarget,
+    /// Only this mode (`rebuild` or `cascade`); both when absent.
+    #[serde(default)]
+    mode: Option<RemoveMode>,
 }
 
 fn entity_id(v: &serde_json::Value) -> Result<(Option<String>, u32), String> {
@@ -1243,12 +1254,20 @@ fn removal_of(s: &Session, p: &RemoveTarget) -> Result<Removal, OpError> {
     Ok(rm)
 }
 
-/// What deleting would do, in both modes, on copies: nothing changes.
-fn impact(s: &Session, rm: &Removal) -> Result<ImpactResult, OpError> {
-    let mut copy = s.dry_run_copy();
-    let rebuild = remove(&mut copy, rm, RemoveMode::Rebuild)?;
-    let mut copy = s.dry_run_copy();
-    let cascade = remove(&mut copy, rm, RemoveMode::Cascade)?;
+/// What deleting would do, in one mode or both, on copies: nothing changes. Asking for
+/// one `mode` computes only that one (revue R-810).
+fn impact(s: &Session, rm: &Removal, mode: Option<RemoveMode>) -> Result<ImpactResult, OpError> {
+    let run = |mode: RemoveMode| {
+        let mut copy = s.dry_run_copy();
+        remove(&mut copy, rm, mode)
+    };
+    let wants = |m: RemoveMode| mode.is_none_or(|x| x == m);
+    let rebuild = wants(RemoveMode::Rebuild)
+        .then(|| run(RemoveMode::Rebuild))
+        .transpose()?;
+    let cascade = wants(RemoveMode::Cascade)
+        .then(|| run(RemoveMode::Cascade))
+        .transpose()?;
     Ok(ImpactResult { rebuild, cascade })
 }
 
@@ -1289,7 +1308,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.register(TypedOp::new(
         "design.remove.impact",
         "What would a deletion do?",
-        "Computes, without changing anything, what design.remove would do in both modes: \
+        "Computes, without changing anything, what design.remove would do in both modes \
+         (or only `mode`): \
          for every affected object its outcome (`rebuilt`, `value_inlined`, \
          `reconnected`, `references_dropped`, `to_repair`, `disabled`, `deleted`) and \
          why, plus a one-sentence summary for a confirmation dialog.",
@@ -1301,9 +1321,9 @@ pub(crate) fn register(r: &mut Registry) {
                 json!({"sketch": "Sketch1", "entities": [3, 7]}),
             ),
         ],
-        |s, p: RemoveTarget| {
-            let rm = removal_of(s, &p)?;
-            impact(s, &rm)
+        |s, p: ImpactParams| {
+            let rm = removal_of(s, &p.target)?;
+            impact(s, &rm, p.mode)
         },
     ));
 }

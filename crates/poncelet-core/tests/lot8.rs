@@ -336,3 +336,23 @@ fn bodies_touching_along_an_edge_get_a_dedicated_code() {
         "{fault:?}"
     );
 }
+
+/// R-810 : the impact of a deletion can be asked for one mode only.
+#[test]
+fn removal_impact_for_one_mode_only() {
+    let mut s = session();
+    block(&mut s);
+    let both = run(
+        &mut s,
+        "design.remove.impact",
+        json!({"feature": "Extrude1"}),
+    );
+    assert!(both.get("rebuild").is_some() && both.get("cascade").is_some());
+    let one = run(
+        &mut s,
+        "design.remove.impact",
+        json!({"feature": "Extrude1", "mode": "cascade"}),
+    );
+    assert!(one.get("rebuild").is_none(), "{one}");
+    assert_eq!(one["cascade"], both["cascade"]);
+}
