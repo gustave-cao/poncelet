@@ -46,8 +46,7 @@ use gustave_sketch_tools::{
     ConstrainKind, ConstrainParams, DeleteParams, DimTool, DimensionParams, FinishedPreview, Ghost,
     InputField, OpClient, PointRole, PreviewRequest, SetDrivenParams, SketchContext, Sketcher,
     SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue, constraint_candidates,
-    constraints_for, dim_source,
-    sketch_of,
+    constraints_for, dim_source, sketch_of,
 };
 use gustave_units::Dimension;
 use gustave_widgets::expr_field::ParsedInput;
@@ -781,9 +780,9 @@ impl SketchEditor {
                 (new[j].prims.iter().any(|p| p.entity == h.entity)
                     || new[j].axes.iter().any(|a| a.entity == h.entity))
                 .then_some(Hit {
-                        sketch: j,
-                        entity: h.entity,
-                    })
+                    sketch: j,
+                    entity: h.entity,
+                })
             })
             .collect();
         self.sel_dims = self
@@ -2179,7 +2178,9 @@ impl SketchEditor {
                 // Référence (axe, arête projetée) : jamais glissée ; la sélection par
                 // fenêtre part de là (R-1108 : les axes traversent toute la vue).
                 (None, None, Some(hit))
-                    if base.get(hit.sketch).is_some_and(|s| s.is_reference(hit.entity)) =>
+                    if base
+                        .get(hit.sketch)
+                        .is_some_and(|s| s.is_reference(hit.entity)) =>
                 {
                     self.boxing = Some(p2(start));
                 }
@@ -2545,19 +2546,15 @@ fn constrain_rows(
             // La sélection est testée avant l'essai à blanc (R-1114).
             let reason = match constraint_verdict(s, *k, entities) {
                 ConstrainVerdict::Applies => None,
-                ConstrainVerdict::WrongSelection => Some(
-                    Msg::SkConstrainExpects.fmt(&[&expected_selection(*k).text()]),
-                ),
-                ConstrainVerdict::Present => Some(Msg::SkConstrainPresent.text().to_string()),
-                ConstrainVerdict::Redundant => {
-                    Some(Msg::SkConstrainRedundant.text().to_string())
+                ConstrainVerdict::WrongSelection => {
+                    Some(Msg::SkConstrainExpects.fmt(&[&expected_selection(*k).text()]))
                 }
+                ConstrainVerdict::Present => Some(Msg::SkConstrainPresent.text().to_string()),
+                ConstrainVerdict::Redundant => Some(Msg::SkConstrainRedundant.text().to_string()),
                 ConstrainVerdict::Conflicting => {
                     Some(Msg::SkConstrainConflicting.text().to_string())
                 }
-                ConstrainVerdict::Collapses => {
-                    Some(Msg::SkConstrainCollapses.text().to_string())
-                }
+                ConstrainVerdict::Collapses => Some(Msg::SkConstrainCollapses.text().to_string()),
             };
             (*k, *label, reason)
         })

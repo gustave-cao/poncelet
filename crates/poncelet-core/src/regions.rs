@@ -835,7 +835,9 @@ fn free_curves(arr: &Arrangement, issues: &[Fault]) -> Vec<(u64, String, [[f64; 
             .and_then(serde_json::Value::as_str)
             .unwrap_or("curve");
         if let (Some(e), Some(at)) = (entity, at) {
-            let slot = open.entry(e).or_insert_with(|| (kind.to_string(), Vec::new()));
+            let slot = open
+                .entry(e)
+                .or_insert_with(|| (kind.to_string(), Vec::new()));
             slot.1.push(at);
         }
     }
@@ -910,8 +912,7 @@ pub fn refine_issues(sc: &SketchCurves, issues: &mut Vec<Fault>) {
         let mut tail: Vec<Fault> = Vec::new();
         for f in issues.drain(..) {
             let entity = f.params.get("entity").and_then(serde_json::Value::as_u64);
-            if f.is(codes::PROFILE_OPEN) && entity.is_some_and(|e| free.iter().any(|x| x.0 == e))
-            {
+            if f.is(codes::PROFILE_OPEN) && entity.is_some_and(|e| free.iter().any(|x| x.0 == e)) {
                 continue;
             }
             tail.push(f);

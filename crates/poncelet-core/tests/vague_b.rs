@@ -71,7 +71,12 @@ fn a_free_segment_is_reported_as_such_not_as_regions() {
         .as_array()
         .expect("ends")
         .iter()
-        .flat_map(|e| e.as_array().expect("end").iter().map(|v| v.as_f64().expect("x")))
+        .flat_map(|e| {
+            e.as_array()
+                .expect("end")
+                .iter()
+                .map(|v| v.as_f64().expect("x"))
+        })
         .collect();
     let want = [10.0, -20.0, 60.0, -20.0];
     assert!(

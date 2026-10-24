@@ -73,7 +73,11 @@ fn entity_name(s: &Sketch, entity: EntityId) -> String {
 /// Title of the section of a selected constraint: « Contrainte : Horizontale · Ligne 2 »
 /// (revue doc 19, vague de contrôle, R-1120).
 pub fn constraint_title(s: &Sketch, c: &Constraint) -> String {
-    let names: Vec<String> = c.entities().into_iter().map(|e| entity_name(s, e)).collect();
+    let names: Vec<String> = c
+        .entities()
+        .into_iter()
+        .map(|e| entity_name(s, e))
+        .collect();
     Msg::SkConstraintSection.fmt(&[&kind_text(s, c), &names.join(", ")])
 }
 
