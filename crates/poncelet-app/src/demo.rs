@@ -52,7 +52,13 @@ pub fn demo_host() -> DocumentHost {
         "core.parameter.set",
         json!({"name": "percage", "value": "12 mm", "unit": "mm"}),
     );
-    run(&mut h, "sketch.create", json!({"name": "Profil"}));
+    // Références (origine, axes) créées avec l'esquisse : les ouvrir n'ajoute pas d'étape
+    // (revue doc 19, vague de contrôle, R-1115).
+    run(
+        &mut h,
+        "design.sketch.create",
+        json!({"name": "Profil", "references": true}),
+    );
     let rect = run(
         &mut h,
         "sketch.rectangle",
@@ -120,7 +126,11 @@ pub fn demo_host() -> DocumentHost {
         json!({"name": "Conge1", "edges": vertical, "radius": "6 mm"}),
     );
     // A second, under-constrained sketch (free fixing hole).
-    run(&mut h, "sketch.create", json!({"name": "Fixation"}));
+    run(
+        &mut h,
+        "design.sketch.create",
+        json!({"name": "Fixation", "references": true}),
+    );
     run(
         &mut h,
         "sketch.add_circle",
@@ -156,7 +166,11 @@ pub fn assembly_host(dir: &std::path::Path) -> Result<DocumentHost, String> {
     let support = dir.join("support.gustave");
     gustave_shell::host::save(demo_host().doc(), &support)?;
     let mut pin = new_host(Document::new("axe"));
-    run(&mut pin, "sketch.create", json!({"name": "Section"}));
+    run(
+        &mut pin,
+        "design.sketch.create",
+        json!({"name": "Section", "references": true}),
+    );
     run(
         &mut pin,
         "sketch.add_circle",

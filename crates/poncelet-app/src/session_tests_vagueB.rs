@@ -5,6 +5,44 @@
 use super::*;
 use gustave_viewport::StandardView;
 
+// R-1115 : démo, « Profil » puis « Modifier l'esquisse » : ni étape « Références » dans
+// l'historique, ni document marqué modifié par la simple consultation.
+#[test]
+fn r1115_opening_the_demo_sketch_adds_no_undo_step() {
+    let mut app = App::new(crate::demo::demo_host());
+    app.frame(Vec::new());
+    let labels: Vec<String> = app
+        .shell
+        .host()
+        .doc()
+        .undo_labels()
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+    let modified = app.shell.host().is_modified();
+    app.shell.select_by_name("Profil");
+    app.frame(Vec::new());
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.line");
+    for _ in 0..3 {
+        app.shell.wait_idle();
+        app.frame(Vec::new());
+    }
+    assert_eq!(app.wb().mode(), crate::workbench::Mode::Sketch);
+    let after: Vec<String> = app
+        .shell
+        .host()
+        .doc()
+        .undo_labels()
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+    assert_eq!(after, labels, "no References step");
+    assert_eq!(app.shell.host().is_modified(), modified);
+    // Les axes sont là (pointables, R-1108) sans migration.
+    let s = gustave_sketch_tools::sketch_of(app.shell.host().doc(), "Profil").expect("sketch");
+    assert!(s.external(gustave_sketch::EXTERNAL_X_AXIS).is_some());
+}
+
 // R-1122 : rectangle et segment libre dessous, puis extrusion : le message français dit
 // que le segment n'est relié à aucun contour, pas que les éléments se croisent.
 #[test]
