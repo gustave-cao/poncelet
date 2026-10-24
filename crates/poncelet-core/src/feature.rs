@@ -133,6 +133,15 @@ impl fmt::Display for Operation {
     }
 }
 
+/// Text of a value for a result: a text as is (no quotes — revue R-805: edge names
+/// returned by `design.fillet` must be usable as selections), anything else displayed.
+pub(crate) fn plain_text(v: &Value) -> String {
+    match v {
+        Value::Text(t) => t.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// Reads an optional text property.
 pub(crate) fn text_prop(o: &Object, key: &str) -> Result<Option<String>, String> {
     match o.props.get(key) {
@@ -258,8 +267,14 @@ pub(crate) fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchIn
     if sk.kind != SKETCH_KIND {
         return Err(format!("profile `{}` is a {}, not a sketch", sk.name, sk.kind).into());
     }
+    // Contraintes redondantes mais cohérentes : la géométrie est juste, le profil sert
+    // (revue R-803 ; l'esquisse garde son état « surcontrainte » pour avertir). Seul un
+    // conflit arrête la fonction.
+    let conflicting = matches!(ctx.output(id, "conflicting"),
+        Some(Value::Json(serde_json::Value::Array(l))) if !l.is_empty());
     if let Some(Value::Text(code)) = ctx.output(id, "status_code")
         && code == "over_constrained"
+        && conflicting
     {
         let status = match ctx.output(id, "status") {
             Some(Value::Text(t)) => t.as_str(),
@@ -353,14 +368,16 @@ pub(crate) fn target_input(
 }
 
 /// The body feature a reference to `id` designates: `id` itself, or — when it is
-/// disabled (`suppressed`) — the previous version of its body, walking back through
-/// every disabled feature of the chain.
+/// disabled (`suppressed`), in error or blocked — the previous version of its body,
+/// walking back through every such feature of the chain.
 ///
 /// Conception (français) : une fonction désactivée est **transparente** dans la chaîne
 /// de son corps : la suivante se construit sur la version d'avant (« passage » de la
 /// forme). C'est ce qui permet à la suppression avec reconstruction (ADR-0019) de
-/// mettre une fonction « à réparer » sans bloquer le reste de l'arbre. Une fonction
-/// désactivée qui commence son corps n'a pas de version précédente : erreur claire.
+/// mettre une fonction « à réparer » sans bloquer le reste de l'arbre. Une fonction en
+/// erreur (ou bloquée) l'est aussi (revue R-801) : la suite est « calculée sans elle »
+/// (sortie `bypassed`) au lieu d'être bloquée en cascade. Une fonction désactivée ou en
+/// erreur qui commence son corps n'a pas de version précédente : erreur claire.
 pub(crate) fn effective_body_feature(
     doc: &gustave_document::Document,
     id: ObjectId,
@@ -374,19 +391,28 @@ pub(crate) fn effective_body_feature(
         if !is_design_kind(&t.kind) {
             return Err(format!("target `{}` is a {}, not a body feature", t.name, t.kind).into());
         }
-        if !t.suppressed {
+        let failed = !t.suppressed && doc.is_failed(id);
+        if !t.suppressed && !failed {
             return Ok((id, t));
         }
         let prev = chain_target(t).ok_or_else(|| {
-            Fault::new(
-                crate::codes::BASE_DISABLED,
-                format!(
-                    "the body feature `{}` it builds on is disabled and starts its body \
-                     (re-enable or repair it, or delete the features built on it)",
-                    t.name
-                ),
-            )
-            .with("base", t.name.as_str())
+            if failed {
+                Fault::new(
+                    gustave_document::codes::OBJECT_BLOCKED_INPUT,
+                    format!("input `{}` is in error", t.name),
+                )
+                .with("input", t.name.as_str())
+            } else {
+                Fault::new(
+                    crate::codes::BASE_DISABLED,
+                    format!(
+                        "the body feature `{}` it builds on is disabled and starts its body \
+                         (re-enable or repair it, or delete the features built on it)",
+                        t.name
+                    ),
+                )
+                .with("base", t.name.as_str())
+            }
         })?;
         hops += 1;
         if hops > MAX_CHAIN {
@@ -397,6 +423,44 @@ pub(crate) fn effective_body_feature(
             .get(id)
             .ok_or("the target body feature no longer exists")?;
     }
+}
+
+/// Names of the features in error (or blocked) that a reference to the body feature
+/// `id` walks past to reach its effective version (see [`effective_body_feature`]),
+/// nearest first. Suppressed features are not listed: disabling is deliberate.
+pub(crate) fn bypassed_failures(doc: &gustave_document::Document, id: ObjectId) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = Some(id);
+    let mut hops = 0;
+    while let Some(c) = cur {
+        let Some(t) = doc.get(c) else { break };
+        let failed = !t.suppressed && doc.is_failed(c);
+        if !t.suppressed && !failed {
+            break;
+        }
+        if failed {
+            out.push(t.name.clone());
+        }
+        hops += 1;
+        if hops > MAX_CHAIN {
+            break;
+        }
+        cur = chain_target(t);
+    }
+    out
+}
+
+/// R-801 : `o` may be evaluated although its input `input` failed when `input` is the
+/// body version it builds on (`target` of the chain, or `support` / `target` holding a
+/// face) and an earlier valid version of that body exists. Shared by every Poncelet
+/// feature ([`gustave_document::Feature::passes_failed_input`]).
+pub(crate) fn passes_failed_body(
+    doc: &gustave_document::Document,
+    o: &Object,
+    input: ObjectId,
+) -> bool {
+    let refers = chain_target(o) == Some(input) || crate::placement::support_of(o) == Some(input);
+    refers && effective_body_feature(doc, input).is_ok()
 }
 
 /// Revolution axis: in sketch coordinates, or a construction axis (world).
@@ -867,10 +931,48 @@ struct Prepared {
     regions: Option<Vec<String>>,
 }
 
+/// `true` when the boxes of two solids only touch: in at least one axis their overlap
+/// has no thickness (bodies meeting along a face, an edge or a point).
+fn boxes_only_touch(a: &MeshSolid, b: &MeshSolid) -> bool {
+    let (p, q) = (a.mesh().bbox(), b.mesh().bbox());
+    let size = (p.max - p.min)
+        .length()
+        .max((q.max - q.min).length())
+        .max(1.0);
+    let overlap = |lo1: f64, hi1: f64, lo2: f64, hi2: f64| hi1.min(hi2) - lo1.max(lo2);
+    [
+        overlap(p.min.x, p.max.x, q.min.x, q.max.x),
+        overlap(p.min.y, p.max.y, q.min.y, q.max.y),
+        overlap(p.min.z, p.max.z, q.min.z, q.max.z),
+    ]
+    .iter()
+    .any(|o| o.abs() <= 1e-6 * size)
+}
+
 /// Error of a failed boolean with a target body: [`crate::codes::KERNEL_EMPTY_RESULT`]
-/// when nothing is left, [`crate::codes::KERNEL_BOOLEAN_FAILED`] when the kernel fails
-/// (params `operation`, `body`), a generic fault for other kernel errors.
-pub(crate) fn boolean_error(e: KernelError, operation: Operation, body: &str) -> Fault {
+/// when nothing is left, [`crate::codes::KERNEL_BODIES_TOUCHING`] when the kernel fails
+/// on operands (`base`, `tool`) that only touch (revue R-806 ; décidé sur la géométrie,
+/// jamais sur le texte du noyau), [`crate::codes::KERNEL_BOOLEAN_FAILED`] for another
+/// kernel failure (params `operation`, `body`), a generic fault for other errors.
+pub(crate) fn boolean_fault(
+    e: KernelError,
+    operation: Operation,
+    body: &str,
+    operands: Option<(&MeshSolid, &MeshSolid)>,
+) -> Fault {
+    if matches!(e, KernelError::BooleanFailed(_))
+        && operands.is_some_and(|(a, b)| boxes_only_touch(a, b))
+    {
+        return Fault::new(
+            crate::codes::KERNEL_BODIES_TOUCHING,
+            format!(
+                "{operation} with body `{body}` failed: the volumes only touch along an edge \
+                 or at a point, which the kernel does not support yet ({e})"
+            ),
+        )
+        .with("operation", operation.as_str())
+        .with("body", body);
+    }
     match e {
         KernelError::EmptyResult => Fault::new(
             crate::codes::KERNEL_EMPTY_RESULT,
@@ -1255,7 +1357,9 @@ impl Engine {
                 let r = self
                     .kernel
                     .boolean(&base.solid, &tool_solid, kind, &o.name)
-                    .map_err(|e| boolean_error(e, operation, &t.body))?;
+                    .map_err(|e| {
+                        boolean_fault(e, operation, &t.body, Some((&base.solid, &tool_solid)))
+                    })?;
                 history.extend(r.history);
                 Some((r.shape, base))
             }
@@ -1295,6 +1399,7 @@ impl Engine {
             .or_else(|| crate::bodyops::operation_label(&o.kind))
             .unwrap_or(ev.operation.as_str());
         out.insert("operation".into(), Value::Text(operation.into()));
+        crate::sketch_place::insert_bypassed(&mut out, ctx.doc(), o);
         for (k, v) in ev.extra.clone() {
             out.insert(k, v);
         }
@@ -1412,6 +1517,15 @@ impl Feature for ExtrudeFeature {
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: ObjectId,
+    ) -> bool {
+        passes_failed_body(doc, object, input)
+    }
 }
 
 impl Feature for RevolveFeature {
@@ -1421,6 +1535,15 @@ impl Feature for RevolveFeature {
 
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
+    }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: ObjectId,
+    ) -> bool {
+        passes_failed_body(doc, object, input)
     }
 }
 

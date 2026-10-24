@@ -29,6 +29,13 @@ pub const INPUT_DELETED: &str = "feature.input_deleted";
 /// Disabled by `design.remove`: the body it modifies no longer exists.
 pub const BODY_GONE: &str = "feature.body_gone";
 
+/// A boolean failed between volumes that only touch (along an edge or at a point).
+/// Params: `operation`, `body` (revue R-806).
+pub const KERNEL_BODIES_TOUCHING: &str = "kernel.bodies_touching";
+/// A hole placed from a sketch finds no point by its rule. Params: `sketch`, `rule`
+/// (`isolated`, `centers`, `isolated_and_centers`, `all`, `ids`) (revue R-804).
+pub const HOLE_NO_POINTS: &str = "hole.no_points";
+
 /// The profile sketch is over-constrained. Params: `profile`.
 pub const PROFILE_OVER_CONSTRAINED: &str = "profile.over_constrained";
 /// The profile sketch does not make a valid region. Params: `profile`, `issues`

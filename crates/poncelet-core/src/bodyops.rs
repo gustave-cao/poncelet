@@ -608,13 +608,25 @@ fn hole_positions(ctx: &EvalContext<'_>, o: &Object, face: &Frame) -> Result<Vec
         let rule = crate::sketch_place::PointRule::of(o)?;
         let pts = crate::sketch_place::rule_points(&sk.solved, &rule);
         if pts.is_empty() {
-            return Err(format!(
-                "sketch `{}` has no {} to place holes on (add points with \
-                 sketch.add_point, or change `sketch_points`)",
-                sk.name,
-                rule.describe()
+            use crate::sketch_place::PointRule as R;
+            let code = match &rule {
+                R::Isolated => "isolated",
+                R::Centers => "centers",
+                R::IsolatedAndCenters => "isolated_and_centers",
+                R::All => "all",
+                R::Ids(_) => "ids",
+            };
+            return Err(Fault::new(
+                crate::codes::HOLE_NO_POINTS,
+                format!(
+                    "sketch `{}` has no {} to place holes on (add points with \
+                     sketch.add_point, or change `sketch_points`)",
+                    sk.name,
+                    rule.describe()
+                ),
             )
-            .into());
+            .with("sketch", sk.name.as_str())
+            .with("rule", code));
         }
         let own = match ctx.output(*sk_id, "frame") {
             Some(Value::Json(j)) => Frame::from_json(j),
@@ -924,7 +936,13 @@ impl Engine {
                             .kernel
                             .boolean(&cur, &tools, kind, &o.name)
                             .map_err(|e| {
-                                crate::feature::boolean_error(e, op, &target.body).map_message(fail)
+                                crate::feature::boolean_fault(
+                                    e,
+                                    op,
+                                    &target.body,
+                                    Some((&cur, &tools)),
+                                )
+                                .map_message(fail)
                             })?;
                         cur = unwrap_names(&r.shape, &o.name)?;
                     }
@@ -991,6 +1009,15 @@ impl Feature for BodyOpFeature {
 
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
+    }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: gustave_document::ObjectId,
+    ) -> bool {
+        crate::feature::passes_failed_body(doc, object, input)
     }
 }
 

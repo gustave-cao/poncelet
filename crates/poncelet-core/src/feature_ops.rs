@@ -182,6 +182,11 @@ pub(crate) fn hole_sketch_points(
         return Ok((None, None));
     };
     let id = crate::ops::sketch_id(s, &name)?;
+    // Défaut à la création (revue R-804) : points isolés **et** centres des cercles et
+    // des arcs — une esquisse de positions faite de cercles marche telle quelle. La
+    // règle est enregistrée : les documents existants (sans `sketch_points`) gardent
+    // les points isolés.
+    let stored = stored.or_else(|| Some(Value::Text("isolated_and_centers".into())));
     Ok((Some(id), stored))
 }
 
@@ -441,7 +446,9 @@ pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCr
                     Value::Json(j) => j.clone(),
                     Value::Int(i) => json!(i),
                     Value::Quantity(q) => json!(q.to_string()),
-                    Value::List(l) => json!(l.iter().map(ToString::to_string).collect::<Vec<_>>()),
+                    Value::List(l) => {
+                        json!(l.iter().map(crate::feature::plain_text).collect::<Vec<_>>())
+                    }
                     other => json!(other.to_string()),
                 };
                 details.insert(key.to_string(), j);
@@ -626,8 +633,8 @@ struct HoleParams {
     /// holes follow the sketch when it changes.
     #[serde(default)]
     sketch: Option<String>,
-    /// Which points of `sketch`: `isolated` (default: points used by no line, circle or
-    /// arc), `centers` (circle and arc centres), `isolated_and_centers`, `all` (every
+    /// Which points of `sketch`: `isolated` (points used by no line, circle or arc),
+    /// `centers` (circle and arc centres), `isolated_and_centers` (default), `all` (every
     /// point, end points included; coincident points once), or a list of points
     /// (`[3, 7]`, `["P3", "Sketch1/P7"]`).
     #[serde(default)]

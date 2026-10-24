@@ -2289,3 +2289,7 @@ mod lot1a {
 mod lot5 {
     include!("session_tests_lot5.rs");
 }
+// Revue doc 19, lot 8 (cœur, reconstruction ; fichier propre au lot).
+mod lot8 {
+    include!("session_tests_lot8.rs");
+}

@@ -46,6 +46,9 @@ pub enum RowState {
     Disabled(String),
     /// Below the rollback bar (not evaluated).
     RolledBack,
+    /// Evaluated without the listed features of its body, which are in error (review
+    /// R-801: a failed feature is transparent like a suppressed one).
+    Bypassed(String),
 }
 
 /// A row of the construction tree.
@@ -85,7 +88,19 @@ pub fn row_state(doc: &Document, o: &Object) -> RowState {
         };
     }
     match doc.state(o.id) {
-        ObjectState::Ok => RowState::Ok,
+        ObjectState::Ok => match doc.outputs(o.id).and_then(|out| out.get("bypassed")) {
+            Some(Value::List(names)) if !names.is_empty() => RowState::Bypassed(
+                names
+                    .iter()
+                    .filter_map(|n| match n {
+                        Value::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" », « "),
+            ),
+            _ => RowState::Ok,
+        },
         ObjectState::Dirty => RowState::Dirty,
         ObjectState::Error(f) if poncelet_core::dressup::is_needs_repair(&f) => {
             RowState::NeedsRepair(fault_text(&f))
@@ -824,6 +839,9 @@ pub fn body_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
 }
 
 fn part_body_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
+    // Aval différé pendant l'édition d'une esquisse (R-115) : `Dirty` mais ses sorties
+    // (et sa forme) d'avant sont toujours là, on continue de l'afficher.
+    let deferred = doc.deferred_objects();
     bodies(doc)
         .into_iter()
         .filter_map(|b| {
@@ -836,7 +854,12 @@ fn part_body_views(doc: &Document, cache: &mut MeshCache) -> Vec<BodyView> {
                         .filter_map(|n| doc.by_name(n).map(|o| o.id)),
                 )
                 .find(|id| {
-                    matches!(doc.state(*id), ObjectState::Ok) && shape_key(doc, *id).is_some()
+                    let shown = match doc.state(*id) {
+                        ObjectState::Ok => true,
+                        ObjectState::Dirty => deferred.contains(id),
+                        _ => false,
+                    };
+                    shown && shape_key(doc, *id).is_some()
                 })?;
             let (key, mesh) = cache.mesh(doc, shown)?;
             Some(BodyView {

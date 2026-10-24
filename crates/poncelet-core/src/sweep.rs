@@ -19,7 +19,7 @@
 use crate::cache::{BuiltShape, StableHasher};
 use crate::codes;
 use crate::feature::{
-    Engine, Evaluated, Operation, SKETCH_KIND, SketchInput, boolean_error, feature_kernel_fault,
+    Engine, Evaluated, Operation, SKETCH_KIND, SketchInput, boolean_fault, feature_kernel_fault,
     material_of, operation_of, sketch_input, target_input,
 };
 use crate::placement::Frame;
@@ -456,7 +456,9 @@ impl Engine {
                 let r = self
                     .kernel
                     .boolean(&base.solid, &tool, kind, &o.name)
-                    .map_err(|e| boolean_error(e, operation, &t.body))?;
+                    .map_err(|e| {
+                        boolean_fault(e, operation, &t.body, Some((&base.solid, &tool)))
+                    })?;
                 history.extend(r.history);
                 (r.shape, Some(base))
             }

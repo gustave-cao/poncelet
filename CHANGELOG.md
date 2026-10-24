@@ -36,6 +36,31 @@ de journal propre).
   affichés) et « Corps », option « Visibles seulement » des rectangles de sélection.
 - **Ruban** : marge des boutons ramenée à 3 px et densité intermédiaire (libellés
   raccourcis à 4 lettres) avant les icônes seules, pour garder des libellés à 1280 px.
+### Revue doc 19, lot 8 (cœur, reconstruction et performance)
+
+Changements de Poncelet et des socles `gustave-core` et `gustave-ui` (sans journal
+propre).
+
+- **Erreurs isolées** (R-801) : une fonction en erreur ne bloque plus que ce qui dépend
+  vraiment d'elle ; les fonctions suivantes du corps sont « calculées sans » elle
+  (avertissement dans l'arbre) ; la masse se calcule sur la dernière version valide des
+  corps. Nouveau `Feature::passes_failed_input` dans `gustave-document`.
+- **Esquisse utilisée** (R-115) : pendant l'édition d'une esquisse, son aval est différé
+  (forme et état conservés, « à recalculer ») et recalculé à la sortie de l'esquisse
+  (`Document::defer_dependants`, `DocumentHost::defer_dependants`).
+- **Modification d'une fonction** (R-807) : des arêtes ou des faces s'ajoutent à un congé,
+  un chanfrein… en une étape (`design.repair` avec `add: true`).
+- **Solveur** (R-802, R-803) : un grand changement de cote est suivi par paliers ; une
+  contrainte redondante mais cohérente n'arrête plus l'extrusion.
+- **Perçage, congés, corps** (R-804, R-805, R-806) : perçage sur les centres de cercles par
+  défaut (`isolated_and_centers`) ; noms d'arêtes renvoyés sans guillemets ; corps qui ne
+  font que se toucher : code `kernel.bodies_touching` et message dédié ; code
+  `hole.no_points` traduit.
+- **Performance** (R-808, R-809, R-810) : esquisse résolue et cibles d'accrochage en cache
+  (un trait dans une esquisse utilisée : 208 → 0,3 ms sur une pièce de 22 fonctions) ;
+  pick de survol mémorisé, libellés d'historique et erreurs calculés une fois par
+  instantané ; cache de formes borné en mémoire (1 Gio, `GUSTAVE_SHAPE_CACHE_MB`) ;
+  `design.remove.impact` pour un seul mode (`mode`).
 
 ### Revue doc 19, lot 5 (vue, navigation, mise en page)
 

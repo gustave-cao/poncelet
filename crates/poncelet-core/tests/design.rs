@@ -492,15 +492,19 @@ fn errors_are_reported_on_objects() {
     let pc = run(&mut s, "design.profile.check", json!({"sketch": "S"}));
     assert_eq!(pc["ok"], true, "{pc}");
     let bottom = rect["lines"][0].clone();
-    // Redundant (consistent) constraint: the sketch solves but is over-constrained.
+    // Redundant (consistent) constraint: the sketch solves but is over-constrained; the
+    // geometry is right, so the extrusion still builds (review R-803).
     let res = exec(
         &mut s,
         "sketch.add_constraint",
         json!({"sketch": "S", "constraint": {"Horizontal": {"line": bottom}}}),
     );
-    let msg = errors_of(&res, "Extrude1");
-    assert!(msg.is(codes::PROFILE_OVER_CONSTRAINED), "{msg}");
-    assert_eq!(msg.param_str("profile"), Some("S"), "{msg}");
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    let sk = s.doc.by_name("S").expect("sketch").id;
+    assert_eq!(
+        s.doc.outputs(sk).and_then(|o| o.get("status_code")),
+        Some(&Value::Text("over_constrained".into()))
+    );
     run(&mut s, "core.history.undo", json!({}));
     // A line both horizontal and vertical is refused outright (R-015).
     let e = poncelet_core::registry()

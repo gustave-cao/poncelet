@@ -1665,14 +1665,17 @@ fn hole_positions(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
                 params,
                 "sketch_points",
                 &rules,
-                "isolated",
+                // Défaut du cœur à la création (revue R-804).
+                "isolated_and_centers",
             );
             let sketch = text_of(params, "sketch");
             if let Some(o) = doc.by_name(&sketch)
                 && let Ok(points) = poncelet_core::sketch_points(doc, o.id)
             {
-                let rule = poncelet_core::PointRule::parse(&text_of(params, "sketch_points"))
-                    .unwrap_or(poncelet_core::PointRule::Isolated);
+                let rule = Some(text_of(params, "sketch_points"))
+                    .filter(|t| !t.trim().is_empty())
+                    .and_then(|t| poncelet_core::PointRule::parse(&t).ok())
+                    .unwrap_or(poncelet_core::PointRule::IsolatedAndCenters);
                 let n = rule_count(&rule, &points);
                 controls::muted(ui, Msg::HolePointCount.fmt(&[&n, &points.len()]));
             }
