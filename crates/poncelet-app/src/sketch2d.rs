@@ -75,6 +75,38 @@ const PLACE_MIN_TRAVEL_PX: f32 = 6.0;
 /// doc 19, vague de contrôle, R-1118).
 const TYPED_DIM_GAP_PX: f64 = 30.0;
 
+/// Room kept free on the right of the canvas for the notifications (at most 360 px wide,
+/// plus their margin).
+const TOAST_COLUMN_PX: f32 = 384.0;
+
+/// Maximal width of the bars centred at the bottom of the canvas (selection, kind of
+/// dimension): clear of the notification column when the canvas is wide enough (revue
+/// doc 19, vague de contrôle, R-1124: a toast covered the end of the kind bar).
+fn bottom_bar_width(rect: egui::Rect) -> f32 {
+    let clear = rect.width() - 2.0 * TOAST_COLUMN_PX;
+    if clear >= 360.0 {
+        clear
+    } else {
+        rect.width() - 40.0
+    }
+}
+
+/// Width of a dynamic input field: 112 px for a number, at least 120 px and as wide as
+/// the text for an expression or a parameter name (revue doc 19, vague de contrôle,
+/// R-1124: « hauteur/4 » was cut).
+fn dyn_field_width(text: &str) -> f32 {
+    let t = text.trim();
+    let number = t
+        .trim_start_matches(['-', '+'])
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == ',' || c == '.' || c == ' ');
+    if number {
+        112.0
+    } else {
+        (t.chars().count() as f32 * 7.5 + 48.0).clamp(120.0, 240.0)
+    }
+}
+
 /// [`OpClient`] over the shell's document host (origin `gui`, audit, undo).
 pub struct HostClient<'a>(pub &'a mut DocumentHost);
 
@@ -1306,6 +1338,8 @@ impl SketchEditor {
         let focus = self.dyn_input.focus.take();
         egui::Area::new(egui::Id::unique("sk-dyn-area"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(pivot)
             .fixed_pos(anchor)
             .interactable(true)
@@ -1327,7 +1361,7 @@ impl SketchEditor {
                                 .params(&infos)
                                 .evaluator(&eval)
                                 .hint(&live)
-                                .width(112.0)
+                                .width(dyn_field_width(&self.dyn_input.texts[i]))
                                 .hide_value()
                                 .lock_focus(true)
                                 .empty_completions(false)
@@ -2401,12 +2435,14 @@ impl SketchEditor {
         let mut action: Option<Action> = None;
         egui::Area::new(egui::Id::unique("sk-selection-bar"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 44.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(rect.width() - 40.0);
+                        ui.set_max_width(bottom_bar_width(rect));
                         ui.label(
                             egui::RichText::new(
                                 Msg::SkSelection.fmt(&[&(ents.len() + dims.len())]),
@@ -2553,12 +2589,14 @@ impl SketchEditor {
         let mut chosen: Option<Option<DimensionKind>> = None;
         egui::Area::new(egui::Id::unique("sk-dim-kind-bar"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 44.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(rect.width() - 40.0);
+                        ui.set_max_width(bottom_bar_width(rect));
                         ui.label(egui::RichText::new(Msg::SkDimKindLabel.text()).weak());
                         if Button::new(Msg::SkDimKindAuto.text())
                             .selected(current.is_none())
@@ -2635,6 +2673,8 @@ impl SketchEditor {
         let mut choice = None;
         let area = egui::Area::new(egui::Id::unique("sk-dim-menu"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(ui.max_rect())
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -2744,6 +2784,8 @@ impl SketchEditor {
         let (mut apply, mut close) = (None, false);
         egui::Area::new(egui::Id::unique("sk-constrain-menu"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 90.0))
             .show(ui.ctx(), |ui| {

@@ -1156,5 +1156,36 @@ fn r1120_selected_constraint_symbol_has_a_properties_title() {
         )
     );
 }
+// R-1124 : près du bord gauche, les champs de saisie dynamique restent dans le canevas ;
+// un champ qui contient une expression est assez large pour la lire ; les barres du bas
+// laissent la colonne des notifications libre quand le canevas est large.
+#[test]
+fn r1124_floating_bars_stay_in_the_canvas_and_fields_fit_expressions() {
+    let mut h = Harness::new(Some("line"));
+    h.frame(Vec::new());
+    // Premier point à 40 px du bord gauche, curseur à sa gauche : la bulle s'ouvre vers
+    // la gauche, au-delà du bord.
+    let start = egui::pos2(40.0, 300.0);
+    h.click(start, PointerButton::Primary);
+    let cursor = egui::pos2(12.0, 330.0);
+    h.frame(vec![Event::PointerMoved(cursor)]);
+    h.frame(Vec::new());
+    let r = h
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::unique("sk-dyn-area")))
+        .expect("dynamic input shown");
+    assert!(r.min.x >= 0.0, "{r:?} cut by the left edge");
+    // Largeurs des champs.
+    assert_eq!(dyn_field_width("12,5"), 112.0);
+    assert_eq!(dyn_field_width("-3.25"), 112.0);
+    assert!(dyn_field_width("hauteur/4") >= 120.0);
+    assert!(dyn_field_width("hauteur/4") >= "hauteur/4".len() as f32 * 7.5);
+    // Barres du bas : largeur libre de la colonne des notifications sur un grand canevas.
+    let wide = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 900.0));
+    let w = bottom_bar_width(wide);
+    assert!(800.0 + w / 2.0 <= 1600.0 - TOAST_COLUMN_PX, "{w}");
+    let narrow = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+    assert_eq!(bottom_bar_width(narrow), 760.0);
+}
 // FIN-DES-TESTS-VAGUE-B
 
