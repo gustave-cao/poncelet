@@ -85,6 +85,36 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ### Corrigé
 
+- **Revue doc 19, lot 3 (dialogues et saisie)** :
+  - Virgule décimale acceptée partout (champs, expressions, cotes, saisie dynamique, table
+    des paramètres) : une virgule entre deux chiffres est décimale, les arguments se
+    séparent par `;` (ou par une virgule non suivie d'un chiffre) ; nombres affichés selon
+    la langue (`12,5 mm`, `(x ; y)`) (R-301).
+  - Complétion au curseur, sans confusion d'unités ; Entrée et Tab ne sont plus volés
+    (R-302) ; panneau Propriétés avec le champ de valeur (complétion, `fx`, « Créer un
+    paramètre », rayon négatif refusé), saisie gardée en rouge au lieu d'être perdue
+    (R-303, R-315).
+  - « Valider » désactivé tant qu'un champ ou l'aperçu est en erreur ; l'erreur d'aperçu
+    s'efface à la modification (R-304). Un dialogue modifié n'est plus remplacé sans
+    question ; un clic dehors ne le ferme plus ; les raccourcis à une touche (et Maj+E,
+    Alt+F) n'agissent plus pendant un dialogue ou une saisie (R-305, R-306) ; champ actif
+    et brouillon oubliés à la fermeture (R-307).
+  - Formulaires générés sans JSON ni anglais : valeurs de liste traduites, listes de
+    nombres « 0 ; 20 », descriptions anglaises masquées, section technique « Développeur »
+    derrière une préférence (R-308).
+  - Valider une modification sans changement n'écrit rien (R-311).
+  - Table des paramètres vérifiée à la frappe (définition circulaire, unité) ; nombre nu
+    pris dans l'unité ; erreurs oubliées quand le document change ; tampons propres à
+    chaque vue ; liste d'unités (R-312, R-313). Angle refusé dans une longueur,
+    avertissement au-delà de 10 m, distance négative → « Sens » inversé (R-314).
+  - Renommer avec un nom déjà pris : refusé dans le champ, saisie gardée (R-316).
+  - Perçage : « Points libres sur la face » / « Points d'esquisse », points numérotés
+    depuis 1, profondeur par défaut 2 × D (R-317, partiel).
+  - Extrusion d'une esquisse posée sur une face : « Ajouter » au corps porteur par défaut ;
+    section « Plan d'esquisse » masquée quand l'esquisse a un support (R-318, R-322).
+  - Répétition et symétrie reprennent la fonction sélectionnée ; « Fonctions à
+    symétriser » ; seconde direction « Aucune » (R-319, partiel).
+  - Résultat de « Vérifier » en clair, effacé quand un paramètre change (R-320, partiel).
 - **Intégrité de l'interface (revue doc 19, lot 0a)** :
   - « Enlèvement » ouvre bien un enlèvement (titre « Enlèvement », `operation = cut`,
     cible = corps de la face d'esquisse) et non une extrusion « Nouveau corps » : chaque
