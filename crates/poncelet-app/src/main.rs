@@ -308,12 +308,13 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             section(Msg::SectionDressUp, PART),
+            // Sans raccourci : F est « Tout voir » partout (revue doc 19, R-503).
             action(
                 Icon::Fillet,
                 Msg::ToolFillet,
                 Msg::TipFillet,
                 "design.fillet",
-                Some(Key::F),
+                None,
             ),
             action(
                 Icon::Chamfer,

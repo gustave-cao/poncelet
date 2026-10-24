@@ -281,6 +281,16 @@ pub struct SketchEditor {
     )>,
 }
 
+/// Extra panning button of the sketch view for the 3D navigation preference `nav`
+/// (R-510): the orbit button when it is the right one; the middle button always pans,
+/// the left one stays for drawing.
+pub fn sketch_pan_button(nav: &str) -> Option<egui::PointerButton> {
+    match gustave_viewport::Navigation::from_id(nav) {
+        Some(gustave_viewport::Navigation::Right) => Some(egui::PointerButton::Secondary),
+        _ => None,
+    }
+}
+
 fn status_label(s: ConstraintStatus) -> String {
     match s {
         ConstraintStatus::Fully => Msg::FullyConstrained.text().into(),
@@ -1525,6 +1535,9 @@ impl SketchEditor {
             self.take_selection_as_picks(cx, &base);
         }
         self.was_dim_mode = dim_mode;
+        // Préférence de navigation (R-510) : le bouton d'orbite de la vue 3D fait le
+        // panoramique en esquisse (le bouton gauche reste au tracé).
+        self.view.pan_button = sketch_pan_button(&cx.prefs.navigation);
         let frame = self.view.interact(ui, &base);
         let r = frame.response.clone();
         let sk = SketchContext {

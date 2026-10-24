@@ -181,6 +181,152 @@ pub fn thread_faces(doc: &Document) -> HashMap<String, String> {
     out
 }
 
+/// Axis of a cylindrical face of a display mesh: point on the axis, unit direction,
+/// signed radius (> 0 when the normals point away from the axis), extent along the axis
+/// `(tmin, tmax)` from the point. `None` when the face is not (close to) a cylinder.
+pub fn cylinder_of_face(mesh: &ViewMesh, face: u32) -> Option<(Vec3, Vec3, f64, (f64, f64))> {
+    let v3 = |a: [f32; 3]| Vec3::new(f64::from(a[0]), f64::from(a[1]), f64::from(a[2]));
+    let verts: Vec<(Vec3, Vec3)> = mesh
+        .vertex_faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| **f == face)
+        .filter_map(|(i, _)| {
+            let n = v3(*mesh.normals.get(i)?).normalized()?;
+            Some((v3(*mesh.positions.get(i)?), n))
+        })
+        .collect();
+    let &(p0, n0) = verts.first()?;
+    // Normale la plus éloignée de la première : l'axe est leur produit vectoriel.
+    let &(pk, nk) = verts
+        .iter()
+        .min_by(|a, b| a.1.dot(n0).total_cmp(&b.1.dot(n0)))?;
+    if nk.dot(n0) > 0.95 {
+        return None;
+    }
+    let axis = n0.cross(nk).normalized()?;
+    // p0 − r·n0 = pk − r·nk dans le plan perpendiculaire à l'axe.
+    let flat = |v: Vec3| v - axis * v.dot(axis);
+    let dn = flat(nk - n0);
+    let r = flat(pk - p0).dot(dn) / dn.dot(dn).max(1e-12);
+    if !r.is_finite() || r.abs() < 1e-6 {
+        return None;
+    }
+    let c = p0 - n0 * r;
+    // Toutes les normales perpendiculaires à l'axe, tous les points à |r| de l'axe.
+    let tol = r.abs() * 0.05 + 1e-3;
+    let cylinder = verts
+        .iter()
+        .all(|(p, n)| n.dot(axis).abs() < 0.1 && ((flat(*p - c)).length() - r.abs()).abs() < tol);
+    if !cylinder {
+        return None;
+    }
+    let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (p, _) in &verts {
+        let t = (*p - c).dot(axis);
+        t0 = t0.min(t);
+        t1 = t1.max(t);
+    }
+    Some((c, axis, r, (t0, t1)))
+}
+
+/// Lines showing the cosmetic threads of `doc` in the 3D view (revue doc 19, R-516):
+/// rings on the threaded face every pitch, and the root diameter as circles at both
+/// ends (minor diameter of an external thread, major diameter of a tapped hole).
+/// `bodies`: (scene key, mesh) of the shown bodies.
+pub fn cosmetic_thread_lines(
+    doc: &Document,
+    bodies: &[(String, Arc<ViewMesh>)],
+    color: [u8; 4],
+) -> Vec<SceneLine> {
+    let mut out = Vec::new();
+    for o in doc.objects() {
+        for t in recorded_threads(doc, o.id) {
+            if t["representation"].as_str().unwrap_or("cosmetic") != "cosmetic" {
+                continue;
+            }
+            let external = t["kind"].as_str() == Some("external");
+            let pitch = t["pitch_mm"]
+                .as_f64()
+                .or_else(|| t["tpi"].as_f64().filter(|v| *v > 0.0).map(|tpi| 25.4 / tpi));
+            for name in t["faces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+            {
+                for (_, mesh) in bodies {
+                    let Some(f) = mesh.face_index(name) else {
+                        continue;
+                    };
+                    let Some((c, axis, r, (t0, t1))) = cylinder_of_face(mesh, f) else {
+                        continue;
+                    };
+                    let radius = r.abs();
+                    let pitch = pitch.filter(|p| *p > 0.0).unwrap_or(radius * 0.15);
+                    // Fond du filet : diamètre mineur (vis) ou majeur (taraudage).
+                    let root = if external {
+                        (radius - 0.6134 * pitch).max(radius * 0.5)
+                    } else {
+                        radius + 0.5413 * pitch
+                    };
+                    // Étendue filetée : toute la face, ou `length_mm` depuis l'extrémité
+                    // libre (la plus éloignée du centre du corps).
+                    let (mut a, mut b) = (t0, t1);
+                    if let Some(len) = t["length_mm"].as_f64().filter(|l| *l > 0.0 && *l < t1 - t0)
+                    {
+                        let centre = mesh.bounds().center();
+                        let mid = (centre - c).dot(axis);
+                        if (mid - t0).abs() > (mid - t1).abs() {
+                            b = t0 + len;
+                        } else {
+                            a = t1 - len;
+                        }
+                    }
+                    let (u, v) = {
+                        let any = if axis.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+                        let u = axis.cross(any).normalized().unwrap_or(Vec3::X);
+                        (u, axis.cross(u))
+                    };
+                    let ring = |t: f64, rad: f64| -> Vec<Vec3> {
+                        (0..=48)
+                            .map(|i| {
+                                let ang = std::f64::consts::TAU * f64::from(i) / 48.0;
+                                c + axis * t + (u * ang.cos() + v * ang.sin()) * rad
+                            })
+                            .collect()
+                    };
+                    // Anneaux sur la surface (légèrement au-dessus pour rester visibles).
+                    let surface = if external {
+                        radius * 1.004
+                    } else {
+                        radius * 0.996
+                    };
+                    let n = (((b - a) / pitch).floor() as usize).clamp(1, 80);
+                    let step = (b - a) / n as f64;
+                    for k in 0..=n {
+                        out.push(SceneLine {
+                            points: ring(a + step * k as f64, surface),
+                            color,
+                            on_top: false,
+                        });
+                    }
+                    // Diamètre de fond : cercles aux deux extrémités (sur les faces
+                    // d'extrémité, comme sur un dessin).
+                    for t in [a, b] {
+                        out.push(SceneLine {
+                            points: ring(t, root),
+                            color,
+                            on_top: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Human description of a face for the selection overlay and the 3D tooltip: the part
 /// of a modelled thread (`Thread1/flank[+]` → « filetage modélisé : flanc + »), or the
 /// designation of the thread it carries. `None` for other faces.
@@ -1157,6 +1303,60 @@ pub fn sketch_polylines(scene: &gustave_canvas2d::SketchScene, frame: &Frame) ->
             })
             .collect::<Vec<_>>()
     };
+    // Points isolés (ni extrémité ni centre d'une courbe) : une petite croix, sinon un
+    // point seul n'est visible dans aucune vue (revue doc 19, R-501).
+    let mut anchors: Vec<(f64, f64)> = Vec::new();
+    for p in &scene.prims {
+        match p.geom {
+            Geom::Line(a, b) => anchors.extend([(a.x, a.y), (b.x, b.y)]),
+            Geom::Circle { center, .. } => anchors.push((center.x, center.y)),
+            Geom::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => anchors.extend([
+                (center.x, center.y),
+                (
+                    center.x + radius * start.cos(),
+                    center.y + radius * start.sin(),
+                ),
+                (
+                    center.x + radius * (start + sweep).cos(),
+                    center.y + radius * (start + sweep).sin(),
+                ),
+            ]),
+            Geom::Point(_) => {}
+        }
+    }
+    let b = &scene.bounds;
+    let diag = ((b.max.x - b.min.x).powi(2) + (b.max.y - b.min.y).powi(2)).sqrt();
+    let half = if diag.is_finite() {
+        (diag * 0.03).max(1.0)
+    } else {
+        1.0
+    };
+    let crosses: Vec<Vec<Vec3>> = scene
+        .prims
+        .iter()
+        .filter(|p| !p.construction && !scene.references.contains(&p.entity))
+        .filter_map(|p| match p.geom {
+            Geom::Point(c)
+                if !anchors
+                    .iter()
+                    .any(|&(x, y)| (x - c.x).abs() < 1e-6 && (y - c.y).abs() < 1e-6) =>
+            {
+                Some(c)
+            }
+            _ => None,
+        })
+        .flat_map(|c| {
+            [
+                vec![to3(c.x - half, c.y), to3(c.x + half, c.y)],
+                vec![to3(c.x, c.y - half), to3(c.x, c.y + half)],
+            ]
+        })
+        .collect();
     scene
         .prims
         .iter()
@@ -1174,6 +1374,7 @@ pub fn sketch_polylines(scene: &gustave_canvas2d::SketchScene, frame: &Frame) ->
             } => Some(arc(center.x, center.y, radius, start, sweep)),
             Geom::Point(_) => None,
         })
+        .chain(crosses)
         .collect()
 }
 

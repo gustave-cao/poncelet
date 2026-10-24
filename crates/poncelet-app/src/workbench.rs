@@ -47,6 +47,7 @@ use gustave_shell::{
     EditDialog, FileOperation, NewDocument, ObjectPresenter, PreviewKind, Selection, ShellRequest,
     ViewportContext, Workbench,
 };
+use gustave_viewport::widget::{VIEW_KEYS, ViewKey, view_key_text};
 use gustave_viewport::{
     BoxSelection, CubeLabels, Element, Highlight, ItemStyle, Navigation, Pick, PickFilter, PickHit,
     Projection, Scene, SceneItem, StandardView, Vec3, ViewFrame, ViewStyle, Viewport3d,
@@ -272,6 +273,9 @@ pub struct PonceletWorkbench {
     /// The sketch mode was shown at the previous frame (entering it brings the
     /// references of the sketch up to date, revue doc 19, R-102).
     was_sketch: bool,
+    /// Operation of the dialog open at the previous frame (R-501: opening an extrusion
+    /// or a revolution in a view along an axis turns the view to isometric).
+    dialog_seen: Option<String>,
     sketch: SketchEditor,
     view: Viewport3d,
     meshes: MeshCache,
@@ -661,6 +665,12 @@ impl PonceletWorkbench {
     /// The 3D viewport (camera, renderer).
     pub fn view(&self) -> &Viewport3d {
         &self.view
+    }
+
+    /// The 3D viewport, mutable (tests: set a view before an action).
+    #[cfg(test)]
+    pub fn view_mut(&mut self) -> &mut Viewport3d {
+        &mut self.view
     }
 
     /// Name of the construction plane (base planes included while choosing a support)
@@ -1233,9 +1243,13 @@ impl PonceletWorkbench {
 
     /// Mode switch and view buttons (top-left of the central area).
     fn mode_buttons(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &mut ViewportContext<'_>) {
+        // Barre limitée à gauche du cube de vue (R-506).
         let bar = Rect::from_min_size(
             rect.min + vec2(10.0, 10.0),
-            vec2((rect.width() - 140.0).max(100.0), 30.0),
+            vec2(
+                (rect.width() - gustave_viewport::widget::CUBE_MARGIN - 10.0).max(100.0),
+                30.0,
+            ),
         );
         let mut child = ui.new_child(
             UiBuilder::new()
@@ -1265,19 +1279,71 @@ impl PonceletWorkbench {
             self.enter_sketch(cx, None);
         }
         controls::vseparator(&mut child, 18.0);
-        let ortho = self.view.camera.projection == Projection::Orthographic;
-        if Button::new(if ortho {
-            Msg::Orthographic.text()
-        } else {
-            Msg::Perspective.text()
-        })
-        .ghost()
-        .height(26.0)
-        .tooltip("5")
-        .show(&mut child)
-        .clicked()
+        // Vues (R-506) : Iso à portée de clic, toutes les vues standard et la projection
+        // dans un menu, chacune avec sa touche.
+        let key_tip = |label: &str, v: StandardView| match view_key_text(v) {
+            Some(k) => format!("{label} ({k})"),
+            None => label.to_string(),
+        };
+        if Button::new("Iso")
+            .ghost()
+            .selected(self.view.camera.current_view() == Some(StandardView::Iso))
+            .height(26.0)
+            .tooltip(&key_tip(Msg::ViewIsoLong.text(), StandardView::Iso))
+            .show(&mut child)
+            .clicked()
         {
-            self.view.toggle_projection();
+            self.view.set_view(StandardView::Iso);
+        }
+        let views = Button::new(Msg::ViewsMenu.text())
+            .icon(Icon::ChevronDown)
+            .ghost()
+            .height(26.0)
+            .tooltip(Msg::ViewsMenuHint.text())
+            .show(&mut child);
+        let mut pick_view = None;
+        let mut projection = None;
+        let current = self.view.camera.current_view();
+        let ortho = self.view.camera.projection == Projection::Orthographic;
+        controls::popup_menu(&child, &views, 230.0, |ui| {
+            controls::menu_section(ui, Msg::ViewsMenu.text());
+            for v in [
+                StandardView::Iso,
+                StandardView::Front,
+                StandardView::Back,
+                StandardView::Right,
+                StandardView::Left,
+                StandardView::Top,
+                StandardView::Bottom,
+            ] {
+                let icon = (current == Some(v)).then_some(Icon::Check);
+                let key = view_key_text(v);
+                if controls::menu_item(ui, icon, Self::view_label(v), key.as_deref(), true)
+                    .clicked()
+                {
+                    pick_view = Some(v);
+                }
+            }
+            controls::separator(ui);
+            for (is_ortho, label) in [
+                (false, Msg::Perspective.text()),
+                (true, Msg::Orthographic.text()),
+            ] {
+                let icon = (ortho == is_ortho).then_some(Icon::Check);
+                if controls::menu_item(ui, icon, label, Some("5"), true).clicked() {
+                    projection = Some(is_ortho);
+                }
+            }
+        });
+        if let Some(v) = pick_view {
+            self.view.set_view(v);
+        }
+        if let Some(o) = projection {
+            self.view.camera.projection = if o {
+                Projection::Orthographic
+            } else {
+                Projection::Perspective
+            };
         }
         if Button::new(Msg::ShowEdges.text())
             .ghost()
@@ -1311,23 +1377,19 @@ impl PonceletWorkbench {
             {
                 self.hide_interferences = !self.hide_interferences;
             }
-            controls::vseparator(&mut child, 18.0);
         }
-        for (v, label) in [
-            (StandardView::Iso, "Iso"),
-            (StandardView::Front, Msg::CubeFront.text()),
-            (StandardView::Top, Msg::CubeTop.text()),
-            (StandardView::Right, Msg::CubeRight.text()),
-        ] {
-            if Button::new(label)
-                .ghost()
-                .selected(self.view.camera.current_view() == Some(v))
-                .height(26.0)
-                .show(&mut child)
-                .clicked()
-            {
-                self.view.set_view(v);
-            }
+    }
+
+    /// Label of a standard view in the views menu (« Vue de face »…).
+    fn view_label(v: StandardView) -> &'static str {
+        match v {
+            StandardView::Iso => Msg::ViewIsoLong.text(),
+            StandardView::Front => Msg::ViewFrontLong.text(),
+            StandardView::Back => Msg::ViewBackLong.text(),
+            StandardView::Right => Msg::ViewRightLong.text(),
+            StandardView::Left => Msg::ViewLeftLong.text(),
+            StandardView::Top => Msg::ViewTopLong.text(),
+            StandardView::Bottom => Msg::ViewBottomLong.text(),
         }
     }
 
@@ -1439,6 +1501,13 @@ impl PonceletWorkbench {
     /// Selection filter overlay (Tout / Faces / Arêtes / Corps).
     fn filter_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let bar = Rect::from_min_size(rect.min + vec2(10.0, 46.0), vec2(360.0, 26.0));
+        // Fond de la barre de filtre : le filtre actif se lit d'un coup d'œil (R-514).
+        let p = gustave_widgets::style::theme(ui.ctx()).palette;
+        ui.painter().rect_filled(
+            Rect::from_min_size(bar.min - vec2(4.0, 0.0), vec2(290.0, 26.0)),
+            6.0,
+            p.bg_elevated.to_egui().gamma_multiply(0.9),
+        );
         let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(bar)
@@ -1582,6 +1651,18 @@ impl PonceletWorkbench {
             gauge_doc,
             &self.hidden.1,
             rgba(vp.construction),
+        ));
+        // Filetages cosmétiques visibles (R-516) : anneaux au pas et diamètre de fond.
+        let shown_meshes: Vec<(String, std::sync::Arc<gustave_viewport::ViewMesh>)> = scene
+            .items
+            .iter()
+            .filter(|it| it.pickable && !it.key.starts_with("ghost:"))
+            .map(|it| (it.key.clone(), it.mesh.clone()))
+            .collect();
+        scene.lines.extend(crate::model::cosmetic_thread_lines(
+            gauge_doc,
+            &shown_meshes,
+            rgba(cx.theme.palette.text_muted),
         ));
 
         // Géométrie de construction : plans translucides, axes, points.
@@ -1995,18 +2076,95 @@ impl PonceletWorkbench {
             painter.rect_filled(bg, 4.0, p.bg_elevated.to_egui());
             painter.galley(at, galley, p.danger.to_egui());
         }
-        painter.text(
-            pos2(rect.center().x, rect.bottom() - 12.0),
-            Align2::CENTER_BOTTOM,
-            match self.view.navigation {
-                _ if self.move_mode => Msg::MoveOccurrenceHint.text(),
-                Navigation::Middle => Msg::Hint3d.text(),
-                Navigation::Right => Msg::NavigationRight.text(),
-                Navigation::Left => Msg::NavigationLeft.text(),
-            },
-            FontId::proportional(typography::CAPTION),
-            p.text_muted.to_egui(),
-        );
+        // Aide du bas : la tâche en cours d'abord (R-514), sinon la navigation.
+        let nav = match self.view.navigation {
+            _ if self.move_mode => Msg::MoveOccurrenceHint.text(),
+            Navigation::Middle => Msg::Hint3d.text(),
+            Navigation::Right => Msg::NavigationRight.text(),
+            Navigation::Left => Msg::NavigationLeft.text(),
+        };
+        match self.task_hint(cx.dialog.as_ref().map(|d| d.op)) {
+            Some(task) => {
+                let galley = painter.layout(
+                    task,
+                    FontId::proportional(typography::SMALL),
+                    p.text.to_egui(),
+                    (rect.width() - 40.0).max(100.0),
+                );
+                let at = pos2(
+                    rect.center().x - galley.size().x / 2.0,
+                    rect.bottom() - 16.0 - galley.size().y,
+                );
+                let bg = Rect::from_min_size(at, galley.size()).expand2(vec2(10.0, 5.0));
+                painter.rect_filled(bg, 6.0, p.bg_elevated.to_egui().gamma_multiply(0.95));
+                painter.rect_stroke(
+                    bg,
+                    6.0,
+                    egui::Stroke::new(1.0, p.accent.to_egui()),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(at, galley, p.text.to_egui());
+            }
+            None => {
+                painter.text(
+                    pos2(rect.center().x, rect.bottom() - 12.0),
+                    Align2::CENTER_BOTTOM,
+                    nav,
+                    FontId::proportional(typography::CAPTION),
+                    p.text_muted.to_egui(),
+                );
+            }
+        }
+    }
+
+    /// What the 3D view expects now, in one sentence (revue doc 19, R-514): the support
+    /// of a sketch, the elements a dialog field waits for, what the picked elements allow;
+    /// `None` when nothing is going on (the navigation help is shown instead).
+    pub fn task_hint(&self, dialog_op: Option<&str>) -> Option<String> {
+        if self.move_mode {
+            return None;
+        }
+        if self.support_choice.is_some() {
+            return Some(Msg::TaskSupport.text().to_string());
+        }
+        if let Some(d) = dialog_op {
+            let field = self
+                .active_field
+                .as_ref()
+                .filter(|(op, _)| op.as_str() == d)
+                .and_then(|(_, f)| f.clone())
+                .unwrap_or_default();
+            let msg = match field.as_str() {
+                f if f.contains("edge") => Msg::TaskPickEdges,
+                f if f.contains("face") => Msg::TaskPickFaces,
+                f if f.contains("point") => Msg::TaskPickPoints,
+                f if f.contains("axis") || f.contains("plane") => Msg::TaskPickReference,
+                "" => Msg::TaskDialog,
+                _ => Msg::TaskPickInView,
+            };
+            return Some(msg.text().to_string());
+        }
+        if self.picks.is_empty() {
+            return None;
+        }
+        let edges = self
+            .picks
+            .iter()
+            .filter(|p| p.kind == PickedKind::Edge)
+            .count();
+        let faces = self
+            .picks
+            .iter()
+            .filter(|p| p.kind == PickedKind::Face)
+            .count();
+        let n = self.picks.len();
+        Some(if edges == n {
+            Msg::TaskEdgesPicked.fmt(&[&n])
+        } else if faces == n {
+            Msg::TaskFacesPicked.fmt(&[&n])
+        } else {
+            Msg::TaskMixedPicked.fmt(&[&n])
+        })
     }
 
     /// Draws the sketch points over the 3D view: discs (the dialog's chosen points in
@@ -2736,9 +2894,9 @@ impl PonceletWorkbench {
         let mut cancel = false;
         child.horizontal(|ui| {
             controls::muted(ui, Msg::SketchSupportHint.text());
+            // Boutons encadrés : ils ne se confondent pas avec le texte (R-514).
             for plane in ["XY", "XZ", "YZ"] {
                 if Button::new(&Msg::SketchSupportBase.fmt(&[&plane]))
-                    .ghost()
                     .height(22.0)
                     .show(ui)
                     .clicked()
@@ -2747,7 +2905,6 @@ impl PonceletWorkbench {
                 }
             }
             if Button::new(Msg::Cancel.text())
-                .ghost()
                 .height(22.0)
                 .show(ui)
                 .clicked()
@@ -2985,6 +3142,13 @@ impl PonceletWorkbench {
     pub fn finish_sketch(&mut self, active_tool: &mut Option<&'static str>) {
         self.sketch.reset();
         *active_tool = None;
+        // Retour en 3D (revue doc 19, R-501) : la vue normale au plan de l'esquisse ne
+        // montre ni l'esquisse (confondue avec les axes de la grille) ni, ensuite, la
+        // profondeur d'une extrusion ; vue isométrique cadrée sur tout (esquisses
+        // comprises).
+        if self.mode == Mode::Sketch {
+            self.view.set_view(StandardView::Iso);
+        }
         self.mode = Mode::Model;
     }
 
@@ -3130,6 +3294,20 @@ impl Workbench for PonceletWorkbench {
         }
         self.revision = cx.host.revision();
         self.editing = cx.dialog.as_ref().and_then(|d| d.editing).map(String::from);
+        // Extrusion / révolution ouverte dans une vue alignée sur un axe (normale au
+        // profil) : profondeur et sens invisibles, la vue passe en isométrique (R-501).
+        let op = cx.dialog.as_ref().map(|d| d.op.to_string());
+        if op != self.dialog_seen
+            && matches!(op.as_deref(), Some("design.extrude" | "design.revolve"))
+            && self
+                .view
+                .camera
+                .current_view()
+                .is_some_and(|v| v != StandardView::Iso)
+        {
+            self.view.set_view(StandardView::Iso);
+        }
+        self.dialog_seen = op;
         self.assembly = part_views(cx.host.views()).and_then(|v| v.assembly.clone());
         self.is_assembly = self.assembly.is_some()
             || self
@@ -3186,6 +3364,48 @@ impl Workbench for PonceletWorkbench {
 
     fn presenter(&self) -> &dyn ObjectPresenter {
         &PonceletPresenter
+    }
+
+    // Aide des raccourcis (R-503) : touches de la vue 3D depuis la table du viewport,
+    // navigation selon la préférence.
+    fn view_shortcuts(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = VIEW_KEYS
+            .iter()
+            .map(|(k, ctrl, a)| {
+                let label = match a {
+                    ViewKey::View(v) => Self::view_label(*v).to_string(),
+                    ViewKey::ToggleProjection => Msg::ProjectionToggle.text().to_string(),
+                };
+                let keys = if *ctrl {
+                    format!("Ctrl+{}", k.name())
+                } else {
+                    k.name().to_string()
+                };
+                (label, keys)
+            })
+            .collect();
+        let (orbit, pan) = match self.view.navigation {
+            Navigation::Middle => (Msg::MouseMiddleDrag, Msg::MouseShiftMiddleDrag),
+            Navigation::Right => (Msg::MouseRightDrag, Msg::MouseShiftRightDrag),
+            Navigation::Left => (Msg::MouseLeftDrag, Msg::MouseShiftLeftDrag),
+        };
+        out.push((Msg::NavOrbit.text().into(), orbit.text().into()));
+        out.push((Msg::NavPan.text().into(), pan.text().into()));
+        out.push((Msg::NavZoom.text().into(), Msg::MouseWheel.text().into()));
+        out
+    }
+
+    fn context_label(&self, context: &str) -> Option<String> {
+        Some(
+            match context {
+                "part" => Msg::ModePart,
+                "sketch" => Msg::ModeSketch,
+                "assembly" => Msg::ModeAssembly,
+                _ => return None,
+            }
+            .text()
+            .to_string(),
+        )
     }
 
     fn toolbar_context(&self) -> Option<&'static str> {

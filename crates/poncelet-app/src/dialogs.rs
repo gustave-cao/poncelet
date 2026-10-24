@@ -1526,10 +1526,10 @@ pub(crate) fn default_hole_depth(size: &str) -> Option<String> {
 fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.hole";
-    // Sélections : la face, puis les positions (clics sur la face ou points d'esquisse).
+    // Sélections : la face ; puis les paramètres (type, taille, profondeur) ; la liste des
+    // positions vient en dernier, elle grandit à chaque clic (R-502).
     group_title(ui, Msg::GroupSelections.text());
     let mut changed = element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
-    changed |= hole_positions(ui, params, cx);
     group_title(ui, Msg::GroupParameters.text());
     let types = [
         ("simple", Msg::HoleSimple.text()),
@@ -1651,6 +1651,7 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if kind == "tapped" {
         changed |= expr(ui, doc, op, "thread_depth", Msg::FieldThreadDepth, params);
     }
+    changed |= hole_positions(ui, params, cx);
     changed
 }
 

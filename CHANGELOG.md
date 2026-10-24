@@ -6,6 +6,49 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot 5 (vue, navigation, mise en page)
+
+Changements de Poncelet et du socle `gustave-ui` (qui n'a pas de journal propre).
+
+- **Sortie d'esquisse** (R-501) : « Terminer l'esquisse » revient en vue isométrique
+  cadrée ; Extrusion / Révolution ouvertes dans une vue alignée sur un axe passent en
+  isométrique ; les points isolés d'esquisse sont dessinés (croix).
+- **Dialogue ancré** (R-502) : dessiné dans la colonne de droite à la place de
+  Propriétés (`Placement::Panel`), vue et cube dégagés ; barre de défilement visible au
+  repos, « Valider » collé en bas ; Perçage : type, taille, profondeur avant la liste
+  des positions.
+- **Raccourcis** (R-503) : F = Tout voir partout (Ctrl+0 retiré, Congé sans touche) ;
+  Retour arrière = Suppr en 3D ; aide générée et groupée (Général, contexte, Vue 3D avec
+  souris et touches de vue), une ligne par commande ; touches de vue actives sans
+  survoler la vue.
+- **Navigation** (R-504, R-505, R-509, R-510) : zoom à la molette vers le point de la
+  pièce sous le curseur et orbite autour du point visé ; même vitesse de zoom en 2D et
+  en 3D (15 % par cran, `design_tokens::navigation`) ; zoom clavier d'egui désactivé ;
+  étendue minimale de cadrage (10 mm) en 2D et en 3D ; le bouton d'orbite de la
+  préférence fait le panoramique en esquisse.
+- **Vues** (R-506) : cube avec arêtes, flèches vers les faces voisines quand une face est
+  vue de face, bouton d'accueil ; Ctrl+1/3/7 (arrière, gauche, dessous) ; transition de
+  200 ms ; menu « Vues ▾ » avec touches et bascule Perspective / Orthographique ; barre
+  de vue limitée à gauche du cube.
+- **Ruban** (R-507) : largeurs mesurées par (langue, contexte, densité) ; palier
+  intermédiaire à libellés tronqués ; titres de sections toujours affichés ; Cotes,
+  Grille, Tout voir, Annuler, Rétablir libellés ; icône distincte pour « afficher les
+  cotes ».
+- **Notifications** (R-508) : trois toasts au plus, fusion « (×n) », pause au survol,
+  nom de fichier seul (chemin en infobulle), journal dans la barre d'état, toasts dans
+  le coin de la vue au-dessus de la ligne d'aide.
+- **Palette** (R-511) : actions de la barre (contexte courant d'abord) et commandes de
+  l'interface, en français, avec raccourcis ; identifiants et opérations brutes en mode
+  développeur seulement.
+- **Propriétés** (R-512) : un seul titre ; Désactiver / Supprimer sous le nom.
+- **Chemins morts** (R-513) : bibliothèque de composants « bientôt » retirée du panneau.
+- **Retour d'état** (R-514) : la ligne du bas de la vue 3D dit ce qui est attendu (face
+  support, arêtes, faces, réglage du dialogue, sélection courante) ; boutons de la
+  bannière de support encadrés ; filtre actif visible.
+- **Barre d'état** (R-515) : « Rendu » avec le détail en infobulle.
+- **Filetage cosmétique** (R-516) : anneaux au pas et cercles de fond dessinés sur la
+  face filetée.
+
 ### Revue doc 19, lot 1b (esquisse : références, accrochages, outils, saisie)
 
 - **Références d'esquisse** (R-102, R-107) : origine, axes et arêtes de la face support

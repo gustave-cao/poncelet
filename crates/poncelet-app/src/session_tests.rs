@@ -1325,8 +1325,8 @@ fn fillet_on_a_box_selection_previews_on_every_field_change() {
     let edges = app.wb().picks().len();
     assert!(edges >= 1, "edges under the crossing box");
     let _ = rect;
-    // Le congé reprend toutes les arêtes sélectionnées.
-    app.frame(vec![key(egui::Key::F, Modifiers::NONE)]);
+    // Le congé reprend toutes les arêtes sélectionnées (F = Tout voir depuis R-503).
+    app.shell.trigger_action(&app.ctx.clone(), "design.fillet");
     app.frame(Vec::new());
     let d = app.shell.dialog().expect("fillet dialog");
     assert_eq!(d.op_id(), "design.fillet");
@@ -1850,7 +1850,7 @@ fn first_user_session_from_an_empty_part() {
     let corner = app.screen_of(Vec3::new(80.0, 0.0, 5.0));
     app.drag(corner + vec2(12.0, 12.0), corner - vec2(12.0, 12.0));
     assert!(!app.wb().picks().is_empty());
-    app.frame(vec![key(egui::Key::F, Modifiers::NONE)]);
+    app.shell.trigger_action(&app.ctx.clone(), "design.fillet");
     app.frame(Vec::new());
     app.shell.update_dialog(&json!({"radius": "2 mm"}), true);
     app.frame(Vec::new());
@@ -2278,4 +2278,8 @@ mod lot1b;
 // Revue doc 19, lot 1a (fichier propre au lot).
 mod lot1a {
     include!("session_tests_lot1a.rs");
+}
+// Revue doc 19, lot 5 (vue, navigation, mise en page ; fichier propre au lot).
+mod lot5 {
+    include!("session_tests_lot5.rs");
 }
