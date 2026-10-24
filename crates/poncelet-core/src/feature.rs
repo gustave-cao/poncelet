@@ -890,6 +890,27 @@ pub(crate) fn boolean_error(e: KernelError, operation: Operation, body: &str) ->
     }
 }
 
+/// Error of a dress-up or body feature the kernel could not build:
+/// [`crate::codes::KERNEL_FEATURE_FAILED`] (params `operation`, `body`, `reason`), with
+/// the English detail of the kernel in the message.
+pub(crate) fn feature_kernel_fault(e: KernelError, operation: &str, body: &str) -> Fault {
+    let reason = match &e {
+        KernelError::InvalidParameter(_) => "invalid_parameter",
+        KernelError::Degenerate(_) => "degenerate",
+        KernelError::Unsupported { .. } => "unsupported",
+        KernelError::InvalidShape(_) => "invalid_shape",
+        KernelError::EmptyResult => "empty_result",
+        _ => "other",
+    };
+    Fault::new(
+        crate::codes::KERNEL_FEATURE_FAILED,
+        format!("{operation} of body `{body}` failed: {}", kernel_error(e)),
+    )
+    .with("operation", operation)
+    .with("body", body)
+    .with("reason", reason)
+}
+
 /// `true` when two volumes are equal within round-off (relative 1e-9).
 pub(crate) fn same_volume(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)

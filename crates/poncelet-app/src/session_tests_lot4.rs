@@ -437,3 +437,27 @@ fn angles_read_with_the_degree_sign() {
     // Le texte affiché est relu par l'analyseur.
     assert!("30°".parse::<gustave_units::Quantity>().is_ok());
 }
+
+#[test]
+fn a_too_large_fillet_says_what_to_do() {
+    // R-402 : l'échec du noyau sur un congé porte le code `kernel.feature_failed` ; la
+    // phrase française nomme le corps et dit quoi faire (vu à l'écran : rayon de 30 mm
+    // sur une plaque de 8 mm).
+    let mut h = plate_with_fillet();
+    h.execute(
+        "core.property.set",
+        json!({"object": "Fillet1", "key": "radius", "value": "30 mm"}),
+        ExecOptions::default(),
+    )
+    .expect("set");
+    let rows = crate::model::feature_rows(h.doc());
+    let fillet = rows.iter().find(|r| r.name == "Fillet1").expect("fillet");
+    let crate::model::RowState::Error(m) = &fillet.state else {
+        panic!("{:?}", fillet.state);
+    };
+    assert_french("tree state", m);
+    assert!(
+        m.contains("Impossible de construire le congé") && m.contains("Réduisez le rayon"),
+        "{m}"
+    );
+}

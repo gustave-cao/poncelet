@@ -69,6 +69,11 @@ pub const KERNEL_EMPTY_RESULT: &str = "kernel.empty_result";
 /// The kernel failed to compute a boolean with a target body (volumes touching only
 /// along an edge or at a point…). Params: `operation`, `body`.
 pub const KERNEL_BOOLEAN_FAILED: &str = "kernel.boolean_failed";
+/// The kernel could not build a dress-up or body feature (fillet radius too large for
+/// the edges, shell thickness crossing walls…). Params: `operation` (`fillet`,
+/// `chamfer`, `shell`, `hole`), `body`, `reason` (`invalid_parameter`, `degenerate`,
+/// `unsupported`, `invalid_shape`, `empty_result`, `other`).
+pub const KERNEL_FEATURE_FAILED: &str = "kernel.feature_failed";
 
 // --- Notes de suppression (`design.remove`, champ `reasons` de chaque impact) : ce qui
 // arrive à un objet quand on en supprime un autre. Ce ne sont pas des erreurs ; elles
