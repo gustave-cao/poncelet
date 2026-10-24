@@ -1087,5 +1087,42 @@ fn r1117_two_escapes_abandon_the_segment_being_typed() {
     assert_eq!(placed(&h), 0, "second Esc abandons the segment");
     assert!(h.tool.is_some(), "the tool stays active");
 }
+// R-1118 : à fort zoom (72 px/mm), ligne « 2,54 » tapée : la cote de longueur est à
+// 30 px de la ligne, dans la vue, et non à 2 mm (144 px) ou plus.
+#[test]
+fn r1118_typed_dimension_is_placed_30_px_from_the_shape() {
+    let mut h = Harness::new(Some("line"));
+    h.frame(Vec::new());
+    h.wb.view.transform = gustave_canvas2d::transform::ViewTransform {
+        scale: 72.0,
+        origin_x: 300.0,
+        origin_y: 300.0,
+    };
+    h.wb.view.fit_pending = false;
+    h.frame(Vec::new());
+    h.click(h.screen(0.0, 0.0), PointerButton::Primary);
+    h.frame(vec![Event::PointerMoved(h.screen(2.0, 0.3))]);
+    h.frame(Vec::new());
+    h.text("2,54");
+    h.frame(Vec::new());
+    h.key(Key::Enter);
+    h.frame(Vec::new());
+    let doc = h.host.doc();
+    let scenes = sketch_scenes(doc);
+    let d = scenes[0]
+        .dims
+        .iter()
+        .find(|d| matches!(d.kind, gustave_canvas2d::DimKind::Aligned(..)))
+        .expect("length dimension");
+    assert!(d.text.contains("2,54"), "{}", d.text);
+    let (dx, dy) = d.offset.expect("placed by the draw operation");
+    let px = dx.hypot(dy) * 72.0;
+    assert!((px - 30.0).abs() < 1.0, "{px} px from the line");
+    let layout = gustave_canvas2d::display::dimension_layouts(&scenes[0], &h.wb.view.transform);
+    let t = layout[0].text_pos;
+    let mid = h.screen(d.anchor.x, d.anchor.y);
+    let gap = egui::pos2(t.x, t.y).distance(mid);
+    assert!(gap < 35.0, "text {gap} px from the line middle");
+}
 // FIN-DES-TESTS-VAGUE-B
 

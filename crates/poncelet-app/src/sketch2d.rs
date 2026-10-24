@@ -71,6 +71,10 @@ pub const CONSTRAIN_COMMAND: &str = "ui.sketch.constrain";
 /// first entity (revue doc 19, R-101).
 const PLACE_MIN_TRAVEL_PX: f32 = 6.0;
 
+/// Gap (pixels) between a drawn shape and the dimensions typed while drawing it (revue
+/// doc 19, vague de contrôle, R-1118).
+const TYPED_DIM_GAP_PX: f64 = 30.0;
+
 /// [`OpClient`] over the shell's document host (origin `gui`, audit, undo).
 pub struct HostClient<'a>(pub &'a mut DocumentHost);
 
@@ -1632,6 +1636,10 @@ impl SketchEditor {
             sketch,
             snap: self.snap_for(ui, &opts),
         };
+        // Cotes tapées pendant le tracé : à 30 px de la forme quel que soit le zoom
+        // (vague de contrôle, R-1118).
+        self.sketcher
+            .set_dimension_gap(Some(TYPED_DIM_GAP_PX / self.view.transform.scale));
         let typing = ui.ctx().text_edit_focused();
         // Échap de l'image où un dialogue se ferme : pour le dialogue seulement (R-114).
         let dialog_closing = self.dialog_last || cx.dialog.is_some();
