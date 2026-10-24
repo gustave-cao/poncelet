@@ -1211,7 +1211,18 @@ fn toolbar_follows_the_context_and_finish_sketch_returns_to_the_part() {
     app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
     app.frame(Vec::new());
     assert_eq!(app.shell.open_operation(), None, "Esc cancels the dialog");
-    // Un outil de tracé fait entrer dans l'esquisse : la barre change de contexte.
+    // Un outil de tracé fait entrer dans l'esquisse sélectionnée (R-013 : il faut une
+    // esquisse ciblée) : la barre change de contexte.
+    let sketch = app
+        .shell
+        .host()
+        .doc()
+        .objects()
+        .find(|o| o.kind == "sketch.sketch")
+        .map(|o| o.name.clone())
+        .expect("sketch");
+    app.shell.select_by_name(&sketch);
+    app.frame(Vec::new());
     app.shell.run_entry(&app.ctx.clone(), "ui.tool.line");
     app.frame(Vec::new());
     app.frame(Vec::new());
@@ -1906,4 +1917,216 @@ fn first_user_session_from_an_empty_part() {
     );
     let s = gustave_sketch_tools::sketch_of(doc, &holes_sketch).expect("sketch");
     assert!(s.entity(gustave_sketch::EntityId(circle)).is_none());
+}
+
+// ------------------------------------------------------------------ lot 0a (doc 19)
+
+/// Plate with a sketch `Poche` (square 10 × 10) on its top face.
+fn plate_with_pocket_sketch() -> DocumentHost {
+    let mut h = plate_host();
+    h.execute(
+        "design.sketch.create",
+        json!({"name": "Poche", "face": "Plate/end", "body": "Plate"}),
+        ExecOptions::default(),
+    )
+    .expect("sketch");
+    h.execute(
+        "sketch.draw",
+        json!({"sketch": "Poche", "shape": {"rectangle": {"corner": [5, 5], "opposite": [15, 15]}}}),
+        ExecOptions::default(),
+    )
+    .expect("rectangle");
+    h
+}
+
+#[test]
+fn cut_action_opens_a_cut_into_the_body_of_the_sketch_face() {
+    // R-001 : « Enlèvement » n'ouvre plus l'extrusion « Nouveau corps ».
+    let mut app = App::new(plate_with_pocket_sketch());
+    app.shell.select_by_name("Poche");
+    app.frame(Vec::new());
+    app.shell
+        .trigger_action(&app.ctx.clone(), crate::CUT_ACTION);
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert_eq!(d.op_id(), "design.extrude");
+    assert_eq!(d.title(), gustave_widgets::Msg::ToolCut.text());
+    let p = d.draft_params();
+    assert_eq!(p["operation"], "cut", "{p}");
+    assert_eq!(p["profile"], "Poche", "{p}");
+    assert_eq!(p["target"], "Plate", "{p}");
+    // L'extrusion, elle, reste « Nouveau corps ».
+    app.shell.trigger_action(&app.ctx.clone(), "design.extrude");
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert_eq!(d.draft_params()["operation"], "new");
+    assert_ne!(d.title(), gustave_widgets::Msg::ToolCut.text());
+}
+
+#[test]
+fn dedicated_dialogs_write_the_values_their_lists_show() {
+    // R-006 : dans chaque dialogue dédié, la valeur affichée par une liste est écrite.
+    let mut h = plate_with_pocket_sketch();
+    for (op, p) in [
+        ("sketch.create", json!({"name": "Profil", "plane": "XZ"})),
+        (
+            "sketch.draw",
+            json!({"sketch": "Profil", "shape": {"rectangle": {"corner": [0, 0], "opposite": [50, 10]}}}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    let mut app = App::new(h);
+    let shown = || crate::dialogs::SHOWN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    for op in crate::dialogs::DEDICATED {
+        shown();
+        app.shell.run_entry(&app.ctx.clone(), op);
+        app.frame(Vec::new());
+        app.frame(Vec::new());
+        let Some(d) = app.shell.dialog() else {
+            continue;
+        };
+        let params = d.draft_params();
+        for (key, value) in shown() {
+            // Listes de choix locales au formulaire (méthode, type de chanfrein, corps
+            // vérifié) : pas des paramètres de l'opération.
+            if ["m", "k", "b"].contains(&key.as_str()) {
+                continue;
+            }
+            assert_eq!(
+                params[&key],
+                value.as_str(),
+                "{op}: `{key}` shown {value}: {params}"
+            );
+        }
+    }
+    // Révolution : l'axe affiché « X » est celui appliqué.
+    app.shell.select_by_name("Profil");
+    app.frame(Vec::new());
+    app.shell.run_entry(&app.ctx.clone(), "design.revolve");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let p = app.shell.dialog().expect("revolve").draft_params();
+    assert_eq!(p["axis"], "X", "{p}");
+    // Perçage : « M6 » écrite ; Taraudé garde la taille (M6x1) ; retour : M6.
+    app.shell.run_entry(&app.ctx.clone(), "design.hole");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let p = app.shell.dialog().expect("hole").draft_params();
+    assert_eq!(p["size"], "M6", "{p}");
+    app.shell
+        .update_dialog(&json!({"hole_type": "tapped"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let p = app.shell.dialog().expect("hole").draft_params();
+    assert_eq!(p["size"], "M6x1", "{p}");
+    app.shell
+        .update_dialog(&json!({"hole_type": "simple"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let p = app.shell.dialog().expect("hole").draft_params();
+    assert_eq!(p["size"], "M6", "{p}");
+}
+
+#[test]
+fn drawing_without_a_targeted_sketch_starts_a_new_sketch() {
+    // R-013 : outil Ligne avec la fonction Plate sélectionnée → nouvelle esquisse.
+    use crate::workbench::SupportChoice;
+    let mut app = App::new(plate_host());
+    let profile = app
+        .shell
+        .host()
+        .doc()
+        .objects()
+        .find(|o| o.kind == "sketch.sketch")
+        .map(|o| o.name.clone())
+        .expect("profile sketch");
+    let before = app
+        .shell
+        .host()
+        .doc()
+        .by_name(&profile)
+        .expect("p")
+        .props
+        .clone();
+    app.shell.select_by_name("Plate");
+    app.frame(Vec::new());
+    app.shell.run_entry(&app.ctx.clone(), "ui.tool.line");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert!(!app.wb().in_sketch(), "not drawing in {profile}");
+    assert_eq!(app.wb().support_choice(), Some(&SupportChoice::New));
+    // Le support choisi, l'esquisse est créée dessus et l'outil Ligne reprend.
+    let at = top_face_spot(&app);
+    app.click(at);
+    assert!(app.wb().in_sketch(), "{:?}", toast_texts(&app));
+    let (name, info) = last_sketch(&mut app);
+    assert_ne!(name, profile);
+    assert_eq!(info["support"], "Plate/end", "{info}");
+    assert_eq!(app.shell.active_tool(), Some("line"));
+    let after = app
+        .shell
+        .host()
+        .doc()
+        .by_name(&profile)
+        .expect("p")
+        .props
+        .clone();
+    assert_eq!(before, after, "the profile of Plate is untouched");
+}
+
+#[test]
+fn new_sketch_support_prefers_the_visible_face_over_a_plane_behind() {
+    // R-016 : la face visible l'emporte sur le bord d'un plan de base masqué par la pièce.
+    let mut app = App::new(plate_host());
+    app.frame(vec![key(egui::Key::S, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(app.wb().support_choice().is_some());
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let top = mesh.face_index("Plate/end").expect("top");
+    let scene = gustave_viewport::Scene {
+        items: vec![gustave_viewport::SceneItem::solid(
+            "Plate".to_string(),
+            mesh,
+        )],
+        lines: Vec::new(),
+    };
+    let rect = app.wb().view().last_rect().expect("rect");
+    let frame = *app.wb().view().last_frame().expect("frame");
+    // Un point de la face supérieure sous lequel passe le bord d'un plan de base.
+    let mut spot = None;
+    'scan: for i in 1..60 {
+        for j in 1..40 {
+            let Some(s) = frame.project(Vec3::new(f64::from(i), f64::from(j), 8.0)) else {
+                continue;
+            };
+            let Some(hit) = gustave_viewport::pick(
+                &scene,
+                &frame,
+                s.x,
+                s.y,
+                gustave_viewport::pick::EDGE_TOLERANCE_PX,
+                gustave_viewport::PickFilter::default(),
+            ) else {
+                continue;
+            };
+            if hit.pick.element != Element::Face(top) {
+                continue;
+            }
+            let wb = app.shell.workbench_mut();
+            // Sans tri par profondeur, le bord du plan serait pris ; il est derrière la face.
+            if wb.datum_at(s.x, s.y, Some(f64::MAX)).is_some()
+                && wb.datum_at(s.x, s.y, Some(hit.t)).is_none()
+            {
+                spot = Some(pos2(rect.left() + s.x as f32, rect.top() + s.y as f32));
+                break 'scan;
+            }
+        }
+    }
+    let at = spot.expect("a plane border behind the top face");
+    app.click(at);
+    assert!(app.wb().in_sketch(), "{:?}", toast_texts(&app));
+    let (_, info) = last_sketch(&mut app);
+    assert_eq!(info["kind"], "face", "{info}");
+    assert_eq!(info["support"], "Plate/end", "{info}");
 }
