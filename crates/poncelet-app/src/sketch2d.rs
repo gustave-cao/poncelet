@@ -408,7 +408,9 @@ fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
 
 fn short(v: f64, angular: bool) -> String {
     let t = gustave_canvas2d::scene::value_text(v, angular);
-    t.trim_end_matches(" mm").to_string()
+    t.trim_end_matches(" mm")
+        .trim_end_matches("\u{a0}mm")
+        .to_string()
 }
 
 /// Ghost prims and constraint glyphs of a preview, for the tool overlay.
