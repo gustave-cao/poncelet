@@ -135,6 +135,45 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
     échoue est annulé (R-012) ; horizontale + verticale sur une même ligne (et les
     contraintes qui réduisent une ligne à un point) refusées avec un message (R-015).
 
+### Revue doc 19, lot 1a (esquisse : cotes et contraintes)
+
+- **Outil Cote : toutes les paires se cotent par des clics naturels** (R-101). En mode
+  Cote, les entités passent avant les cotes et les symboles, avec une tolérance de 10 px ;
+  la ligne d'une cote Ø/R qui traverse le centre n'est plus pointable ; un simple clic sur
+  une cote ne l'ouvre plus (double-clic seulement) ; la cote n'est posée qu'une fois son
+  fantôme affiché et le curseur éloigné du dernier choix ; l'entité survolée est marquée en
+  couleur de sélection ; aide par étape (0, 1 point, 1 entité, 2 entités) ; entrer dans
+  l'outil (D ou « Coter ») reprend la sélection. Interface d'une cible « externe »
+  (origine, axes, arêtes de la pièce, autre esquisse : `ExternalTarget`,
+  `DimTool::pick_external`) prête pour la projection du lot 1b.
+- **Types de cote** (R-110, R-117) : barre « Type de cote » pendant le placement (selon le
+  curseur, alignée, horizontale, verticale, angle, rayon, diamètre, bord le plus proche ou
+  le plus éloigné) ; inclinaison d'une ligne, angle d'ouverture d'un arc (curseur dans son
+  secteur), rayon ou diamètre au choix ; secteur de l'angle de deux lignes selon le
+  curseur ; distances bord à bord min/max d'un cercle ou d'un arc vers un point, une ligne
+  ou un autre cercle (`Constraint::EdgeDistance`, `min_distance` / `max_distance`) ; une
+  ligne et sa propre extrémité donnent la longueur de la ligne.
+- **Cote de référence** (R-116) : case « Cote de référence » dans l'éditeur de valeur, menu
+  du clic droit sur une cote (modifier, passer en référence / pilotante, supprimer) ; une
+  bascule est une étape d'annulation ; Entrée sans changement referme l'éditeur ; refus
+  traduit.
+- **Contraintes affichées** (R-104) : symboles des contraintes géométriques sur le canevas
+  (H, V, //, ⊥, =, tangente, coïncidence, sur courbe, milieu, symétrie, fixe), pointables
+  et sélectionnables comme les cotes, Suppr les retire ; bouton « Symboles des
+  contraintes » pour les masquer ; liste des contraintes de l'entité sélectionnée, avec
+  « Retirer », dans Propriétés.
+- **Sur-contrainte** (R-105) : l'objet esquisse publie `redundant` et `conflicting` ; les
+  contraintes et cotes en trop sont surlignées et listées dans Propriétés ; « Terminer
+  l'esquisse » avertit quand l'esquisse reste sur-contrainte.
+- **Bouton « Contrainte »** (R-106) : plus de formulaire JSON ; menu des dix contraintes
+  pour la sélection 2D, celles qui ne s'appliquent pas grisées avec la sélection attendue ;
+  sans sélection, un message explique quoi sélectionner.
+- **Rendu des cotes** (R-118) : attaches en pointillés jusqu'au sommet virtuel d'un angle
+  entre lignes disjointes, arc d'angle dans le secteur du texte ; les cotes tapées au tracé
+  sont placées contre la forme.
+- **Suppression** (R-121) : les contraintes et cotes sélectionnées avec des entités d'une
+  esquisse utilisée partent avec elles (`design.remove` accepte `constraints`).
+
 ## [1.0.0-rc.1] — 2026-10-23
 
 Première version candidate de **Poncelet V1** : pièces paramétriques et assemblages
