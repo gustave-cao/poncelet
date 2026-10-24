@@ -45,6 +45,7 @@ pub(super) fn decorate(doc: &Document, scenes: &mut [SketchScene], active: Optio
             s.prims.clear();
             s.dims.clear();
             s.references.clear();
+            s.axes.clear();
             s.bounds = Bounds::EMPTY;
         }
     }

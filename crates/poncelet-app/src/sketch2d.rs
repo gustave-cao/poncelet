@@ -673,11 +673,9 @@ impl SketchEditor {
             .iter()
             .filter_map(|h| {
                 let j = moved(h.sketch)?;
-                new[j]
-                    .prims
-                    .iter()
-                    .any(|p| p.entity == h.entity)
-                    .then_some(Hit {
+                (new[j].prims.iter().any(|p| p.entity == h.entity)
+                    || new[j].axes.iter().any(|a| a.entity == h.entity))
+                .then_some(Hit {
                         sketch: j,
                         entity: h.entity,
                     })
@@ -1841,7 +1839,7 @@ impl SketchEditor {
                 0 => Msg::SkHintDim0,
                 1 if !ready => Msg::SkHintDimPoint,
                 1 => Msg::SkHintDimOne,
-                _ => Msg::SkHintDimTwo,
+                _ => Msg::SkHintDimTwoPlace,
             }
         } else if tool_active || hovering_point || !self.sel.is_empty() {
             tool_hint(self.sketcher.tool(), self.sketcher.is_dragging())
@@ -1933,7 +1931,7 @@ impl SketchEditor {
         if editor_open {
             return;
         }
-        let model = |name: &str| sketch_of(cx.host.doc(), name);
+        let model = |doc: &Document, name: &str| sketch_of(doc, name);
         // Le curseur a quitté l'endroit du dernier choix : un clic sur place ne pose
         // jamais la cote de la première entité (revue doc 19, R-101).
         let moved = match (self.last_pick, cursor) {
@@ -1944,12 +1942,22 @@ impl SketchEditor {
             }
             _ => true,
         };
+        // Deux entités choisies et fantôme affiché : le clic suivant pose la cote, même
+        // sur une entité ou une cote (comme SolidWorks) ; Échap seul recommence
+        // (revue doc 19, vague de contrôle, R-1109).
+        let complete = self.dim_tool.picks().len() == 2 && self.dim_preview.is_some();
         if let Some(click) = r.clicked {
             match (click, r.clicked_dim) {
+                (_, _) if complete && !moved => {}
+                (Some(_), _) | (None, Some(_)) if complete => {
+                    if self.place_dimension(cx, cursor) {
+                        return;
+                    }
+                }
                 // Les entités priment sur les cotes ; une cote ne s'édite qu'au double-clic.
                 (Some(hit), _) => {
                     if let Some(scene) = base.get(hit.sketch)
-                        && let Some(s) = model(&scene.name)
+                        && let Some(s) = model(cx.host.doc(), &scene.name)
                     {
                         self.dim_tool.pick(&scene.name, &s, hit.entity);
                         self.last_pick = cursor;
@@ -1960,40 +1968,14 @@ impl SketchEditor {
                 (None, Some(_)) => {}
                 (None, None) if self.dim_preview.is_none() || !moved => {}
                 (None, None) => {
-                    let s = self.dim_tool.sketch().and_then(model);
-                    if let (Some(s), Some(c)) = (s, cursor)
-                        && let Some(p) = self.dim_tool.request(&s, c, None, false)
-                    {
-                        let measured = infer_dimension(&s, &p.entities, p.kind)
-                            .ok()
-                            .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
-                        let (text, angular) = match measured {
-                            Some((v, a)) => (
-                                gustave_shell::doc_view::degree_sign(&measured_text(v, a)),
-                                a,
-                            ),
-                            None => (String::new(), false),
-                        };
-                        self.editor = Some(DimEditor {
-                            sketch: p.sketch.clone(),
-                            target: EditTarget::New(p),
-                            at: c,
-                            initial: text.clone(),
-                            text,
-                            angular,
-                            over: false,
-                            error: None,
-                            focus: true,
-                            create: None,
-                            reference: false,
-                        });
+                    if self.place_dimension(cx, cursor) {
                         return;
                     }
                 }
             }
         }
         // Fantôme : la cote (de référence, pour ne jamais échouer) suit le curseur.
-        let s = self.dim_tool.sketch().and_then(model);
+        let s = self.dim_tool.sketch().and_then(|n| model(cx.host.doc(), n));
         match (s, cursor) {
             (Some(s), Some(c)) => match self.dim_tool.request(&s, c, None, true) {
                 Some(p) => {
@@ -2022,6 +2004,45 @@ impl SketchEditor {
         }
     }
 
+    /// Places the dimension of the picks at `cursor`: opens the value editor with the
+    /// current measure. Returns `true` when the editor opened.
+    fn place_dimension(&mut self, cx: &mut ViewportContext<'_>, cursor: Option<Point2>) -> bool {
+        let s = self
+            .dim_tool
+            .sketch()
+            .and_then(|n| sketch_of(cx.host.doc(), n));
+        let (Some(s), Some(c)) = (s, cursor) else {
+            return false;
+        };
+        let Some(p) = self.dim_tool.request(&s, c, None, false) else {
+            return false;
+        };
+        let measured = infer_dimension(&s, &p.entities, p.kind)
+            .ok()
+            .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
+        let (text, angular) = match measured {
+            Some((v, a)) => (
+                gustave_shell::doc_view::degree_sign(&measured_text(v, a)),
+                a,
+            ),
+            None => (String::new(), false),
+        };
+        self.editor = Some(DimEditor {
+            sketch: p.sketch.clone(),
+            target: EditTarget::New(p),
+            at: c,
+            initial: text.clone(),
+            text,
+            angular,
+            over: false,
+            error: None,
+            focus: true,
+            create: None,
+            reference: false,
+        });
+        true
+    }
+
     /// Selection mode: (multiple) selection, box selection, dragging points and dimension
     /// texts.
     fn selection_mode(
@@ -2047,6 +2068,13 @@ impl SketchEditor {
                 }
                 (None, Some(d), _) => self.dim_drag = Some((d, None)),
                 (None, None, None) => self.boxing = Some(p2(start)),
+                // Référence (axe, arête projetée) : jamais glissée ; la sélection par
+                // fenêtre part de là (R-1108 : les axes traversent toute la vue).
+                (None, None, Some(hit))
+                    if base.get(hit.sketch).is_some_and(|s| s.is_reference(hit.entity)) =>
+                {
+                    self.boxing = Some(p2(start));
+                }
                 // Ligne, cercle ou arc saisi hors de ses points : glissé entier (R-108).
                 (None, None, Some(hit)) => {
                     if let Some(scene) = base.get(hit.sketch) {
@@ -2870,6 +2898,11 @@ mod tests {
     // Tests de la revue doc 19, lot 1a (fichier propre au lot).
     mod lot1a {
         include!("sketch2d_lot1a_tests.rs");
+    }
+
+    // Tests de la revue doc 19, vague de contrôle, lot B (fichier propre au lot).
+    mod vague_b {
+        include!("sketch2d_vagueB_tests.rs");
     }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {
