@@ -58,6 +58,9 @@ use serde_json::json;
 /// Tool id of the smart dimension tool (toolbar mode entry).
 pub const DIMENSION_TOOL: &str = "dimension";
 
+mod refs_tools;
+pub use refs_tools::{EXTEND_TOOL, TRIM_TOOL};
+
 /// [`OpClient`] over the shell's document host (origin `gui`, audit, undo).
 pub struct HostClient<'a>(pub &'a mut DocumentHost);
 
@@ -166,6 +169,9 @@ struct DynInput {
     pinned: Option<egui::Pos2>,
     /// « Create a parameter from this value » asked in a field: (field, name, value).
     create: Option<(usize, String, String)>,
+    /// Field that had the keyboard focus at the previous frame (egui drops the focus of
+    /// a text field on Esc before the editor sees the key, R-114).
+    focus_last: Option<usize>,
 }
 
 /// What the value editor of a dimension edits.
@@ -233,6 +239,13 @@ pub struct SketchEditor {
     /// Constraints offered by the floating bar for `(revision, sketch, entities)`.
     #[allow(clippy::type_complexity)]
     bar_kinds: Option<((u64, String, Vec<u32>), Vec<(ConstrainKind, Msg)>)>,
+    /// Revue doc 19, lot 1b : références à mettre à jour à l'entrée dans l'esquisse.
+    refs_pending: bool,
+    /// Accrochage à la grille (désactivé par défaut : grille affichée ≠ accrochée).
+    grid_snap: bool,
+    /// Un dialogue d'opération était ouvert à l'image précédente (son Échap ne compte pas
+    /// pour l'esquisse, R-114).
+    dialog_last: bool,
 }
 
 fn status_label(s: ConstraintStatus) -> String {
@@ -255,6 +268,9 @@ fn tool_hint(tool: Option<ToolKind>, dragging: bool) -> Msg {
         Some(ToolKind::Rectangle) => Msg::HintRectangle,
         Some(ToolKind::Circle) => Msg::HintCircle,
         Some(ToolKind::Arc) => Msg::HintArc,
+        Some(ToolKind::Arc3) => Msg::HintArc3,
+        Some(ToolKind::Polygon) => Msg::HintPolygon,
+        Some(ToolKind::Slot) => Msg::HintSlot,
     }
 }
 
@@ -267,6 +283,8 @@ fn field_label(f: InputField) -> Msg {
         InputField::Diameter => Msg::SkFieldDiameter,
         InputField::Radius => Msg::SkFieldRadius,
         InputField::Sweep => Msg::SkFieldSweep,
+        InputField::Sides => Msg::SkFieldSides,
+        InputField::SlotWidth => Msg::SkFieldSlotWidth,
     }
 }
 
@@ -405,6 +423,12 @@ fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
             let a1 = (at.y - first.y).atan2(at.x - first.x);
             (a1 - a0).rem_euclid(std::f64::consts::TAU)
         }
+        InputField::Sides => return None,
+        InputField::SlotWidth => {
+            let d = p.get(1)?.at - first;
+            let v = at - first;
+            2.0 * (v.x * d.y - v.y * d.x).abs() / d.length().max(1e-12)
+        }
     })
 }
 
@@ -508,15 +532,6 @@ impl SketchEditor {
             .and_then(|id| scenes.iter().find(|s| s.object_id == *id))
             .or_else(|| scenes.iter().find(|s| Some(s.name.as_str()) == current))
             .map(|s| s.name.clone())
-    }
-
-    fn snap_settings(&self, show_grid: bool, opts: &RenderOptions) -> SnapSettings {
-        let scale = self.view.transform.scale.max(1e-12);
-        SnapSettings {
-            tolerance: PICK_TOLERANCE_PX as f64 * 1.4 / scale,
-            grid: show_grid.then(|| grid_spacing(scale, opts.min_grid_px).minor),
-            ..SnapSettings::default()
-        }
     }
 
     fn sync_tool(&mut self, active: Option<&'static str>) {
@@ -689,9 +704,19 @@ impl SketchEditor {
     }
 
     fn delete_selection(&mut self, cx: &mut ViewportContext<'_>, scenes: &[SketchScene]) {
-        let Some((sketch, entities, constraints)) = self.selection_in(scenes) else {
+        let Some((sketch, mut entities, constraints)) = self.selection_in(scenes) else {
             return;
         };
+        // Références (origine, axes, arêtes de la pièce) : jamais supprimées (R-102).
+        if let Some(scene) = scenes.iter().find(|s| s.name == sketch) {
+            let before = entities.len();
+            entities.retain(|e| !scene.is_reference(*e));
+            if before > 0 && entities.is_empty() && constraints.is_empty() {
+                cx.toasts
+                    .push(ToastKind::Info, Msg::SkReferencesKept.text());
+                return;
+            }
+        }
         // Esquisse utilisée par des fonctions : la suppression passe par la boîte
         // d'impact (« Supprimer et reconstruire », E-50).
         let doc = cx.host.doc();
@@ -894,6 +919,9 @@ impl SketchEditor {
             .fixed_pos(at + egui::vec2(-60.0, -16.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    // Largeur fixe de la bulle : le message (erreur, sur-contrainte) passe à
+                    // la ligne sur cette largeur au lieu d'un caractère par ligne (R-113).
+                    ui.set_min_width(300.0);
                     ui.set_max_width(320.0);
                     ui.horizontal(|ui| {
                         ui.label(Msg::SkDimValue.text());
@@ -910,6 +938,16 @@ impl SketchEditor {
                             .show(ui);
                         if std::mem::take(&mut ed.focus) {
                             r.response.request_focus();
+                            // Valeur préremplie sélectionnée : la frappe la remplace (R-112).
+                            let id = ValueField::edit_id("sk-dim-editor");
+                            if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+                                let all = egui::text::CCursorRange::two(
+                                    egui::text::CCursor::new(0),
+                                    egui::text::CCursor::new(r.text.chars().count()),
+                                );
+                                st.cursor.set_char_range(Some(all));
+                                st.store(ui.ctx(), id);
+                            }
                         }
                         if r.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             ok = true;
@@ -971,6 +1009,7 @@ impl SketchEditor {
         };
         if fields.is_empty() {
             self.dyn_input.key = None;
+            self.dyn_input.focus_last = None;
             return false;
         }
         let key = format!(
@@ -992,6 +1031,7 @@ impl SketchEditor {
                 focus,
                 pinned: None,
                 create: None,
+                focus_last: None,
             };
         }
         let ids: Vec<egui::Id> = (0..fields.len())
@@ -1000,6 +1040,7 @@ impl SketchEditor {
         let focused = ids
             .iter()
             .position(|id| ui.ctx().memory(|m| m.has_focus(*id)));
+        self.dyn_input.focus_last = focused;
         // Tab / Maj+Tab : champ suivant / précédent (le champ garde le focus clavier).
         if let Some(i) = focused {
             let (tab, back) = ui.input(|inp| {
@@ -1146,6 +1187,16 @@ impl SketchEditor {
             if text.is_empty() {
                 continue;
             }
+            // Nombre de côtés d'un polygone : un entier, sans unité.
+            if f.is_count() {
+                match text.parse::<u32>() {
+                    Ok(n) if (3..=64).contains(&n) => {
+                        typed.set(*f, Some(TypedValue::new(f64::from(n), text)));
+                    }
+                    _ => invalid[i] = Some(text.to_string()),
+                }
+                continue;
+            }
             match eval_typed(doc, text, f.is_angular()) {
                 Ok(v) => typed.set(*f, Some(v)),
                 Err(e) => invalid[i] = Some(if e.is_empty() { text.to_string() } else { e }),
@@ -1155,15 +1206,23 @@ impl SketchEditor {
     }
 
     /// Keyboard entry into the dynamic input fields when none has the focus: Tab focuses
-    /// the first one, typing a number starts the first one with it.
+    /// the first one, typing starts the first one with what is typed — a number, a
+    /// parameter name, a parenthesis (revue doc 19, R-111: the letters are not tool
+    /// shortcuts while a shape is in progress, see [`SketchEditor::keyboard_captured`]).
     fn dyn_keyboard(&mut self, ui: &egui::Ui) {
         if self.dyn_input.key.is_none() || self.dyn_input.texts.is_empty() {
             return;
         }
+        let in_progress = self.sketcher.tool_state().is_some_and(|t| !t.is_idle());
         let (tab, text) = ui.input(|i| {
             let text = i.events.iter().find_map(|e| match e {
                 egui::Event::Text(t)
-                    if t.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-') =>
+                    if t.starts_with(|c: char| {
+                        c.is_ascii_digit()
+                            || c == '.'
+                            || c == '-'
+                            || in_progress && (c.is_alphabetic() || c == '(' || c == '_')
+                    }) =>
                 {
                     Some(t.clone())
                 }
@@ -1171,6 +1230,11 @@ impl SketchEditor {
             });
             (i.key_pressed(Key::Tab), text)
         });
+        if tab {
+            // Pas de navigation egui vers un autre widget (le bouton ☰) : le champ d'abord.
+            ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab));
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
         if let Some(t) = text {
             self.dyn_input.texts[0] = t;
             self.dyn_input.focus = Some(0);
@@ -1245,6 +1309,12 @@ impl SketchEditor {
             *cx.active_tool = Some(script.tool.id());
         }
         let dim_mode = *cx.active_tool == Some(DIMENSION_TOOL);
+        // Ajuster / Prolonger (R-109) : outils de l'éditeur, pas du `Sketcher`.
+        let trim_mode = match *cx.active_tool {
+            Some(TRIM_TOOL) => Some(false),
+            Some(EXTEND_TOOL) => Some(true),
+            _ => None,
+        };
         self.sync_tool(*cx.active_tool);
         if !dim_mode {
             if !self.dim_tool.picks().is_empty() || self.dim_preview.is_some() {
@@ -1294,7 +1364,7 @@ impl SketchEditor {
             .is_dragging()
             .then(|| self.ghost_scenes.as_ref().map(|g| g.1.clone()))
             .flatten();
-        let base: Vec<SketchScene> = match drag_scenes {
+        let mut base: Vec<SketchScene> = match drag_scenes {
             Some(s) => s,
             None => self.cache.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
         };
@@ -1315,15 +1385,21 @@ impl SketchEditor {
             self.sel_dims.clear();
             self.written = Some(cx.selection.clone());
         }
-        let frame = self.view.interact(ui, &base);
-        let r = frame.response.clone();
         let sketch = Self::active_sketch(&base, cx.selection, self.current.as_deref());
         self.current.clone_from(&sketch);
+        // Références de l'esquisse éditée (R-102) ; seule elle est utilisable (R-103).
+        self.sync_references(cx, sketch.as_deref());
+        refs_tools::decorate(cx.host.doc(), &mut base, sketch.as_deref());
+        let frame = self.view.interact(ui, &base);
+        let r = frame.response.clone();
         let sk = SketchContext {
             sketch,
-            snap: self.snap_settings(cx.prefs.show_grid, &opts),
+            snap: self.snap_for(ui, &opts),
         };
-        let typing = ui.ctx().memory(|m| m.focused().is_some());
+        let typing = ui.ctx().text_edit_focused();
+        // Échap de l'image où un dialogue se ferme : pour le dialogue seulement (R-114).
+        let dialog_closing = self.dialog_last || cx.dialog.is_some();
+        self.dialog_last = cx.dialog.is_some();
         let (esc, enter, delete) = if typing {
             (false, false, false)
         } else {
@@ -1336,6 +1412,16 @@ impl SketchEditor {
             })
         };
         let delete = delete || std::mem::take(&mut self.delete_requested);
+        let mut esc = esc && !dialog_closing;
+        // Échap dans un champ de saisie dynamique : le vider (il garde le focus), sans
+        // abandonner la forme ; dans un champ vide, seul le focus part (R-114).
+        if let Some(i) = self.dyn_input.focus_last.take().filter(|_| esc) {
+            if self.dyn_input.texts.get(i).is_some_and(|t| !t.is_empty()) {
+                self.dyn_input.texts[i].clear();
+                self.dyn_input.focus = Some(i);
+            }
+            esc = false;
+        }
         if !typing {
             self.dyn_keyboard(ui);
         }
@@ -1367,6 +1453,10 @@ impl SketchEditor {
                 }
                 self.dim_preview = None;
                 self.sketcher.clear_preview();
+            } else if trim_mode.is_some() {
+                if esc {
+                    *cx.active_tool = None;
+                }
             } else if self.sketcher.tool().is_some() || self.sketcher.is_dragging() {
                 if self.sketcher.finish() && self.sketcher.tool().is_none() {
                     *cx.active_tool = None;
@@ -1436,6 +1526,8 @@ impl SketchEditor {
             }
         } else if dim_mode {
             self.dimension_tool(cx, &base, &r, cursor, double_dim, editor_open);
+        } else if let Some(extend) = trim_mode {
+            self.trim_tool(cx, &base, &r, extend);
         } else {
             self.selection_mode(cx, &base, &r, &sk, double_dim, editor_open);
         }
@@ -1522,6 +1614,7 @@ impl SketchEditor {
             (Some((_, g)), true) => g.clone(),
             _ => self.cache.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
         };
+        refs_tools::decorate(cx.host.doc(), &mut scenes, self.current.as_deref());
         // Texte de cote en cours de déplacement : suit le curseur.
         if let Some((d, Some(at))) = self.dim_drag
             && let Some(a) = scenes
@@ -1547,7 +1640,13 @@ impl SketchEditor {
                     .any(|p| p.entity == h.entity && matches!(p.geom, Geom::Point(_)))
             })
         });
-        let hint = if dim_mode {
+        let hint = if let Some(extend) = trim_mode {
+            if extend {
+                Msg::SkHintExtend
+            } else {
+                Msg::SkHintTrim
+            }
+        } else if dim_mode {
             if self.editor.is_some() {
                 Msg::SkDimValueHint
             } else if self.dim_tool.picks().is_empty() {
@@ -1568,7 +1667,12 @@ impl SketchEditor {
                     status_color(&cx.theme.viewport, s.status),
                 )
             }),
-            hint: Some(hint.text().into()),
+            // Mode construction rappelé devant la consigne de l'outil (R-109).
+            hint: Some(if tool_active && self.sketcher.construction() {
+                format!("{} · {}", Msg::SkConstructionMode.text(), hint.text())
+            } else {
+                hint.text().into()
+            }),
             empty: (scenes.is_empty() && !tool_active).then(|| {
                 (
                     Msg::ViewportEmpty.text().to_string(),
@@ -1716,7 +1820,18 @@ impl SketchEditor {
                 }
                 (None, Some(d), _) => self.dim_drag = Some((d, None)),
                 (None, None, None) => self.boxing = Some(p2(start)),
-                _ => {}
+                // Ligne, cercle ou arc saisi hors de ses points : glissé entier (R-108).
+                (None, None, Some(hit)) => {
+                    if let Some(scene) = base.get(hit.sketch) {
+                        let name = scene.name.clone();
+                        self.sketcher.begin_drag_entity(
+                            &HostClient(cx.host),
+                            &name,
+                            hit.entity,
+                            p2(start),
+                        );
+                    }
+                }
             }
         }
         if self.sketcher.is_dragging() {
@@ -1867,6 +1982,22 @@ impl SketchEditor {
                 SnapKind::Grid => Some(SnapMarker {
                     at: h.at,
                     kind: SnapMarkerKind::Grid,
+                }),
+                SnapKind::Midpoint { .. } => Some(SnapMarker {
+                    at: h.at,
+                    kind: SnapMarkerKind::Midpoint,
+                }),
+                SnapKind::Quadrant { .. } => Some(SnapMarker {
+                    at: h.at,
+                    kind: SnapMarkerKind::Quadrant,
+                }),
+                SnapKind::Intersection { .. } => Some(SnapMarker {
+                    at: h.at,
+                    kind: SnapMarkerKind::Intersection,
+                }),
+                SnapKind::OnCurve { .. } => Some(SnapMarker {
+                    at: h.at,
+                    kind: SnapMarkerKind::OnCurve,
                 }),
                 SnapKind::Free => None,
             };
@@ -2189,6 +2320,8 @@ mod tests {
     #[test]
     fn mouse_draws_a_polyline_with_inferred_constraints_then_drags_a_point() {
         let mut h = Harness::new(Some("line"));
+        // Positions exactes attendues : accrochage à la grille activé (désactivé par défaut).
+        h.wb.toggle_grid_snap();
         h.frame(Vec::new());
         // First click creates the sketch and places the start.
         let a = h.screen(0.0, 0.0);

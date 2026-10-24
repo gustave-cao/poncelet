@@ -84,7 +84,17 @@ impl Feature for PlacedSketchFeature {
         } else {
             None
         };
-        let mut out = gustave_features::SketchFeature.evaluate(ctx, object)?;
+        // Arêtes projetées de la face d'appui : remises à la position actuelle de leur
+        // arête avant la résolution (revue doc 19, R-102).
+        let mut out = match (&frame, object.props.get("sketch")) {
+            (Some(f), Some(Value::Json(j))) if object.props.contains_key("face") => {
+                let mut sketch: Sketch = serde_json::from_value(j.clone())
+                    .map_err(|e| Fault::from(format!("`sketch` is unreadable: {e}")))?;
+                crate::sketch_refs::refresh_edge_refs(&self.engine, ctx, object, f, &mut sketch);
+                gustave_features::SketchFeature.evaluate_sketch(ctx, object, sketch)?
+            }
+            _ => gustave_features::SketchFeature.evaluate(ctx, object)?,
+        };
         if let Some(f) = frame {
             out.insert("frame".into(), Value::Json(f.to_json()));
         }
@@ -253,7 +263,7 @@ fn snap(v: f64) -> f64 {
 pub(crate) fn solved_points(sk: &Sketch) -> Vec<(u32, Vec<PointRole>, bool, Point2)> {
     let mut roles: std::collections::BTreeMap<u32, (Vec<PointRole>, bool)> =
         std::collections::BTreeMap::new();
-    for (_, e) in sk.entities() {
+    for (_, e) in sk.entities().filter(|(_, e)| !e.is_external()) {
         let mut add = |p: PointId, r: PointRole| {
             let entry = roles.entry(p.0.0).or_insert((Vec::new(), true));
             if !entry.0.contains(&r) {
@@ -277,6 +287,11 @@ pub(crate) fn solved_points(sk: &Sketch) -> Vec<(u32, Vec<PointRole>, bool, Poin
     }
     let mut out = Vec::new();
     for (id, e) in sk.entities() {
+        // Références externes (origine, axes, arêtes projetées) : pas des points de
+        // l'esquisse (revue doc 19, R-102).
+        if e.is_external() {
+            continue;
+        }
         if !matches!(e.kind, EntityKind::Point { .. }) {
             continue;
         }

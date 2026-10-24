@@ -84,6 +84,13 @@ pub const NEW_ASSEMBLY: &str = "ui.new.assembly";
 
 /// Workspace key of the 3D projection (R-606).
 const PROJECTION_KEY: &str = "poncelet.projection";
+/// Tool-bar command (X) toggling construction geometry for the sketch tools (revue doc
+/// 19, R-109).
+pub const CONSTRUCTION: &str = "ui.sketch.construction";
+
+/// Tool-bar command toggling snapping to the grid in the sketch (off by default: the
+/// grid shown is not forced, revue doc 19, R-107).
+pub const GRID_SNAP: &str = "ui.sketch.grid_snap";
 
 /// What the support chosen in the 3D view is for (doc 17 E-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,6 +269,9 @@ fn parse_script(spec: &str) -> Option<Vec<Cmd>> {
 #[derive(Default)]
 pub struct PonceletWorkbench {
     mode: Mode,
+    /// The sketch mode was shown at the previous frame (entering it brings the
+    /// references of the sketch up to date, revue doc 19, R-102).
+    was_sketch: bool,
     sketch: SketchEditor,
     view: Viewport3d,
     meshes: MeshCache,
@@ -1239,9 +1249,10 @@ impl PonceletWorkbench {
             .height(26.0)
             .show(&mut child)
             .clicked()
+            && self.mode == Mode::Sketch
         {
-            self.mode = Mode::Model;
-            *cx.active_tool = None;
+            // Même sortie que « Terminer l'esquisse » : l'éditeur est remis à zéro (R-120).
+            self.finish_sketch(cx.active_tool);
         }
         if Button::new(Msg::ViewSketch2d.text())
             .icon(Icon::Sketch)
@@ -1830,7 +1841,7 @@ impl PonceletWorkbench {
         if cx.dialog.is_none()
             && !busy_with_esc
             && (!self.picks.is_empty() || cx.selection.object.is_some())
-            && !ui.ctx().memory(|m| m.focused().is_some())
+            && !ui.ctx().text_edit_focused()
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.picks.clear();
@@ -2623,7 +2634,13 @@ impl PonceletWorkbench {
             .unwrap_or("")
             .to_string();
         let (op, params) = match &choice {
-            SupportChoice::New => ("design.sketch.create", support),
+            SupportChoice::New => {
+                // Arêtes de la face, origine et axes ajoutés à la création, même étape
+                // d'annulation (R-102).
+                let mut p = support;
+                p["references"] = json!(true);
+                ("design.sketch.create", p)
+            }
             SupportChoice::Place(sketch) => {
                 let mut p = support;
                 p["sketch"] = json!(sketch);
@@ -2650,9 +2667,7 @@ impl PonceletWorkbench {
                         // Nouvelle esquisse : on y entre, outil Ligne prêt (E-10/E-13) ; l'outil
                         // de tracé qui a lancé la création reprend (R-013).
                         self.mode = Mode::Sketch;
-                        if let Some(t) = self.pending_tool.take() {
-                            *cx.active_tool = Some(t);
-                        }
+                        *cx.active_tool = Some(self.pending_tool.take().unwrap_or("line"));
                         Msg::SketchCreatedOn.fmt(&[&name, &label])
                     }
                     SupportChoice::Place(_) => Msg::SketchPlacedOn.fmt(&[&name, &label]),
@@ -3003,6 +3018,11 @@ impl PonceletWorkbench {
 }
 
 impl Workbench for PonceletWorkbench {
+    // Forme en cours avec saisie dynamique : les lettres vont aux champs (R-111).
+    fn keyboard_captured(&self) -> bool {
+        self.mode == Mode::Sketch && self.sketch.keyboard_captured()
+    }
+
     fn initial(&mut self, spec: &str) -> bool {
         if self.sketch.initial(spec) {
             self.mode = Mode::Sketch;
@@ -3053,6 +3073,8 @@ impl Workbench for PonceletWorkbench {
                         self.open_part(cx, id);
                     }
                 }
+                CONSTRUCTION => self.sketch.toggle_construction(),
+                GRID_SNAP => self.sketch.toggle_grid_snap(),
                 _ => {}
             }
         }
@@ -3111,6 +3133,19 @@ impl Workbench for PonceletWorkbench {
             self.enter_sketch(cx, tool);
         }
         self.selection = cx.selection.clone();
+        // Dialogue `design.*` ouvert pendant l'esquisse : il attend des clics en 3D (R-120).
+        if self.mode == Mode::Sketch
+            && cx
+                .dialog
+                .as_ref()
+                .is_some_and(|d| d.op.starts_with("design."))
+        {
+            self.finish_sketch(cx.active_tool);
+        }
+        if self.mode == Mode::Sketch && !self.was_sketch {
+            self.sketch.on_enter();
+        }
+        self.was_sketch = self.mode == Mode::Sketch;
         match self.mode {
             Mode::Sketch => {
                 self.sketch.show(ui, cx);

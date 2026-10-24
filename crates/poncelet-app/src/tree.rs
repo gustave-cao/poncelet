@@ -541,7 +541,7 @@ impl FeatureTree {
                     }
                 }
                 // Suppr : supprimer la ligne sélectionnée (hors saisie).
-                let typing = ui.ctx().memory(|m| m.focused().is_some());
+                let typing = ui.ctx().text_edit_focused();
                 if !typing
                     && self.renaming.is_none()
                     && !self.ignore_delete

@@ -48,6 +48,7 @@ mod profile;
 pub mod rebuild;
 mod sketch_ops;
 pub mod sketch_place;
+pub mod sketch_refs;
 pub mod thread_feature;
 mod thread_ops;
 pub mod threads;
