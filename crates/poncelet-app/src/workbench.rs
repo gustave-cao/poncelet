@@ -381,6 +381,8 @@ pub struct PonceletWorkbench {
     problems: Vec<(String, String)>,
     /// « Measure » tool (R-901).
     measure: crate::measure_tool::MeasureTool,
+    /// Regions of a profile picked in the view (R-902).
+    regions: crate::region_pick::RegionPicker,
     /// Selection rectangles take only the visible elements (R-904).
     visible_only: bool,
 }
@@ -782,6 +784,39 @@ impl PonceletWorkbench {
                 .collect();
             self.sketch_pts = (revision, points, drawn);
         }
+    }
+
+    /// Sketch whose regions the open dialog picks (field « Regions » active, R-902).
+    fn region_target(&self, cx: &ViewportContext<'_>) -> Option<ObjectId> {
+        let d = cx.dialog?;
+        let (op, field) = self.active_field.as_ref()?;
+        if *op != d.op {
+            return None;
+        }
+        let params = match &self.dialog_draft {
+            Some((o, p)) if o == op => p.clone(),
+            _ => json!({}),
+        };
+        crate::region_pick::target(cx.host.doc(), op, field.as_deref(), &params)
+    }
+
+    /// Adds the region `name` to the open dialog's regions or removes it.
+    fn toggle_region(&mut self, cx: &mut ViewportContext<'_>, name: &str) -> bool {
+        let Some(d) = cx.dialog else {
+            return false;
+        };
+        let op = d.op.to_string();
+        let mut params = match &self.dialog_draft {
+            Some((o, p)) if *o == op => p.clone(),
+            _ => json!({}),
+        };
+        crate::region_pick::toggle(&mut params, name);
+        self.dialog_draft = Some((op, params.clone()));
+        cx.requests.push(ShellRequest::UpdateDialog {
+            params,
+            preview: true,
+        });
+        true
     }
 
     /// The open dialog's active field takes sketch points (hole positions, points of a
@@ -1835,6 +1870,24 @@ impl PonceletWorkbench {
                 rgba(cx.theme.palette.accent),
             ));
         }
+        // Régions d'un profil (R-902) : hachures des régions choisies et survolée.
+        let region_target = self.region_target(cx);
+        if let Some(sk) = region_target {
+            let picked = self
+                .dialog_draft
+                .as_ref()
+                .map(|(_, p)| crate::region_pick::chosen(p))
+                .unwrap_or_default();
+            scene.lines.extend(self.regions.lines(
+                cx.host.doc(),
+                sk,
+                &picked,
+                rgba(cx.theme.palette.success),
+                rgba(cx.theme.palette.accent),
+            ));
+        } else {
+            self.regions.hover = None;
+        }
         let out = self.view.show(ui, &scene, &style, &hl);
         let rect = out.rect;
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
@@ -1867,6 +1920,23 @@ impl PonceletWorkbench {
             self.hovered_datum = hovered;
             ui.ctx().request_repaint();
         }
+        if let Some(sk) = region_target {
+            let hover = out.response.hover_pos().and_then(|p| {
+                let (sx, sy) = local(p);
+                self.regions.at(cx.host.doc(), sk, &out.frame, sx, sy)
+            });
+            if hover != self.regions.hover {
+                self.regions.hover = hover;
+                ui.ctx().request_repaint();
+            }
+        }
+        // Un clic sur une région du profil l'ajoute au champ « Régions » ou l'en retire.
+        let region_clicked = out.clicked.is_some()
+            && region_target.is_some_and(|sk| {
+                let at = out.response.interact_pointer_pos().map(local);
+                at.and_then(|(sx, sy)| self.regions.at(cx.host.doc(), sk, &out.frame, sx, sy))
+                    .is_some_and(|name| self.toggle_region(cx, &name))
+            });
         let wants_points = self.wants_sketch_points(cx);
         let hovered_point = out.response.hover_pos().and_then(|p| {
             let (sx, sy) = local(p);
@@ -1885,7 +1955,7 @@ impl PonceletWorkbench {
 
         // Clicks: pick faces, edges and construction objects (Shift or Ctrl adds /
         // removes).
-        if let Some(click) = out.clicked {
+        if let Some(click) = out.clicked.filter(|_| !region_clicked) {
             let add = out.modifiers.shift || out.modifiers.command;
             let pointer = out.response.interact_pointer_pos().map(local);
             let datum = pointer.and_then(|(sx, sy)| {

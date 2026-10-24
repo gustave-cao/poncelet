@@ -284,6 +284,13 @@ struct ExtrudeOpParams {
     /// Material of a new body (see design.material.list); inherited otherwise.
     #[serde(default)]
     material: Option<String>,
+    /// Regions of the sketch to use (names from design.profile.regions; several are
+    /// merged); default: every closed loop of the sketch.
+    #[serde(default)]
+    regions: Option<Vec<String>>,
+    /// `all` (default) or `closed` (keep the closed loops, ignore open curves).
+    #[serde(default)]
+    contours: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -335,6 +342,13 @@ struct RevolveOpParams {
     /// Material of a new body.
     #[serde(default)]
     material: Option<String>,
+    /// Regions of the sketch to use (names from design.profile.regions; several are
+    /// merged); default: every closed loop of the sketch.
+    #[serde(default)]
+    regions: Option<Vec<String>>,
+    /// `all` (default) or `closed` (keep the closed loops, ignore open curves).
+    #[serde(default)]
+    contours: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1259,6 +1273,7 @@ pub fn register_design_ops(r: &mut Registry) {
     crate::rebuild::register(r);
     // Revue doc 19, lot 9 : mesure, régions, balayage, lissage.
     crate::measure::register(r);
+    crate::regions::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",
@@ -1320,6 +1335,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 &place,
                 &p.material,
             )?;
+            let o = crate::regions::region_props(s, o, &p.regions, &p.contours)?;
             add_object(s, o, format!("Extrude {}", p.profile))
         },
     ));
@@ -1378,6 +1394,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 &place,
                 &p.material,
             )?;
+            let o = crate::regions::region_props(s, o, &p.regions, &p.contours)?;
             add_object(s, o, format!("Revolve {}", p.profile))
         },
     ));
@@ -1999,6 +2016,10 @@ pub fn register_design_ops(r: &mut Registry) {
             let ok = issues.is_empty() && !d.profiles.is_empty();
             let advice = if ok {
                 "the sketch can be extruded or revolved".to_string()
+            } else if d.has_issue(crate::codes::PROFILE_REGIONS_AVAILABLE) {
+                "the curves bound several regions: choose the ones to extrude or revolve \
+                 (property `regions`, names from design.profile.regions)"
+                    .to_string()
             } else if d.has_issue(crate::codes::PROFILE_OPEN) {
                 "close the loop: add the missing segment or a Coincident constraint between \
                  the loose ends"

@@ -861,6 +861,9 @@ struct Prepared {
     /// `contours = "closed"`: keep the closed loops of the profile and ignore its open
     /// curves (set by `design.remove` when a deletion opens one contour of several).
     closed_only: bool,
+    /// Regions of the sketch to use (`regions` property, R-902); `None`: the whole
+    /// sketch.
+    regions: Option<Vec<String>>,
 }
 
 /// Error of a failed boolean with a target body: [`crate::codes::KERNEL_EMPTY_RESULT`]
@@ -1109,6 +1112,15 @@ impl Engine {
             }
         }
         h.u64(target.as_ref().map_or(0, |t| t.key));
+        // Régions choisies (R-902) : seulement si présentes, clés historiques inchangées.
+        let closed_only = crate::regions::contours_closed(o)?;
+        let regions = crate::regions::regions_prop(o)?;
+        if let Some(names) = &regions {
+            h.str("regions");
+            for n in names {
+                h.str(n);
+            }
+        }
         Ok(Prepared {
             operation,
             frame,
@@ -1117,7 +1129,8 @@ impl Engine {
             target,
             material,
             key: h.finish(),
-            closed_only: matches!(o.props.get("contours"), Some(Value::Text(t)) if t == "closed"),
+            closed_only,
+            regions,
         })
     }
 
@@ -1150,6 +1163,13 @@ impl Engine {
     }
 
     fn profiles(&self, p: &Prepared) -> Result<Vec<Profile>, Fault> {
+        if let Some(names) = &p.regions {
+            return crate::regions::Arrangement::new(&p.sketch.curves).profiles(
+                p.frame.transform(),
+                names,
+                &p.sketch.name,
+            );
+        }
         let d = diagnose_curves(&p.sketch.curves, p.frame.transform());
         if p.closed_only && !d.profiles.is_empty() {
             // Contours ouverts par une suppression : on garde les contours fermés.

@@ -47,6 +47,7 @@ mod ops;
 pub mod placement;
 mod profile;
 pub mod rebuild;
+pub mod regions;
 mod sketch_ops;
 pub mod sketch_place;
 pub mod sketch_refs;

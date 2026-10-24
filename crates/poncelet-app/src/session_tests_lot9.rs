@@ -204,3 +204,75 @@ fn r904_visible_only_rectangle_leaves_hidden_faces_out() {
     );
     assert!(all.iter().any(|p| p.name == "Plate/start"));
 }
+
+/// Host with a sketch `S`: rectangle 100 × 50 crossed by a vertical line at x = 30.
+fn crossed_host() -> DocumentHost {
+    let mut h = crate::demo::new_host(gustave_document::Document::new("t"));
+    for (op, p) in [
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "S", "corner": [0, 0], "width": "100 mm", "height": "50 mm"}),
+        ),
+        (
+            "sketch.add_line",
+            json!({"sketch": "S", "start": [30, -10], "end": [30, 60]}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    h
+}
+
+#[test]
+fn r902_regions_are_picked_by_clicks_in_the_view_and_extruded() {
+    let mut app = App::new(crossed_host());
+    app.shell.run_entry(&app.ctx.clone(), "design.extrude");
+    app.frame(Vec::new());
+    app.shell
+        .update_dialog(&json!({"profile": "S", "distance": "10 mm"}), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert_eq!(
+        app.wb().active_field(),
+        Some("regions"),
+        "a sketch with several regions asks for them"
+    );
+    // Clic dans la région de gauche, puis dans celle de droite, puis de nouveau à
+    // droite (retirée).
+    let left = app.screen_of(Vec3::new(12.0, 25.0, 0.0));
+    let right = app.screen_of(Vec3::new(70.0, 25.0, 0.0));
+    app.click(left);
+    app.frame(Vec::new());
+    let regions = |app: &App| {
+        dialog_params(app)["regions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(regions(&app).len(), 1, "{}", dialog_params(&app));
+    app.click(right);
+    app.frame(Vec::new());
+    assert_eq!(regions(&app).len(), 2);
+    app.click(right);
+    app.frame(Vec::new());
+    let chosen = regions(&app);
+    assert_eq!(chosen.len(), 1);
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    let undo = app.shell.host().doc().undo_depth();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(
+        app.shell.host().doc().undo_depth(),
+        undo + 1,
+        "one undo step"
+    );
+    let b = app.wb().bodies()[0].mesh.bounds();
+    assert!(
+        (b.max.x - 30.0).abs() < 1e-3 && b.min.x.abs() < 1e-3,
+        "only the left region is extruded: {b:?}"
+    );
+}

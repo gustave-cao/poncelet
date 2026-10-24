@@ -80,6 +80,17 @@ pub const KERNEL_FEATURE_FAILED: &str = "kernel.feature_failed";
 /// `design.measure`: the element is not a body, face, edge or vertex of the part.
 /// Params: `element` (the text given).
 pub const MEASURE_UNKNOWN_ELEMENT: &str = "measure.unknown_element";
+/// Unknown `contours` value of an extrusion or revolution (`all` or `closed`
+/// expected), or a `regions` value that is not a list of names. Params: `key`
+/// (`contours` or `regions`), `value`.
+pub const PROFILE_UNKNOWN_CONTOURS: &str = "profile.unknown_contours";
+/// A region chosen by an extrusion or revolution no longer exists in its sketch (a
+/// crossing appeared or disappeared). Params: `profile`, `region`, `candidates`
+/// (names of the current regions).
+pub const PROFILE_REGION_LOST: &str = "profile.region_lost";
+/// Issue: the sketch curves cross or branch, but they bound closed regions: choose
+/// them with `regions`. Params: `regions` (names), `count`.
+pub const PROFILE_REGIONS_AVAILABLE: &str = "profile.regions_available";
 
 // --- Notes de suppression (`design.remove`, champ `reasons` de chaque impact) : ce qui
 // arrive à un objet quand on en supprime un autre. Ce ne sont pas des erreurs ; elles

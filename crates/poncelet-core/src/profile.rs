@@ -228,7 +228,17 @@ pub fn diagnose(sketch: &Sketch, frame: Transform3) -> Diagnosis {
 }
 
 /// Same as [`diagnose`], from already extracted curves.
+///
+/// When the curves cross or branch but bound closed regions (R-902), the issues caused
+/// by the crossings (ends on another curve, branching points) give way to one
+/// [`codes::PROFILE_REGIONS_AVAILABLE`] issue naming the regions to choose from.
 pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
+    let mut d = diagnose_curves_raw(sc, frame);
+    crate::regions::refine_issues(sc, &mut d.issues);
+    d
+}
+
+fn diagnose_curves_raw(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
     let mut d = Diagnosis::default();
     if sc.curves.is_empty() {
         d.issues.push(Fault::new(

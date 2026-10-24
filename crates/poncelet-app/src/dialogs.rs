@@ -787,6 +787,66 @@ fn list_box(
     false
 }
 
+/// Regions of the profile sketch (R-902): a selection box filled by clicks in the view
+/// (the hovered region is hatched); shown when the sketch curves bound more than one
+/// region or regions are already chosen. Becomes the active field when nothing is
+/// chosen yet.
+fn regions_picker(ui: &mut Ui, cx: &mut FormCx<'_>, params: &mut Json) -> bool {
+    let chosen = crate::region_pick::chosen(params);
+    let Some(arr) = params
+        .get("profile")
+        .and_then(Json::as_str)
+        .and_then(|n| cx.doc.by_name(n))
+        .and_then(|o| poncelet_core::regions::sketch_arrangement(cx.doc, o.id))
+    else {
+        return false;
+    };
+    let regions = arr.regions();
+    if regions.len() < 2 && chosen.is_empty() {
+        return false;
+    }
+    if chosen.is_empty() && cx.active.is_none() {
+        *cx.active = Some("regions".into());
+    }
+    let texts: Vec<String> = chosen
+        .iter()
+        .map(|n| match regions.iter().position(|r| &r.name == n) {
+            Some(i) => Msg::RegionItem.fmt(&[
+                &(i + 1).to_string(),
+                &gustave_widgets::numfmt::with_unit(
+                    &gustave_widgets::numfmt::number(regions[i].area, 1),
+                    "mm²",
+                ),
+            ]),
+            None => n.clone(),
+        })
+        .collect();
+    let active = cx.active.as_deref() == Some("regions");
+    let r = selection_box_with_tips(
+        ui,
+        ("list", "regions"),
+        Msg::FieldRegions.text(),
+        &texts,
+        &chosen,
+        active,
+        Msg::RegionsHint.text(),
+    );
+    if r.activated {
+        *cx.active = Some("regions".into());
+    }
+    if let Some(i) = r.removed {
+        let mut l = chosen;
+        l.remove(i);
+        set(params, "regions", json!(l));
+        return true;
+    }
+    if r.cleared {
+        remove(params, "regions");
+        return true;
+    }
+    false
+}
+
 /// Records the body holding a picked face / edge (`support` of datums, `body` of
 /// sketch placements, `target` of body operations).
 fn support_of_pick(params: &mut Json, key: &str, body: &str) {
@@ -1019,6 +1079,7 @@ fn revolve_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         &sk,
         "",
     );
+    changed |= regions_picker(ui, cx, params);
     let mut axes = vec!["X".to_string(), "Y".to_string()];
     axes.extend(
         cx.datums
@@ -1267,6 +1328,7 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         &sk,
         "",
     );
+    changed |= regions_picker(ui, cx, params);
     // Paramètres principaux : étendue, distance, sens, opération.
     group_title(ui, Msg::GroupParameters.text());
     let extents = [

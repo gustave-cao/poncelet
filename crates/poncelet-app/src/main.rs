@@ -24,6 +24,7 @@ mod model;
 mod params_panel;
 mod present;
 mod properties;
+mod region_pick;
 mod remove_dialog;
 mod renderer;
 mod script;

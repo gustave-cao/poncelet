@@ -2,7 +2,7 @@
 //! (R-902), axe de révolution, balayage et lissage (R-903).
 
 use gustave_api::{ExecOptions, ExecResult, Session};
-use gustave_document::{Document, Fault, ObjectState, Value};
+use gustave_document::{Document, Fault, ObjectState};
 use poncelet_core::codes;
 use serde_json::{Value as J, json};
 
@@ -35,16 +35,6 @@ fn refused(s: &mut Session, op: &str, p: J) -> Fault {
 fn state(s: &Session, name: &str) -> ObjectState {
     let o = s.doc.by_name(name).unwrap_or_else(|| panic!("no {name}"));
     s.doc.state(o.id).clone()
-}
-
-fn num(s: &Session, name: &str, key: &str) -> f64 {
-    let o = s.doc.by_name(name).unwrap_or_else(|| panic!("no {name}"));
-    s.doc
-        .outputs(o.id)
-        .and_then(|out| out.get(key))
-        .and_then(Value::as_quantity)
-        .map(|q| q.base_value())
-        .unwrap_or_else(|| panic!("{name}.{key} ({:?})", s.doc.state(o.id)))
 }
 
 fn rect(s: &mut Session, sketch: &str, corner: [f64; 2], w: &str, h: &str) -> Vec<u64> {
@@ -258,4 +248,156 @@ fn measure_is_deterministic_and_read_only() {
         "{m1}"
     );
     assert_eq!(s.doc.undo_depth(), before);
+}
+
+// ------------------------------------------------------------------ R-902
+
+fn volume(s: &mut Session, body: &str) -> f64 {
+    run(s, "design.measure", json!({"a": body}))["a"]["volume_mm3"]
+        .as_f64()
+        .expect("volume")
+}
+
+fn regions(s: &mut Session, sketch: &str) -> Vec<J> {
+    run(s, "design.profile.regions", json!({"sketch": sketch}))["regions"]
+        .as_array()
+        .expect("regions")
+        .clone()
+}
+
+/// Rectangle 100 × 50 crossed by a vertical line at x = 30 that sticks out of it.
+fn crossed_rectangle(s: &mut Session) {
+    rect(s, "Sketch1", [0.0, 0.0], "100 mm", "50 mm");
+    line(s, "Sketch1", [30.0, -10.0], [30.0, 60.0]);
+}
+
+fn issue_codes(f: &J) -> Vec<String> {
+    f.as_array()
+        .expect("issues")
+        .iter()
+        .map(|i| i["code"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn a_line_across_a_rectangle_gives_two_regions_extruded_separately() {
+    let mut s = session();
+    crossed_rectangle(&mut s);
+    let list = regions(&mut s, "Sketch1");
+    assert_eq!(list.len(), 2, "{list:?}");
+    let area = |r: &J| r["area"].as_f64().expect("area");
+    let (left, right) = if area(&list[0]) < area(&list[1]) {
+        (&list[0], &list[1])
+    } else {
+        (&list[1], &list[0])
+    };
+    assert!(close(area(left), 1500.0, 1e-6) && close(area(right), 3500.0, 1e-6));
+    let (ln, rn) = (
+        left["name"].as_str().expect("name").to_string(),
+        right["name"].as_str().expect("name").to_string(),
+    );
+    // Sans régions : refus explicite qui propose les régions (pas « contour ouvert »).
+    let r = run_any(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": "10 mm", "name": "Whole"}),
+    );
+    let ObjectState::Error(f) = state(&s, "Whole") else {
+        panic!("crossing curves are not one region: {:?}", r.result);
+    };
+    assert_eq!(f.code, codes::PROFILE_INVALID_REGION);
+    let issues = issue_codes(&f.params["issues"]);
+    assert!(
+        issues.iter().any(|c| c == codes::PROFILE_REGIONS_AVAILABLE),
+        "{issues:?}"
+    );
+    assert!(
+        !issues.iter().any(|c| c == codes::PROFILE_BRANCHING),
+        "the crossings are explained by the regions: {issues:?}"
+    );
+    s.doc.undo().expect("undo");
+    // Chaque région s'extrude seule.
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": "10 mm", "name": "Left", "regions": [ln]}),
+    );
+    assert!(close(volume(&mut s, "Left"), 15000.0, 1e-3));
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": "10 mm", "name": "Right", "regions": [rn],
+               "plane_offset": "20 mm"}),
+    );
+    assert!(close(volume(&mut s, "Right"), 35000.0, 1e-3));
+    // Les deux ensemble : réunies, la ligne qui les sépare disparaît.
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": "10 mm", "name": "Both",
+               "regions": [ln, rn], "plane_offset": "40 mm"}),
+    );
+    assert!(close(volume(&mut s, "Both"), 50000.0, 1e-3));
+    let both: Vec<String> = run(&mut s, "design.face.list", json!({"body": "Both"}))["faces"]
+        .as_array()
+        .expect("faces")
+        .iter()
+        .filter_map(|f| f["id"].as_str())
+        .filter(|n| n.contains("side"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(both.len(), 4, "the four rectangle sides: {both:?}");
+    // Déterminisme : mêmes noms et même liste à chaque appel.
+    assert_eq!(regions(&mut s, "Sketch1"), list);
+}
+
+#[test]
+fn unknown_contours_and_lost_regions_are_refused_at_once() {
+    let mut s = session();
+    crossed_rectangle(&mut s);
+    let f = refused(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": 5, "contours": "open"}),
+    );
+    assert_eq!(f.code, codes::PROFILE_UNKNOWN_CONTOURS);
+    assert_eq!(f.params["value"], "open");
+    let f = refused(
+        &mut s,
+        "design.revolve",
+        json!({"profile": "Sketch1", "axis": "Y", "regions": ["E99"]}),
+    );
+    assert_eq!(f.code, codes::PROFILE_REGION_LOST);
+    assert_eq!(f.params["region"], "E99");
+    assert_eq!(f.params["candidates"].as_array().map(Vec::len), Some(2));
+    // Un ancien document (sans `regions`) d'un simple rectangle : inchangé.
+    let mut s = session();
+    rect(&mut s, "Sketch1", [0.0, 0.0], "20 mm", "10 mm");
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": 5, "name": "Plain", "contours": "all"}),
+    );
+    assert!(close(volume(&mut s, "Plain"), 1000.0, 1e-6));
+}
+
+#[test]
+fn a_true_open_end_is_still_reported_as_open() {
+    let mut s = session();
+    rect(&mut s, "Sketch1", [0.0, 0.0], "20 mm", "10 mm");
+    // Ligne qui part du bord et s'arrête au milieu : bout réellement ouvert.
+    line(&mut s, "Sketch1", [10.0, 0.0], [10.0, 5.0]);
+    let r = run(&mut s, "design.profile.check", json!({"sketch": "Sketch1"}));
+    let issues = issue_codes(&r["issues"]);
+    assert!(
+        issues.iter().any(|c| c == codes::PROFILE_OPEN),
+        "{issues:?}"
+    );
+    let open = r["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .find(|i| i["code"] == codes::PROFILE_OPEN)
+        .expect("open");
+    assert_eq!(open["params"]["at"], json!([10.0, 5.0]));
 }
