@@ -73,10 +73,9 @@ fn small(ui: &mut egui::Ui, s: impl Into<String>) {
     );
 }
 
+/// Millimetres in the interface language (`12,5`, R-1126).
 fn mm(v: f64) -> String {
-    let r = (v * 1000.0).round() / 1000.0;
-    let s = format!("{r:.3}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    gustave_widgets::numfmt::number(v, 3)
 }
 
 /// Human description of a suggestion (entity numbers as in `sketch.status`).
@@ -365,6 +364,7 @@ mod tests {
         let (g, i) = scaled_mass(&u, 7.85e-6);
         assert!((g - 7.85).abs() < 1e-9);
         assert!((i[2] - 3.0 * 7.85e-6).abs() < 1e-15);
-        assert_eq!(mm(12.5000001), "12.5");
+        // Virgule décimale (R-1126).
+        assert_eq!(mm(12.5000001), "12,5");
     }
 }

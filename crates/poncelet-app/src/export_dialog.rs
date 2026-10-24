@@ -88,23 +88,36 @@ fn absolute(path: &str) -> PathBuf {
 
 /// Toasts after an export: the absolute path written, the exact cylinders and, when
 /// curved surfaces stay as facets, a warning (R-604, R-605).
-pub fn export_toasts(result: &Json) -> Vec<(ToastKind, String)> {
+pub fn export_toasts(result: &Json) -> Vec<gustave_shell::ResultToast> {
     let path = absolute(result["path"].as_str().unwrap_or_default());
-    let mut done = Msg::ExportedTo.fmt(&[&path.display()]);
+    // Nom du fichier seul, chemin complet au survol (R-508, R-1133).
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let mut done = Msg::ExportedTo.fmt(&[&name]);
     let cylinders = result["cylindrical_faces"].as_u64().unwrap_or(0);
     if cylinders > 0 {
         done = format!("{done} · {}", Msg::ExportCylinders.fmt(&[&cylinders]));
     }
-    let mut out = vec![(ToastKind::Success, done)];
+    let mut out = vec![(ToastKind::Success, done, Some(path.display().to_string()))];
     let faceted = result["faceted_curved"].as_u64().unwrap_or(0);
     if faceted > 0 {
-        out.push((ToastKind::Warning, Msg::ExportApproximated.fmt(&[&faceted])));
+        out.push((
+            ToastKind::Warning,
+            Msg::ExportApproximated.fmt(&[&faceted]),
+            None,
+        ));
     } else if !result["format"]
         .as_str()
         .unwrap_or_default()
         .starts_with("step")
     {
-        out.push((ToastKind::Info, Msg::ExportMeshNote.text().to_string()));
+        out.push((
+            ToastKind::Info,
+            Msg::ExportMeshNote.text().to_string(),
+            None,
+        ));
     }
     out
 }
@@ -272,12 +285,19 @@ mod tests {
             "cylindrical_faces": 4, "faceted_curved": 2
         }));
         assert_eq!(t[0].0, ToastKind::Success);
-        assert!(t[0].1.contains("/tmp/p.step"), "{}", t[0].1);
+        // Nom seul dans le texte, chemin complet au survol (R-1133).
+        assert!(
+            t[0].1.contains("p.step") && !t[0].1.contains("/tmp"),
+            "{}",
+            t[0].1
+        );
+        assert_eq!(t[0].2.as_deref(), Some("/tmp/p.step"));
         assert!(t[0].1.contains('4'));
         assert_eq!(t[1].0, ToastKind::Warning);
         let t = export_toasts(&json!({"path": "rel.stl", "format": "stl"}));
         let cwd = std::env::current_dir().expect("cwd");
-        assert!(t[0].1.contains(&cwd.display().to_string()), "{}", t[0].1);
+        let detail = t[0].2.clone().unwrap_or_default();
+        assert!(detail.contains(&cwd.display().to_string()), "{detail}");
         assert_eq!(t[1].0, ToastKind::Info);
     }
 }

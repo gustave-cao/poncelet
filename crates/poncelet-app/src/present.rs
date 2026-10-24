@@ -95,6 +95,9 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "contours" => Msg::FieldContours,
         "point" => Msg::FieldPoint,
         "mesh" => Msg::FieldMesh,
+        // Revue doc 19, vague de contrôle, lot C (R-1128) : entités d'une liaison.
+        "entity1" => Msg::FieldFirstEntity,
+        "entity2" => Msg::FieldSecondEntity,
         _ => return None,
     })
 }
@@ -126,6 +129,8 @@ impl ObjectPresenter for PonceletPresenter {
     ) -> Option<Vec<PropRow>> {
         let label = match (object.kind.as_str(), key) {
             ("design.mirror", "plane") => Msg::FieldMirrorPlane.text(),
+            // Filetage : « base » est la désignation de départ, pas un plan (R-1128).
+            ("design.thread", "base") => Msg::FieldDesignation.text(),
             _ => field_label(key).map_or(key, |m| m.text()),
         };
         match (key, value) {
@@ -187,6 +192,16 @@ impl ObjectPresenter for PonceletPresenter {
                 label,
                 PropValue::Text(crate::model::mate_label(t).to_string()),
             )]),
+            // Entité d'une liaison : « Face de Plaque », le nom persistant en infobulle
+            // (R-1128), jamais la clé « entity1 » ni « 1 élément ».
+            ("entity1" | "entity2", Value::Json(serde_json::Value::Array(list))) => {
+                let text: Vec<String> = list.iter().map(entity_text).collect();
+                let items: Vec<String> = list.iter().map(selection_item).collect();
+                Some(vec![
+                    PropRow::read_only(key, label, PropValue::Text(text.join(", ")))
+                        .with_tooltip(&items.join("\n")),
+                ])
+            }
             // Sélection d'arêtes : un résumé, les noms persistants restent dans l'arbre
             // de réparation et l'infobulle de la vue (pas d'identifiant interne affiché).
             // Sélections (faces, positions, points…) : un résumé « 3 faces » ; les noms
@@ -265,14 +280,26 @@ fn selection_item(v: &serde_json::Value) -> String {
             let nums: Vec<String> = a
                 .iter()
                 .filter_map(|n| n.as_f64())
-                .map(|n| {
-                    let t = format!("{n:.3}");
-                    t.trim_end_matches('0').trim_end_matches('.').to_string()
-                })
+                .map(|n| gustave_widgets::numfmt::number(n, 3))
                 .collect();
             format!("({})", nums.join(" ; "))
         }
         other => other.to_string(),
+    }
+}
+
+/// « Face de Plaque » for a selected entity (`select`, persistent `id` starting with the
+/// part or feature name).
+fn entity_text(v: &serde_json::Value) -> String {
+    let kind = match v.get("select").and_then(|s| s.as_str()) {
+        Some("edge") => Msg::SelKindEdge,
+        Some("vertex") => Msg::SelKindVertex,
+        _ => Msg::SelKindFace,
+    };
+    let id = selection_item(v);
+    match id.split('/').next().filter(|p| !p.is_empty() && *p != id) {
+        Some(part) => Msg::SelEntityOfPart.fmt(&[&kind.text(), &part]),
+        None => kind.text().to_string(),
     }
 }
 
@@ -322,10 +349,7 @@ fn placement_text(j: &serde_json::Value) -> String {
     // Angle de la rotation : trace de la matrice (colonnes x, y, z).
     let c = ((x[0] + y[1] + z[2] - 1.0) / 2.0).clamp(-1.0, 1.0);
     let deg = c.acos().to_degrees();
-    let f = |v: f64| {
-        let t = format!("{:.3}", if v.abs() < 5e-4 { 0.0 } else { v });
-        t.trim_end_matches('0').trim_end_matches('.').to_string()
-    };
+    let f = |v: f64| gustave_widgets::numfmt::number(v, 3);
     let rot = if deg < 0.01 {
         Msg::PlacementNoRotation.text().to_string()
     } else {
@@ -369,7 +393,8 @@ mod tests {
     fn occurrence_placement_reads_as_origin_and_rotation() {
         let j = serde_json::json!({"origin": [10, 0, 5], "x": [0, 1, 0], "y": [-1, 0, 0]});
         let t = placement_text(&j);
-        assert!(t.contains("10, 0, 5"), "{t}");
+        // Coordonnées au format français, séparées par « ; » (R-1126).
+        assert!(t.contains("10 ; 0 ; 5"), "{t}");
         assert!(t.contains("90"), "{t}");
         let j = serde_json::json!({"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]});
         assert!(placement_text(&j).contains(Msg::PlacementNoRotation.text()));

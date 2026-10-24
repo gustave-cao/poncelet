@@ -2293,3 +2293,6 @@ mod lot5 {
 mod lot8 {
     include!("session_tests_lot8.rs");
 }
+// Revue doc 19, vague de contrôle, lot C (textes et formats ; fichier propre au lot).
+#[path = "session_tests_vagueC.rs"]
+mod vague_c;

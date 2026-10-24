@@ -1221,7 +1221,7 @@ pub fn assembly_rows(rows: &mut [FeatureRow], view: &AssemblyView) {
             let mut detail = format!(
                 "{} · {}",
                 mate_label(&m.mate),
-                Msg::MateResidual.fmt(&[&format!("{:.4}", m.residual_mm)])
+                Msg::MateResidual.fmt(&[&gustave_widgets::numfmt::number(m.residual_mm, 4)])
             );
             // Verdict d'appariement et état de la liaison en mots, jamais la valeur
             // interne ni le message anglais du solveur (revue doc 19, R-402).

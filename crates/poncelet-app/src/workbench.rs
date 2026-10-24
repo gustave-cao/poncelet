@@ -2195,17 +2195,24 @@ impl PonceletWorkbench {
             painter.galley(at, galley, p.text.to_egui());
         }
         if scene.items.is_empty() && scene.lines.is_empty() {
+            // Message selon le mode (R-1132) : en assemblage, une pièce à insérer ; en
+            // pièce, un conseil réalisable depuis le ruban.
+            let (empty, hint) = if self.is_assembly {
+                (Msg::ViewportNoPart, Msg::ViewportNoPartHint)
+            } else {
+                (Msg::Viewport3dEmpty, Msg::Viewport3dEmptyHint)
+            };
             painter.text(
                 rect.center() - vec2(0.0, 10.0),
                 Align2::CENTER_CENTER,
-                Msg::Viewport3dEmpty.text(),
+                empty.text(),
                 FontId::proportional(typography::HEADING),
                 p.text_muted.to_egui(),
             );
             painter.text(
                 rect.center() + vec2(0.0, 12.0),
                 Align2::CENTER_CENTER,
-                Msg::Viewport3dEmptyHint.text(),
+                hint.text(),
                 FontId::proportional(typography::SMALL),
                 p.text_faint.to_egui(),
             );
@@ -2555,17 +2562,21 @@ impl PonceletWorkbench {
             return;
         }
         self.opened_parts.push(path.clone());
+        // Nom du fichier seul, chemin complet au survol (R-1133).
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let opened = Msg::PartOpened.fmt(&[&name]);
+        let full = Some(path.display().to_string());
         if !self.spawn_windows {
-            cx.toasts
-                .push(ToastKind::Info, Msg::PartOpened.fmt(&[&path.display()]));
+            cx.toasts.push_detailed(ToastKind::Info, opened, full);
             return;
         }
         let spawned = std::env::current_exe()
             .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
         match spawned {
-            Ok(_) => cx
-                .toasts
-                .push(ToastKind::Info, Msg::PartOpened.fmt(&[&path.display()])),
+            Ok(_) => cx.toasts.push_detailed(ToastKind::Info, opened, full),
             Err(e) => cx
                 .toasts
                 .push(ToastKind::Error, Msg::PartOpenFailed.fmt(&[&e])),
@@ -2721,10 +2732,14 @@ fn thread_properties(ui: &mut egui::Ui, doc: &Document, o: &gustave_document::Ob
         _ => None,
     };
     if let Some(g) = out("gauge_plane") {
-        let f = |k: &str| g[k].as_f64().map_or("?".to_string(), |v| format!("{v:.3}"));
-        let turns = g["standoff_turns"]
-            .as_f64()
-            .map_or("?".to_string(), |v| format!("{v:+.2}"));
+        let f = |k: &str| {
+            g[k].as_f64()
+                .map_or("?".to_string(), |v| gustave_widgets::numfmt::fixed(v, 3))
+        };
+        let turns = g["standoff_turns"].as_f64().map_or("?".to_string(), |v| {
+            let t = gustave_widgets::numfmt::fixed(v, 2);
+            if v >= 0.0 { format!("+{t}") } else { t }
+        });
         controls::muted(
             ui,
             Msg::ThreadGaugePlane.fmt(&[
@@ -3617,10 +3632,11 @@ impl Workbench for PonceletWorkbench {
                     ViewKey::View(v) => Self::view_label(*v).to_string(),
                     ViewKey::ToggleProjection => Msg::ProjectionToggle.text().to_string(),
                 };
+                let name = gustave_widgets::i18n::key_name(*k);
                 let keys = if *ctrl {
-                    format!("Ctrl+{}", k.name())
+                    format!("Ctrl+{name}")
                 } else {
-                    k.name().to_string()
+                    name.to_string()
                 };
                 (label, keys)
             })
@@ -3717,7 +3733,14 @@ impl Workbench for PonceletWorkbench {
         }
     }
 
-    fn result_toasts(&self, result: &gustave_api::ExecResult) -> Option<Vec<(ToastKind, String)>> {
+    fn result_presenter(&self) -> Option<gustave_shell::ResultPresenter> {
+        Some(crate::result_text::result_text)
+    }
+
+    fn result_toasts(
+        &self,
+        result: &gustave_api::ExecResult,
+    ) -> Option<Vec<gustave_shell::ResultToast>> {
         (result.op == "design.export").then(|| crate::export_dialog::export_toasts(&result.result))
     }
 

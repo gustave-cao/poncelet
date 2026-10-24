@@ -117,12 +117,18 @@ fn the_export_is_proposed_next_to_the_document_and_reports_the_written_file() {
     app.frame();
     app.frame();
     assert!(dir.join("plaque.step").is_file());
+    // Nom du fichier dans le texte, chemin complet au survol (R-1133).
     let toasts: Vec<(ToastKind, String)> = app
         .shell
         .toasts()
         .items()
         .iter()
-        .map(|t| (t.kind, t.text.clone()))
+        .map(|t| {
+            (
+                t.kind,
+                format!("{} {}", t.text, t.detail.clone().unwrap_or_default()),
+            )
+        })
         .collect();
     assert!(
         toasts
