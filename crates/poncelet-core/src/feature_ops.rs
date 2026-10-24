@@ -441,7 +441,9 @@ pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCr
                     Value::Json(j) => j.clone(),
                     Value::Int(i) => json!(i),
                     Value::Quantity(q) => json!(q.to_string()),
-                    Value::List(l) => json!(l.iter().map(ToString::to_string).collect::<Vec<_>>()),
+                    Value::List(l) => {
+                        json!(l.iter().map(crate::feature::plain_text).collect::<Vec<_>>())
+                    }
                     other => json!(other.to_string()),
                 };
                 details.insert(key.to_string(), j);

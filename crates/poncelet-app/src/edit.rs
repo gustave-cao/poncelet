@@ -12,8 +12,7 @@
 //! - les références d'objets (`profile`, `target`…) deviennent `{"ref": id}` ;
 //! - opération booléenne et corps cible passent par `design.set_operation` ;
 //! - les listes d'arêtes ou de faces enregistrées (sélections persistantes) passent par
-//!   `design.repair` (remplacer ou retirer un élément) : en ajouter une n'est pas
-//!   possible ainsi, le message le dit en clair ;
+//!   `design.repair` : remplacer, retirer ou ajouter (`add`, revue R-807) un élément ;
 //! - un champ vidé retire la propriété, un nouveau nom renomme la fonction.
 //!
 //! Quand le cœur offrira `design.feature.edit` (chantier C), [`translate`] se réduira à
@@ -300,7 +299,8 @@ fn ref_value(doc: &Document, v: &Json) -> Result<Json, String> {
 }
 
 /// `design.repair` steps turning the stored selection `old` into `new`: replaced elements
-/// are reconnected, removed ones dropped (from the end so that indices stay valid).
+/// are reconnected, removed ones dropped (from the end so that indices stay valid), new
+/// ones appended (`add`, review R-807).
 fn selection_steps(
     object: &str,
     key: &str,
@@ -316,13 +316,20 @@ fn selection_steps(
         }
     };
     let (old, new) = (list(old), list(new));
-    if new.len() > old.len() {
-        return Err(format!(
-            "Ajouter des éléments à « {object} » n'est pas encore possible en modification : \
-             recréez la fonction avec la sélection complète"
-        ));
-    }
     let _ = stored;
+    // Éléments gardés : ceux de l'ancienne liste toujours présents restent à leur place ;
+    // les autres places sont reconnectées sur les nouveaux, le surplus est ajouté.
+    if new.len() > old.len() && old.iter().all(|a| new.contains(a)) {
+        let kind = selection_kind(key);
+        return Ok(new
+            .iter()
+            .filter(|b| !old.contains(b))
+            .map(|b| {
+                json!({"op": "design.repair",
+                    "params": {"feature": object, "key": key, "add": true, kind: b}})
+            })
+            .collect());
+    }
     let kind = selection_kind(key);
     let mut steps = Vec::new();
     for (i, (a, b)) in old.iter().zip(&new).enumerate() {
@@ -334,6 +341,10 @@ fn selection_steps(
     for i in (new.len()..old.len()).rev() {
         steps.push(json!({"op": "design.repair",
             "params": {"feature": object, "key": key, "reference": i, "remove": true}}));
+    }
+    for b in new.iter().skip(old.len()) {
+        steps.push(json!({"op": "design.repair",
+            "params": {"feature": object, "key": key, "add": true, kind: b}}));
     }
     Ok(steps)
 }
@@ -391,12 +402,16 @@ mod tests {
     }
 
     #[test]
-    fn adding_to_a_stored_selection_is_explained() {
+    fn adding_to_a_stored_selection_appends_references() {
+        // R-807 : une arête de plus en modification devient un ajout de référence.
         let old = json!(["A"]);
-        let new = json!(["A", "B"]);
+        let new = json!(["B", "A", "C"]);
         let stored = Value::Json(json!([{"id": "A"}]));
-        let e = selection_steps("F", "edges", &stored, &old, &new).expect_err("refused");
-        assert!(e.contains("recréez"), "{e}");
+        let steps = selection_steps("F", "edges", &stored, &old, &new).expect("steps");
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["params"]["add"], true);
+        assert_eq!(steps[0]["params"]["edge"], "B");
+        assert_eq!(steps[1]["params"]["edge"], "C");
         let steps = selection_steps(
             "F",
             "edges",

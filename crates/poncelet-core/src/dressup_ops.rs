@@ -264,7 +264,8 @@ struct RepairParams {
     /// (shell, default), `face`, `up_to_face`, `edge`, `vertex` (see design.repair.list).
     #[serde(default)]
     key: Option<String>,
-    /// Index of the stored reference (see design.repair.list).
+    /// Index of the stored reference (see design.repair.list); ignored with `add`.
+    #[serde(default)]
     reference: usize,
     /// New edge (persistent name of an edge of the target body).
     #[serde(default)]
@@ -281,6 +282,10 @@ struct RepairParams {
     /// Remove the reference instead of replacing it.
     #[serde(default)]
     remove: bool,
+    /// Append the new edge, face or vertex as one more reference instead of replacing
+    /// reference `reference` (editing a feature: one more edge to round, face to open…).
+    #[serde(default)]
+    add: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -360,6 +365,14 @@ fn capture(
     Ok(out)
 }
 
+/// Replaces the selection at `slot`, or appends it when `slot` is past the end.
+fn put(sels: &mut Vec<EdgeSelection>, slot: usize, sel: EdgeSelection) {
+    match sels.get_mut(slot) {
+        Some(x) => *x = sel,
+        None => sels.push(sel),
+    }
+}
+
 /// The body version a reference resolves on: `support`, or the previous version when it
 /// is disabled (a disabled feature is transparent in its body chain).
 fn live_support(s: &Session, support: ObjectId) -> ObjectId {
@@ -424,7 +437,7 @@ fn add_dressup(
         }
     })?;
     let edges = match s.doc.outputs(id).and_then(|out| out.get("edges")) {
-        Some(Value::List(l)) => l.iter().map(ToString::to_string).collect(),
+        Some(Value::List(l)) => l.iter().map(crate::feature::plain_text).collect(),
         _ => Vec::new(),
     };
     Ok(DressupCreated {
@@ -591,8 +604,9 @@ pub(crate) fn register(r: &mut Registry) {
         "Replaces (or removes) one stored reference of a feature — the reconnection step \
          of the \"needs repair\" state. `key` is the property holding it (default: \
          `edges` for fillets / chamfers, `faces` for shells, else `face`); the new edge or \
-         face is taken from the current body, its geometric signature captured. Returns \
-         the feature's state after recompute.",
+         face is taken from the current body, its geometric signature captured. With \
+         `add`, the new edge, face or vertex is appended as one more reference (editing \
+         a fillet, chamfer or shell). Returns the feature's state after recompute.",
         Risk::Write,
         vec![
             (
@@ -602,6 +616,10 @@ pub(crate) fn register(r: &mut Registry) {
             (
                 "Drop a reference",
                 json!({"feature": "Fillet1", "reference": 1, "remove": true}),
+            ),
+            (
+                "Round one more edge",
+                json!({"feature": "Fillet1", "add": true, "edge": "Extrude1/end & Extrude1/side[0:2]"}),
             ),
             (
                 "Move a hole to another face",
@@ -632,7 +650,17 @@ pub(crate) fn register(r: &mut Registry) {
                 None => keys[0],
             };
             let mut sels = selections_at(&o, key).map_err(fail)?;
-            if p.reference >= sels.len() {
+            if p.add && p.remove {
+                return Err(fail("give either `add` or `remove`, not both"));
+            }
+            if p.add && matches!(key, "face" | "edge" | "vertex" | "up_to_face") {
+                return Err(fail(format!(
+                    "`{key}` holds a single reference: replace it instead of adding one"
+                )));
+            }
+            // Ajout : l'index désigne la place après la dernière référence.
+            let slot = if p.add { sels.len() } else { p.reference };
+            if !p.add && p.reference >= sels.len() {
                 return Err(fail(format!(
                     "`{}` has {} reference(s) in `{key}`: index {} does not exist",
                     p.feature,
@@ -665,7 +693,7 @@ pub(crate) fn register(r: &mut Registry) {
                         .into_iter()
                         .find(|d| d.id == id)
                         .ok_or_else(|| fail(format!("the body has no vertex `{id}`")))?;
-                    sels[p.reference] = crate::datum::vertex_selection(&d);
+                    put(&mut sels, slot, crate::datum::vertex_selection(&d));
                 } else {
                 let edges: Vec<String> = p.edge.iter().cloned().collect();
                 let faces: Vec<String> = p.face.iter().cloned().collect();
@@ -679,7 +707,13 @@ pub(crate) fn register(r: &mut Registry) {
                     return Err(fail("`edge` holds an edge: give `edge`"));
                 }
                 let mut new = capture(&target, &p.feature, &edges, &faces)?;
-                sels[p.reference] = new.remove(0);
+                if p.add && sels.iter().any(|x| x.id == new[0].id) {
+                    return Err(fail(format!(
+                        "`{}` already holds `{}`",
+                        p.feature, new[0].id
+                    )));
+                }
+                put(&mut sels, slot, new.remove(0));
                 }
             }
             let id = o.id;

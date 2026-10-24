@@ -211,3 +211,55 @@ fn a_failed_first_feature_still_blocks_its_body() {
     assert!(matches!(state(&s, "Extrude1"), ObjectState::Error(_)));
     assert!(matches!(state(&s, "Fillet1"), ObjectState::Blocked(_)));
 }
+
+/// R-805 : the edges returned by design.fillet / design.chamfer are plain names,
+/// usable as a selection again.
+#[test]
+fn fillet_returns_plain_edge_names() {
+    let mut s = session();
+    block(&mut s);
+    let top = edges(&mut s, "Extrude1/end");
+    let r = run(
+        &mut s,
+        "design.fillet",
+        json!({"edges": [top[0].clone()], "radius": "2 mm"}),
+    );
+    assert_eq!(r["edges"], json!([top[0].clone()]));
+    let r = run(
+        &mut s,
+        "design.chamfer",
+        json!({"edges": [top[2].clone()], "distance": "1 mm"}),
+    );
+    assert_eq!(r["edges"], json!([top[2].clone()]));
+}
+
+/// R-807 : one more edge added to an existing fillet (`design.repair` with `add`), in
+/// one undo step; a duplicate or a single-reference key is refused.
+#[test]
+fn a_reference_can_be_added_to_an_existing_fillet() {
+    let mut s = session();
+    block(&mut s);
+    let top = edges(&mut s, "Extrude1/end");
+    run(
+        &mut s,
+        "design.fillet",
+        json!({"edges": [top[0].clone()], "radius": "2 mm"}),
+    );
+    let before = volume(&s, "Fillet1");
+    let undo = s.doc.undo_labels().len();
+    let r = run(
+        &mut s,
+        "design.repair",
+        json!({"feature": "Fillet1", "add": true, "edge": top[2].clone()}),
+    );
+    assert_eq!(r["state"], "ok", "{r}");
+    assert_eq!(r["references"].as_array().map(Vec::len), Some(2));
+    assert_eq!(s.doc.undo_labels().len(), undo + 1);
+    assert!(volume(&s, "Fillet1") < before);
+    let dup = exec(
+        &mut s,
+        "design.repair",
+        json!({"feature": "Fillet1", "add": true, "edge": top[2].clone()}),
+    );
+    assert!(dup.is_err());
+}

@@ -132,6 +132,15 @@ impl fmt::Display for Operation {
     }
 }
 
+/// Text of a value for a result: a text as is (no quotes — revue R-805: edge names
+/// returned by `design.fillet` must be usable as selections), anything else displayed.
+pub(crate) fn plain_text(v: &Value) -> String {
+    match v {
+        Value::Text(t) => t.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// Reads an optional text property.
 pub(crate) fn text_prop(o: &Object, key: &str) -> Result<Option<String>, String> {
     match o.props.get(key) {

@@ -108,3 +108,44 @@ fn a_feature_computed_without_a_failed_one_says_so_in_the_tree() {
     };
     assert_eq!(names, "Fillet1");
 }
+
+// R-807 : en modification d'un congé, une arête de plus s'ajoute (une étape).
+#[test]
+fn editing_a_fillet_can_add_an_edge() {
+    let mut app = App::new(plate_with_fillet());
+    let at = row_center(&app, "Fillet1");
+    app.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..2 {
+        app.button(at, true);
+        app.button(at, false);
+    }
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("edit dialog");
+    assert_eq!(d.edited(), Some("Fillet1"));
+    let mut edges = d.draft_params()["edges"]
+        .as_array()
+        .cloned()
+        .expect("edges");
+    assert_eq!(edges.len(), 4);
+    edges.push(json!("Plate/end & Plate/side[13:13]"));
+    app.shell.update_dialog(&json!({ "edges": edges }), false);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("edit dialog");
+    assert!(d.preview_document().is_some(), "{:?}", d.preview_error());
+    let undo = app.shell.host().doc().undo_labels().len();
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+    let doc = app.shell.host().doc();
+    let f = doc.by_name("Fillet1").expect("fillet");
+    match f.props.get("edges") {
+        Some(gustave_document::Value::Json(serde_json::Value::Array(l))) => {
+            assert_eq!(l.len(), 5)
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(row(&app, "Fillet1"), RowState::Ok);
+}
