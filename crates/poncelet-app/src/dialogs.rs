@@ -564,8 +564,9 @@ fn checkbox(ui: &mut Ui, label: Msg, params: &mut Json, key: &str, default: bool
     false
 }
 
-/// Picker header: label, current value and the « pick in 3D » toggle.
-fn picker_toggle(ui: &mut Ui, key: &str, active: &mut Option<String>) {
+/// Picker header: the « pick in 3D » switch. A click makes the field active and leaves
+/// it active when it already is (R-1146); another field or closing the dialog ends it.
+pub(crate) fn picker_toggle(ui: &mut Ui, key: &str, active: &mut Option<String>) {
     let on = active.as_deref() == Some(key);
     if Button::new(Msg::PickHint.text())
         .ghost()
@@ -574,7 +575,7 @@ fn picker_toggle(ui: &mut Ui, key: &str, active: &mut Option<String>) {
         .show(ui)
         .clicked()
     {
-        *active = if on { None } else { Some(key.to_string()) };
+        *active = Some(key.to_string());
     }
 }
 

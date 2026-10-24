@@ -399,3 +399,46 @@ fn selection_list_names_never_run_under_the_remove_cross() {
     assert!(name.right() <= cross.left() + 0.5, "{name:?} / {cross:?}");
     assert!(cross.right() <= 240.0, "{cross:?}");
 }
+
+/// R-1146 : cliquer le bouton « désigner dans la vue » d'un champ déjà actif le laisse
+/// actif (il le désactivait, et le clic suivant dans la vue n'était pas pris).
+#[test]
+fn clicking_an_active_pick_field_keeps_it_active() {
+    let ctx = egui::Context::default();
+    let mut active = Some("axis".to_string());
+    let mut rect = egui::Rect::NOTHING;
+    let frame = |events: Vec<egui::Event>, active: &mut Option<String>, rect: &mut egui::Rect| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(400.0, 200.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            *rect = ui
+                .scope(|ui| crate::dialogs::picker_toggle(ui, "axis", active))
+                .response
+                .rect;
+        });
+        out.textures_delta.clear();
+    };
+    frame(Vec::new(), &mut active, &mut rect);
+    let at = rect.center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![egui::Event::PointerMoved(at)], &mut active, &mut rect);
+    frame(vec![button(true)], &mut active, &mut rect);
+    frame(vec![button(false)], &mut active, &mut rect);
+    assert_eq!(active.as_deref(), Some("axis"));
+    // Un champ inactif devient actif au clic.
+    active = Some("profile".into());
+    frame(vec![button(true)], &mut active, &mut rect);
+    frame(vec![button(false)], &mut active, &mut rect);
+    assert_eq!(active.as_deref(), Some("axis"));
+}
