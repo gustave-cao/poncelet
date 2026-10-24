@@ -213,11 +213,13 @@ pub fn cylinder_of_face(mesh: &ViewMesh, face: u32) -> Option<(Vec3, Vec3, f64, 
         })
         .collect();
     let &(p0, n0) = verts.first()?;
-    // Normale la plus éloignée de la première : l'axe est leur produit vectoriel.
+    // Normale la plus perpendiculaire à la première : l'axe est leur produit vectoriel.
+    // (La plus opposée, prise auparavant, est exactement antiparallèle sur un trou à
+    // nombre pair de facettes : produit nul, trou ignoré — revue doc 19, R-1142.)
     let &(pk, nk) = verts
         .iter()
-        .min_by(|a, b| a.1.dot(n0).total_cmp(&b.1.dot(n0)))?;
-    if nk.dot(n0) > 0.95 {
+        .max_by(|a, b| a.1.cross(n0).length().total_cmp(&b.1.cross(n0).length()))?;
+    if nk.cross(n0).length() < 0.3 {
         return None;
     }
     let axis = n0.cross(nk).normalized()?;
@@ -250,6 +252,27 @@ pub fn cylinder_of_face(mesh: &ViewMesh, face: u32) -> Option<(Vec3, Vec3, f64, 
 /// rings on the threaded face every pitch, and the root diameter as circles at both
 /// ends (minor diameter of an external thread, major diameter of a tapped hole).
 /// `bodies`: (scene key, mesh) of the shown bodies.
+/// Whether the face named `name` is `target` or comes from it through the wrappers of
+/// the later features (boolean inputs `in0(…)`, pattern copies `i2(…)`).
+fn descends_from(name: &str, target: &poncelet_core::kernel_api::TopoId) -> bool {
+    use poncelet_core::kernel_api::FaceRole;
+    let Ok(id) = poncelet_core::parse_topo_id(name) else {
+        return false;
+    };
+    let mut cur = &id;
+    loop {
+        if cur == target {
+            return true;
+        }
+        match &cur.role {
+            FaceRole::FromInput { original, .. } | FaceRole::Instance { original, .. } => {
+                cur = original;
+            }
+            _ => return false,
+        }
+    }
+}
+
 pub fn cosmetic_thread_lines(
     doc: &Document,
     bodies: &[(String, Arc<ViewMesh>)],
@@ -271,10 +294,20 @@ pub fn cosmetic_thread_lines(
                 .flatten()
                 .filter_map(Json::as_str)
             {
-                for (_, mesh) in bodies {
-                    let Some(f) = mesh.face_index(name) else {
-                        continue;
-                    };
+                // R-1142 : la face filetée peut avoir été renommée en aval (booléen
+                // `in0(…)`, copie `i2(…)`) : on suit son ascendance.
+                let target = poncelet_core::parse_topo_id(name).ok();
+                let faces = bodies.iter().flat_map(|(_, mesh)| {
+                    mesh.face_names
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, n)| {
+                            n.as_str() == name
+                                || target.as_ref().is_some_and(|t| descends_from(n, t))
+                        })
+                        .map(move |(f, _)| (mesh, f as u32))
+                });
+                for (mesh, f) in faces {
                     let Some((c, axis, r, (t0, t1))) = cylinder_of_face(mesh, f) else {
                         continue;
                     };

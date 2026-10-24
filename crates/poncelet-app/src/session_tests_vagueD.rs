@@ -111,3 +111,103 @@ fn a_document_opened_by_a_relative_path_proposes_absolute_paths() {
     let path = draft(&app)["path"].as_str().unwrap_or_default().to_string();
     assert_eq!(path, abs.join("plaque.step").display().to_string());
 }
+
+/// Centres (x, y) of the cosmetic rings drawn for the current bodies, rounded to 0.1 mm.
+fn ring_centres(app: &App) -> std::collections::BTreeSet<(i64, i64)> {
+    let bodies: Vec<_> = app
+        .wb()
+        .bodies()
+        .iter()
+        .map(|b| (b.name.clone(), b.mesh.clone()))
+        .collect();
+    crate::model::cosmetic_thread_lines(app.shell.host().doc(), &bodies, [0, 0, 0, 255])
+        .iter()
+        .map(|l| {
+            let n = l.points.len() as f64 - 1.0;
+            let (x, y) = l.points[..l.points.len() - 1]
+                .iter()
+                .fold((0.0, 0.0), |a, p| (a.0 + p.x / n, a.1 + p.y / n));
+            ((x * 10.0).round() as i64, (y * 10.0).round() as i64)
+        })
+        .collect()
+}
+
+/// Block with a tapped hole at two positions, then, when `downstream` is set, a fillet
+/// of the block's vertical edges (in the history after the hole).
+fn tapped_block(downstream: bool) -> gustave_shell::DocumentHost {
+    let mut host = crate::demo::new_host(Document::new(""));
+    let run = |h: &mut gustave_shell::DocumentHost, op: &str, p: serde_json::Value| {
+        h.execute(op, p, ExecOptions::default())
+            .unwrap_or_else(|e| panic!("{op}: {e}"));
+    };
+    run(&mut host, "sketch.create", json!({"name": "Sketch1"}));
+    run(
+        &mut host,
+        "sketch.rectangle",
+        json!({"sketch": "Sketch1", "corner": [0, 0], "width": "60 mm", "height": "40 mm"}),
+    );
+    run(
+        &mut host,
+        "design.extrude",
+        json!({"profile": "Sketch1", "distance": "20 mm"}),
+    );
+    let edges = crate::model::tests_support::vertical_edges(&mut host);
+    run(
+        &mut host,
+        "design.hole",
+        json!({"face": "Extrude1/end", "positions": [[15, 20], [45, 20]],
+               "hole_type": "tapped", "size": "M6", "depth": "12 mm"}),
+    );
+    if downstream {
+        run(
+            &mut host,
+            "design.fillet",
+            json!({"edges": edges, "radius": "2 mm"}),
+        );
+        run(
+            &mut host,
+            "design.chamfer",
+            json!({"faces": ["Extrude1/end"], "distance": "0.5 mm"}),
+        );
+        run(
+            &mut host,
+            "design.hole",
+            json!({"face": "Extrude1/end", "positions": [[30, 10]], "diameter": "4 mm",
+                   "extent": "through_all"}),
+        );
+        // Poche en aval : le booléen renomme les faces du corps (`in0(Hole1/…)`).
+        run(&mut host, "sketch.create", json!({"name": "Pocket"}));
+        run(
+            &mut host,
+            "sketch.rectangle",
+            json!({"sketch": "Pocket", "corner": [25, 25], "width": "10 mm", "height": "10 mm"}),
+        );
+        run(
+            &mut host,
+            "design.extrude",
+            json!({"profile": "Pocket", "distance": "3 mm", "plane_offset": "20 mm",
+                   "direction": "reverse", "operation": "cut", "target": "Extrude1"}),
+        );
+    }
+    host
+}
+
+/// R-1142 : un perçage taraudé à deux positions a ses anneaux sur les deux trous, et
+/// les garde après un congé en aval.
+#[test]
+fn cosmetic_rings_on_every_tapped_hole_and_after_a_fillet() {
+    let app = App::new(tapped_block(false));
+    let centres = ring_centres(&app);
+    assert!(
+        centres.contains(&(150, 200)) && centres.contains(&(450, 200)),
+        "{centres:?}"
+    );
+    let app = App::new(tapped_block(true));
+    let names = &app.wb().bodies()[0].mesh.face_names;
+    assert!(
+        names.iter().any(|n| n.contains("in0(Hole1/rev[1:4])")),
+        "{names:?}"
+    );
+    assert_eq!(ring_centres(&app), centres);
+}
+
