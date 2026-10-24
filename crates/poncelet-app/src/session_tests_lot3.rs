@@ -218,6 +218,22 @@ fn validating_an_unchanged_edit_writes_nothing() {
 }
 
 #[test]
+fn a_pattern_repeats_the_selected_feature() {
+    // R-319 : la fonction sélectionnée dans l'arbre devient la fonction répétée.
+    let mut app = App::new(plate_host());
+    app.shell.select_by_name("Plate");
+    app.frame(Vec::new());
+    open(&mut app, "design.pattern");
+    let p = app.shell.dialog().expect("pattern").draft_params();
+    assert_eq!(p["seeds"], json!(["Plate"]), "{p}");
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    open(&mut app, "design.mirror");
+    let p = app.shell.dialog().expect("mirror").draft_params();
+    assert_eq!(p["seeds"], json!(["Plate"]), "{p}");
+}
+
+#[test]
 fn a_check_result_is_cleared_when_a_parameter_changes() {
     // R-320 : le résultat d'une lecture ne survit pas à un changement de paramètre.
     let mut app = App::new(plate_host());

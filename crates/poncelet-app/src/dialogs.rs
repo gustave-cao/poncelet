@@ -871,7 +871,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
             } else {
                 changed |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
             }
-            changed |= seeds_form(ui, params, cx);
+            changed |= seeds_form(ui, "design.mirror", params, cx);
         }
         "design.delete" => changed |= delete_form(ui, params, cx),
         "design.thread" => changed |= thread_form(ui, params, cx),
@@ -2680,9 +2680,20 @@ fn pair_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed
 }
 
-fn seeds_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+/// Kinds of feature a pattern or a mirror can repeat (seeds).
+pub(crate) fn is_seed_kind(kind: &str) -> bool {
+    matches!(kind, "design.extrude" | "design.revolve" | "design.hole")
+}
+
+fn seeds_form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
-    field_label(ui, Msg::FieldSeeds.text());
+    // Libellé propre à l'opération (R-319) : on symétrise, on répète.
+    let label = if op == "design.mirror" {
+        Msg::FieldMirrorSeeds
+    } else {
+        Msg::FieldSeeds
+    };
+    field_label(ui, label.text());
     let target = text_of(params, "target");
     let body = poncelet_core::bodies(doc)
         .into_iter()
@@ -2691,14 +2702,13 @@ fn seeds_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let mut seeds = str_list(params, "seeds");
     let mut changed = false;
     if seeds.is_empty() {
-        controls::muted(ui, Msg::FieldWholeBody.text());
+        // Sans fonction cochée, tout le corps est repris : dit clairement (R-319).
+        let warning = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+        controls::colored(ui, Msg::SeedsWholeBody.text(), warning);
     }
     for f in body.map(|b| b.features).unwrap_or_default() {
         let Some(o) = doc.by_name(&f) else { continue };
-        if !matches!(
-            o.kind.as_str(),
-            "design.extrude" | "design.revolve" | "design.hole"
-        ) {
+        if !is_seed_kind(&o.kind) {
             continue;
         }
         let mut on = seeds.contains(&f);
@@ -2766,24 +2776,24 @@ fn pattern_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         changed |= expr(ui, doc, op, "count", Msg::FieldCount, params);
         changed |= expr(ui, doc, op, "spacing", Msg::FieldSpacing, params);
         controls::section_header(ui, Msg::FieldSecondDirection.text());
-        let mut opts = vec![String::new()];
-        opts.extend(axes);
-        changed |= ref_combo(
+        // Pas de ligne vide : « Aucune » dit qu'il n'y a pas de seconde direction (R-319).
+        changed |= ref_combo_with(
             ui,
             cx,
             "pat-dir2",
             Msg::FieldDirection,
             params,
             "direction2",
-            &opts,
+            &axes,
             "",
+            Msg::SeedsNoSecondDirection,
         );
         if !text_of(params, "direction2").is_empty() {
             changed |= expr(ui, doc, op, "count2", Msg::FieldCount, params);
             changed |= expr(ui, doc, op, "spacing2", Msg::FieldSpacing, params);
         }
     }
-    changed |= seeds_form(ui, params, cx);
+    changed |= seeds_form(ui, op, params, cx);
     changed
 }
 
