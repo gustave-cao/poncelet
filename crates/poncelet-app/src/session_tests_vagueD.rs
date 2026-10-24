@@ -350,3 +350,52 @@ fn the_ribbon_never_cuts_a_label() {
         assert!(cut.is_empty(), "{cut:?}");
     }
 }
+
+/// R-1149 : dans une liste de sélection étroite, un nom long est coupé à sa place et la
+/// croix de retrait ne le chevauche pas.
+#[test]
+fn selection_list_names_never_run_under_the_remove_cross() {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let long = "Arête entre la face de fin et le côté 2 de Extrusion1 (pièce 1)".to_string();
+    let ctx = egui::Context::default();
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(240.0, 300.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            gustave_widgets::form_layout::selection_box_with_tips(
+                ui,
+                "edges",
+                "Arêtes",
+                std::slice::from_ref(&long),
+                &[],
+                false,
+                "",
+            );
+        });
+        out.textures_delta.clear();
+        texts.clear();
+        for c in &out.shapes {
+            walk(&c.shape, &mut texts);
+        }
+    }
+    let cross = texts.iter().find(|(t, _)| t == "×").expect("cross").1;
+    let name = texts
+        .iter()
+        .find(|(t, _)| t.starts_with("Arête entre"))
+        .expect("name")
+        .1;
+    assert!(name.right() <= cross.left() + 0.5, "{name:?} / {cross:?}");
+    assert!(cross.right() <= 240.0, "{cross:?}");
+}
