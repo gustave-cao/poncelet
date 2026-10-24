@@ -69,6 +69,8 @@ struct StepSpec {
     wait_idle: Option<bool>,
     capture: Option<PathBuf>,
     dump: Option<PathBuf>,
+    /// Asks the window to close, as its close button (revue doc 19, P-3).
+    close_window: Option<bool>,
     // Options.
     button: Option<String>,
     mods: Option<Vec<String>>,
@@ -134,6 +136,7 @@ enum Action {
     WaitIdle(Duration),
     Capture(PathBuf),
     Dump(PathBuf),
+    CloseWindow,
 }
 
 /// A parsed step.
@@ -161,6 +164,7 @@ impl Step {
             Action::WaitIdle(_) => "wait_idle".into(),
             Action::Capture(p) => format!("capture {}", p.display()),
             Action::Dump(p) => format!("dump {}", p.display()),
+            Action::CloseWindow => "close_window".into(),
         }
     }
 }
@@ -310,6 +314,9 @@ impl StepSpec {
         if let Some(p) = self.dump {
             actions.push(Action::Dump(p));
         }
+        if self.close_window == Some(true) {
+            actions.push(Action::CloseWindow);
+        }
         match actions.len() {
             1 => Ok(Step {
                 number,
@@ -319,7 +326,7 @@ impl StepSpec {
             0 => Err(
                 "no action (move, click, double_click, drag, scroll, key, text, \
                       click_label, double_click_label, hover_label, wait_frames, wait_idle, \
-                      capture, dump)"
+                      capture, dump, close_window)"
                     .into(),
             ),
             _ => Err("several actions in one step: use one [[step]] per action".into()),
@@ -593,6 +600,8 @@ enum Op {
         deadline: Instant,
     },
     Dump(PathBuf),
+    /// Close request of the window (its close button).
+    Close,
 }
 
 /// State of a requested capture.
@@ -754,6 +763,7 @@ impl Driver {
                 });
                 input = false;
             }
+            Action::CloseWindow => q.push_back(Op::Close),
             Action::Dump(path) => {
                 q.push_back(Op::Dump(path.clone()));
                 input = false;
@@ -876,6 +886,18 @@ impl Driver {
                         return;
                     }
                     self.queue.pop_front();
+                }
+                Op::Close => {
+                    // Comme la croix : la coquille annule la fermeture et pose la question
+                    // quand le document est modifié ; sinon la fenêtre se ferme (fin du
+                    // scénario avant son terme).
+                    raw.viewports
+                        .entry(egui::ViewportId::ROOT)
+                        .or_default()
+                        .events
+                        .push(egui::ViewportEvent::Close);
+                    self.queue.pop_front();
+                    return;
                 }
             }
         }
@@ -1135,10 +1157,13 @@ mod tests {
             [[step]]
             capture = "a.png"
             comment = "first capture"
+            [[step]]
+            close_window = true
             "#,
         )
         .expect("valid");
-        assert_eq!(steps.len(), 7);
+        assert_eq!(steps.len(), 8);
+        assert_eq!(steps[7].action, Action::CloseWindow);
         assert_eq!(
             steps[0].action,
             Action::Click {
