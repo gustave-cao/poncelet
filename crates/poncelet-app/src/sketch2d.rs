@@ -448,8 +448,12 @@ fn constraint_verdict(
     for c in list {
         // La sélection convient : un refus du croquis (horizontale rendue verticale…)
         // vient des contraintes déjà là.
-        if after.add_constraint(c).is_err() {
-            return ConstrainVerdict::Conflicting;
+        match after.add_constraint(c) {
+            Ok(_) => {}
+            Err(gustave_sketch::SketchError::Degenerate(_)) => {
+                return ConstrainVerdict::Collapses;
+            }
+            Err(_) => return ConstrainVerdict::Conflicting,
         }
     }
     let report = after.solve();
@@ -2462,6 +2466,7 @@ fn kind_label(k: DimensionKind) -> Msg {
         DimensionKind::Diameter => Msg::SkDimKindDiameter,
         DimensionKind::MinDistance => Msg::SkDimKindMin,
         DimensionKind::MaxDistance => Msg::SkDimKindMax,
+        DimensionKind::ArcLength => Msg::SkDimKindArcLength,
     }
 }
 

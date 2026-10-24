@@ -979,12 +979,11 @@ fn r1114_constraint_menu_gives_the_real_reason() {
         constraint_verdict(&s, ConstrainKind::Parallel, &sel),
         ConstrainVerdict::Redundant
     );
-    // Vertical sur une horizontale : contradictoire ou réduite à un point, jamais
-    // « sélection attendue ».
-    let v = constraint_verdict(&s, ConstrainKind::Vertical, &sel[..1]);
-    assert!(
-        matches!(v, ConstrainVerdict::Conflicting | ConstrainVerdict::Collapses),
-        "{v:?}"
+    // Vertical sur une horizontale : la ligne serait réduite à un point, pas « sélection
+    // attendue ».
+    assert_eq!(
+        constraint_verdict(&s, ConstrainKind::Vertical, &sel[..1]),
+        ConstrainVerdict::Collapses
     );
     // Mauvais type de sélection : la raison dit ce qui est attendu.
     let p = s
@@ -1008,6 +1007,28 @@ fn r1114_constraint_menu_gives_the_real_reason() {
         constraint_verdict(&s, ConstrainKind::Horizontal, &[l3.0.0]),
         ConstrainVerdict::Applies
     );
+}
+// R-1121 : la barre « Type de cote » d'un arc propose la longueur développée ; la cote
+// posée vaut rayon × balayage et s'affiche avec le signe ⌒.
+#[test]
+fn r1121_arc_length_dimension() {
+    let shape = arc([-10.0, -10.0], [10.0, -10.0], [-10.0, 10.0]);
+    let (mut h, _) = setup(&[shape]);
+    let on_arc = w(-10.0 + 20.0 * 0.5f64.sqrt(), -10.0 + 20.0 * 0.5f64.sqrt());
+    let (c, v) = dimension_kind(&mut h, &[on_arc], DimensionKind::ArcLength, w(15.0, 15.0));
+    assert_eq!(c.kind_name(), "arc-length");
+    assert!(close(v, 20.0 * std::f64::consts::FRAC_PI_2), "{v}");
+    let scenes = sketch_scenes(h.host.doc());
+    let texts: Vec<&str> = scenes[0].dims.iter().map(|d| d.text.as_str()).collect();
+    assert!(
+        texts.iter().any(|t| t.starts_with("⌒ ") && t.contains("31,416")),
+        "{texts:?}"
+    );
+    // Une ligne n'a pas de longueur d'arc.
+    let (mut h, _) = setup(&[line([0.0, 20.0], [30.0, 20.0])]);
+    pick_all(&mut h, &[w(15.0, 20.0)]);
+    let s = h.sketch_named("S");
+    assert!(!h.wb.dim_tool.kinds(&s).contains(&DimensionKind::ArcLength));
 }
 // FIN-DES-TESTS-VAGUE-B
 
