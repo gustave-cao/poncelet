@@ -32,7 +32,7 @@ use gustave_canvas2d::display::{Highlight, dimension_layout, status_color};
 use gustave_canvas2d::grid::grid_spacing;
 use gustave_canvas2d::scene::Geom;
 use gustave_canvas2d::transform::ScreenPt;
-use gustave_canvas2d::view::PICK_TOLERANCE_PX;
+use gustave_canvas2d::view::{DIMENSION_PICK_TOLERANCE_PX, PICK_TOLERANCE_PX};
 use gustave_canvas2d::{
     ConstraintGlyph, ConstraintStatus, DimHit, GlyphKind, Hit, RenderOptions, SketchScene,
     SketchView, SnapMarker, SnapMarkerKind, ToolOverlay, ViewOverlay, box_select, sketch_scenes,
@@ -57,6 +57,15 @@ use serde_json::json;
 
 /// Tool id of the smart dimension tool (toolbar mode entry).
 pub const DIMENSION_TOOL: &str = "dimension";
+
+/// Tool-bar command « Contrainte » (revue doc 19, R-106): applies the constraint bar to
+/// the 2D selection, or says what to select.
+pub const CONSTRAIN_COMMAND: &str = "ui.sketch.constrain";
+
+/// Minimal cursor travel (pixels) between the last pick and the click that places a
+/// dimension: a click right where an entity was picked never places the dimension of the
+/// first entity (revue doc 19, R-101).
+const PLACE_MIN_TRAVEL_PX: f32 = 6.0;
 
 /// [`OpClient`] over the shell's document host (origin `gui`, audit, undo).
 pub struct HostClient<'a>(pub &'a mut DocumentHost);
@@ -193,6 +202,10 @@ struct DimEditor {
     focus: bool,
     /// « Create a parameter from this value » was asked: (name, value).
     create: Option<(String, String)>,
+    /// « Reference dimension » box (revue doc 19, R-116).
+    reference: bool,
+    /// Text when the editor opened (Enter without change closes it).
+    initial: String,
 }
 
 /// State of the 2D sketch editor.
@@ -231,6 +244,26 @@ pub struct SketchEditor {
     /// Constraints offered by the floating bar for `(revision, sketch, entities)`.
     #[allow(clippy::type_complexity)]
     bar_kinds: Option<((u64, String, Vec<u32>), Vec<(ConstrainKind, Msg)>)>,
+    /// The dimension tool was active on the previous frame (entering it takes the
+    /// selection, revue doc 19 R-101).
+    was_dim_mode: bool,
+    /// Where the last entity was picked by the dimension tool (world).
+    last_pick: Option<Point2>,
+    /// Context menu of a dimension or constraint symbol (right click): what and where.
+    dim_menu: Option<(DimHit, egui::Pos2)>,
+    /// Constraint symbols hidden (revue doc 19, R-104).
+    hide_glyphs: bool,
+    /// The constraint menu of the selection is open (tool-bar « Contrainte », R-106).
+    constrain_menu: bool,
+    /// « Contrainte » was asked from the tool bar (opens the menu, or explains).
+    constrain_request: bool,
+    /// Rows of the constraint menu for `(revision, sketch, entities)`: kind, label and why
+    /// it is unavailable.
+    #[allow(clippy::type_complexity)]
+    constrain_rows: Option<(
+        (u64, String, Vec<u32>),
+        Vec<(ConstrainKind, Msg, Option<String>)>,
+    )>,
 }
 
 fn status_label(s: ConstraintStatus) -> String {
@@ -578,6 +611,42 @@ impl SketchEditor {
         self.dim_drag = None;
         self.finish = false;
         self.current = None;
+        self.was_dim_mode = false;
+        self.last_pick = None;
+        self.dim_menu = None;
+        self.constrain_menu = false;
+        self.constrain_request = false;
+    }
+
+    /// The tool-bar command « Contrainte » (revue doc 19, R-106): opens the constraint
+    /// menu of the 2D selection, or explains what to select.
+    pub fn request_constrain(&mut self) {
+        self.constrain_request = true;
+    }
+
+    /// Sketch being edited, if any.
+    pub fn current_sketch(&self) -> Option<&str> {
+        self.current.as_deref()
+    }
+
+    /// Entering the dimension tool takes the selected entities (at most two, of one
+    /// sketch) as its first picks (revue doc 19, R-101).
+    fn take_selection_as_picks(&mut self, cx: &mut ViewportContext<'_>, scenes: &[SketchScene]) {
+        let Some((name, ents, _)) = self.selection_in(scenes) else {
+            return;
+        };
+        if ents.is_empty() {
+            return;
+        }
+        let Some(s) = sketch_of(cx.host.doc(), &name) else {
+            return;
+        };
+        self.dim_tool.clear();
+        for e in ents.iter().take(2) {
+            self.dim_tool.pick(&name, &s, *e);
+        }
+        self.last_pick = None;
+        self.clear_selection(cx, scenes);
     }
 
     /// Mirrors the multiple selection in the shell selection (first entity).
@@ -638,9 +707,10 @@ impl SketchEditor {
             .by_name(&sketch)
             .is_some_and(|o| !doc.dependants(o.id).is_empty());
         if used && !entities.is_empty() {
-            self.remove_request = Some(crate::remove_dialog::RemoveTarget::entities(
-                &sketch, entities,
-            ));
+            // Les contraintes et cotes sélectionnées partent avec les entités (R-121).
+            let mut target = crate::remove_dialog::RemoveTarget::entities(&sketch, entities);
+            target.constraints = constraints;
+            self.remove_request = Some(target);
             self.clear_selection(cx, scenes);
             return;
         }
@@ -671,6 +741,10 @@ impl SketchEditor {
         let Some(c) = s.constraint(ConstraintId(d.constraint)) else {
             return;
         };
+        // Symbole d'une contrainte géométrique : rien à modifier (revue doc 19, R-104).
+        if c.value().is_none() {
+            return;
+        }
         let angular = c.is_angular();
         let driven = s.is_driven(ConstraintId(d.constraint));
         let text = match doc
@@ -702,12 +776,14 @@ impl SketchEditor {
                 driven,
             },
             at,
+            initial: text.clone(),
             text,
             angular,
             over: false,
             error: None,
             focus: true,
             create: None,
+            reference: driven,
         });
     }
 
@@ -773,26 +849,37 @@ impl SketchEditor {
             return;
         };
         let text = ed.text.trim().to_string();
+        let unchanged = text == ed.initial.trim();
         let (op, params) = match &ed.target {
             EditTarget::New(p) => {
+                // Case « cote de référence » cochée : cote mesurée (revue doc 19, R-116).
+                let driven = driven || ed.reference;
                 let mut p = p.clone();
                 p.driven = driven;
                 p.value = (!driven && !text.is_empty()).then(|| text.clone());
                 ("sketch.dimension", p.to_json())
             }
-            EditTarget::Existing {
-                constraint,
-                driven: true,
-            } => (
+            // Rien de changé : Entrée referme simplement l'éditeur.
+            EditTarget::Existing { driven, .. } if unchanged && *driven == ed.reference => {
+                self.editor = None;
+                return;
+            }
+            // Bascule pilotante ↔ référence (R-116) : une seule étape d'annulation.
+            EditTarget::Existing { constraint, driven } if *driven != ed.reference => (
                 "sketch.set_driven",
                 serde_json::to_value(SetDrivenParams {
                     sketch: ed.sketch.clone(),
                     constraint: *constraint,
-                    driven: false,
-                    value: (!text.is_empty()).then(|| text.clone()),
+                    driven: ed.reference,
+                    value: (!ed.reference && !text.is_empty()).then(|| text.clone()),
                 })
                 .unwrap_or_default(),
             ),
+            // Cote de référence restée de référence : sa valeur est mesurée.
+            EditTarget::Existing { driven: true, .. } => {
+                self.editor = None;
+                return;
+            }
             EditTarget::Existing { constraint, .. } => (
                 "sketch.set_dimension",
                 json!({"sketch": ed.sketch, "constraint": constraint,
@@ -807,10 +894,14 @@ impl SketchEditor {
                 self.sketcher.clear_preview();
             }
             Err(e) => {
-                let msg = e.to_string();
+                let over = e.is(gustave_api::codes::SKETCH_OVER_CONSTRAINED);
+                let msg = if over && op == "sketch.set_driven" {
+                    Msg::SkDimReferenceRefused.text().to_string()
+                } else {
+                    e.to_string()
+                };
                 if let Some(ed) = &mut self.editor {
-                    ed.over = matches!(ed.target, EditTarget::New(_))
-                        && e.is(gustave_api::codes::SKETCH_OVER_CONSTRAINED);
+                    ed.over = matches!(ed.target, EditTarget::New(_)) && over && !ed.reference;
                     ed.error = (!ed.over).then_some(msg);
                     ed.focus = true;
                 }
@@ -855,12 +946,27 @@ impl SketchEditor {
                         }
                         if r.text != ed.text {
                             ed.error = None;
+                            // Taper une valeur dans une cote de référence la rend pilotante.
+                            if matches!(ed.target, EditTarget::Existing { driven: true, .. }) {
+                                ed.reference = false;
+                            }
                         }
                         ed.text = r.text;
                         if let Some(c) = r.create_parameter {
                             ed.create = Some((c.name, dim_source(&c.value, angular)));
                         }
                     });
+                    // Bascule pilotante ↔ référence (revue doc 19, R-116).
+                    if gustave_widgets::controls::checkbox(
+                        ui,
+                        &mut ed.reference,
+                        Msg::SkDimReference.text(),
+                    )
+                    .changed()
+                    {
+                        ed.error = None;
+                        ed.over = false;
+                    }
                     if ed.over {
                         ui.label(
                             egui::RichText::new(Msg::SkDimOver.text())
@@ -1150,10 +1256,24 @@ impl SketchEditor {
         ));
         if let Some(ed) = &self.editor {
             out.push(format!(
-                "sketch.dimension_editor: text={:?} error={:?}",
-                ed.text, ed.error
+                "sketch.dimension_editor: text={:?} error={:?} reference={} over={}",
+                ed.text, ed.error, ed.reference, ed.over
             ));
         }
+        if !self.dim_tool.picks().is_empty() {
+            out.push(format!(
+                "sketch.dimension_tool: picks={:?} kind={:?}",
+                self.dim_tool.picks(),
+                self.dim_tool.forced()
+            ));
+        }
+        if let Some((d, _)) = self.dim_menu {
+            out.push(format!("sketch.dimension_menu: {}", d.constraint));
+        }
+        out.push(format!(
+            "sketch.constraint_symbols: {}",
+            if self.hide_glyphs { "hidden" } else { "shown" }
+        ));
         out
     }
 }
@@ -1217,6 +1337,7 @@ impl SketchEditor {
         let opts = RenderOptions {
             grid: cx.prefs.show_grid,
             dimensions: cx.prefs.show_dimensions,
+            constraints: !self.hide_glyphs,
             ..RenderOptions::default()
         };
 
@@ -1247,6 +1368,20 @@ impl SketchEditor {
             self.sel_dims.clear();
             self.written = Some(cx.selection.clone());
         }
+        // Pointage de l'outil Cote (revue doc 19, R-101) : tolérance plus large, entités
+        // prioritaires sur les cotes ; symboles des contraintes pointables (R-104).
+        self.view.entities_first = dim_mode;
+        self.view.tolerance = if dim_mode {
+            DIMENSION_PICK_TOLERANCE_PX
+        } else {
+            PICK_TOLERANCE_PX
+        };
+        self.view.glyphs = !self.hide_glyphs;
+        // Entrer dans l'outil Cote reprend la sélection comme premiers choix.
+        if dim_mode && !self.was_dim_mode {
+            self.take_selection_as_picks(cx, &base);
+        }
+        self.was_dim_mode = dim_mode;
         let frame = self.view.interact(ui, &base);
         let r = frame.response.clone();
         let sketch = Self::active_sketch(&base, cx.selection, self.current.as_deref());
@@ -1283,8 +1418,21 @@ impl SketchEditor {
         }
         let sk = sk_for(cx, &sk);
 
+        // Échap ferme d'abord un menu ouvert ; clic droit sur une cote ou un symbole : son
+        // menu (revue doc 19, R-104, R-116).
+        let menu_open = self.dim_menu.is_some() || self.constrain_menu;
+        if esc && menu_open {
+            self.dim_menu = None;
+            self.constrain_menu = false;
+        } else if r.secondary_clicked
+            && let Some(d) = r.hovered_dim
+            && self.sketcher.tool().is_none()
+            && self.editor.is_none()
+        {
+            let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+            self.dim_menu = Some((d, at));
         // Échap en cascade : valeur en cours, forme en cours, outil, sélection, esquisse.
-        if esc || r.secondary_clicked {
+        } else if esc || r.secondary_clicked {
             if self.editor.take().is_some() {
                 self.sketcher.clear_preview();
                 self.dim_preview = None;
@@ -1366,7 +1514,7 @@ impl SketchEditor {
                 self.tool_click(cx, &sk, p2(w));
             }
         } else if dim_mode {
-            self.dimension_tool(cx, &base, &r, cursor, double_dim, editor_open);
+            self.dimension_tool(cx, &base, &r, cursor, editor_open);
         } else {
             self.selection_mode(cx, &base, &r, &sk, double_dim, editor_open);
         }
@@ -1479,12 +1627,17 @@ impl SketchEditor {
             })
         });
         let hint = if dim_mode {
-            if self.editor.is_some() {
-                Msg::SkDimValueHint
-            } else if self.dim_tool.picks().is_empty() {
-                Msg::SkHintDimension
-            } else {
-                Msg::SkHintDimensionPlace
+            let ready = self
+                .dim_tool
+                .sketch()
+                .and_then(|n| sketch_of(cx.host.doc(), n))
+                .is_some_and(|s| self.dim_tool.ready(&s));
+            match self.dim_tool.picks().len() {
+                _ if self.editor.is_some() => Msg::SkDimValueHint,
+                0 => Msg::SkHintDim0,
+                1 if !ready => Msg::SkHintDimPoint,
+                1 => Msg::SkHintDimOne,
+                _ => Msg::SkHintDimTwo,
             }
         } else if tool_active || hovering_point || !self.sel.is_empty() {
             tool_hint(self.sketcher.tool(), self.sketcher.is_dragging())
@@ -1515,6 +1668,8 @@ impl SketchEditor {
             also_selected: self.sel.iter().skip(1).copied().collect(),
             hovered_dim: None,
             selected_dims: self.sel_dims.clone(),
+            // Outil Cote : l'entité qu'un clic choisirait est franchement marquée (R-101).
+            strong_hover: dim_mode,
         };
         self.view.paint(
             ui, &frame, &scenes, cx.theme, &opts, highlight, &overlay, &tools,
@@ -1523,6 +1678,26 @@ impl SketchEditor {
         if !dim_mode && self.sketcher.tool().is_none() && !self.sketcher.is_dragging() {
             self.selection_bar(ui, cx, frame.rect, &scenes);
         }
+        // Revue doc 19, lot 1a : type de cote, menus, symboles des contraintes.
+        if dim_mode && self.editor.is_none() {
+            self.kind_bar(ui, cx, frame.rect);
+        }
+        self.glyph_toggle(ui, frame.rect);
+        self.dim_menu_ui(ui, cx, &scenes);
+        if std::mem::take(&mut self.constrain_request) {
+            let has_entities = self
+                .selection_in(&scenes)
+                .is_some_and(|(_, ents, _)| !ents.is_empty());
+            if has_entities {
+                self.constrain_menu = true;
+            } else {
+                cx.toasts.push(
+                    ToastKind::Info,
+                    Msg::SkConstrainNeedSelection.text().to_string(),
+                );
+            }
+        }
+        self.constrain_menu_ui(ui, cx, frame.rect, &scenes);
         if self.sketcher.is_dragging() || self.dim_drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if dim_mode && r.hovered_ui && r.hovered.is_none() && r.hovered_dim.is_none() {
@@ -1544,27 +1719,38 @@ impl SketchEditor {
         base: &[SketchScene],
         r: &gustave_canvas2d::ViewResponse,
         cursor: Option<Point2>,
-        double_dim: Option<DimHit>,
         editor_open: bool,
     ) {
         if editor_open {
             return;
         }
         let model = |name: &str| sketch_of(cx.host.doc(), name);
+        // Le curseur a quitté l'endroit du dernier choix : un clic sur place ne pose
+        // jamais la cote de la première entité (revue doc 19, R-101).
+        let moved = match (self.last_pick, cursor) {
+            (Some(a), Some(c)) => {
+                let t = &self.view.transform;
+                let (a, c) = (t.to_screen(a), t.to_screen(c));
+                (a.x - c.x).hypot(a.y - c.y) >= PLACE_MIN_TRAVEL_PX
+            }
+            _ => true,
+        };
         if let Some(click) = r.clicked {
             match (click, r.clicked_dim) {
-                (_, Some(d)) if double_dim.is_none() && self.dim_tool.picks().is_empty() => {
-                    self.edit_dimension(cx.host.doc(), base, d);
-                }
+                // Les entités priment sur les cotes ; une cote ne s'édite qu'au double-clic.
                 (Some(hit), _) => {
                     if let Some(scene) = base.get(hit.sketch)
                         && let Some(s) = model(&scene.name)
                     {
                         self.dim_tool.pick(&scene.name, &s, hit.entity);
+                        self.last_pick = cursor;
                         self.dim_preview = None;
+                        self.sketcher.clear_preview();
                     }
                 }
-                (None, _) => {
+                (None, Some(_)) => {}
+                (None, None) if self.dim_preview.is_none() || !moved => {}
+                (None, None) => {
                     let s = self.dim_tool.sketch().and_then(model);
                     if let (Some(s), Some(c)) = (s, cursor)
                         && let Some(p) = self.dim_tool.request(&s, c, None, false)
@@ -1580,12 +1766,14 @@ impl SketchEditor {
                             sketch: p.sketch.clone(),
                             target: EditTarget::New(p),
                             at: c,
+                            initial: text.clone(),
                             text,
                             angular,
                             over: false,
                             error: None,
                             focus: true,
                             create: None,
+                            reference: false,
                         });
                         return;
                     }
@@ -1919,15 +2107,338 @@ impl SketchEditor {
                         .push(ToastKind::Error, Msg::SkConstrainFailed.fmt(&[&e]));
                 }
             }
-            Some(Action::Dimension) => {
-                self.dim_tool.clear();
-                for e in &ents {
-                    self.dim_tool.pick(&name, &s, *e);
-                }
-                *cx.active_tool = Some(DIMENSION_TOOL);
-            }
+            // L'outil Cote reprend la sélection en y entrant (R-101).
+            Some(Action::Dimension) => *cx.active_tool = Some(DIMENSION_TOOL),
             Some(Action::Delete) => self.delete_selection(cx, scenes),
             None => {}
+        }
+    }
+}
+
+// --- Revue doc 19, lot 1a : choix du type de cote (R-110), menu d'une cote ou d'un
+// --- symbole (R-104, R-116), symboles des contraintes (R-104), bouton « Contrainte » (R-106).
+
+/// Label of a dimension kind in the kind bar.
+fn kind_label(k: DimensionKind) -> Msg {
+    match k {
+        DimensionKind::Auto => Msg::SkDimKindAuto,
+        DimensionKind::Distance => Msg::SkDimKindDistance,
+        DimensionKind::Horizontal => Msg::SkDimKindHorizontal,
+        DimensionKind::Vertical => Msg::SkDimKindVertical,
+        DimensionKind::Angle => Msg::SkDimKindAngle,
+        DimensionKind::Radius => Msg::SkDimKindRadius,
+        DimensionKind::Diameter => Msg::SkDimKindDiameter,
+        DimensionKind::MinDistance => Msg::SkDimKindMin,
+        DimensionKind::MaxDistance => Msg::SkDimKindMax,
+    }
+}
+
+/// Selection a constraint kind expects (constraint menu).
+fn expected_selection(k: ConstrainKind) -> Msg {
+    match k {
+        ConstrainKind::Horizontal | ConstrainKind::Vertical => Msg::SkExpectLines,
+        ConstrainKind::Parallel | ConstrainKind::Perpendicular => Msg::SkExpectTwoLines,
+        ConstrainKind::Equal => Msg::SkExpectEqual,
+        ConstrainKind::Coincident => Msg::SkExpectCoincident,
+        ConstrainKind::Tangent => Msg::SkExpectTangent,
+        ConstrainKind::Midpoint => Msg::SkExpectMidpoint,
+        ConstrainKind::Symmetric => Msg::SkExpectSymmetric,
+        ConstrainKind::Fix => Msg::SkExpectFix,
+    }
+}
+
+/// Rows of the constraint menu: every kind, with the reason it is unavailable.
+fn constrain_rows(
+    s: &gustave_sketch::Sketch,
+    entities: &[u32],
+) -> Vec<(ConstrainKind, Msg, Option<String>)> {
+    CONSTRAIN_KINDS
+        .iter()
+        .map(|(k, label)| {
+            let reason = if constraint_applies(s, *k, entities) {
+                None
+            // Sélection du bon type mais rien à ajouter (déjà présente), ou contrainte
+            // redondante / contradictoire.
+            } else if constraints_for(s, *k, entities).is_ok() {
+                Some(Msg::SkConstrainAlready.text().to_string())
+            } else {
+                Some(Msg::SkConstrainExpects.fmt(&[&expected_selection(*k).text()]))
+            };
+            (*k, *label, reason)
+        })
+        .collect()
+}
+
+/// What the context menu of a dimension asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DimMenuChoice {
+    Edit,
+    ToggleDriven,
+    Delete,
+}
+
+impl SketchEditor {
+    /// Kind bar of the dimension tool (revue doc 19, R-110): « from the cursor » or one of
+    /// the kinds the picks allow.
+    fn kind_bar(&mut self, ui: &mut egui::Ui, cx: &mut ViewportContext<'_>, rect: egui::Rect) {
+        let Some(name) = self.dim_tool.sketch().map(str::to_string) else {
+            return;
+        };
+        let Some(s) = sketch_of(cx.host.doc(), &name) else {
+            return;
+        };
+        if !self.dim_tool.ready(&s) {
+            return;
+        }
+        let kinds = self.dim_tool.kinds(&s);
+        if kinds.len() < 2 {
+            return;
+        }
+        let current = self.dim_tool.forced();
+        let mut chosen: Option<Option<DimensionKind>> = None;
+        egui::Area::new(egui::Id::unique("sk-dim-kind-bar"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 44.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_max_width(rect.width() - 40.0);
+                        ui.label(egui::RichText::new(Msg::SkDimKindLabel.text()).weak());
+                        if Button::new(Msg::SkDimKindAuto.text())
+                            .selected(current.is_none())
+                            .tooltip(Msg::SkDimKindAutoHint.text())
+                            .height(24.0)
+                            .show(ui)
+                            .clicked()
+                        {
+                            chosen = Some(None);
+                        }
+                        for k in &kinds {
+                            if Button::new(kind_label(*k).text())
+                                .selected(current == Some(*k))
+                                .height(24.0)
+                                .show(ui)
+                                .clicked()
+                            {
+                                chosen = Some(Some(*k));
+                            }
+                        }
+                    });
+                });
+            });
+        if let Some(k) = chosen {
+            self.dim_tool.set_kind(&s, k);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Button showing or hiding the constraint symbols (revue doc 19, R-104).
+    fn glyph_toggle(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        egui::Area::new(egui::Id::unique("sk-glyph-toggle"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(rect.right_top() + egui::vec2(-12.0, 12.0))
+            .show(ui.ctx(), |ui| {
+                if Button::new(Msg::SkShowConstraints.text())
+                    .icon(gustave_widgets::Icon::Constraint)
+                    .selected(!self.hide_glyphs)
+                    .tooltip(Msg::SkShowConstraintsHint.text())
+                    .height(24.0)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.hide_glyphs = !self.hide_glyphs;
+                }
+            });
+    }
+
+    /// Context menu of a dimension or a constraint symbol (right click): edit, switch
+    /// driving ↔ reference (R-116), delete (R-104).
+    fn dim_menu_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        cx: &mut ViewportContext<'_>,
+        scenes: &[SketchScene],
+    ) {
+        let Some((d, at)) = self.dim_menu else {
+            return;
+        };
+        let model = scenes
+            .get(d.sketch)
+            .and_then(|scene| Some((scene.name.clone(), sketch_of(cx.host.doc(), &scene.name)?)));
+        let Some((name, s)) = model else {
+            self.dim_menu = None;
+            return;
+        };
+        let Some(c) = s.constraint(ConstraintId(d.constraint)) else {
+            self.dim_menu = None;
+            return;
+        };
+        let dimensional = c.value().is_some();
+        let driven = s.is_driven(ConstraintId(d.constraint));
+        let mut choice = None;
+        let area = egui::Area::new(egui::Id::unique("sk-dim-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(200.0);
+                    ui.vertical(|ui| {
+                        let mut item = |ui: &mut egui::Ui, label: Msg, c: DimMenuChoice| {
+                            if Button::new(label.text())
+                                .ghost()
+                                .height(24.0)
+                                .show(ui)
+                                .clicked()
+                            {
+                                choice = Some(c);
+                            }
+                        };
+                        if dimensional {
+                            item(ui, Msg::SkDimMenuEdit, DimMenuChoice::Edit);
+                            let toggle = if driven {
+                                Msg::SkDimMenuMakeDriving
+                            } else {
+                                Msg::SkDimMenuMakeReference
+                            };
+                            item(ui, toggle, DimMenuChoice::ToggleDriven);
+                        }
+                        item(ui, Msg::SkDimMenuDelete, DimMenuChoice::Delete);
+                    });
+                });
+            });
+        let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+        if choice.is_some() || outside {
+            self.dim_menu = None;
+        }
+        match choice {
+            Some(DimMenuChoice::Edit) => self.edit_dimension(cx.host.doc(), scenes, d),
+            Some(DimMenuChoice::ToggleDriven) => {
+                let p = SetDrivenParams {
+                    sketch: name,
+                    constraint: d.constraint,
+                    driven: !driven,
+                    value: None,
+                };
+                let params = serde_json::to_value(p).unwrap_or_default();
+                if let Err(e) = cx
+                    .host
+                    .execute("sketch.set_driven", params, ExecOptions::default())
+                {
+                    let msg = if e.is(gustave_api::codes::SKETCH_OVER_CONSTRAINED) {
+                        Msg::SkDimReferenceRefused.text().to_string()
+                    } else {
+                        Msg::SkDimFailed.fmt(&[&e])
+                    };
+                    cx.toasts.push(ToastKind::Error, msg);
+                }
+            }
+            Some(DimMenuChoice::Delete) => {
+                let p = DeleteParams {
+                    sketch: name,
+                    entities: Vec::new(),
+                    constraints: vec![d.constraint],
+                };
+                match cx
+                    .host
+                    .execute("sketch.delete", p.to_json(), ExecOptions::default())
+                {
+                    Ok(_) => self.sel_dims.retain(|x| *x != d),
+                    Err(e) => cx
+                        .toasts
+                        .push(ToastKind::Error, Msg::SkDeleteFailed.fmt(&[&e])),
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Constraint menu of the selection (tool-bar « Contrainte », revue doc 19, R-106):
+    /// every kind, the unavailable ones disabled with the selection they expect.
+    fn constrain_menu_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        cx: &mut ViewportContext<'_>,
+        rect: egui::Rect,
+        scenes: &[SketchScene],
+    ) {
+        if !self.constrain_menu {
+            return;
+        }
+        let sel = self
+            .selection_in(scenes)
+            .filter(|(_, ents, _)| !ents.is_empty());
+        let Some((name, ents, _)) = sel else {
+            self.constrain_menu = false;
+            return;
+        };
+        let key = (cx.revision, name.clone(), ents.clone());
+        let rows = match &self.constrain_rows {
+            Some((k, rows)) if *k == key => rows.clone(),
+            _ => {
+                let Some(s) = sketch_of(cx.host.doc(), &name) else {
+                    self.constrain_menu = false;
+                    return;
+                };
+                let rows = constrain_rows(&s, &ents);
+                self.constrain_rows = Some((key, rows.clone()));
+                rows
+            }
+        };
+        let (mut apply, mut close) = (None, false);
+        egui::Area::new(egui::Id::unique("sk-constrain-menu"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 90.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new(Msg::SkConstrainMenuTitle.text()).strong());
+                    egui::Grid::new("sk-constrain-grid")
+                        .num_columns(2)
+                        .spacing([8.0, 4.0])
+                        .show(ui, |ui| {
+                            for (k, label, reason) in &rows {
+                                if Button::new(label.text())
+                                    .enabled(reason.is_none())
+                                    .min_width(120.0)
+                                    .height(24.0)
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    apply = Some(*k);
+                                }
+                                ui.label(
+                                    egui::RichText::new(reason.as_deref().unwrap_or(""))
+                                        .small()
+                                        .weak(),
+                                );
+                                ui.end_row();
+                            }
+                        });
+                    close = Button::new(Msg::Cancel.text())
+                        .height(24.0)
+                        .show(ui)
+                        .clicked();
+                });
+            });
+        if let Some(kind) = apply {
+            let p = ConstrainParams {
+                sketch: name,
+                kind,
+                entities: ents,
+            };
+            match cx
+                .host
+                .execute("sketch.constrain", p.to_json(), ExecOptions::default())
+            {
+                Ok(_) => self.constrain_menu = false,
+                Err(e) => cx
+                    .toasts
+                    .push(ToastKind::Error, Msg::SkConstrainFailed.fmt(&[&e])),
+            }
+        } else if close {
+            self.constrain_menu = false;
         }
     }
 }
@@ -2109,6 +2620,11 @@ mod tests {
             let p = self.wb.view.transform.to_screen(Point2::new(x, y));
             pos2(p.x, p.y)
         }
+    }
+
+    // Tests de la revue doc 19, lot 1a (fichier propre au lot).
+    mod lot1a {
+        include!("sketch2d_lot1a_tests.rs");
     }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {

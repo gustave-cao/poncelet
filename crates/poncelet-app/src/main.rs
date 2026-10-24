@@ -13,6 +13,7 @@
 //! ```
 
 mod args;
+mod constraint_list;
 mod datums;
 mod demo;
 mod dialogs;
@@ -34,7 +35,7 @@ use args::Args;
 use egui::{Key, KeyboardShortcut, Modifiers};
 use gustave_shell::{
     ActionItem, ActionTarget, ModeItem, Preferences, ScreenshotPlan, Shell, ShellConfig,
-    ShellOptions, ToolEntry, ToolItem, ToolSection,
+    ShellOptions, ToolEntry, ToolSection,
 };
 use gustave_widgets::{Icon, Msg};
 use serde_json::json;
@@ -177,12 +178,16 @@ fn config(renderer: String) -> ShellConfig {
                 "ui.tool.dimension",
                 Key::D,
             ),
-            ToolEntry::Tool(ToolItem {
-                icon: Icon::Constraint,
-                label: Msg::ToolConstraint,
-                op: "sketch.add_constraint",
-                prefill: json!({}),
-            }),
+            // « Contrainte » (revue doc 19, R-106) : menu des contraintes de la sélection
+            // 2D, sans formulaire JSON.
+            command(
+                Icon::Constraint,
+                Msg::ToolConstraint,
+                Msg::ToolConstraintHint,
+                sketch2d::CONSTRAIN_COMMAND,
+                None,
+                false,
+            ),
             section(Msg::SectionSketch, SKETCH),
             command(
                 Icon::Check,

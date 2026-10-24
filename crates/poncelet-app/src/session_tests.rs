@@ -2258,3 +2258,8 @@ fn thread_dialog_custom_thread_from_a_standard_size() {
         Some("M10x1.25")
     );
 }
+
+// Revue doc 19, lot 1a (fichier propre au lot).
+mod lot1a {
+    include!("session_tests_lot1a.rs");
+}
