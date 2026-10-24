@@ -231,6 +231,11 @@ fn state_icon(state: &RowState, theme: &Theme) -> Option<(Icon, Color32, String)
             p.warning.to_egui(),
             Msg::StateDisabled.fmt(&[reason]),
         )),
+        RowState::Bypassed(names) => Some((
+            Icon::Warning,
+            p.warning.to_egui(),
+            Msg::StateBypassed.fmt(&[names]),
+        )),
     }
 }
 

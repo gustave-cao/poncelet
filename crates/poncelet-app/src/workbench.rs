@@ -3278,6 +3278,15 @@ impl Workbench for PonceletWorkbench {
                 _ => {}
             }
         }
+        // Édition d'une esquisse : l'aval (extrusions, congés…) n'est pas recalculé à
+        // chaque trait, il garde son état d'avant ; « Terminer l'esquisse » le rattrape
+        // (revue doc 19, R-115 ; coût d'un clic, R-808).
+        let deferred = (self.mode == Mode::Sketch)
+            .then(|| self.sketch.current_sketch())
+            .flatten()
+            .and_then(|n| cx.host.doc().by_name(n))
+            .map(|o| o.id);
+        cx.host.defer_dependants(deferred);
         // Suppression demandée par le mode esquisse (entités d'une esquisse utilisée).
         if let Some(target) = self.sketch.take_remove_request() {
             self.open_remove(cx, target);

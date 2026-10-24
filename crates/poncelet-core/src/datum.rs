@@ -500,6 +500,15 @@ impl Feature for DatumFeature {
         }
         Ok(out)
     }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: gustave_document::ObjectId,
+    ) -> bool {
+        crate::feature::passes_failed_body(doc, object, input)
+    }
 }
 
 /// Stored selection of a vertex (position captured).

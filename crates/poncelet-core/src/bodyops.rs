@@ -992,6 +992,15 @@ impl Feature for BodyOpFeature {
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: gustave_document::ObjectId,
+    ) -> bool {
+        crate::feature::passes_failed_body(doc, object, input)
+    }
 }
 
 #[cfg(test)]

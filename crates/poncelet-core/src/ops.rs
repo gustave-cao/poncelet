@@ -435,8 +435,12 @@ struct MassParams {
 struct BodyMass {
     /// Body name.
     body: String,
-    /// Feature holding the current version.
+    /// Feature holding the version measured: the tip, or — when the tip is in error —
+    /// the last valid version of the body (revue R-801).
     feature: String,
+    /// Features in error walked past to reach that version (empty when none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    bypassed: Vec<String>,
     /// Material id (or `custom`).
     material: String,
     /// Density (g/cm³).
@@ -1007,9 +1011,13 @@ pub(crate) fn shape(s: &mut Session, id: ObjectId) -> Result<Arc<BuiltShape>, Op
 }
 
 /// Bodies selected by an optional name, with their tip shapes.
+///
+/// With `last_valid`, a body whose tip is in error (or blocked) is taken at its last
+/// valid version — the failed features are transparent, as in the rebuild (R-801).
 fn selected_bodies(
     s: &mut Session,
     body: Option<&str>,
+    last_valid: bool,
 ) -> Result<Vec<(String, ObjectId, Arc<BuiltShape>)>, OpError> {
     recompute(s);
     let list = match body {
@@ -1021,7 +1029,12 @@ fn selected_bodies(
     }
     let mut out = Vec::new();
     for b in list {
-        let id = b.tip_id().ok_or_else(|| fail("body without tip"))?;
+        let mut id = b.tip_id().ok_or_else(|| fail("body without tip"))?;
+        if last_valid {
+            id = crate::feature::effective_body_feature(&s.doc, id)
+                .map(|(id, _)| id)
+                .map_err(|f| OpError::from(f.prefixed(&format!("body `{}`: ", b.name))))?;
+        }
         out.push((b.name.clone(), id, shape(s, id)?));
     }
     Ok(out)
@@ -1532,7 +1545,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 }
                 (None, None) => None,
             };
-            let shapes = selected_bodies(s, p.body.as_deref())?;
+            let shapes = selected_bodies(s, p.body.as_deref(), true)?;
             let mut out = Vec::new();
             for (body, id, sh) in &shapes {
                 let (mat, density) = match &override_density {
@@ -1550,9 +1563,15 @@ pub fn register_design_ops(r: &mut Registry) {
                         *v *= density;
                     }
                 }
+                let bypassed = crate::find_body(&s.doc, body)
+                    .ok()
+                    .and_then(|b| b.tip_id())
+                    .map(|tip| crate::feature::bypassed_failures(&s.doc, tip))
+                    .unwrap_or_default();
                 out.push(BodyMass {
                     body: body.clone(),
                     feature: s.doc.get(*id).map(|o| o.name.clone()).unwrap_or_default(),
+                    bypassed,
                     material: mat,
                     density_g_cm3: base_to_g_cm3(density),
                     volume_mm3: m.volume,
@@ -1613,7 +1632,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 .collect();
             let mut items: Vec<(String, Mesh)> = Vec::new();
             if p.body.is_some() || !bodies(&s.doc).is_empty() || occs.is_empty() {
-                for (b, _, sh) in selected_bodies(s, p.body.as_deref())? {
+                for (b, _, sh) in selected_bodies(s, p.body.as_deref(), false)? {
                     items.push((b, sh.solid.mesh().clone()));
                 }
             }

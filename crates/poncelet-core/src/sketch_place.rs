@@ -61,6 +61,26 @@ impl Default for PlacedSketchFeature {
     }
 }
 
+/// Records under `bypassed` the features in error that the body reference of `o`
+/// (`target` of its chain, or its face `support`) walked past (revue R-801 : « calculée
+/// sans … »). Nothing is written when there is none.
+pub(crate) fn insert_bypassed(out: &mut Outputs, doc: &Document, o: &Object) {
+    let start = crate::feature::chain_target(o).or_else(|| {
+        o.props
+            .contains_key("face")
+            .then(|| crate::placement::support_of(o))
+            .flatten()
+    });
+    let Some(start) = start else { return };
+    let names = crate::feature::bypassed_failures(doc, start);
+    if !names.is_empty() {
+        out.insert(
+            "bypassed".into(),
+            Value::List(names.into_iter().map(Value::Text).collect()),
+        );
+    }
+}
+
 /// Frame of a sketch with its own support.
 pub(crate) fn own_frame(
     engine: &Engine,
@@ -98,7 +118,17 @@ impl Feature for PlacedSketchFeature {
         if let Some(f) = frame {
             out.insert("frame".into(), Value::Json(f.to_json()));
         }
+        insert_bypassed(&mut out, ctx.doc(), object);
         Ok(out)
+    }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: gustave_document::ObjectId,
+    ) -> bool {
+        crate::feature::passes_failed_body(doc, object, input)
     }
 
     fn before_delete(

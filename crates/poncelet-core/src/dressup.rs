@@ -681,6 +681,15 @@ impl Feature for FilletFeature {
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: gustave_document::ObjectId,
+    ) -> bool {
+        crate::feature::passes_failed_body(doc, object, input)
+    }
 }
 
 impl Feature for ChamferFeature {
@@ -690,6 +699,15 @@ impl Feature for ChamferFeature {
 
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
+    }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: gustave_document::ObjectId,
+    ) -> bool {
+        crate::feature::passes_failed_body(doc, object, input)
     }
 }
 

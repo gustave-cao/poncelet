@@ -352,14 +352,16 @@ pub(crate) fn target_input(
 }
 
 /// The body feature a reference to `id` designates: `id` itself, or — when it is
-/// disabled (`suppressed`) — the previous version of its body, walking back through
-/// every disabled feature of the chain.
+/// disabled (`suppressed`), in error or blocked — the previous version of its body,
+/// walking back through every such feature of the chain.
 ///
 /// Conception (français) : une fonction désactivée est **transparente** dans la chaîne
 /// de son corps : la suivante se construit sur la version d'avant (« passage » de la
 /// forme). C'est ce qui permet à la suppression avec reconstruction (ADR-0019) de
-/// mettre une fonction « à réparer » sans bloquer le reste de l'arbre. Une fonction
-/// désactivée qui commence son corps n'a pas de version précédente : erreur claire.
+/// mettre une fonction « à réparer » sans bloquer le reste de l'arbre. Une fonction en
+/// erreur (ou bloquée) l'est aussi (revue R-801) : la suite est « calculée sans elle »
+/// (sortie `bypassed`) au lieu d'être bloquée en cascade. Une fonction désactivée ou en
+/// erreur qui commence son corps n'a pas de version précédente : erreur claire.
 pub(crate) fn effective_body_feature(
     doc: &gustave_document::Document,
     id: ObjectId,
@@ -373,19 +375,28 @@ pub(crate) fn effective_body_feature(
         if !is_design_kind(&t.kind) {
             return Err(format!("target `{}` is a {}, not a body feature", t.name, t.kind).into());
         }
-        if !t.suppressed {
+        let failed = !t.suppressed && doc.is_failed(id);
+        if !t.suppressed && !failed {
             return Ok((id, t));
         }
         let prev = chain_target(t).ok_or_else(|| {
-            Fault::new(
-                crate::codes::BASE_DISABLED,
-                format!(
-                    "the body feature `{}` it builds on is disabled and starts its body \
-                     (re-enable or repair it, or delete the features built on it)",
-                    t.name
-                ),
-            )
-            .with("base", t.name.as_str())
+            if failed {
+                Fault::new(
+                    gustave_document::codes::OBJECT_BLOCKED_INPUT,
+                    format!("input `{}` is in error", t.name),
+                )
+                .with("input", t.name.as_str())
+            } else {
+                Fault::new(
+                    crate::codes::BASE_DISABLED,
+                    format!(
+                        "the body feature `{}` it builds on is disabled and starts its body \
+                         (re-enable or repair it, or delete the features built on it)",
+                        t.name
+                    ),
+                )
+                .with("base", t.name.as_str())
+            }
         })?;
         hops += 1;
         if hops > MAX_CHAIN {
@@ -396,6 +407,44 @@ pub(crate) fn effective_body_feature(
             .get(id)
             .ok_or("the target body feature no longer exists")?;
     }
+}
+
+/// Names of the features in error (or blocked) that a reference to the body feature
+/// `id` walks past to reach its effective version (see [`effective_body_feature`]),
+/// nearest first. Suppressed features are not listed: disabling is deliberate.
+pub(crate) fn bypassed_failures(doc: &gustave_document::Document, id: ObjectId) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = Some(id);
+    let mut hops = 0;
+    while let Some(c) = cur {
+        let Some(t) = doc.get(c) else { break };
+        let failed = !t.suppressed && doc.is_failed(c);
+        if !t.suppressed && !failed {
+            break;
+        }
+        if failed {
+            out.push(t.name.clone());
+        }
+        hops += 1;
+        if hops > MAX_CHAIN {
+            break;
+        }
+        cur = chain_target(t);
+    }
+    out
+}
+
+/// R-801 : `o` may be evaluated although its input `input` failed when `input` is the
+/// body version it builds on (`target` of the chain, or `support` / `target` holding a
+/// face) and an earlier valid version of that body exists. Shared by every Poncelet
+/// feature ([`gustave_document::Feature::passes_failed_input`]).
+pub(crate) fn passes_failed_body(
+    doc: &gustave_document::Document,
+    o: &Object,
+    input: ObjectId,
+) -> bool {
+    let refers = chain_target(o) == Some(input) || crate::placement::support_of(o) == Some(input);
+    refers && effective_body_feature(doc, input).is_ok()
 }
 
 /// Revolution axis: in sketch coordinates, or a construction axis (world).
@@ -1261,6 +1310,7 @@ impl Engine {
             .or_else(|| crate::bodyops::operation_label(&o.kind))
             .unwrap_or(ev.operation.as_str());
         out.insert("operation".into(), Value::Text(operation.into()));
+        crate::sketch_place::insert_bypassed(&mut out, ctx.doc(), o);
         for (k, v) in ev.extra.clone() {
             out.insert(k, v);
         }
@@ -1378,6 +1428,15 @@ impl Feature for ExtrudeFeature {
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: ObjectId,
+    ) -> bool {
+        passes_failed_body(doc, object, input)
+    }
 }
 
 impl Feature for RevolveFeature {
@@ -1387,6 +1446,15 @@ impl Feature for RevolveFeature {
 
     fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
+    }
+
+    fn passes_failed_input(
+        &self,
+        doc: &gustave_document::Document,
+        object: &Object,
+        input: ObjectId,
+    ) -> bool {
+        passes_failed_body(doc, object, input)
     }
 }
 
