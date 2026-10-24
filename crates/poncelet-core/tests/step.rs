@@ -124,6 +124,11 @@ fn export_step_then_import_it_back() {
             faces > 6 && faces < tris,
             "{faces} faces for {tris} triangles"
         );
+        // R-605 : les quatre perçages sont des cylindres exacts (B-rep avancé) ; en FACETED_BREP, ils
+        // restent en facettes et l'export le signale.
+        let (cylinders, approximated) = if faceted { (0, 4) } else { (4, 0) };
+        assert_eq!(r["cylindrical_faces"], cylinders, "{r}");
+        assert_eq!(r["faceted_curved"], approximated, "{r}");
         let bytes = std::fs::read(&path).expect("written");
         let f = StepFile::parse(&bytes).expect("well formed");
         assert!(f.validate().is_ok());
@@ -135,7 +140,13 @@ fn export_step_then_import_it_back() {
         assert_eq!(r["created"][0]["kind"], "design.import");
         assert!(r["unsupported"].as_object().expect("map").is_empty());
         let v = num(&t, "Plate", "volume");
-        assert!((v - volume).abs() < 1e-6 * volume, "{v} vs {volume}");
+        if faceted {
+            assert!((v - volume).abs() < 1e-6 * volume, "{v} vs {volume}");
+        } else {
+            // Cylindre exact relu à 0,01 mm : volume de la géométrie exacte.
+            let exact = 100.0 * 50.0 * 10.0 - 4.0 * PI * 16.0 * 10.0;
+            assert!((v - exact).abs() < 1e-3 * exact, "{v} vs {exact}");
+        }
         let faces = run(&mut t, "design.face.list", json!({"body": "Plate"}));
         assert!(
             faces["faces"]

@@ -497,6 +497,14 @@ struct ExportResult {
     /// STEP only: B-rep faces written (coplanar triangles of a face are merged).
     #[serde(skip_serializing_if = "Option::is_none")]
     brep_faces: Option<usize>,
+    /// STEP only: faces written as exact cylinders (holes, extruded circles, fillets of
+    /// straight edges).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cylindrical_faces: Option<usize>,
+    /// STEP only: curved surfaces written as planar facets (cones, spheres, tori,
+    /// threads…): the file approximates them (revue doc 19 R-605).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    faceted_curved: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1558,8 +1566,10 @@ pub fn register_design_ops(r: &mut Registry) {
         "Writes one body or every body (merged in one file) as binary STL, ASCII STL, \
          OBJ (one group per named face), binary glTF (.glb, scaled to metres), 3MF or STEP \
          (.step/.stp: AP214 by default, `step-ap242` for AP242; one B-rep solid per body, \
-         planar faces rebuilt from the named faces, several bodies as an assembly; \
-         `faceted` writes FACETED_BREP). In an assembly, every visible occurrence is \
+         planar faces rebuilt from the named faces, holes, extruded circles and fillets of \
+         straight edges written as exact cylinders, other curved faces as facets (counted \
+         in `faceted_curved`), several bodies as an assembly; `faceted` writes \
+         FACETED_BREP). In an assembly, every visible occurrence is \
          written too (bodies placed, named `<occurrence>/<body>`; STEP: one solid each \
          under the assembly product). The format is inferred from the extension when \
          `format` is omitted. Units: mm. Nothing is written during a dry run.",
@@ -1641,10 +1651,12 @@ pub fn register_design_ops(r: &mut Registry) {
                     file_name,
                     product_name: name.clone(),
                     originating_system: "Gustave Poncelet".into(),
+                    // Cylindres exacts (R-605, ADR-0022) ; le reste en facettes, compté.
+                    analytic_surfaces: !p.faceted,
                     ..StepOptions::default()
                 };
                 let (text, stats) = write_step(&solids, &opts).map_err(fail)?;
-                (text.into_bytes(), Some(stats.faces))
+                (text.into_bytes(), Some(stats))
             } else {
                 (write_mesh(&mesh, &name, format)?, None)
             };
@@ -1657,7 +1669,9 @@ pub fn register_design_ops(r: &mut Registry) {
                 bytes: bytes.len(),
                 triangles: mesh.triangle_count(),
                 bodies: items.iter().map(|(b, _)| b.clone()).collect(),
-                brep_faces,
+                brep_faces: brep_faces.map(|s| s.faces),
+                cylindrical_faces: brep_faces.map(|s| s.cylindrical_faces),
+                faceted_curved: brep_faces.map(|s| s.faceted_curved),
             })
         },
     ));
