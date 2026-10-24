@@ -24,7 +24,7 @@ use crate::cache::{BuiltShape, ShapeCache, StableHasher, key_from_text, key_to_t
 use crate::material::{DEFAULT_MATERIAL, material, unknown_material};
 use crate::placement::{Frame, WorldAxis};
 use crate::profile::{SketchCurves, diagnose_curves, sketch_curves, snapped_line};
-use gustave_document::{EvalContext, Feature, Object, ObjectId, Outputs, Value};
+use gustave_document::{EvalContext, Fault, Feature, Object, ObjectId, Outputs, Value};
 use gustave_math::{Point2, Point3, Vec3};
 use gustave_sketch::{EntityId, EntityKind, LineId, Sketch};
 use gustave_units::{Dimension, Quantity};
@@ -231,20 +231,22 @@ pub(crate) struct SketchInput {
     pub(crate) curves: SketchCurves,
 }
 
-pub(crate) fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchInput, String> {
+pub(crate) fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchInput, Fault> {
     let id = match o.props.get("profile") {
         Some(Value::Ref(id)) => *id,
         Some(Value::Text(t)) => {
             return Err(format!(
                 "`profile` must be a reference to a sketch, not the text `{t}` (use the \
                  design.extrude / design.revolve operations, which store references)"
-            ));
+            )
+            .into());
         }
         Some(other) => {
             return Err(format!(
                 "`profile` must be a reference to a sketch, got {}",
                 other.type_name()
-            ));
+            )
+            .into());
         }
         None => return Err("missing `profile` (a reference to a sketch)".into()),
     };
@@ -253,18 +255,23 @@ pub(crate) fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchIn
         .get(id)
         .ok_or("the profile sketch no longer exists")?;
     if sk.kind != SKETCH_KIND {
-        return Err(format!(
-            "profile `{}` is a {}, not a sketch",
-            sk.name, sk.kind
-        ));
+        return Err(format!("profile `{}` is a {}, not a sketch", sk.name, sk.kind).into());
     }
-    if let Some(Value::Text(status)) = ctx.output(id, "status")
-        && status.starts_with("over-constrained")
+    if let Some(Value::Text(code)) = ctx.output(id, "status_code")
+        && code == "over_constrained"
     {
-        return Err(format!(
-            "profile `{}` is {status}; remove the redundant constraints",
-            sk.name
-        ));
+        let status = match ctx.output(id, "status") {
+            Some(Value::Text(t)) => t.as_str(),
+            _ => "over-constrained",
+        };
+        return Err(Fault::new(
+            crate::codes::PROFILE_OVER_CONSTRAINED,
+            format!(
+                "profile `{}` is {status}; remove the redundant constraints",
+                sk.name
+            ),
+        )
+        .with("profile", sk.name.as_str()));
     }
     let json = match ctx.output(id, "solved") {
         Some(Value::Json(j)) => j,
@@ -272,7 +279,8 @@ pub(crate) fn sketch_input(ctx: &EvalContext<'_>, o: &Object) -> Result<SketchIn
             return Err(format!(
                 "profile sketch `{}` has no solution (is it suppressed?)",
                 sk.name
-            ));
+            )
+            .into());
         }
     };
     let solved: Sketch = serde_json::from_value(json.clone())
@@ -300,7 +308,7 @@ pub(crate) fn target_input(
     ctx: &EvalContext<'_>,
     o: &Object,
     op: Operation,
-) -> Result<Option<TargetInput>, String> {
+) -> Result<Option<TargetInput>, Fault> {
     if op == Operation::New {
         return Ok(None);
     }
@@ -310,12 +318,14 @@ pub(crate) fn target_input(
             return Err(format!(
                 "`target` must be a reference to a body feature, got {}",
                 other.type_name()
-            ));
+            )
+            .into());
         }
         None => {
             return Err(format!(
                 "operation `{op}` needs a `target` body (set it with design.set_operation)"
-            ));
+            )
+            .into());
         }
     };
     let (id, t) = effective_body_feature(ctx.doc(), id)?;
@@ -353,7 +363,7 @@ pub(crate) fn target_input(
 pub(crate) fn effective_body_feature(
     doc: &gustave_document::Document,
     id: ObjectId,
-) -> Result<(ObjectId, &Object), String> {
+) -> Result<(ObjectId, &Object), Fault> {
     let mut id = id;
     let mut t = doc
         .get(id)
@@ -361,20 +371,21 @@ pub(crate) fn effective_body_feature(
     let mut hops = 0;
     loop {
         if !is_design_kind(&t.kind) {
-            return Err(format!(
-                "target `{}` is a {}, not a body feature",
-                t.name, t.kind
-            ));
+            return Err(format!("target `{}` is a {}, not a body feature", t.name, t.kind).into());
         }
         if !t.suppressed {
             return Ok((id, t));
         }
         let prev = chain_target(t).ok_or_else(|| {
-            format!(
-                "the body feature `{}` it builds on is disabled and starts its body \
-                 (re-enable or repair it, or delete the features built on it)",
-                t.name
+            Fault::new(
+                crate::codes::BASE_DISABLED,
+                format!(
+                    "the body feature `{}` it builds on is disabled and starts its body \
+                     (re-enable or repair it, or delete the features built on it)",
+                    t.name
+                ),
             )
+            .with("base", t.name.as_str())
         })?;
         hops += 1;
         if hops > MAX_CHAIN {
@@ -585,7 +596,7 @@ fn extrude_tool(
     sketch: &SketchInput,
     target: Option<&TargetInput>,
     depth: usize,
-) -> Result<Tool, String> {
+) -> Result<Tool, Fault> {
     let extent = extent_of(o)?;
     let symmetric = bool_prop(o, "symmetric")?;
     let reverse = match text_prop(o, "direction")?.as_deref().map(str::trim) {
@@ -602,9 +613,9 @@ fn extrude_tool(
         Some("normal") => false,
         Some("reverse") | Some("reversed") => true,
         Some(other) => {
-            return Err(format!(
-                "unknown direction `{other}` (expected `normal` or `reverse`)"
-            ));
+            return Err(
+                format!("unknown direction `{other}` (expected `normal` or `reverse`)").into(),
+            );
         }
     };
     let draft = quantity_prop(ctx, o, "draft", Dimension::ANGLE, "3 deg", false)?.unwrap_or(0.0);
@@ -652,7 +663,8 @@ fn extrude_tool(
                         "through all: body `{}` lies entirely behind the sketch plane (use \
                          direction `reverse`)",
                         t.body
-                    ));
+                    )
+                    .into());
                 }
                 hi + margin
             };
@@ -706,7 +718,7 @@ fn extrude_tool(
                 }
             }
             if far <= 0.0 {
-                return Err(format!("profile `{}` has no closed loop", sketch.name));
+                return Err(format!("profile `{}` has no closed loop", sketch.name).into());
             }
             (far * sign, Some("up_to_next"))
         }
@@ -725,7 +737,7 @@ fn axis_entity(text: &str) -> Option<u32> {
     t.strip_prefix(['E', 'e']).unwrap_or(t).parse().ok()
 }
 
-fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Result<Tool, String> {
+fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Result<Tool, Fault> {
     let angle = quantity_prop(ctx, o, "angle", Dimension::ANGLE, "360 deg", false)?
         .unwrap_or(std::f64::consts::TAU);
     if angle.abs() < 1e-9 {
@@ -748,7 +760,8 @@ fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Resu
             return Err(format!(
                 "`axis` must be `X`, `Y` or a sketch line id, got {}",
                 other.type_name()
-            ));
+            )
+            .into());
         }
     };
     let (origin, direction) = match axis.trim().to_ascii_uppercase().as_str() {
@@ -767,7 +780,8 @@ fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Resu
                     "axis: entity E{id} of sketch `{}` is a {}, not a line",
                     sketch.name,
                     e.kind_name()
-                ));
+                )
+                .into());
             }
             let (a, b) = snapped_line(&sketch.solved, LineId(EntityId(id)))
                 .map_err(|e| format!("axis: {e}"))?;
@@ -793,10 +807,10 @@ pub(crate) fn material_of(
     ctx: &EvalContext<'_>,
     o: &Object,
     target: Option<&TargetInput>,
-) -> Result<(String, f64), String> {
+) -> Result<(String, f64), Fault> {
     if let Some(d) = quantity_prop(ctx, o, "density", Dimension::DENSITY, "7.85 g/cm^3", false)? {
         if d <= 0.0 {
-            return Err("`density` must be positive".into());
+            return Err(crate::dressup::not_positive("density"));
         }
         let name = text_prop(o, "material")?.unwrap_or_else(|| "custom".into());
         return Ok((name, d));
@@ -877,15 +891,20 @@ fn check_material_removed(
     after: &kernel_api::MassProperties,
     feature: &str,
     target: &Option<TargetInput>,
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     if !same_volume(before.volume, after.volume) {
         return Ok(());
     }
     let body = target.as_ref().map_or(feature, |t| t.body.as_str());
-    Err(format!(
-        "the cut has no effect: the tool does not remove any material from body `{body}` \
-         (check the direction — `reverse` — and the distance)"
-    ))
+    Err(Fault::new(
+        crate::codes::NO_EFFECT,
+        format!(
+            "the cut has no effect: the tool does not remove any material from body `{body}` \
+             (check the direction — `reverse` — and the distance)"
+        ),
+    )
+    .with("feature", feature)
+    .with("body", body))
 }
 
 /// Builds solids for design features (shared by the extrude and revolve features).
@@ -911,7 +930,7 @@ impl Engine {
         profiles: &[Profile],
         tool: &Tool,
         frame: &Frame,
-    ) -> Result<(MeshSolid, kernel_api::TopoHistory), String> {
+    ) -> Result<(MeshSolid, kernel_api::TopoHistory), Fault> {
         let mut parts = Vec::with_capacity(profiles.len());
         for p in profiles {
             let op = match tool {
@@ -941,6 +960,23 @@ impl Engine {
                         }
                         RevolveAxis::World(w) => Axis::new(w.origin, w.direction),
                     };
+                    // Même test que le noyau, fait ici pour avoir un code stable
+                    // (ADR-0021) au lieu de lire le texte de son erreur.
+                    let normal = p.normal();
+                    let off_plane = axis.direction.normalized().is_some_and(|u| {
+                        u.dot(normal).abs() > 1e-9
+                            || (axis.origin - p.to_world(Point2::ORIGIN)).dot(normal).abs() > 1e-6
+                    });
+                    if off_plane {
+                        return Err(Fault::new(
+                            crate::codes::REVOLVE_AXIS_OFF_PLANE,
+                            format!(
+                                "profile `{}`: the revolution axis must lie in the sketch plane",
+                                sketch.name
+                            ),
+                        )
+                        .with("profile", sketch.name.as_str()));
+                    }
                     self.kernel.revolve(
                         p,
                         &RevolveParams {
@@ -951,13 +987,7 @@ impl Engine {
                     )
                 }
             }
-            .map_err(|e| match e {
-                KernelError::InvalidParameter(m) if m.contains("axis must lie") => format!(
-                    "profile `{}`: the revolution axis must lie in the sketch plane",
-                    sketch.name
-                ),
-                e => format!("profile `{}`: {}", sketch.name, kernel_error(e)),
-            })?;
+            .map_err(|e| format!("profile `{}`: {}", sketch.name, kernel_error(e)))?;
             parts.push(op);
         }
         let mut it = parts.into_iter();
@@ -979,7 +1009,7 @@ impl Engine {
     }
 
     /// Everything that determines the solid of an extrude / revolve feature.
-    fn prepare(&self, ctx: &EvalContext<'_>, o: &Object, depth: usize) -> Result<Prepared, String> {
+    fn prepare(&self, ctx: &EvalContext<'_>, o: &Object, depth: usize) -> Result<Prepared, Fault> {
         let operation = operation_of(o)?;
         let offset = plane_offset(ctx, o)?;
         let (frame, base) = match crate::sketch_place::profile_frame(ctx, o) {
@@ -992,7 +1022,7 @@ impl Engine {
         let tool = match o.kind.as_str() {
             EXTRUDE_KIND => extrude_tool(self, ctx, o, &frame, &sketch, target.as_ref(), depth)?,
             REVOLVE_KIND => revolve_tool(ctx, o, &sketch)?,
-            other => return Err(format!("`{other}` is not a design feature")),
+            other => return Err(format!("`{other}` is not a design feature").into()),
         };
         let material = material_of(ctx, o, target.as_ref())?;
         let mut h = StableHasher::new();
@@ -1065,7 +1095,7 @@ impl Engine {
         ctx: &EvalContext<'_>,
         o: &Object,
         depth: usize,
-    ) -> Result<(MeshSolid, Operation), String> {
+    ) -> Result<(MeshSolid, Operation), Fault> {
         if o.kind == crate::bodyops::HOLE_KIND {
             return Ok((self.hole_tool(ctx, o, depth)?.0, Operation::Cut));
         }
@@ -1074,7 +1104,8 @@ impl Engine {
                 "`{}` is a {}: only extrusions, revolutions and holes can be repeated as \
                  features (pattern the whole body instead)",
                 o.name, o.kind
-            ));
+            )
+            .into());
         }
         let p = self.prepare(ctx, o, depth)?;
         let profiles = self.profiles(&p)?;
@@ -1085,21 +1116,24 @@ impl Engine {
         ))
     }
 
-    fn profiles(&self, p: &Prepared) -> Result<Vec<Profile>, String> {
+    fn profiles(&self, p: &Prepared) -> Result<Vec<Profile>, Fault> {
         let d = diagnose_curves(&p.sketch.curves, p.frame.transform());
         if p.closed_only && !d.profiles.is_empty() {
             // Contours ouverts par une suppression : on garde les contours fermés.
             return Ok(d.profiles);
         }
         if !d.issues.is_empty() {
-            return Err(format!(
-                "profile `{}` is not a valid region: {}",
-                p.sketch.name,
-                d.issues.join("; ")
+            return Err(d.region_fault(
+                &p.sketch.name,
+                &format!("profile `{}` is not a valid region: ", p.sketch.name),
             ));
         }
         if d.profiles.is_empty() {
-            return Err(format!("profile `{}` has no closed loop", p.sketch.name));
+            return Err(Fault::new(
+                crate::codes::PROFILE_NO_LOOP,
+                format!("profile `{}` has no closed loop", p.sketch.name),
+            )
+            .with("profile", p.sketch.name.as_str()));
         }
         Ok(d.profiles)
     }
@@ -1110,7 +1144,7 @@ impl Engine {
         ctx: &EvalContext<'_>,
         o: &Object,
         depth: usize,
-    ) -> Result<Evaluated, String> {
+    ) -> Result<Evaluated, Fault> {
         if depth > MAX_CHAIN {
             return Err("body history is too deep to rebuild".into());
         }
@@ -1181,7 +1215,7 @@ impl Engine {
     }
 
     /// Full evaluation with outputs.
-    pub(crate) fn outputs(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, String> {
+    pub(crate) fn outputs(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, Fault> {
         let t0 = Instant::now();
         let ev = self.evaluate(ctx, o, 0)?;
         let s = &ev.shape;
@@ -1308,7 +1342,7 @@ impl Feature for ExtrudeFeature {
         EXTRUDE_KIND
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
 }
@@ -1318,7 +1352,7 @@ impl Feature for RevolveFeature {
         REVOLVE_KIND
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
 }

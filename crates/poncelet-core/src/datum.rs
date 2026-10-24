@@ -26,9 +26,10 @@ use crate::cache::ShapeCache;
 use crate::dressup::{EdgeSelection, LostReference, SelectKind, SelectionError};
 use crate::feature::{Engine, quantity_prop, text_prop};
 use crate::placement::{
-    AXIS_KIND, Frame, PLANE_KIND, POINT_KIND, WorldAxis, axis_value, face_frame, key_message,
-    plane_value, point_value, resolve_edge, resolve_faces, selections_at, support_of,
+    AXIS_KIND, Frame, PLANE_KIND, POINT_KIND, WorldAxis, axis_value, face_frame, plane_value,
+    point_value, resolve_edge, resolve_faces, selections_at, support_of,
 };
+use gustave_document::Fault;
 use gustave_document::{EvalContext, Feature, Object, Outputs, Value};
 use gustave_units::Dimension;
 use kernel_api::gustave_math::{Point3, Transform3, Vec3};
@@ -65,7 +66,7 @@ fn list_prop<'a>(o: &'a Object, key: &str, n: usize, what: &str) -> Result<&'a [
 }
 
 /// Plane of a construction plane object.
-fn plane_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Frame, String> {
+fn plane_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Frame, Fault> {
     let m = method(o, "offset")?;
     let flip = matches!(o.props.get("flip"), Some(Value::Bool(true)));
     let frame = match m.as_str() {
@@ -114,7 +115,8 @@ fn plane_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Frame,
         other => {
             return Err(format!(
                 "unknown plane method `{other}` (expected offset, three_points or angle)"
-            ));
+            )
+            .into());
         }
     };
     Ok(if flip {
@@ -158,7 +160,7 @@ fn solve3(mut m: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
 fn cylinder_axis(
     shape: &crate::BuiltShape,
     ids: &[kernel_api::TopoId],
-) -> Result<WorldAxis, String> {
+) -> Result<WorldAxis, Fault> {
     let mesh = shape.solid.mesh();
     let idx: Vec<u32> = ids
         .iter()
@@ -187,11 +189,11 @@ fn cylinder_axis(
         }
     }
     if best.0 < 1e-3 {
-        return Err(not_cyl());
+        return Err(not_cyl().into());
     }
     let u = best.1.normalized().ok_or_else(not_cyl)?;
     if facets.iter().any(|(_, n, _)| n.dot(u).abs() > 1e-3) {
-        return Err(not_cyl());
+        return Err(not_cyl().into());
     }
     let mut m = [[0.0f64; 3]; 3];
     let mut b = [0.0f64; 3];
@@ -230,7 +232,7 @@ fn cylinder_axis(
         let off = v - u * v.dot(u);
         let r = off.length();
         if r < 1e-9 || (off.dot(*n) / r).abs() < 0.98 {
-            return Err(not_cyl());
+            return Err(not_cyl().into());
         }
         radii.push(r);
     }
@@ -238,7 +240,7 @@ fn cylinder_axis(
         .iter()
         .fold((f64::INFINITY, 0.0f64), |(a, b), r| (a.min(*r), b.max(*r)));
     if hi - lo > 0.02 * hi {
-        return Err(not_cyl());
+        return Err(not_cyl().into());
     }
     Ok(WorldAxis {
         origin,
@@ -280,7 +282,7 @@ pub(crate) fn resolve_vertex(
         .ok_or_else(|| SelectionError::Invalid("vertex lost".into()))
 }
 
-fn axis_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<WorldAxis, String> {
+fn axis_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<WorldAxis, Fault> {
     let m = method(o, "two_points")?;
     let axis = match m.as_str() {
         "two_points" => {
@@ -298,8 +300,7 @@ fn axis_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<WorldAx
             let sels = selections_at(o, "edge")?;
             let sel = sels.first().ok_or("missing `edge`")?;
             let shape = engine.shape_of(ctx, support(o)?, 0)?;
-            let ids =
-                resolve_edge(&shape, sel).map_err(|e| key_message(e.message(&o.name), "edge"))?;
+            let ids = resolve_edge(&shape, sel).map_err(|e| e.fault(&o.name, Some("edge")))?;
             let topo = shape.solid.topology();
             let e = ids
                 .first()
@@ -316,7 +317,8 @@ fn axis_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<WorldAx
                     return Err(format!(
                         "edge `{}` is not straight (use a cylinder axis for a round edge)",
                         e.descriptor.id
-                    ));
+                    )
+                    .into());
                 }
             }
             WorldAxis {
@@ -354,15 +356,15 @@ fn axis_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<WorldAx
         "cylinder" => {
             let sels = selections_at(o, "face")?;
             let shape = engine.shape_of(ctx, support(o)?, 0)?;
-            let faces = resolve_faces(&shape, &sels)
-                .map_err(|e| key_message(e.message(&o.name), "face"))?;
+            let faces = resolve_faces(&shape, &sels).map_err(|e| e.fault(&o.name, Some("face")))?;
             let ids: Vec<_> = faces.into_iter().flatten().collect();
             cylinder_axis(&shape, &ids)?
         }
         other => {
             return Err(format!(
                 "unknown axis method `{other}` (expected two_points, edge, planes or cylinder)"
-            ));
+            )
+            .into());
         }
     };
     Ok(if matches!(o.props.get("flip"), Some(Value::Bool(true))) {
@@ -375,7 +377,7 @@ fn axis_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<WorldAx
     })
 }
 
-fn point_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, String> {
+fn point_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, Fault> {
     match method(o, "coordinates")?.as_str() {
         "coordinates" => {
             let c = |k: &str| -> Result<f64, String> {
@@ -389,17 +391,18 @@ fn point_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Point3
             let shape = engine.shape_of(ctx, support(o)?, 0)?;
             resolve_vertex(&shape, sel)
                 .map(|(_, p)| p)
-                .map_err(|e| key_message(e.message(&o.name), "vertex"))
+                .map_err(|e| e.fault(&o.name, Some("vertex")))
         }
         "sketch_point" => sketch_point(ctx, o),
         other => Err(format!(
             "unknown point method `{other}` (expected coordinates, vertex or sketch_point)"
-        )),
+        )
+        .into()),
     }
 }
 
 /// Position of point `point` of sketch `sketch` in the part.
-fn sketch_point(ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, String> {
+fn sketch_point(ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, Fault> {
     let Some(Value::Ref(sk)) = o.props.get("sketch") else {
         return Err("missing `sketch` (a reference to a sketch)".into());
     };
@@ -415,13 +418,21 @@ fn sketch_point(ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, String> {
     let solved: gustave_sketch::Sketch = match ctx.output(*sk, "solved") {
         Some(Value::Json(j)) => serde_json::from_value(j.clone())
             .map_err(|e| format!("sketch `{sk_name}` is unreadable: {e}"))?,
-        _ => return Err(format!("sketch `{sk_name}` has no solution")),
+        _ => return Err(format!("sketch `{sk_name}` has no solution").into()),
     };
     let (_, _, _, p) = crate::sketch_place::solved_points(&solved)
         .into_iter()
         .find(|(i, ..)| *i == id)
         .ok_or_else(|| {
-            format!("needs repair: point P{id} of sketch `{sk_name}` no longer exists")
+            Fault::new(
+                crate::codes::NEEDS_REPAIR,
+                format!("needs repair: point P{id} of sketch `{sk_name}` no longer exists"),
+            )
+            .with("feature", o.name.as_str())
+            .with("key", "point")
+            .with("select", "point")
+            .with("id", format!("P{id}"))
+            .with("sketch", sk_name.as_str())
         })?;
     let frame = match ctx.output(*sk, "frame") {
         Some(Value::Json(j)) => Frame::from_json(j).ok_or("unreadable sketch frame")?,
@@ -468,7 +479,7 @@ impl Feature for DatumFeature {
         self.kind
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, Fault> {
         let mut out = Outputs::new();
         match self.kind {
             PLANE_KIND => {

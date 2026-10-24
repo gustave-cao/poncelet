@@ -35,10 +35,10 @@ fn run(s: &mut Session, op: &str, p: J) -> J {
     res.result
 }
 
-fn fails(s: &mut Session, op: &str, p: J) -> String {
+fn fails(s: &mut Session, op: &str, p: J) -> OpError {
     match exec(s, op, p) {
         Ok(r) => panic!("{op} should fail, got {}", r.result),
-        Err(e) => e.to_string(),
+        Err(e) => e,
     }
 }
 
@@ -292,7 +292,7 @@ fn conflicting_mates_are_refused_and_redundant_ones_reported() {
                "first": {"occurrence": "base1", "face": "Extrude1/start"},
                "second": {"occurrence": "pin1", "face": "Extrude1/start"}}),
     );
-    assert!(e.contains("over-constrained"), "{e}");
+    assert!(e.is(poncelet_core::codes::MATES_OVER_CONSTRAINED), "{e}");
     assert_eq!(s.doc.len(), n, "nothing created");
     // A second coaxial mate on the same axis is redundant (accepted, reported).
     let m = run(
@@ -308,6 +308,7 @@ fn conflicting_mates_are_refused_and_redundant_ones_reported() {
     );
     let st = status(&mut s);
     assert_eq!(st["status"], "over-constrained", "{st}");
+    assert_eq!(st["status_code"], "over_constrained", "{st}");
     let check = run(&mut s, "design.check", json!({}));
     assert_eq!(check["ok"], false);
     assert!(!check["assembly"].as_array().expect("assembly").is_empty());
@@ -319,7 +320,7 @@ fn conflicting_mates_are_refused_and_redundant_ones_reported() {
                "first": {"occurrence": "base1", "face": "Extrude1/end"},
                "second": {"occurrence": "pin1", "face": side}}),
     );
-    assert!(e.contains("needs an axis"), "{e}");
+    assert!(e.to_string().contains("needs an axis"), "{e}");
 }
 
 #[test]
@@ -486,7 +487,7 @@ fn a_pivot_turns_when_dragged_and_fixed_occurrences_do_not_move() {
         "design.occurrence.drag",
         json!({"occurrence": "base1", "grab": [0, 0, 0], "target": [5, 5, 5]}),
     );
-    assert!(e.contains("fixed"), "{e}");
+    assert!(e.to_string().contains("fixed"), "{e}");
     assert_eq!(placement(&s, "base1"), base_before);
     // Moving the fixed base drags the pin along (the mate is solved again).
     run(

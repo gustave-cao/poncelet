@@ -7,6 +7,8 @@
 //! names of the features (`Extrude1/side[2:5]`) survive any dimension change of the
 //! sketch. Problems are reported in words with a location in sketch coordinates.
 
+use crate::codes;
+use gustave_document::Fault;
 use gustave_geom::{Arc2, Circle2, Curve2, Line2};
 use gustave_math::{BBox2, Point2, Point3, Tolerance, Transform3, Vec3};
 use gustave_sketch::{ArcId, CircleId, EntityKind, LineId, Sketch};
@@ -185,8 +187,9 @@ pub struct ProfileSummary {
 pub struct Diagnosis {
     /// Valid profiles (one per outer loop).
     pub profiles: Vec<Profile>,
-    /// Problems, in words (empty when the sketch makes valid profiles).
-    pub issues: Vec<String>,
+    /// Problems (empty when the sketch makes valid profiles): codes `profile.*` of
+    /// [`crate::codes`] with their parameters, and an English message.
+    pub issues: Vec<Fault>,
 }
 
 impl Diagnosis {
@@ -219,7 +222,7 @@ pub fn diagnose(sketch: &Sketch, frame: Transform3) -> Diagnosis {
         Ok(sc) => diagnose_curves(&sc, frame),
         Err(e) => Diagnosis {
             profiles: Vec::new(),
-            issues: vec![e],
+            issues: vec![Fault::new(codes::PROFILE_BAD_ENTITY, e)],
         },
     }
 }
@@ -228,9 +231,10 @@ pub fn diagnose(sketch: &Sketch, frame: Transform3) -> Diagnosis {
 pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
     let mut d = Diagnosis::default();
     if sc.curves.is_empty() {
-        d.issues.push(
-            "the sketch has no profile geometry (only points or construction entities)".into(),
-        );
+        d.issues.push(Fault::new(
+            codes::PROFILE_EMPTY,
+            "the sketch has no profile geometry (only points or construction entities)",
+        ));
         return d;
     }
     let tol = PROFILE_TOLERANCE;
@@ -240,7 +244,7 @@ pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
     }
     if det.loops.is_empty() {
         if d.issues.is_empty() {
-            d.issues.push("no closed loop found in the sketch".into());
+            d.issues.push(no_loop());
         }
         return d;
     }
@@ -272,12 +276,18 @@ pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
     let crossings = crossing_loops(&polys);
     if !crossings.is_empty() {
         for (a, b) in crossings {
-            d.issues.push(format!(
-                "closed contours {} and {} cross or overlap each other; separate them, or \
-                 redraw them as a single contour",
-                loop_label(&loops[a]),
-                loop_label(&loops[b])
-            ));
+            d.issues.push(
+                Fault::new(
+                    codes::PROFILE_CROSSING,
+                    format!(
+                        "closed contours {} and {} cross or overlap each other; separate \
+                         them, or redraw them as a single contour",
+                        loop_label(&loops[a]),
+                        loop_label(&loops[b])
+                    ),
+                )
+                .with("loops", vec![loop_ids(&loops[a]), loop_ids(&loops[b])]),
+            );
         }
         return d;
     }
@@ -315,21 +325,32 @@ pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
             .collect();
         match Profile::new(frame, loops[i].clone(), holes, &tolerance()) {
             Ok(p) => d.profiles.push(p),
-            Err(e) => d.issues.push(format!(
-                "{e} (loop and segment numbers are sketch entity ids)"
+            Err(e) => d.issues.push(Fault::new(
+                codes::PROFILE_INVALID_LOOP,
+                format!("{e} (loop and segment numbers are sketch entity ids)"),
             )),
         }
     }
     d
 }
 
-/// Entity ids of a loop, for messages (`E2, E5, E8, E11`).
-fn loop_label(l: &ProfileLoop) -> String {
+/// Sorted entity ids of a loop.
+fn loop_ids(l: &ProfileLoop) -> Vec<u32> {
     let mut ids: Vec<u32> = l.segments.iter().map(|s| s.tag).collect();
     ids.sort_unstable();
     ids.dedup();
-    let names: Vec<String> = ids.iter().map(|i| format!("E{i}")).collect();
+    ids
+}
+
+/// Entity ids of a loop, for messages (`E2, E5, E8, E11`).
+fn loop_label(l: &ProfileLoop) -> String {
+    let names: Vec<String> = loop_ids(l).iter().map(|i| format!("E{i}")).collect();
     format!("({})", names.join(", "))
+}
+
+/// [`codes::PROFILE_NO_LOOP`] issue.
+fn no_loop() -> Fault {
+    Fault::new(codes::PROFILE_NO_LOOP, "no closed loop found in the sketch")
 }
 
 /// Pairs of distinct loops whose polygons touch, cross or overlap (sorted, each pair
@@ -384,7 +405,7 @@ fn polygons_touch(a: &[Point2], b: &[Point2]) -> bool {
 }
 
 /// Explains why curves belong to no closed loop.
-fn explain_unused(sc: &SketchCurves, unused: &[usize], tol: f64) -> Vec<String> {
+fn explain_unused(sc: &SketchCurves, unused: &[usize], tol: f64) -> Vec<Fault> {
     // End points of every open curve.
     let mut ends: Vec<(Point2, usize)> = Vec::new();
     for (i, c) in sc.curves.iter().enumerate() {
@@ -402,7 +423,14 @@ fn explain_unused(sc: &SketchCurves, unused: &[usize], tol: f64) -> Vec<String> 
         let kind = sc.kinds[i];
         let len = c.length();
         if !len.is_finite() || len <= tol {
-            issues.push(format!("{kind} E{ent} has zero length"));
+            issues.push(
+                Fault::new(
+                    codes::PROFILE_ZERO_LENGTH,
+                    format!("{kind} E{ent} has zero length"),
+                )
+                .with("entity", ent)
+                .with("kind", kind),
+            );
             continue;
         }
         for p in [c.start(), c.end()] {
@@ -416,46 +444,86 @@ fn explain_unused(sc: &SketchCurves, unused: &[usize], tol: f64) -> Vec<String> 
                 .collect();
             if meeting.len() == 1 {
                 reported.push(p);
-                issues.push(format!(
-                    "open loop near {}: the end of {kind} E{ent} is not connected to anything",
-                    fmt_point(p)
-                ));
+                issues.push(
+                    Fault::new(
+                        codes::PROFILE_OPEN,
+                        format!(
+                            "open loop near {}: the end of {kind} E{ent} is not connected to \
+                             anything",
+                            fmt_point(p)
+                        ),
+                    )
+                    .with("at", vec![p.x, p.y])
+                    .with("entity", ent)
+                    .with("kind", kind),
+                );
             } else if meeting.len() > 2 {
                 reported.push(p);
-                let names: Vec<String> = meeting
-                    .iter()
-                    .map(|k| format!("E{}", sc.entities[*k]))
-                    .collect();
-                issues.push(format!(
-                    "branching near {}: {} curve ends meet there ({}); a loop needs exactly two",
-                    fmt_point(p),
-                    meeting.len(),
-                    names.join(", ")
-                ));
+                let ids: Vec<u32> = meeting.iter().map(|k| sc.entities[*k]).collect();
+                let names: Vec<String> = ids.iter().map(|i| format!("E{i}")).collect();
+                issues.push(
+                    Fault::new(
+                        codes::PROFILE_BRANCHING,
+                        format!(
+                            "branching near {}: {} curve ends meet there ({}); a loop needs \
+                             exactly two",
+                            fmt_point(p),
+                            meeting.len(),
+                            names.join(", ")
+                        ),
+                    )
+                    .with("at", vec![p.x, p.y])
+                    .with("entities", ids),
+                );
             }
         }
     }
     if issues.is_empty() {
-        let names: Vec<String> = unused
-            .iter()
-            .map(|i| format!("E{}", sc.entities[*i]))
-            .collect();
-        issues.push(format!(
-            "curves {} do not form a closed loop",
-            names.join(", ")
-        ));
+        let ids: Vec<u32> = unused.iter().map(|i| sc.entities[*i]).collect();
+        let names: Vec<String> = ids.iter().map(|i| format!("E{i}")).collect();
+        issues.push(
+            Fault::new(
+                codes::PROFILE_NOT_CLOSED,
+                format!("curves {} do not form a closed loop", names.join(", ")),
+            )
+            .with("entities", ids),
+        );
     }
     issues
 }
 
-/// Builds the profiles of a solved sketch, or explains in one message why it cannot.
-pub fn build_profiles(sketch: &Sketch, frame: Transform3) -> Result<Vec<Profile>, String> {
+impl Diagnosis {
+    /// The issues as one [`codes::PROFILE_INVALID_REGION`] fault of profile `profile`
+    /// (`issues` parameter: each issue's code, parameters and message), with the
+    /// English message `"{prefix}{issue}; {issue}…"`.
+    pub fn region_fault(&self, profile: &str, prefix: &str) -> Fault {
+        let texts: Vec<&str> = self.issues.iter().map(|f| f.message.as_str()).collect();
+        Fault::new(
+            codes::PROFILE_INVALID_REGION,
+            format!("{prefix}{}", texts.join("; ")),
+        )
+        .with("profile", profile)
+        .with(
+            "issues",
+            serde_json::to_value(&self.issues).unwrap_or_default(),
+        )
+    }
+
+    /// `true` when one of the issues has this code.
+    pub fn has_issue(&self, code: &str) -> bool {
+        self.issues.iter().any(|f| f.is(code))
+    }
+}
+
+/// Builds the profiles of a solved sketch, or explains in one message why it cannot
+/// ([`codes::PROFILE_INVALID_REGION`], or [`codes::PROFILE_NO_LOOP`]).
+pub fn build_profiles(sketch: &Sketch, frame: Transform3) -> Result<Vec<Profile>, Fault> {
     let d = diagnose(sketch, frame);
     if !d.issues.is_empty() {
-        return Err(d.issues.join("; "));
+        return Err(d.region_fault("", ""));
     }
     if d.profiles.is_empty() {
-        return Err("no closed loop found in the sketch".into());
+        return Err(no_loop());
     }
     Ok(d.profiles)
 }
@@ -509,8 +577,26 @@ mod tests {
         s.add_line(a, b).expect("l");
         s.add_line(b, c).expect("l");
         let err = build_profiles(&s, Transform3::IDENTITY).expect_err("open");
-        assert!(err.contains("open loop near (12.0, 4.5) mm"), "{err}");
-        assert!(err.contains("open loop near (0.0, 0.0) mm"), "{err}");
+        assert!(err.is(codes::PROFILE_INVALID_REGION), "{err}");
+        let d = diagnose(&s, Transform3::IDENTITY);
+        let ends: Vec<&serde_json::Value> = d
+            .issues
+            .iter()
+            .filter(|f| f.is(codes::PROFILE_OPEN))
+            .map(|f| &f.params["at"])
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                &serde_json::json!([0.0, 0.0]),
+                &serde_json::json!([12.0, 4.5])
+            ],
+            "{err}"
+        );
+        assert!(
+            err.message.contains("open loop near (12.0, 4.5) mm"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -535,7 +621,7 @@ mod tests {
         let area = profiles[0].area();
         let expected = 200.0 + std::f64::consts::PI * 25.0;
         assert!((area - expected).abs() < 0.05, "{area} vs {expected}");
-        assert!(diagnose(&Sketch::new(), Transform3::IDENTITY).issues[0].contains("no profile"));
+        assert!(diagnose(&Sketch::new(), Transform3::IDENTITY).issues[0].is(codes::PROFILE_EMPTY));
     }
 
     #[test]

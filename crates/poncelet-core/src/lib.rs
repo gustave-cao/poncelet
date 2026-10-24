@@ -33,6 +33,7 @@ pub mod assembly;
 mod body;
 pub mod bodyops;
 mod cache;
+pub mod codes;
 pub mod datum;
 pub mod dressup;
 mod dressup_ops;

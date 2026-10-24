@@ -1,7 +1,8 @@
 //! End-to-end tests of Poncelet through the operation registry.
 
 use gustave_api::{ExecOptions, ExecResult, Session};
-use gustave_document::{Document, Value};
+use gustave_document::{Document, Fault, Value};
+use poncelet_core::codes;
 use serde_json::{Value as J, json};
 use std::f64::consts::PI;
 
@@ -422,7 +423,7 @@ fn export_every_format_and_reread_stl() {
     assert!(bad.is_err());
 }
 
-fn errors_of(res: &ExecResult, name: &str) -> String {
+fn errors_of(res: &ExecResult, name: &str) -> Fault {
     res.errors
         .iter()
         .find(|(n, _)| n == name)
@@ -451,8 +452,19 @@ fn errors_are_reported_on_objects() {
         json!({"profile": "Open", "distance": 5}),
     );
     let msg = errors_of(&res, "Extrude1");
-    assert!(msg.contains("open loop near (12.0, 4.5) mm"), "{msg}");
-    assert!(msg.contains("profile `Open`"), "{msg}");
+    assert!(msg.is(codes::PROFILE_INVALID_REGION), "{msg}");
+    assert_eq!(msg.param_str("profile"), Some("Open"), "{msg}");
+    let issues = msg.params["issues"].as_array().expect("issues");
+    assert!(
+        issues
+            .iter()
+            .any(|i| i["code"] == codes::PROFILE_OPEN && i["params"]["at"] == json!([12.0, 4.5])),
+        "{msg:?}"
+    );
+    assert!(
+        msg.message.contains("open loop near (12.0, 4.5) mm"),
+        "{msg}"
+    );
     let pc = exec(&mut s, "design.profile.check", json!({"sketch": "Open"})).result;
     assert_eq!(pc["ok"], false);
     assert!(
@@ -487,7 +499,8 @@ fn errors_are_reported_on_objects() {
         json!({"sketch": "S", "constraint": {"Horizontal": {"line": bottom}}}),
     );
     let msg = errors_of(&res, "Extrude1");
-    assert!(msg.contains("profile `S` is over-constrained"), "{msg}");
+    assert!(msg.is(codes::PROFILE_OVER_CONSTRAINED), "{msg}");
+    assert_eq!(msg.param_str("profile"), Some("S"), "{msg}");
     run(&mut s, "core.history.undo", json!({}));
     // A line both horizontal and vertical is refused outright (R-015).
     let e = poncelet_core::registry()
@@ -507,12 +520,12 @@ fn errors_are_reported_on_objects() {
         json!({"sketch": "S", "constraint": {"Parallel": {"a": bottom, "b": right}}}),
     );
     assert!(
-        errors_of(&res, "S").contains("over-constrained"),
+        errors_of(&res, "S").is(gustave_document::codes::SKETCH_OVER_CONSTRAINED),
         "{:?}",
         res.errors
     );
     assert!(
-        errors_of(&res, "Extrude1").contains("`S`"),
+        errors_of(&res, "Extrude1").message.contains("`S`"),
         "{:?}",
         res.errors
     );
@@ -534,7 +547,9 @@ fn errors_are_reported_on_objects() {
     );
     let msg = errors_of(&res, "Extrude1");
     assert!(
-        msg.contains("must be a length") && msg.contains("10 deg") && msg.contains("angle"),
+        msg.message.contains("must be a length")
+            && msg.message.contains("10 deg")
+            && msg.message.contains("angle"),
         "{msg}"
     );
     // Fixing it clears the error.

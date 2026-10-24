@@ -5,8 +5,7 @@ use crate::body::{find_body, last_body_tip};
 use crate::cache::BuiltShape;
 use crate::dressup::{
     CHAMFER_KIND, EdgeSelection, FILLET_KIND, LostReference, SelectKind, SelectionError,
-    SelectionStatus, is_dressup_kind, is_repair_message, lost_references, selections_of,
-    shape_edges,
+    SelectionStatus, is_dressup_kind, is_needs_repair, lost_references, selections_of, shape_edges,
 };
 use crate::ops::{expr_value, fail, new_name, recompute, shape};
 use crate::placement::selections_at;
@@ -162,6 +161,9 @@ pub struct FeatureRepair {
     /// Error message, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Stable code of the error (ADR-0021), with `message`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// How each stored reference resolves now.
     pub resolved: Vec<SelectionStatus>,
     /// References that need repair, with ranked candidates.
@@ -230,17 +232,19 @@ pub fn repair_list(s: &mut Session, feature: Option<&str>) -> Result<RepairList,
         }
         let designations = if o.kind == crate::thread_feature::THREAD_KIND {
             message
-                .as_deref()
+                .as_ref()
                 .map(crate::thread_feature::designation_candidates)
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
+        let (message, code) = split(message);
         out.push(FeatureRepair {
             feature: o.name.clone(),
             kind: o.kind.clone(),
             state,
             message,
+            code,
             resolved,
             lost,
             designations,
@@ -290,6 +294,9 @@ struct RepairResult {
     /// Message when not `ok`.
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    /// Stable code of the error (ADR-0021), with `message`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
 }
 
 /// Tip of the target body of a new dress-up feature.
@@ -360,32 +367,39 @@ fn live_support(s: &Session, support: ObjectId) -> ObjectId {
 }
 
 /// Why `design.remove` disabled a feature (`None` when it is not disabled that way).
-fn disabled_reason(o: &Object) -> Option<&str> {
-    match o.props.get(crate::rebuild::DISABLED_REASON) {
-        Some(Value::Text(t)) if o.suppressed => Some(t),
-        _ => None,
-    }
+fn disabled_reason(o: &Object) -> Option<gustave_document::Fault> {
+    crate::rebuild::disabled_fault(o)
 }
 
-fn state_of(s: &Session, id: ObjectId) -> (String, Option<String>) {
+/// State of a feature (`ok`, `needs repair`, `disabled`, `error`, `blocked`, `rolled
+/// back`, `dirty`) with its fault, decided on the fault's code (ADR-0021).
+fn state_of(s: &Session, id: ObjectId) -> (String, Option<gustave_document::Fault>) {
     if let Some(r) = s.doc.get(id).and_then(disabled_reason) {
         // Désactivée par une suppression : « à réparer » si une référence est perdue.
-        let state = if is_repair_message(r) {
+        let state = if is_needs_repair(&r) {
             "needs repair"
         } else {
             "disabled"
         };
-        return (state.into(), Some(r.to_string()));
+        return (state.into(), Some(r));
     }
     if s.doc.is_rolled_back(id) {
         return ("rolled back".into(), None);
     }
     match s.doc.state(id) {
         ObjectState::Ok => ("ok".into(), None),
-        ObjectState::Error(m) if is_repair_message(&m) => ("needs repair".into(), Some(m)),
+        ObjectState::Error(m) if is_needs_repair(&m) => ("needs repair".into(), Some(m)),
         ObjectState::Error(m) => ("error".into(), Some(m)),
         ObjectState::Blocked(m) => ("blocked".into(), Some(m)),
         ObjectState::Dirty => ("dirty".into(), None),
+    }
+}
+
+/// `(message, code)` of an optional fault, for the result structures.
+fn split(f: Option<gustave_document::Fault>) -> (Option<String>, Option<String>) {
+    match f {
+        Some(f) => (Some(f.message), Some(f.code)),
+        None => (None, None),
     }
 }
 
@@ -680,7 +694,11 @@ pub(crate) fn register(r: &mut Registry) {
                 reenable.extend(
                     s.doc
                         .objects()
-                        .filter(|x| disabled_reason(x) == Some(because.as_str()))
+                        .filter(|x| {
+                            disabled_reason(x).is_some_and(|f| {
+                                f.is(&because.code) && f.params.get("input") == because.params.get("input")
+                            })
+                        })
                         .map(|x| x.id),
                 );
             }
@@ -690,16 +708,19 @@ pub(crate) fn register(r: &mut Registry) {
                     for x in &reenable {
                         t.set_suppressed(*x, false)?;
                         t.set(*x, crate::rebuild::DISABLED_REASON, None)?;
+                        t.set(*x, crate::rebuild::DISABLED_FAULT, None)?;
                     }
                     Ok::<_, gustave_document::DocError>(())
                 })?;
             recompute(s);
             let (state, message) = state_of(s, id);
+            let (message, code) = split(message);
             Ok(RepairResult {
                 feature: p.feature.clone(),
                 references: sels,
                 state,
                 message,
+                code,
             })
         },
     ));
@@ -763,11 +784,13 @@ fn repair_mate(s: &mut Session, o: &Object, p: &RepairParams) -> Result<RepairRe
         Ok::<_, OpError>(())
     })?;
     let (state, message) = state_of(s, id);
+    let (message, code) = split(message);
     Ok(RepairResult {
         feature: o.name.clone(),
         references: vec![sel],
         state,
         message,
+        code,
     })
 }
 

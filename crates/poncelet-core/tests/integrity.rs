@@ -2,17 +2,16 @@
 //! valid result. Each test reproduces a finding of the review (R-xxx).
 
 use gustave_api::{ExecOptions, ExecResult, Session};
-use gustave_document::{Document, ObjectState, Value};
+use gustave_document::{Document, Fault, ObjectState, Value};
+use poncelet_core::codes;
 use serde_json::{Value as J, json};
 
 fn session() -> Session {
     poncelet_core::session(Document::new("test"), "test")
 }
 
-fn exec(s: &mut Session, op: &str, p: J) -> Result<ExecResult, String> {
-    poncelet_core::registry()
-        .execute(s, op, p, ExecOptions::default())
-        .map_err(|e| e.to_string())
+fn exec(s: &mut Session, op: &str, p: J) -> Result<ExecResult, gustave_api::OpError> {
+    poncelet_core::registry().execute(s, op, p, ExecOptions::default())
 }
 
 fn run(s: &mut Session, op: &str, p: J) -> J {
@@ -31,7 +30,7 @@ fn state(s: &Session, name: &str) -> ObjectState {
     s.doc.state(o.id).clone()
 }
 
-fn error_of(s: &Session, name: &str) -> String {
+fn error_of(s: &Session, name: &str) -> Fault {
     match state(s, name) {
         ObjectState::Error(m) => m,
         other => panic!("{name} should be in error, got {other:?}"),
@@ -109,15 +108,26 @@ fn overlapping_contours_are_refused() {
     rect(&mut s, "S", [20.0, 20.0], "40 mm", "40 mm");
     let check = run(&mut s, "design.profile.check", json!({"sketch": "S"}));
     assert_eq!(check["ok"], false, "{check}");
-    let issues = check.to_string();
-    assert!(issues.contains("cross"), "{issues}");
+    let issues = check["issues"].as_array().expect("issues");
+    assert!(
+        issues.iter().any(|i| i["code"] == codes::PROFILE_CROSSING),
+        "{check}"
+    );
     run_any(
         &mut s,
         "design.extrude",
         json!({"profile": "S", "distance": "10 mm"}),
     );
     let m = error_of(&s, "Extrude1");
-    assert!(m.contains("cross"), "{m}");
+    assert!(m.is(codes::PROFILE_INVALID_REGION), "{m}");
+    assert!(
+        m.params["issues"]
+            .as_array()
+            .expect("issues")
+            .iter()
+            .any(|i| i["code"] == codes::PROFILE_CROSSING),
+        "{m:?}"
+    );
     // Disjoint and nested contours are still accepted.
     let mut s = session();
     rect(&mut s, "S", [0.0, 0.0], "10 mm", "10 mm");
@@ -238,7 +248,7 @@ fn oversized_fillet_is_an_error() {
             json!({"object": "Fillet1", "key": "radius", "value": r}),
         );
         let m = error_of(&s, "Fillet1");
-        assert!(m.contains("radius"), "{r}: {m}");
+        assert!(m.message.contains("radius"), "{r}: {m}");
     }
     run_any(
         &mut s,
@@ -246,7 +256,8 @@ fn oversized_fillet_is_an_error() {
         json!({"object": "Fillet1", "key": "radius", "value": "-2 mm"}),
     );
     let m = error_of(&s, "Fillet1");
-    assert!(m.contains("positive"), "{m}");
+    assert!(m.is(codes::NOT_POSITIVE), "{m}");
+    assert_eq!(m.param_str("key"), Some("radius"), "{m}");
     run(
         &mut s,
         "core.property.set",
@@ -281,7 +292,7 @@ fn cut_from_a_face_goes_into_the_material_and_no_op_cuts_are_errors() {
         json!({"object": "Extrude2", "key": "direction", "value": "normal"}),
     );
     let m = error_of(&s, "Extrude2");
-    assert!(m.contains("no effect"), "{m}");
+    assert!(m.is(codes::NO_EFFECT), "{m}");
     // Hole outside the face: error.
     let mut s = session();
     block(&mut s);
@@ -291,10 +302,10 @@ fn cut_from_a_face_goes_into_the_material_and_no_op_cuts_are_errors() {
         json!({"face": "Extrude1/end", "positions": [[70, 20]], "diameter": "8 mm", "depth": "10 mm"}),
     );
     let m = match r {
-        Err(e) => e,
+        Err(e) => e.fault(),
         Ok(_) => error_of(&s, "Hole1"),
     };
-    assert!(m.contains("no effect"), "{m}");
+    assert!(m.is(codes::NO_EFFECT), "{m}");
 }
 
 // R-010 — un nombre sans unité dans un champ d'angle est en degrés.

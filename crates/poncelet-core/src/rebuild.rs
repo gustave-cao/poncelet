@@ -33,7 +33,7 @@
 //! seulement reçoivent la valeur, ils ne sont pas supprimés).
 
 use crate::bodyops::HOLE_KIND;
-use crate::dressup::is_repair_message;
+use crate::codes;
 use crate::dressup_ops::{auto_repair, reference_keys};
 use crate::feature::{
     EXTRUDE_KIND, Operation, REVOLVE_KIND, SKETCH_KIND, chain_target, is_design_kind, operation_of,
@@ -43,7 +43,7 @@ use crate::placement::POINT_KIND;
 use crate::sketch_place::{PointRule, rule_points};
 use gustave_api::{OpError, Registry, Risk, Session, TypedOp};
 use gustave_document::{
-    Document, EvalContext, ObjectId, ObjectState, Transaction, Value, inline_references,
+    Document, EvalContext, Fault, ObjectId, ObjectState, Transaction, Value, inline_references,
 };
 use gustave_sketch::{EntityId, Sketch};
 use schemars::JsonSchema;
@@ -51,9 +51,49 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Property telling why `design.remove` disabled a feature (text; meaningful while the
-/// feature is suppressed).
+/// Property telling why `design.remove` disabled a feature (English text; meaningful
+/// while the feature is suppressed). Its structured form is [`DISABLED_FAULT`].
 pub const DISABLED_REASON: &str = "disabled_reason";
+
+/// Property holding the [`Fault`] (code, parameters, message) of a feature disabled by
+/// `design.remove` (json; ADR-0021). Read it with [`disabled_fault`].
+pub const DISABLED_FAULT: &str = "disabled_fault";
+
+/// Why `design.remove` disabled `o` (`None` when it is not disabled that way): the
+/// stored [`DISABLED_FAULT`], or, for documents written before it existed, the
+/// [`DISABLED_REASON`] text classified once for compatibility.
+pub fn disabled_fault(o: &gustave_document::Object) -> Option<Fault> {
+    if !o.suppressed {
+        return None;
+    }
+    if let Some(Value::Json(j)) = o.props.get(DISABLED_FAULT)
+        && let Ok(f) = serde_json::from_value::<Fault>(j.clone())
+    {
+        return Some(f);
+    }
+    match o.props.get(DISABLED_REASON) {
+        Some(Value::Text(t)) => Some(legacy_disabled_fault(t)),
+        _ => None,
+    }
+}
+
+/// Compatibility only (documents written before [`DISABLED_FAULT`]): the code of an old
+/// `disabled_reason` text. The only place where an English text is read, and only to
+/// open older files (ADR-0021).
+fn legacy_disabled_fault(text: &str) -> Fault {
+    // compat: textes anglais des versions antérieures à l'ADR-0021.
+    if text.starts_with("needs repair:") {
+        return Fault::new(codes::NEEDS_REPAIR, text);
+    }
+    // compat: textes anglais des versions antérieures à l'ADR-0021.
+    let input = text
+        .strip_prefix("it uses `")
+        .and_then(|r| r.strip_suffix("`, which is disabled"));
+    match input {
+        Some(n) => uses_disabled(n),
+        None => Fault::generic(text),
+    }
+}
 
 /// What happens to an object when another one is deleted (most severe last).
 #[derive(
@@ -192,10 +232,23 @@ struct Outcomes {
     by_id: Vec<(ObjectId, Outcome, String)>,
 }
 
-/// `disabled_reason` of a feature disabled only because it uses `name` (design.repair
-/// re-enables it with `name`).
-pub(crate) fn uses_disabled(name: &str) -> String {
-    format!("it uses `{name}`, which is disabled")
+/// Why a feature is disabled only because it uses `name` (design.repair re-enables it
+/// with `name`): [`codes::INPUT_DISABLED`], parameter `input`.
+pub(crate) fn uses_disabled(name: &str) -> Fault {
+    Fault::new(
+        codes::INPUT_DISABLED,
+        format!("it uses `{name}`, which is disabled"),
+    )
+    .with("input", name)
+}
+
+/// Outcome of a feature disabled with `fault`: to repair when a reference is lost.
+fn disabled_outcome(fault: &Fault) -> Outcome {
+    if fault.is(codes::NEEDS_REPAIR) {
+        Outcome::ToRepair
+    } else {
+        Outcome::Disabled
+    }
 }
 
 fn text(v: Option<&Value>) -> Option<&str> {
@@ -211,9 +264,18 @@ fn promotable(o: &gustave_document::Object) -> bool {
         && matches!(operation_of(o), Ok(Operation::Join | Operation::New))
 }
 
-fn disable(t: &mut Transaction<'_>, id: ObjectId, reason: &str) -> Result<(), OpError> {
+fn disable(t: &mut Transaction<'_>, id: ObjectId, reason: &Fault) -> Result<(), OpError> {
     t.set_suppressed(id, true)?;
-    t.set(id, DISABLED_REASON, Some(Value::Text(reason.to_string())))?;
+    t.set(
+        id,
+        DISABLED_REASON,
+        Some(Value::Text(reason.message.clone())),
+    )?;
+    t.set(
+        id,
+        DISABLED_FAULT,
+        Some(Value::Json(serde_json::to_value(reason).map_err(fail)?)),
+    )?;
     Ok(())
 }
 
@@ -299,15 +361,15 @@ fn dependants_closure(doc: &Document, seeds: &[ObjectId]) -> Vec<ObjectId> {
 /// One change decided by the reconstruction loop.
 enum Fix {
     Set(Vec<(String, Option<Value>)>, Outcome, String),
-    Disable(Outcome, String),
+    Disable(Outcome, Fault),
 }
 
 /// What to do with a feature in error after the deletion.
-fn decide(s: &mut Session, o: &gustave_document::Object, message: &str) -> Result<Fix, OpError> {
+fn decide(s: &mut Session, o: &gustave_document::Object, fault: &Fault) -> Result<Fix, OpError> {
     let closed = text(o.props.get("contours")) == Some("closed");
     if (o.kind == EXTRUDE_KIND || o.kind == REVOLVE_KIND)
         && !closed
-        && message.contains("is not a valid region")
+        && fault.is(codes::PROFILE_INVALID_REGION)
     {
         let sk = match o.props.get("profile") {
             Some(Value::Ref(id)) => s.doc.get(*id).map(|x| x.name.clone()).unwrap_or_default(),
@@ -319,7 +381,7 @@ fn decide(s: &mut Session, o: &gustave_document::Object, message: &str) -> Resul
             format!("keeps the closed contours of `{sk}`; its open curves are ignored"),
         ));
     }
-    if message.contains("is disabled and starts its body") {
+    if fault.is(codes::BASE_DISABLED) {
         if promotable(o) {
             return Ok(Fix::Set(
                 vec![
@@ -332,7 +394,7 @@ fn decide(s: &mut Session, o: &gustave_document::Object, message: &str) -> Resul
         }
         return Ok(Fix::Disable(
             Outcome::Disabled,
-            "the body it modifies no longer exists".into(),
+            Fault::new(codes::BODY_GONE, "the body it modifies no longer exists"),
         ));
     }
     if !reference_keys(o).is_empty() {
@@ -378,12 +440,7 @@ fn decide(s: &mut Session, o: &gustave_document::Object, message: &str) -> Resul
     if let Some(n) = disabled_input {
         return Ok(Fix::Disable(Outcome::Disabled, uses_disabled(&n)));
     }
-    let outcome = if is_repair_message(message) {
-        Outcome::ToRepair
-    } else {
-        Outcome::Disabled
-    };
-    Ok(Fix::Disable(outcome, message.to_string()))
+    Ok(Fix::Disable(disabled_outcome(fault), fault.clone()))
 }
 
 /// Applies a removal in `rebuild` mode to the document of `s` (several transactions:
@@ -435,7 +492,7 @@ fn remove_in_place(
 
     let mut edits: Vec<(ObjectId, String, Option<Value>)> = Vec::new();
     let mut inputs: Vec<(ObjectId, Vec<ObjectId>)> = Vec::new();
-    let mut to_disable: Vec<(ObjectId, Outcome, String)> = Vec::new();
+    let mut to_disable: Vec<(ObjectId, Outcome, Fault)> = Vec::new();
 
     // 1. Références directes.
     let prev_live = |x: ObjectId| -> Option<ObjectId> {
@@ -487,7 +544,12 @@ fn remove_in_place(
                             to_disable.push((
                                 *u,
                                 Outcome::Disabled,
-                                format!("the body it modified was deleted with `{xname}`"),
+                                Fault::new(
+                                    codes::INPUT_DELETED,
+                                    format!("the body it modified was deleted with `{xname}`"),
+                                )
+                                .with("key", k.as_str())
+                                .with("input", xname.as_str()),
                             ));
                         }
                     } else {
@@ -495,7 +557,12 @@ fn remove_in_place(
                         to_disable.push((
                             *u,
                             Outcome::Disabled,
-                            format!("its `{k}` (`{xname}`) was deleted"),
+                            Fault::new(
+                                codes::INPUT_DELETED,
+                                format!("its `{k}` (`{xname}`) was deleted"),
+                            )
+                            .with("key", k.as_str())
+                            .with("input", xname.as_str()),
                         ));
                     }
                 }
@@ -538,7 +605,11 @@ fn remove_in_place(
                             to_disable.push((
                                 *u,
                                 Outcome::Disabled,
-                                format!("every element of its `{k}` was deleted"),
+                                Fault::new(
+                                    codes::INPUT_DELETED,
+                                    format!("every element of its `{k}` was deleted"),
+                                )
+                                .with("key", k.as_str()),
                             ));
                         }
                     }
@@ -561,7 +632,7 @@ fn remove_in_place(
     // Expressions : la valeur actuelle remplace la référence.
     let mut exprs: BTreeMap<(usize, String), (ObjectId, String)> = BTreeMap::new();
     let mut inline = |rec: &mut Recorder,
-                      to_disable: &mut Vec<(ObjectId, Outcome, String)>,
+                      to_disable: &mut Vec<(ObjectId, Outcome, Fault)>,
                       name: &str,
                       only: Option<&str>| {
         for use_ in before.expression_uses(name) {
@@ -601,7 +672,12 @@ fn remove_in_place(
                     to_disable.push((
                         use_.object,
                         Outcome::Disabled,
-                        format!("its `{}` used `{what}`, whose value is unknown", use_.key),
+                        Fault::new(
+                            codes::INPUT_DELETED,
+                            format!("its `{}` used `{what}`, whose value is unknown", use_.key),
+                        )
+                        .with("key", use_.key.as_str())
+                        .with("input", what.as_str()),
                     ));
                     slot.1.clear();
                 }
@@ -688,7 +764,12 @@ fn remove_in_place(
                         to_disable.push((
                             u,
                             Outcome::Disabled,
-                            format!("every point it used was deleted from `{skname}`"),
+                            Fault::new(
+                                codes::INPUT_DELETED,
+                                format!("every point it used was deleted from `{skname}`"),
+                            )
+                            .with("key", "sketch_points")
+                            .with("input", skname.as_str()),
                         ));
                     } else {
                         edits.push((u, "sketch_points".into(), Some(Value::List(kept))));
@@ -728,7 +809,12 @@ fn remove_in_place(
                 to_disable.push((
                     u,
                     Outcome::Disabled,
-                    format!("point P{i} was deleted from `{skname}`"),
+                    Fault::new(
+                        codes::INPUT_DELETED,
+                        format!("point P{i} was deleted from `{skname}`"),
+                    )
+                    .with("key", "point")
+                    .with("input", skname.as_str()),
                 ));
             }
         }
@@ -764,7 +850,7 @@ fn remove_in_place(
         Ok::<_, OpError>(())
     })?;
     for (id, outcome, reason) in to_disable {
-        rec.note(id, outcome, reason);
+        rec.note(id, outcome, reason.message);
     }
 
     // 3. Reconstruction.
@@ -783,14 +869,7 @@ fn remove_in_place(
         let n = attempts.entry(o.id).or_default();
         *n += 1;
         let fix = if *n > 3 {
-            Fix::Disable(
-                if is_repair_message(&m) {
-                    Outcome::ToRepair
-                } else {
-                    Outcome::Disabled
-                },
-                m.clone(),
-            )
+            Fix::Disable(disabled_outcome(&m), m.clone())
         } else {
             decide(s, &o, &m)?
         };
@@ -808,13 +887,13 @@ fn remove_in_place(
             Fix::Disable(outcome, reason) => {
                 s.doc
                     .transact(label.clone(), origin.clone(), |t| disable(t, id, &reason))?;
-                rec.note(id, outcome, reason);
+                rec.note(id, outcome, reason.message);
             }
         }
     }
     // Ce qui reste en erreur ou bloqué est désactivé : le reste de l'arbre tient.
     recompute(s);
-    let stuck: Vec<(ObjectId, String)> = s
+    let stuck: Vec<(ObjectId, Fault)> = s
         .doc
         .objects()
         .filter(|o| healthy.contains(&o.id) && !o.suppressed && !s.doc.is_rolled_back(o.id))
@@ -831,12 +910,7 @@ fn remove_in_place(
             Ok::<_, OpError>(())
         })?;
         for (id, m) in stuck {
-            let outcome = if is_repair_message(&m) {
-                Outcome::ToRepair
-            } else {
-                Outcome::Disabled
-            };
-            rec.note(id, outcome, m);
+            rec.note(id, disabled_outcome(&m), m.message);
         }
         recompute(s);
     }

@@ -119,11 +119,17 @@ fn solve_and_write(
                     .map(|o| format!("`{}` (residual {r:.4} mm)", o.name))
             })
             .collect();
-        return Err(fail(format!(
-            "over-constrained: the mates cannot all be satisfied — {}; change the offset or \
-             the references, or delete one of them",
-            names.join(", ")
-        )));
+        return Err(OpError::Failed(
+            gustave_document::Fault::new(
+                crate::codes::MATES_OVER_CONSTRAINED,
+                format!(
+                    "over-constrained: the mates cannot all be satisfied — {}; change the \
+                     offset or the references, or delete one of them",
+                    names.join(", ")
+                ),
+            )
+            .with("mates", names),
+        ));
     }
     let moved_names = sol
         .moved
@@ -649,7 +655,7 @@ pub(crate) fn register(r: &mut Registry) {
                 }
                 let sel = capture_entity(data, side.face.as_deref(), side.datum.as_deref())
                     .map_err(fail)?;
-                let e = resolve_entity(data, &sel, 0).map_err(|e| fail(e.message("mate")))?;
+                let e = resolve_entity(data, &sel, 0).map_err(|e| fail(e.fault("mate", None)))?;
                 check_compatible(kind, &e.primitive, &e.name).map_err(fail)?;
                 prims.push(e.primitive);
                 sels.push(Some(sel));
@@ -1102,7 +1108,7 @@ pub(crate) fn register(r: &mut Registry) {
                 .objects()
                 .filter(|o| o.kind == MATE_KIND)
                 .filter(|o| {
-                    matches!(s.doc.state(o.id), ObjectState::Error(m) if crate::dressup::is_repair_message(&m))
+                    matches!(s.doc.state(o.id), ObjectState::Error(m) if crate::dressup::is_needs_repair(&m))
                 })
                 .map(|o| o.name.clone())
                 .collect();

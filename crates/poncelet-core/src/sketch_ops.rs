@@ -93,6 +93,9 @@ pub struct SupportInfo {
     /// Why not (or the "needs repair" message of a sketch whose face was lost).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Stable code of `message` (ADR-0021; `feature.needs_repair` for a lost face).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// `base_plane`, `construction_plane`, `face`, `feature` (a sketch without support
     /// placed by the feature using it) or `default` (`XY`).
     pub kind: String,
@@ -114,10 +117,16 @@ pub struct SupportInfo {
 }
 
 impl SupportInfo {
-    fn invalid(kind: &str, support: Option<String>, message: String) -> Self {
+    fn invalid(
+        kind: &str,
+        support: Option<String>,
+        why: impl Into<gustave_document::Fault>,
+    ) -> Self {
+        let why = why.into();
         Self {
             valid: false,
-            message: Some(message),
+            message: Some(why.message),
+            code: Some(why.code),
             kind: kind.into(),
             support,
             body: None,
@@ -131,6 +140,7 @@ impl SupportInfo {
         Self {
             valid: true,
             message: None,
+            code: None,
             kind: kind.into(),
             support,
             body,
@@ -249,7 +259,7 @@ fn dependants_of(doc: &gustave_document::Document, id: ObjectId) -> Vec<ObjectId
 /// Support of a sketch object after recompute.
 fn sketch_support(s: &Session, id: ObjectId) -> SupportInfo {
     let Some(o) = s.doc.get(id) else {
-        return SupportInfo::invalid("default", None, "the sketch no longer exists".into());
+        return SupportInfo::invalid("default", None, "the sketch no longer exists");
     };
     let name = |r: ObjectId| s.doc.get(r).map(|x| x.name.clone());
     let (kind, support, body) = match (o.props.get("face"), o.props.get("plane")) {
@@ -288,7 +298,7 @@ fn sketch_support(s: &Session, id: ObjectId) -> SupportInfo {
         }
         _ => match crate::placement::sketch_frame(&s.doc, id) {
             Some(f) => SupportInfo::with_frame(kind, support, body, f),
-            None => SupportInfo::invalid(kind, support, "the sketch has no frame yet".into()),
+            None => SupportInfo::invalid(kind, support, "the sketch has no frame yet"),
         },
     }
 }

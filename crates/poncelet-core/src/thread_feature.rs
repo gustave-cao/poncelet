@@ -46,7 +46,7 @@ use crate::feature::{
     Engine, Evaluated, Operation, bool_prop, kernel_error, material_of, quantity_prop,
     target_input, text_prop,
 };
-use crate::placement::{face_frame, key_message, resolve_faces, selections_at};
+use crate::placement::{face_frame, resolve_faces, selections_at};
 use crate::threads::check::{FaceMeasure, accepted_diameters, candidates, check_thread};
 use crate::threads::geometry::{ProfileMode, extra_half_width, groove};
 use crate::threads::suggest::{FaceSizing, SizingAction, sizing_for};
@@ -54,6 +54,7 @@ use crate::threads::{
     CustomInput, Family, Hand, Representation, Thread, ThreadKind, ThreadSpec, custom_spec,
     fmt_num, lookup, parse_designation,
 };
+use gustave_document::Fault;
 use gustave_document::{EvalContext, Object, Value};
 use gustave_geom::{Curve2, Line2};
 use gustave_math::{Point2, Tolerance};
@@ -129,22 +130,27 @@ pub fn suggest_for_face(
     crate::threads::suggest::suggest(d, g.internal, 2.0 * g.k.abs(), family, face_tolerance(d))
 }
 
-/// Candidate designations quoted by the "needs repair" message of a thread whose size
-/// no longer fits its face (` — candidates: M12x1.75, M12x1.5; change …`), best first;
-/// empty for any other message. The quick fix sets one of them as `designation`.
+/// Candidate designations of a thread whose size no longer fits its face (the
+/// [`crate::codes::NEEDS_REPAIR`] fault with `select` = `thread`), best first; empty for
+/// any other fault. The quick fix sets one of them as `designation`.
 ///
-/// Conception (français) : le message est produit par cette même crate
-/// ([`Engine::evaluate_thread`]) ; ce lecteur et son test fixent le format.
-pub fn designation_candidates(message: &str) -> Vec<String> {
-    let Some(rest) = message.split(" — candidates: ").nth(1) else {
+/// Conception (français) : lu dans les paramètres du défaut, jamais dans son message
+/// (ADR-0021).
+pub fn designation_candidates(fault: &Fault) -> Vec<String> {
+    if !fault.is(crate::codes::NEEDS_REPAIR) || fault.param_str("select") != Some("thread") {
         return Vec::new();
-    };
-    let list = rest.split("; ").next().unwrap_or_default();
-    list.split(", ")
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-        .map(String::from)
-        .collect()
+    }
+    fault
+        .params
+        .get("candidates")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Eigenvector of the smallest eigenvalue of a symmetric 3×3 matrix (Jacobi), and the
@@ -578,7 +584,7 @@ impl Engine {
         base: &BuiltShape,
         target: gustave_document::ObjectId,
         depth: usize,
-    ) -> Result<(Plan, FaceGeom), String> {
+    ) -> Result<(Plan, FaceGeom), Fault> {
         let (mut spec, mut class, hand, starts) = thread_spec(ctx, o)?;
         let sels = selections_at(o, "face")?;
         let sel = match sels.as_slice() {
@@ -587,7 +593,7 @@ impl Engine {
             _ => return Err("`face` must name exactly one face".into()),
         };
         let face_ids = resolve_faces(base, std::slice::from_ref(sel))
-            .map_err(|e| key_message(e.message(&o.name), "face"))?
+            .map_err(|e| e.fault(&o.name, Some("face")))?
             .into_iter()
             .next()
             .unwrap_or_default();
@@ -610,9 +616,7 @@ impl Engine {
                 false
             }
             Some(other) => {
-                return Err(format!(
-                    "unknown kind `{other}` (auto, internal or external)"
-                ));
+                return Err(format!("unknown kind `{other}` (auto, internal or external)").into());
             }
         };
         if internal && spec.family == Family::R {
@@ -638,7 +642,8 @@ impl Engine {
                     (Family::Rc | Family::Rp, false) => "R",
                     _ => "another family",
                 }
-            ));
+            )
+            .into());
         }
         // Extrémité de départ : la plus libre.
         let len = g.s_max - g.s_min;
@@ -703,7 +708,8 @@ impl Engine {
             other => {
                 return Err(format!(
                     "unknown thread extent `{other}` (full, length, up_to or taper_useful)"
-                ));
+                )
+                .into());
             }
         };
         if length <= 1e-6 {
@@ -716,7 +722,8 @@ impl Engine {
                 fmt_num(length),
                 fmt_num(offset),
                 fmt_num(len)
-            ));
+            )
+            .into());
         }
         if runout > length {
             return Err("`runout` exceeds the thread length".into());
@@ -728,9 +735,9 @@ impl Engine {
             None | Some("") | Some("cosmetic") => Representation::Cosmetic,
             Some("modeled") | Some("modelled") | Some("model") => Representation::Modeled,
             Some(other) => {
-                return Err(format!(
-                    "unknown representation `{other}` (cosmetic or modeled)"
-                ));
+                return Err(
+                    format!("unknown representation `{other}` (cosmetic or modeled)").into(),
+                );
             }
         };
         let mode = ProfileMode::parse(&text_prop(o, "profile")?.unwrap_or_default())?;
@@ -773,7 +780,7 @@ impl Engine {
         ctx: &EvalContext<'_>,
         o: &Object,
         depth: usize,
-    ) -> Result<Evaluated, String> {
+    ) -> Result<Evaluated, Fault> {
         if !matches!(o.props.get("target"), Some(Value::Ref(_))) {
             return Err("a thread needs a `target` body".into());
         }
@@ -808,12 +815,14 @@ impl Engine {
                         format!("1:{:.1}", 1.0 / face_taper)
                     }
                 )
+                .into()
             } else {
                 format!(
                     "{} is a parallel thread: the face is conical (1:{:.1})",
                     spec.row_name(),
                     1.0 / face_taper
                 )
+                .into()
             });
         }
         if needs_taper && taper_ok {
@@ -827,7 +836,8 @@ impl Engine {
                     spec.row_name(),
                     if internal { "internal" } else { "external" },
                     if internal { "narrow" } else { "widen" }
-                ));
+                )
+                .into());
             }
         }
         // Plan de jauge (le long du filet, depuis son départ).
@@ -897,24 +907,33 @@ impl Engine {
                     .take(4)
                     .map(|s| s.row_name())
                     .collect();
-                return Err(format!(
-                    "needs repair: thread {} does not fit face Ø{} mm (expected {}){}; change \
-                     the `designation` (or `size`) of `{}`{}",
-                    spec.row_name(),
-                    fmt_num(crate::threads::family::round_to(d_face, 3)),
-                    zones.join(" or "),
-                    if c.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" — candidates: {}", c.join(", "))
-                    },
-                    o.name,
-                    if spec.taper.is_some() {
-                        ""
-                    } else {
-                        ", or set `sizing` to bring the face to the size of the thread"
-                    }
-                ));
+                let face_mm = crate::threads::family::round_to(d_face, 3);
+                return Err(Fault::new(
+                    crate::codes::NEEDS_REPAIR,
+                    format!(
+                        "needs repair: thread {} does not fit face Ø{} mm (expected {}){}; \
+                         change the `designation` (or `size`) of `{}`{}",
+                        spec.row_name(),
+                        fmt_num(face_mm),
+                        zones.join(" or "),
+                        if c.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" — candidates: {}", c.join(", "))
+                        },
+                        o.name,
+                        if spec.taper.is_some() {
+                            ""
+                        } else {
+                            ", or set `sizing` to bring the face to the size of the thread"
+                        }
+                    ),
+                )
+                .with("feature", o.name.as_str())
+                .with("select", "thread")
+                .with("designation", spec.row_name())
+                .with("face_diameter_mm", face_mm)
+                .with("candidates", c));
             }
         }
         let mut thread = Thread::from_spec(

@@ -3,6 +3,7 @@
 
 use gustave_api::{ExecOptions, ExecResult, Session};
 use gustave_document::{Document, ObjectState, Value};
+use poncelet_core::codes;
 use serde_json::{Value as J, json};
 use std::f64::consts::PI;
 
@@ -352,8 +353,9 @@ fn revolve_about_construction_axes() {
         false,
     )
     .expect("created");
-    let err = r.errors.first().map(|(_, m)| m.clone()).unwrap_or_default();
-    assert!(err.contains("must lie in the sketch plane"), "{err}");
+    let err = &r.errors.first().expect("revolve in error").1;
+    assert!(err.is(codes::REVOLVE_AXIS_OFF_PLANE), "{err}");
+    assert_eq!(err.param_str("profile"), Some("Sec2"), "{err}");
 }
 
 #[test]
@@ -664,8 +666,9 @@ fn lost_hole_face_needs_repair_and_is_reconnected() {
         .find(|(o, _)| o == "Hole1")
         .map(|(_, m)| m.clone())
         .expect("hole in error");
-    assert!(err.starts_with("needs repair:"), "{err}");
-    assert!(err.contains("\"key\": \"face\""), "{err}");
+    assert!(err.is(codes::NEEDS_REPAIR), "{err}");
+    assert_eq!(err.param_str("key"), Some("face"), "{err}");
+    assert_eq!(err.param_str("feature"), Some("Hole1"), "{err}");
     let list = exec(&mut s, "design.repair.list", json!({}), false)
         .expect("list")
         .result;
@@ -691,7 +694,7 @@ fn lost_hole_face_needs_repair_and_is_reconnected() {
     assert_eq!(r["state"], "error", "{r}");
     let id = s.doc.by_name("Hole1").expect("hole").id;
     assert!(
-        matches!(s.doc.state(id), ObjectState::Error(m) if m.contains("no effect")),
+        matches!(s.doc.state(id), ObjectState::Error(m) if m.is(codes::NO_EFFECT)),
         "{:?}",
         s.doc.state(id)
     );

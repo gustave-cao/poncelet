@@ -11,15 +11,17 @@
 //!
 //! À chaque recalcul, chaque sélection est résolue sur la forme courante de la cible
 //! en quatre étapes (`kernel_api::Resolver` : nom exact → même lignée → géométrie →
-//! réparation). Une référence perdue met la fonction en erreur avec un message qui
-//! commence par `needs repair:` et liste les candidats ; c'est l'**état « à réparer »**
-//! du document 04, que `design.repair.list` détaille et que `design.repair` corrige.
+//! réparation). Une référence perdue met la fonction en erreur avec le code
+//! [`codes::NEEDS_REPAIR`] (paramètres : références perdues et candidats ; ADR-0021) ;
+//! c'est l'**état « à réparer »** du document 04, que `design.repair.list` détaille et
+//! que `design.repair` corrige.
 
 use crate::cache::{BuiltShape, StableHasher};
+use crate::codes;
 use crate::feature::{
     Engine, Evaluated, Operation, kernel_error, material_of, quantity_prop, target_input, text_prop,
 };
-use gustave_document::{EvalContext, Feature, Object, Outputs, Value};
+use gustave_document::{EvalContext, Fault, Feature, Object, Outputs, Value};
 use gustave_units::Dimension;
 use kernel_api::gustave_math::{Point3, Vec3};
 use kernel_api::{
@@ -220,10 +222,12 @@ pub enum SelectionError {
 }
 
 impl SelectionError {
-    /// User-facing message (starts with `needs repair:` for lost references).
-    pub fn message(&self, feature: &str) -> String {
+    /// The error as a [`Fault`]: lost references give [`codes::NEEDS_REPAIR`] with the
+    /// references and their candidates as parameters (`key`: property holding them, absent
+    /// for `edges`); a malformed selection gives a generic fault.
+    pub fn fault(&self, feature: &str, key: Option<&str>) -> Fault {
         match self {
-            SelectionError::Invalid(m) => m.clone(),
+            SelectionError::Invalid(m) => Fault::generic(m.clone()),
             SelectionError::Lost(lost) => {
                 let parts: Vec<String> = lost
                     .iter()
@@ -256,7 +260,7 @@ impl SelectionError {
                         )
                     })
                     .collect();
-                let (index, key) = lost.first().map_or((0, "edge"), |l| {
+                let (index, sel_key) = lost.first().map_or((0, "edge"), |l| {
                     (
                         l.index,
                         match l.select {
@@ -267,11 +271,37 @@ impl SelectionError {
                         },
                     )
                 });
-                format!(
-                    "needs repair: {}; reconnect with design.repair {{\"feature\": \"{feature}\", \
-                     \"reference\": {index}, \"{key}\": \"…\"}} (see design.repair.list)",
-                    parts.join("; "),
+                let key_hint = key
+                    .map(|k| format!("\"key\": \"{k}\", "))
+                    .unwrap_or_default();
+                let mut f = Fault::new(
+                    codes::NEEDS_REPAIR,
+                    format!(
+                        "needs repair: {}; reconnect with design.repair {{\"feature\": \
+                         \"{feature}\", {key_hint}\"reference\": {index}, \"{select}\": \"…\"}} \
+                         (see design.repair.list)",
+                        parts.join("; "),
+                        select = sel_key,
+                    ),
                 )
+                .with("feature", feature)
+                .with("index", index)
+                .with("select", sel_key)
+                .with("references", serde_json::to_value(lost).unwrap_or_default());
+                if let Some(first) = lost.first() {
+                    f = f.with("id", first.id.as_str()).with(
+                        "candidates",
+                        first
+                            .candidates
+                            .iter()
+                            .map(|c| c.id.clone())
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                if let Some(k) = key {
+                    f = f.with("key", k);
+                }
+                f
             }
         }
     }
@@ -430,23 +460,28 @@ enum Sizes {
     },
 }
 
-fn sizes(ctx: &EvalContext<'_>, o: &Object) -> Result<Sizes, String> {
+/// [`codes::NOT_POSITIVE`] error of property `key`.
+pub(crate) fn not_positive(key: &str) -> Fault {
+    Fault::new(codes::NOT_POSITIVE, format!("`{key}` must be positive")).with("key", key)
+}
+
+fn sizes(ctx: &EvalContext<'_>, o: &Object) -> Result<Sizes, Fault> {
     if o.kind == FILLET_KIND {
         let radius = quantity_prop(ctx, o, "radius", Dimension::LENGTH, "2 mm", true)?
             .ok_or("missing `radius` (e.g. `2 mm`)")?;
         if radius <= 0.0 {
-            return Err("`radius` must be positive".into());
+            return Err(not_positive("radius"));
         }
         let tolerance = quantity_prop(ctx, o, "tolerance", Dimension::LENGTH, "0.01 mm", true)?;
         if tolerance.is_some_and(|t| t <= 0.0) {
-            return Err("`tolerance` must be positive".into());
+            return Err(not_positive("tolerance"));
         }
         Ok(Sizes::Fillet { radius, tolerance })
     } else {
         let distance = quantity_prop(ctx, o, "distance", Dimension::LENGTH, "1 mm", true)?
             .ok_or("missing `distance` (e.g. `1 mm`)")?;
         if distance <= 0.0 {
-            return Err("`distance` must be positive".into());
+            return Err(not_positive("distance"));
         }
         let angle = quantity_prop(ctx, o, "angle", Dimension::ANGLE, "30 deg", false)?;
         let reference = text_prop(o, "reference_face")?
@@ -467,12 +502,13 @@ impl Engine {
         ctx: &EvalContext<'_>,
         o: &Object,
         depth: usize,
-    ) -> Result<Evaluated, String> {
+    ) -> Result<Evaluated, Fault> {
         let what = operation_label(&o.kind).unwrap_or("blend");
         if !matches!(o.props.get("target"), Some(Value::Ref(_))) {
             return Err(format!(
                 "a {what} needs a `target` body (the feature whose edges it rounds)"
-            ));
+            )
+            .into());
         }
         let target =
             target_input(ctx, o, Operation::Join)?.ok_or("the target body feature is missing")?;
@@ -481,7 +517,7 @@ impl Engine {
         let sizes = sizes(ctx, o)?;
         let base = self.target_shape(ctx, &target, depth)?;
         let (edges, statuses) =
-            resolve_selections(&base, &selections).map_err(|e| e.message(&o.name))?;
+            resolve_selections(&base, &selections).map_err(|e| e.fault(&o.name, None))?;
         let mut h = StableHasher::new();
         h.str(&o.kind)
             .str(&o.id.to_string())
@@ -580,7 +616,7 @@ impl Engine {
         ctx: &EvalContext<'_>,
         t: &crate::feature::TargetInput,
         depth: usize,
-    ) -> Result<Arc<BuiltShape>, String> {
+    ) -> Result<Arc<BuiltShape>, Fault> {
         if let Some(s) = self.cache.get(t.id, t.key) {
             return Ok(s);
         }
@@ -588,9 +624,13 @@ impl Engine {
             .doc()
             .get(t.id)
             .ok_or("the target body feature no longer exists")?;
+        // Erreur de la cible : générique pour cette fonction (la cause est en paramètre).
         Ok(self
             .evaluate(ctx, tobj, depth + 1)
-            .map_err(|e| format!("rebuilding target `{}`: {e}", t.name))?
+            .map_err(|e| {
+                Fault::generic(format!("rebuilding target `{}`: {e}", t.name))
+                    .with("cause", e.code.as_str())
+            })?
             .shape)
     }
 }
@@ -644,7 +684,7 @@ impl Feature for FilletFeature {
         FILLET_KIND
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
 }
@@ -654,7 +694,7 @@ impl Feature for ChamferFeature {
         CHAMFER_KIND
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
 }
@@ -672,7 +712,7 @@ pub fn lost_references(
     }
 }
 
-/// `true` when a feature error message is the "needs repair" state.
-pub fn is_repair_message(message: &str) -> bool {
-    message.starts_with("needs repair:")
+/// `true` when a feature error is the "needs repair" state ([`codes::NEEDS_REPAIR`]).
+pub fn is_needs_repair(fault: &Fault) -> bool {
+    fault.is(codes::NEEDS_REPAIR)
 }

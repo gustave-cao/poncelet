@@ -241,17 +241,17 @@ mod tests {
         let profil = doc.by_name("Profil").expect("profil");
         let status = doc
             .outputs(profil.id)
-            .and_then(|o| o.get("status"))
+            .and_then(|o| o.get("status_code"))
             .map(|v| v.to_string())
             .unwrap_or_default();
-        assert!(status.contains("fully"), "{status}");
+        assert_eq!(status, "\"fully_constrained\"");
         let fixation = doc.by_name("Fixation").expect("fixation");
         let status = doc
             .outputs(fixation.id)
-            .and_then(|o| o.get("status"))
+            .and_then(|o| o.get("status_code"))
             .map(|v| v.to_string())
             .unwrap_or_default();
-        assert!(status.contains("under"), "{status}");
+        assert_eq!(status, "\"under_constrained\"");
         assert!(doc.undo_labels().len() >= 10);
         // The part: plate then fillet, one body whose tip is the fillet.
         let bodies = poncelet_core::bodies(doc);

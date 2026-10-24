@@ -3,6 +3,7 @@
 
 use gustave_api::{ExecOptions, ExecResult, Session};
 use gustave_document::{Document, ObjectState, Value};
+use poncelet_core::codes;
 use serde_json::{Value as J, json};
 use std::f64::consts::PI;
 
@@ -191,7 +192,7 @@ fn inserted_feature_that_removes_a_reference_puts_later_fillet_in_repair() {
         .find(|(o, _)| o == "Fillet2")
         .map(|(_, m)| m.clone())
         .expect("Fillet2 in error");
-    assert!(err.starts_with("needs repair:"), "{err}");
+    assert!(err.is(codes::NEEDS_REPAIR), "{err}");
     let list = run_any(&mut s, "design.repair.list", json!({}));
     assert_eq!(list.result["needs_repair"], 1, "{}", list.result);
     // Undo the roll forward: rolled back again, nothing in repair at the bar.

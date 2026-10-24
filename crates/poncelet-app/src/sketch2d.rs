@@ -91,7 +91,7 @@ impl OpClient for HostClient<'_> {
         }
         let result = match &o.result {
             Ok((r, Some(doc))) => Ok((r.clone(), doc.clone())),
-            Ok((_, None)) => Err(OpError::Failed("no resulting document".into())),
+            Ok((_, None)) => Err(OpError::failed("no resulting document")),
             Err(e) => Err(e.clone()),
         };
         Some(FinishedPreview {
@@ -809,8 +809,8 @@ impl SketchEditor {
             Err(e) => {
                 let msg = e.to_string();
                 if let Some(ed) = &mut self.editor {
-                    ed.over =
-                        matches!(ed.target, EditTarget::New(_)) && msg.contains("over-constrained");
+                    ed.over = matches!(ed.target, EditTarget::New(_))
+                        && e.is(gustave_api::codes::SKETCH_OVER_CONSTRAINED);
                     ed.error = (!ed.over).then_some(msg);
                     ed.focus = true;
                 }

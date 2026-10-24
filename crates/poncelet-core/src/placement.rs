@@ -17,6 +17,7 @@ use crate::cache::{BuiltShape, StableHasher, key_from_text};
 use crate::dressup::{EdgeSelection, LostReference, SelectKind, SelectionError};
 use crate::feature::{Engine, is_design_kind};
 use crate::profile::SketchPlane;
+use gustave_document::Fault;
 use gustave_document::{EvalContext, Object, ObjectId, Value};
 use kernel_api::gustave_math::{Point3, Transform3, Vec3};
 use kernel_api::{EdgeId, EdgeReference, FaceReference, Resolver, TopoId};
@@ -312,7 +313,7 @@ impl Engine {
         ctx: &EvalContext<'_>,
         id: ObjectId,
         depth: usize,
-    ) -> Result<Arc<BuiltShape>, String> {
+    ) -> Result<Arc<BuiltShape>, Fault> {
         if ctx.doc().get(id).is_none() {
             return Err("the referenced body feature no longer exists".into());
         }
@@ -472,33 +473,21 @@ pub(crate) fn face_frame(
     key: &str,
     support: ObjectId,
     depth: usize,
-) -> Result<Frame, String> {
+) -> Result<Frame, Fault> {
     let sels = selections_at(o, key)?;
     let sel = match sels.as_slice() {
         [one] => one,
-        [] => return Err(format!("`{key}` names no face")),
-        _ => return Err(format!("`{key}` must name exactly one face")),
+        [] => return Err(format!("`{key}` names no face").into()),
+        _ => return Err(format!("`{key}` must name exactly one face").into()),
     };
     let shape = engine.shape_of(ctx, support, depth)?;
     let faces = resolve_faces(&shape, std::slice::from_ref(sel))
-        .map_err(|e| key_message(e.message(&o.name), key))?;
+        .map_err(|e| e.fault(&o.name, Some(key)))?;
     let ids = faces.into_iter().next().unwrap_or_default();
     let (c, n) = planar_faces(&shape, &ids)?;
     let stored = sel.dir.map(|a| Vec3::new(a[0], a[1], a[2]));
-    Frame::following(c, n, stored).ok_or_else(|| format!("face `{}` has no normal", sel.id))
-}
-
-/// Adds the property key to the repair hint of a "needs repair" message (the default
-/// key of design.repair is `edges` / `faces`).
-pub(crate) fn key_message(m: String, key: &str) -> String {
-    if m.starts_with("needs repair:") {
-        m.replace(
-            "\"reference\":",
-            &format!("\"key\": \"{key}\", \"reference\":"),
-        )
-    } else {
-        m
-    }
+    Frame::following(c, n, stored)
+        .ok_or_else(|| Fault::from(format!("face `{}` has no normal", sel.id)))
 }
 
 /// The support body of a face reference: `support`, else `target`.
@@ -519,7 +508,7 @@ pub(crate) fn feature_frame(
     o: &Object,
     offset: f64,
     depth: usize,
-) -> Result<(Frame, Option<SketchPlane>), String> {
+) -> Result<(Frame, Option<SketchPlane>), Fault> {
     if o.props.contains_key("face") {
         let support = support_of(o).ok_or(
             "a sketch placed on a face needs the body holding the face (`support` or `target`)",

@@ -40,6 +40,7 @@ use crate::feature::{
 use crate::hole_std::{Fit, screw_holes, size_names};
 use crate::placement::{Frame, axis_value, face_frame, plane_value, resolve_faces, selections_at};
 use crate::threads::{Hand, Thread, ThreadKind};
+use gustave_document::Fault;
 use gustave_document::{EvalContext, Feature, Object, ObjectId, Outputs, Value};
 use gustave_geom::{Curve2, Line2};
 use gustave_math::{Point2, Tolerance};
@@ -203,7 +204,7 @@ fn instances(
     base: &BuiltShape,
     target: ObjectId,
     depth: usize,
-) -> Result<Vec<(u32, Transform3)>, String> {
+) -> Result<Vec<(u32, Transform3)>, Fault> {
     if o.kind == MIRROR_KIND {
         let plane = if o.props.contains_key("face") {
             face_frame(engine, ctx, o, "face", target, depth)?
@@ -246,7 +247,7 @@ fn instances(
                 0.0
             };
             if c1 * c2 > MAX_INSTANCES {
-                return Err(format!("a pattern is limited to {MAX_INSTANCES} instances"));
+                return Err(format!("a pattern is limited to {MAX_INSTANCES} instances").into());
             }
             if s1.abs() < 1e-9 || (d2.is_some() && s2.abs() < 1e-9) {
                 return Err("`spacing` must not be zero".into());
@@ -295,9 +296,7 @@ fn instances(
             }
         }
         other => {
-            return Err(format!(
-                "unknown pattern `{other}` (expected linear or circular)"
-            ));
+            return Err(format!("unknown pattern `{other}` (expected linear or circular)").into());
         }
     }
     if out.is_empty() {
@@ -369,16 +368,16 @@ fn hole_type(o: &Object) -> Result<HoleType, String> {
     )
 }
 
-fn len_prop(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<Option<f64>, String> {
+fn len_prop(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<Option<f64>, Fault> {
     let v = quantity_prop(ctx, o, key, Dimension::LENGTH, ex, true)?;
     if v.is_some_and(|x| x <= 0.0) {
-        return Err(format!("`{key}` must be positive"));
+        return Err(crate::dressup::not_positive(key));
     }
     Ok(v)
 }
 
 /// Hole section and thread from the properties; `through` = length of a through hole.
-fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<HoleSpec, String> {
+fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<HoleSpec, Fault> {
     let ty = hole_type(o)?;
     let size = text_prop(o, "size")?;
     let fit = text_prop(o, "fit")?.map_or(Ok(Fit::Normal), |f| f.parse::<Fit>())?;
@@ -406,7 +405,8 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             if !d.spec.family.allows(true) {
                 return Err(format!(
                     "`{s}` is an external thread: tap the matching internal thread instead"
-                ));
+                )
+                .into());
             }
             let hand = match text_prop(o, "hand")? {
                 Some(h) => Hand::parse(&h)?,
@@ -436,12 +436,14 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
                 (None, Some(_)) => {
                     return Err(format!(
                         "`drill_practice` applies to taper threads (Rc, NPT), not to `{s}`"
-                    ));
+                    )
+                    .into());
                 }
                 (_, Some(other)) => {
                     return Err(format!(
                         "unknown drill practice `{other}` (straight or taper_ream)"
-                    ));
+                    )
+                    .into());
                 }
             };
             thread = Some(t);
@@ -486,7 +488,8 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             if cd <= diameter {
                 return Err(format!(
                     "the counterbore (Ø{cd} mm) must be wider than the hole (Ø{diameter} mm)"
-                ));
+                )
+                .into());
             }
             if ch >= length {
                 return Err("the counterbore is deeper than the hole".into());
@@ -514,7 +517,8 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             if cd <= diameter {
                 return Err(format!(
                     "the countersink (Ø{cd} mm) must be wider than the hole (Ø{diameter} mm)"
-                ));
+                )
+                .into());
             }
             let tan = (0.5 * ang).tan();
             let h = (0.5 * cd - r) / tan;
@@ -575,7 +579,7 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
 ///
 /// A sketch with its own support (plane, face) gives world points, projected on the
 /// face; a sketch without support is read in the face frame (historical behaviour).
-fn hole_positions(ctx: &EvalContext<'_>, o: &Object, face: &Frame) -> Result<Vec<Point2>, String> {
+fn hole_positions(ctx: &EvalContext<'_>, o: &Object, face: &Frame) -> Result<Vec<Point2>, Fault> {
     if let Some(v) = o.props.get("positions") {
         let Value::Json(j) = v else {
             return Err("`positions` must be a JSON list of [u, v] (mm)".into());
@@ -588,7 +592,7 @@ fn hole_positions(ctx: &EvalContext<'_>, o: &Object, face: &Frame) -> Result<Vec
             let a = p.as_array().filter(|a| a.len() == 2);
             let (Some(u), Some(w)) = (a.and_then(|a| a[0].as_f64()), a.and_then(|a| a[1].as_f64()))
             else {
-                return Err(format!("hole position {p} must be [u, v] in mm"));
+                return Err(format!("hole position {p} must be [u, v] in mm").into());
             };
             out.push(Point2::new(u, w));
         }
@@ -609,7 +613,8 @@ fn hole_positions(ctx: &EvalContext<'_>, o: &Object, face: &Frame) -> Result<Vec
                  sketch.add_point, or change `sketch_points`)",
                 sk.name,
                 rule.describe()
-            ));
+            )
+            .into());
         }
         let own = match ctx.output(*sk_id, "frame") {
             Some(Value::Json(j)) => Frame::from_json(j),
@@ -642,7 +647,7 @@ impl Engine {
         ctx: &EvalContext<'_>,
         o: &Object,
         depth: usize,
-    ) -> Result<(MeshSolid, HoleSpec, Frame, Vec<Point2>), String> {
+    ) -> Result<(MeshSolid, HoleSpec, Frame, Vec<Point2>), Fault> {
         let target = target_input(ctx, o, Operation::Cut)?.ok_or("a hole needs a `target` body")?;
         let frame = face_frame(self, ctx, o, "face", target.id, depth)?;
         let positions = hole_positions(ctx, o, &frame)?;
@@ -671,7 +676,8 @@ impl Engine {
             Some(other) => {
                 return Err(format!(
                     "unknown hole extent `{other}` (expected blind or through_all)"
-                ));
+                )
+                .into());
             }
         };
         let spec = hole_spec(ctx, o, through)?;
@@ -719,10 +725,10 @@ impl Engine {
         ctx: &EvalContext<'_>,
         o: &Object,
         depth: usize,
-    ) -> Result<Evaluated, String> {
+    ) -> Result<Evaluated, Fault> {
         let what = operation_label(&o.kind).unwrap_or("feature");
         if !matches!(o.props.get("target"), Some(Value::Ref(_))) {
-            return Err(format!("a {what} needs a `target` body"));
+            return Err(format!("a {what} needs a `target` body").into());
         }
         let target =
             target_input(ctx, o, Operation::Join)?.ok_or("the target body feature is missing")?;
@@ -747,7 +753,7 @@ impl Engine {
                     .ok_or("missing `thickness` (e.g. `2 mm`)")?;
                 let sels = selections_at(o, "faces")?;
                 let ids: Vec<TopoId> = resolve_faces(&base, &sels)
-                    .map_err(|e| e.message(&o.name))?
+                    .map_err(|e| e.fault(&o.name, None))?
                     .into_iter()
                     .flatten()
                     .collect();
@@ -779,7 +785,9 @@ impl Engine {
                                 .get(*s)
                                 .map(|x| x.name.clone())
                                 .unwrap_or_default();
-                            return Err(format!("seed feature `{name}` has no shape (in error?)"));
+                            return Err(
+                                format!("seed feature `{name}` has no shape (in error?)").into()
+                            );
                         }
                     };
                     h.str(&key);
@@ -928,11 +936,16 @@ impl Engine {
             && crate::feature::same_volume(base.unit_mass.volume, built.unit_mass.volume)
         {
             // Perçage hors de la face, ou dans une poche vide : rien n'est retiré (R-008).
-            return Err(format!(
-                "the hole has no effect: it removes no material from body `{}` (check its \
-                 positions: they must lie on the face)",
-                target.body
-            ));
+            return Err(Fault::new(
+                crate::codes::NO_EFFECT,
+                format!(
+                    "the hole has no effect: it removes no material from body `{}` (check \
+                     its positions: they must lie on the face)",
+                    target.body
+                ),
+            )
+            .with("feature", o.name.as_str())
+            .with("body", target.body.as_str()));
         }
         self.cache.insert(o.id, key, built.clone());
         Ok(Evaluated {
@@ -974,7 +987,7 @@ impl Feature for BodyOpFeature {
         self.kind
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
 }

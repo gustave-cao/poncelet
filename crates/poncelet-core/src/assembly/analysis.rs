@@ -209,8 +209,13 @@ pub struct AssemblyStatus {
     pub mates: Vec<MateStatus>,
     /// Remaining degrees of freedom of the whole assembly.
     pub dof: usize,
-    /// `empty`, `fully constrained`, `under-constrained`, `over-constrained`.
+    /// `empty`, `fully constrained`, `under-constrained`, `over-constrained`, with the
+    /// details (English text, for people and the AI).
     pub status: String,
+    /// Stable code of the status (ADR-0021): `empty`, `fully_constrained`,
+    /// `under_constrained`, `over_constrained`. Interfaces decide on this, never on
+    /// `status`.
+    pub status_code: String,
     /// Problems to fix (conflicting or redundant mates, references to repair, thread
     /// pairing errors).
     pub problems: Vec<String>,
@@ -231,11 +236,11 @@ fn state_text(doc: &Document, id: ObjectId) -> (String, Option<String>) {
     match doc.state(id) {
         ObjectState::Ok => ("ok".into(), None),
         ObjectState::Dirty => ("dirty".into(), None),
-        ObjectState::Error(m) if crate::dressup::is_repair_message(&m) => {
-            ("needs repair".into(), Some(m))
+        ObjectState::Error(m) if crate::dressup::is_needs_repair(&m) => {
+            ("needs repair".into(), Some(m.message))
         }
-        ObjectState::Error(m) => ("error".into(), Some(m)),
-        ObjectState::Blocked(m) => ("blocked".into(), Some(m)),
+        ObjectState::Error(m) => ("error".into(), Some(m.message)),
+        ObjectState::Blocked(m) => ("blocked".into(), Some(m.message)),
     }
 }
 
@@ -370,12 +375,12 @@ pub fn assembly_status(doc: &Document) -> AssemblyStatus {
             ),
         );
     }
-    let status = if occs.is_empty() {
-        "empty".to_string()
+    let (status_code, status) = if occs.is_empty() {
+        ("empty", "empty".to_string())
     } else if !conflicting.is_empty() || mates.iter().any(|m| m.state == "redundant") {
-        "over-constrained".to_string()
+        ("over_constrained", "over-constrained".to_string())
     } else if analysis.dof == 0 {
-        "fully constrained".to_string()
+        ("fully_constrained", "fully constrained".to_string())
     } else {
         let free: Vec<String> = occs
             .iter()
@@ -391,13 +396,17 @@ pub fn assembly_status(doc: &Document) -> AssemblyStatus {
                 format!("`{}` {} ({})", o.name, o.dof, parts.join(", "))
             })
             .collect();
-        format!("under-constrained: {}", free.join("; "))
+        (
+            "under_constrained",
+            format!("under-constrained: {}", free.join("; ")),
+        )
     };
     AssemblyStatus {
         occurrences: occs,
         mates,
         dof: analysis.dof,
         status,
+        status_code: status_code.to_string(),
         problems,
     }
 }

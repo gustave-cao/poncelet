@@ -19,6 +19,7 @@ use crate::cache::{BuiltShape, StableHasher, key_from_text, key_to_text};
 use crate::placement::{AXIS_KIND, Frame, PLANE_KIND, POINT_KIND, json_point, json_vec};
 use crate::thread_feature::THREAD_KIND;
 use crate::threads::Thread;
+use gustave_document::Fault;
 use gustave_document::{
     DeletePlan, Document, EvalContext, Feature, Object, ObjectId, ObjectState, Outputs, Value,
 };
@@ -526,7 +527,7 @@ impl Feature for ComponentFeature {
         COMPONENT_KIND
     }
 
-    fn evaluate(&self, _ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, _ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, Fault> {
         let data = component_data(o, None)?;
         let mut out = Outputs::new();
         out.insert("snapshot_key".into(), Value::Text(key_to_text(data.key)));
@@ -574,7 +575,7 @@ impl Feature for OccurrenceFeature {
         OCCURRENCE_KIND
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, Fault> {
         let comp = match o.props.get("component") {
             Some(Value::Ref(id)) => ctx
                 .doc()
@@ -584,7 +585,8 @@ impl Feature for OccurrenceFeature {
                 return Err(format!(
                     "`component` must reference a component, got {}",
                     other.type_name()
-                ));
+                )
+                .into());
             }
             None => return Err("missing `component`".into()),
         };

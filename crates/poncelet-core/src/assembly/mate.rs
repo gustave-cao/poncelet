@@ -29,7 +29,8 @@ use crate::dressup::{
     EdgeSelection, LostReference, RepairChoice, SelectKind, SelectionError, SelectionStatus,
 };
 use crate::feature::{bool_prop, quantity_prop, text_prop};
-use crate::placement::{key_message, planar_faces, selections_at};
+use crate::placement::{planar_faces, selections_at};
+use gustave_document::Fault;
 use gustave_document::{Document, EvalContext, Feature, Object, ObjectId, Outputs, Value};
 use gustave_units::Dimension;
 use kernel_api::gustave_math::Point3;
@@ -294,7 +295,7 @@ impl Feature for MateFeature {
         MATE_KIND
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, o: &Object) -> Result<Outputs, Fault> {
         let kind = mate_kind(o)?;
         let doc = ctx.doc();
         let key_of = |id: ObjectId| match ctx.output(id, "snapshot_key") {
@@ -311,12 +312,12 @@ impl Feature for MateFeature {
             let sel = entity_of(o, key)?;
             match sel {
                 None if kind.needs().is_some() => {
-                    return Err(format!("missing `{key}` (a face or a datum of the part)"));
+                    return Err(format!("missing `{key}` (a face or a datum of the part)").into());
                 }
                 None => resolved.push(None),
                 Some(sel) => {
-                    let e = resolve_entity(data, &sel, 0)
-                        .map_err(|e| key_message(e.message(&o.name), key))?;
+                    let e =
+                        resolve_entity(data, &sel, 0).map_err(|e| e.fault(&o.name, Some(key)))?;
                     check_compatible(kind, &e.primitive, &e.name)?;
                     resolved.push(Some(e));
                 }
@@ -390,7 +391,7 @@ impl Feature for MateFeature {
 pub fn mate_references(
     doc: &Document,
     o: &Object,
-) -> Result<(Vec<SelectionStatus>, Vec<LostReference>), String> {
+) -> Result<(Vec<SelectionStatus>, Vec<LostReference>), Fault> {
     let key_of = |id: ObjectId| match doc.outputs(id).and_then(|out| out.get("snapshot_key")) {
         Some(Value::Text(k)) => key_from_text(k),
         _ => None,
@@ -418,7 +419,7 @@ pub fn mate_references(
                 x.key = key.into();
                 x
             })),
-            Err(SelectionError::Invalid(m)) => return Err(m),
+            Err(SelectionError::Invalid(m)) => return Err(m.into()),
         }
     }
     Ok((resolved, lost))

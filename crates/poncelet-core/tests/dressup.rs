@@ -264,7 +264,7 @@ fn lost_references_need_repair_and_can_be_reconnected() {
         .find(|(o, _)| o == "Fillet1")
         .map(|(_, m)| m.clone())
         .expect("fillet in error");
-    assert!(err.starts_with("needs repair:"), "{err}");
+    assert!(err.is(poncelet_core::codes::NEEDS_REPAIR), "{err}");
     let list = run_any(&mut s, "design.repair.list", json!({}));
     assert_eq!(list["needs_repair"], 1, "{list}");
     let f = &list["features"][0];
@@ -291,7 +291,9 @@ fn lost_references_need_repair_and_can_be_reconnected() {
     // Undo restores the broken reference; redo the repair.
     s.doc.undo().expect("undo");
     s.doc.recompute(&s.features);
-    assert!(matches!(s.doc.state(id), ObjectState::Error(m) if m.starts_with("needs repair")));
+    assert!(
+        matches!(s.doc.state(id), ObjectState::Error(m) if m.is(poncelet_core::codes::NEEDS_REPAIR))
+    );
 }
 
 #[test]

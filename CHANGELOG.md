@@ -65,6 +65,18 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ### Modifié
 
+- **Codes d'erreur stables** (doc 19, R-401 ; ADR 0021) : les erreurs portent un code
+  (`profile.invalid_region`, `feature.needs_repair`, `sketch.over_constrained`…), des
+  paramètres nommés et le message anglais (`Fault`, dans `OpError`, `ObjectState::Error`
+  / `Blocked` et les erreurs d'esquisse ; `gustave-core`, `gustave-ui`). Plus aucune
+  décision n'est prise sur le texte : garde des contours de `design.remove`, promotion
+  en nouveau corps, état « à réparer », proposition de cote de référence, statut
+  d'esquisse (`status_code`) et d'assemblage (`status_code`), axe de révolution,
+  candidats de filetage, réactivation des fonctions désactivées. Les sorties JSON
+  (`errors`, `design.check`, `design.profile.check.issues`) donnent des objets
+  `{code, params, message}` ; les fonctions désactivées enregistrent aussi
+  `disabled_fault`. Les anciens fichiers (états et raisons en texte) se relisent. Test
+  garde-fou `no_text_decisions` dans chaque dépôt.
 - **Taraudage gaz ISO 7** (E-60) : une désignation `R …` pour un perçage taraudé ou un
   taraudage donne **Rp** par défaut (EN 10226-1), Rc sur demande (`Rc`, `R2`, `BSPT`,
   `PT`) ; phrase d'aide et taraudage par défaut dans `design.thread.sizes`.

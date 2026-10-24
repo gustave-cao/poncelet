@@ -17,6 +17,7 @@
 
 use crate::cache::{BuiltShape, StableHasher};
 use crate::feature::{Engine, Evaluated, Operation, kernel_error, material_of, operation_of};
+use gustave_document::Fault;
 use gustave_document::{EvalContext, Object, Value};
 use kernel_api::gustave_math::Point3;
 use kernel_api::{FaceRole, Mesh, TopoHistory, TopoId};
@@ -214,7 +215,7 @@ impl Engine {
         &self,
         ctx: &EvalContext<'_>,
         o: &Object,
-    ) -> Result<Evaluated, String> {
+    ) -> Result<Evaluated, Fault> {
         let operation = operation_of(o)?;
         if operation != Operation::New {
             return Err(
@@ -227,7 +228,7 @@ impl Engine {
         let json = match o.props.get("mesh") {
             Some(Value::Json(j)) => j,
             Some(other) => {
-                return Err(format!("`mesh` must be JSON, got {}", other.type_name()));
+                return Err(format!("`mesh` must be JSON, got {}", other.type_name()).into());
             }
             None => return Err("missing `mesh` (re-import the file with design.import)".into()),
         };
@@ -327,7 +328,7 @@ impl gustave_document::Feature for ImportFeature {
         &self,
         ctx: &EvalContext<'_>,
         object: &Object,
-    ) -> Result<gustave_document::Outputs, String> {
+    ) -> Result<gustave_document::Outputs, Fault> {
         self.engine.outputs(ctx, object)
     }
 }

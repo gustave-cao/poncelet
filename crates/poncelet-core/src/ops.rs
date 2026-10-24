@@ -27,8 +27,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-pub(crate) fn fail(e: impl std::fmt::Display) -> OpError {
-    OpError::Failed(e.to_string())
+/// An operation failure from any error: a [`gustave_document::Fault`] keeps its code and
+/// parameters (ADR-0021), anything else becomes a generic failure with its text.
+pub(crate) fn fail<E: std::fmt::Display + 'static>(e: E) -> OpError {
+    let any: &dyn std::any::Any = &e;
+    match any.downcast_ref::<gustave_document::Fault>() {
+        Some(f) => OpError::Failed(f.clone()),
+        None => OpError::failed(e.to_string()),
+    }
 }
 
 /// Converts a caller value into a document value: numbers get `unit`; strings are
@@ -755,8 +761,8 @@ struct CheckResult {
     ok: bool,
     /// Per body.
     bodies: Vec<BodyCheck>,
-    /// Objects in error: `[name, message]`.
-    errors: Vec<(String, String)>,
+    /// Objects in error: `[name, fault]` (code, parameters, English message).
+    errors: Vec<(String, gustave_document::Fault)>,
     /// Recorded threads (`design.thread`, tapped holes) and their findings (see
     /// design.thread.check); an `error` makes `ok` false.
     threads: Vec<crate::thread_ops::ThreadCheckEntry>,
@@ -778,10 +784,13 @@ struct ProfileCheck {
     ok: bool,
     /// Solver status (`fully constrained`, `under-constrained (n DOF)`…).
     status: String,
+    /// Stable solver status code (`fully_constrained`, `under_constrained`,
+    /// `over_constrained`, `error`; ADR-0021).
+    status_code: String,
     /// Profiles found (entity ids of their loops, area).
     profiles: Vec<ProfileSummary>,
-    /// Problems, in words.
-    issues: Vec<String>,
+    /// Problems: code (`profile.*`, `sketch.*`), parameters and English message.
+    issues: Vec<gustave_document::Fault>,
     /// What to do next.
     advice: String,
 }
@@ -1835,7 +1844,7 @@ pub fn register_design_ops(r: &mut Registry) {
         vec![("Whole part", json!({}))],
         |s, p: BodyParam| {
             recompute(s);
-            let errors: Vec<(String, String)> = s
+            let errors: Vec<(String, gustave_document::Fault)> = s
                 .doc
                 .objects()
                 .filter_map(|o| match s.doc.state(o.id) {
@@ -1900,11 +1909,14 @@ pub fn register_design_ops(r: &mut Registry) {
             let id = sketch_id(s, &p.sketch)?;
             let mut issues = Vec::new();
             let status = output_text(&s.doc, id, "status").unwrap_or_default();
+            let status_code = output_text(&s.doc, id, "status_code").unwrap_or_default();
+            let over = status_code == "over_constrained";
             if let ObjectState::Error(m) = s.doc.state(id) {
-                issues.push(format!("the sketch cannot be solved: {m}"));
+                issues.push(m.prefixed("the sketch cannot be solved: "));
                 return Ok(ProfileCheck {
                     ok: false,
                     status: "error".into(),
+                    status_code: "error".into(),
                     profiles: Vec::new(),
                     issues,
                     advice: "remove or change the conflicting constraints (sketch.status \
@@ -1912,8 +1924,14 @@ pub fn register_design_ops(r: &mut Registry) {
                         .into(),
                 });
             }
-            if status.starts_with("over-constrained") {
-                issues.push(format!("the sketch is {status}"));
+            if over {
+                issues.push(
+                    gustave_document::Fault::new(
+                        gustave_document::codes::SKETCH_OVER_CONSTRAINED,
+                        format!("the sketch is {status}"),
+                    )
+                    .with("sketch", p.sketch.as_str()),
+                );
             }
             let solved: Sketch = match s.doc.outputs(id).and_then(|o| o.get("solved")) {
                 Some(Value::Json(j)) => serde_json::from_value(j.clone()).map_err(fail)?,
@@ -1924,15 +1942,15 @@ pub fn register_design_ops(r: &mut Registry) {
             let ok = issues.is_empty() && !d.profiles.is_empty();
             let advice = if ok {
                 "the sketch can be extruded or revolved".to_string()
-            } else if d.issues.iter().any(|i| i.starts_with("open loop")) {
+            } else if d.has_issue(crate::codes::PROFILE_OPEN) {
                 "close the loop: add the missing segment or a Coincident constraint between \
                  the loose ends"
                     .to_string()
-            } else if d.issues.iter().any(|i| i.starts_with("branching")) {
+            } else if d.has_issue(crate::codes::PROFILE_BRANCHING) {
                 "split the sketch so that each point joins exactly two curves, or mark the \
                  extra lines as construction"
                     .to_string()
-            } else if status.starts_with("over-constrained") {
+            } else if over {
                 "remove the redundant constraints listed in the status".to_string()
             } else {
                 "fix the problems listed in `issues`".to_string()
@@ -1940,6 +1958,7 @@ pub fn register_design_ops(r: &mut Registry) {
             Ok(ProfileCheck {
                 ok,
                 status,
+                status_code,
                 profiles: d.summaries(),
                 issues,
                 advice,

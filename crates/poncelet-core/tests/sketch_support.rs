@@ -211,7 +211,7 @@ fn lost_face_needs_repair_with_candidates_and_place_moves_the_sketch() {
     .expect("suppress");
     s.doc.recompute(&s.features);
     match state(&s, "OnBoss") {
-        ObjectState::Error(m) => assert!(m.starts_with("needs repair:"), "{m}"),
+        ObjectState::Error(m) => assert!(m.is(poncelet_core::codes::NEEDS_REPAIR), "{m}"),
         other => panic!("{other:?}"),
     }
     let list = exec(&mut s, "design.repair.list", json!({"feature": "OnBoss"}))

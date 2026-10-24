@@ -4,8 +4,9 @@
 //! stand-off of taper threads.
 
 use gustave_api::{ExecOptions, ExecResult, Session};
-use gustave_document::{Document, Value};
+use gustave_document::{Document, Fault, Value};
 use kernel_api::gustave_math::{Point2, Point3, Vec3};
+use poncelet_core::codes;
 use serde_json::{Value as J, json};
 
 fn session() -> Session {
@@ -32,11 +33,21 @@ fn run(s: &mut Session, op: &str, p: J) -> J {
     res.result
 }
 
-fn fails(s: &mut Session, op: &str, p: J) -> String {
+fn fails(s: &mut Session, op: &str, p: J) -> Fault {
     let n = s.doc.len();
-    let e = exec(s, op, p).expect_err("should fail");
+    let e = poncelet_core::registry()
+        .execute(
+            s,
+            op,
+            p,
+            ExecOptions {
+                dry_run: false,
+                confirmed: true,
+            },
+        )
+        .expect_err("should fail");
     assert_eq!(s.doc.len(), n, "nothing created");
-    e
+    e.fault()
 }
 
 fn out(s: &Session, name: &str, key: &str) -> Value {
@@ -366,25 +377,31 @@ fn cosmetic_thread_records_the_attribute_and_keeps_the_solid() {
         "design.thread",
         json!({"face": side, "designation": "M12"}),
     );
-    assert!(e.contains("needs repair") && e.contains("M10x1.5"), "{e}");
+    assert!(e.is(codes::NEEDS_REPAIR), "{e}");
+    assert!(
+        poncelet_core::designation_candidates(&e)
+            .iter()
+            .any(|c| c.starts_with("M10x1.5")),
+        "{e:?}"
+    );
     let e = fails(
         &mut s,
         "design.thread",
         json!({"face": side, "designation": "1/2-14 NPT"}),
     );
-    assert!(e.contains("1:16"), "{e}");
+    assert!(e.message.contains("1:16"), "{e}");
     let e = fails(
         &mut s,
         "design.thread",
         json!({"face": side, "designation": "M10", "kind": "internal"}),
     );
-    assert!(e.contains("external"), "{e}");
+    assert!(e.message.contains("external"), "{e}");
     let e = fails(
         &mut s,
         "design.thread",
         json!({"face": "Extrude1/end", "designation": "M10"}),
     );
-    assert!(e.contains("planar"), "{e}");
+    assert!(e.message.contains("planar"), "{e}");
 }
 
 #[test]
@@ -479,7 +496,7 @@ fn modelled_internal_m10_in_a_tap_drill_hole() {
         "design.thread",
         json!({"face": wall, "designation": "M8"}),
     );
-    assert!(e.contains("needs repair"), "{e}");
+    assert!(e.is(codes::NEEDS_REPAIR), "{e}");
 }
 
 #[test]
@@ -548,7 +565,7 @@ fn r_half_on_a_cylinder_has_its_gauge_plane_in_place() {
         "design.thread",
         json!({"face": side, "designation": "R 1/2"}),
     );
-    assert!(e.contains("create_taper"), "{e}");
+    assert!(e.message.contains("create_taper"), "{e}");
     let r = run(
         &mut s,
         "design.thread",
@@ -885,7 +902,7 @@ fn a_hole_that_no_longer_fits_needs_repair() {
         .map(|(_, m)| m.clone())
         .expect("thread in error");
     assert!(
-        err.starts_with("needs repair:") && err.contains("M12x1.75"),
+        err.is(codes::NEEDS_REPAIR) && err.message.contains("M12x1.75"),
         "{err}"
     );
     let c = exec(&mut s, "design.check", json!({}))
@@ -1075,7 +1092,7 @@ fn sizing_turns_down_builds_up_bores_and_fills() {
         "design.thread",
         json!({"face": side, "designation": "M10"}),
     );
-    assert!(e.contains("`sizing`"), "{e}");
+    assert!(e.message.contains("`sizing`"), "{e}");
     let r = run(
         &mut s,
         "design.thread",
@@ -1154,7 +1171,7 @@ fn sizing_turns_down_builds_up_bores_and_fills() {
         "design.thread",
         json!({"face": wall, "designation": "M48", "sizing": true}),
     );
-    assert!(e.contains("wall"), "{e}");
+    assert!(e.message.contains("wall"), "{e}");
 }
 
 #[test]
@@ -1251,13 +1268,13 @@ fn custom_threads_from_free_properties() {
         "design.thread",
         json!({"face": side, "standard": "custom", "major_diameter": 10}),
     );
-    assert!(e.contains("pitch"), "{e}");
+    assert!(e.message.contains("pitch"), "{e}");
     let e = fails(
         &mut s,
         "design.thread",
         json!({"face": side, "standard": "custom", "major_diameter": 10, "pitch": 1.5, "depth": 2}),
     );
-    assert!(e.contains("too large"), "{e}");
+    assert!(e.message.contains("too large"), "{e}");
 }
 
 #[test]

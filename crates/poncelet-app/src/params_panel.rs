@@ -141,7 +141,7 @@ pub fn param_entries(doc: &Document, list: Option<&Json>) -> Vec<ParamEntry> {
             error: match r.and_then(|r| r["problem"]["message"].as_str()) {
                 Some(m) => Some(m.to_string()),
                 None => match doc.state(o.id) {
-                    ObjectState::Error(m) | ObjectState::Blocked(m) => Some(m),
+                    ObjectState::Error(f) | ObjectState::Blocked(f) => Some(f.message),
                     _ => None,
                 },
             },

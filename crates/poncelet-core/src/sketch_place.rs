@@ -22,6 +22,7 @@
 use crate::feature::{Engine, plane_offset};
 use crate::placement::{Frame, feature_frame};
 use crate::profile::SketchPlane;
+use gustave_document::Fault;
 use gustave_document::{Document, EvalContext, Feature, Object, ObjectId, Outputs, Value};
 use gustave_math::Point2;
 use gustave_sketch::{EntityKind, PointId, Sketch};
@@ -65,7 +66,7 @@ pub(crate) fn own_frame(
     engine: &Engine,
     ctx: &EvalContext<'_>,
     o: &Object,
-) -> Result<Frame, String> {
+) -> Result<Frame, Fault> {
     let offset = plane_offset(ctx, o)?;
     Ok(feature_frame(engine, ctx, o, offset, 0)?.0)
 }
@@ -75,7 +76,7 @@ impl Feature for PlacedSketchFeature {
         SKETCH_KIND
     }
 
-    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, String> {
+    fn evaluate(&self, ctx: &EvalContext<'_>, object: &Object) -> Result<Outputs, Fault> {
         // Le support d'abord : une face perdue met l'esquisse « à réparer » même si la
         // géométrie 2D est correcte.
         let frame = if has_placement(object) {

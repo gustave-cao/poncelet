@@ -73,22 +73,22 @@ pub fn row_state(doc: &Document, o: &Object) -> RowState {
     if o.suppressed {
         // Désactivée par une suppression (E-50) : sa raison ; « à réparer » quand une
         // référence est perdue (l'assistant de réparation la propose alors).
-        return match o.props.get(poncelet_core::DISABLED_REASON) {
-            Some(Value::Text(r)) if poncelet_core::dressup::is_repair_message(r) => {
-                RowState::NeedsRepair(r.clone())
+        return match poncelet_core::rebuild::disabled_fault(o) {
+            Some(f) if poncelet_core::dressup::is_needs_repair(&f) => {
+                RowState::NeedsRepair(f.message)
             }
-            Some(Value::Text(r)) => RowState::Disabled(r.clone()),
-            _ => RowState::Suppressed,
+            Some(f) => RowState::Disabled(f.message),
+            None => RowState::Suppressed,
         };
     }
     match doc.state(o.id) {
         ObjectState::Ok => RowState::Ok,
         ObjectState::Dirty => RowState::Dirty,
-        ObjectState::Error(m) if poncelet_core::dressup::is_repair_message(&m) => {
-            RowState::NeedsRepair(m)
+        ObjectState::Error(f) if poncelet_core::dressup::is_needs_repair(&f) => {
+            RowState::NeedsRepair(f.message)
         }
-        ObjectState::Error(m) => RowState::Error(m),
-        ObjectState::Blocked(m) => RowState::Blocked(m),
+        ObjectState::Error(f) => RowState::Error(f.message),
+        ObjectState::Blocked(f) => RowState::Blocked(f.message),
     }
 }
 
@@ -793,10 +793,10 @@ impl AssemblyView {
     pub fn summary(&self) -> String {
         use gustave_widgets::Msg;
         let s = &self.status;
-        let word = match s.status.split(':').next().unwrap_or("") {
+        let word = match s.status_code.as_str() {
             "empty" => Msg::AssemblyEmpty,
-            "fully constrained" => Msg::AssemblyFullyConstrained,
-            "over-constrained" => Msg::AssemblyOverConstrained,
+            "fully_constrained" => Msg::AssemblyFullyConstrained,
+            "over_constrained" => Msg::AssemblyOverConstrained,
             _ => Msg::AssemblyUnderConstrained,
         };
         let mut state = word.text().to_string();

@@ -355,12 +355,12 @@ pub fn thread_checks(doc: &Document, only: &[String]) -> Result<Vec<ThreadCheckE
                     kind: String::new(),
                     issues: vec![ThreadIssue {
                         severity: Severity::Error,
-                        code: if m.starts_with("needs repair:") {
+                        code: if crate::dressup::is_needs_repair(&m) {
                             "needs_repair"
                         } else {
                             "error"
                         },
-                        message: m,
+                        message: m.message,
                     }],
                 });
             }

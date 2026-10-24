@@ -115,16 +115,7 @@ pub fn suggestion_params(sketch: &str, s: &Suggestion) -> serde_json::Value {
 
 /// Constraint status of a sketch object (from its evaluation outputs).
 pub fn sketch_status(doc: &Document, o: &Object) -> ConstraintStatus {
-    let out = doc.outputs(o.id);
-    let text = match out.and_then(|o| o.get("status")) {
-        Some(Value::Text(t)) => t.clone(),
-        _ => String::new(),
-    };
-    let dof = match out.and_then(|o| o.get("dof")) {
-        Some(Value::Int(i)) => Some(*i),
-        _ => None,
-    };
-    ConstraintStatus::from_status_text(&text, dof)
+    ConstraintStatus::of_outputs(doc.outputs(o.id))
 }
 
 /// Section « Contraintes de l'esquisse » of a selected sketch.
