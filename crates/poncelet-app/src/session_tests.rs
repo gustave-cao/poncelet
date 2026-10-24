@@ -1955,11 +1955,11 @@ fn cut_action_opens_a_cut_into_the_body_of_the_sketch_face() {
     assert_eq!(p["operation"], "cut", "{p}");
     assert_eq!(p["profile"], "Poche", "{p}");
     assert_eq!(p["target"], "Plate", "{p}");
-    // L'extrusion, elle, reste « Nouveau corps ».
+    // L'extrusion d'une esquisse posée sur une face ajoute au corps (R-318).
     app.shell.trigger_action(&app.ctx.clone(), "design.extrude");
     app.frame(Vec::new());
     let d = app.shell.dialog().expect("dialog");
-    assert_eq!(d.draft_params()["operation"], "new");
+    assert_eq!(d.draft_params()["operation"], "join");
     assert_ne!(d.title(), gustave_widgets::Msg::ToolCut.text());
 }
 
@@ -2258,3 +2258,7 @@ fn thread_dialog_custom_thread_from_a_standard_size() {
         Some("M10x1.25")
     );
 }
+
+/// Sessions du lot 3 de la revue doc 19 (dialogues et saisie).
+#[path = "session_tests_lot3.rs"]
+mod lot3;

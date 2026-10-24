@@ -202,9 +202,9 @@ fn expr_json(text: &str) -> Json {
     if let Ok(i) = t.parse::<i64>() {
         return json!(i);
     }
-    match t.replace(',', ".").parse::<f64>() {
-        Ok(n) if n.is_finite() => json!(n),
-        _ => json!(text.trim()),
+    match gustave_units::parse_number(t) {
+        Some(n) => json!(n),
+        None => json!(text.trim()),
     }
 }
 
@@ -290,7 +290,7 @@ fn holds(v: &gustave_document::Value, text: &str) -> bool {
     match v {
         Value::Expr(s) | Value::Text(s) => s.trim() == t,
         Value::Quantity(q) => q.to_string() == t,
-        Value::Real(r) => t.parse::<f64>().is_ok_and(|x| x == *r),
+        Value::Real(r) => gustave_units::parse_number(t).is_some_and(|x| x == *r),
         Value::Int(i) => t.parse::<i64>().is_ok_and(|x| x == *i),
         _ => false,
     }
@@ -348,6 +348,7 @@ fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &m
         .params(&infos)
         .evaluator(&eval)
         .live(true)
+        .keep_invalid(true)
         .create_parameter(label.text())
         .show(ui);
     if let Some(c) = r.create_parameter {
@@ -826,6 +827,14 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
     .unwrap_or(false)
 }
 
+/// `true` when the sketch `name` has its own support (a plane or a face: `frame` output),
+/// so that a feature using it as profile needs no sketch plane of its own.
+pub(crate) fn sketch_has_support(doc: &Document, name: &str) -> bool {
+    doc.by_name(name)
+        .and_then(|o| doc.outputs(o.id))
+        .is_some_and(|out| out.get("frame").is_some())
+}
+
 /// Sketches of the document (profile choices).
 fn sketch_names(doc: &Document) -> Vec<String> {
     doc.objects()
@@ -1194,13 +1203,25 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         expr(ui, doc, op, "draft", Msg::FieldDraft, params)
     });
     changed |= draft.unwrap_or(false);
+    // Plan d'esquisse (R-322) : inutile quand l'esquisse a son propre support (plan ou
+    // face), sauf s'il est déjà renseigné (il remplace alors ce support : on le dit).
+    let profile = text_of(params, "profile");
+    let supported = !profile.is_empty() && sketch_has_support(doc, &profile);
+    let overridden = !text_of(params, "plane").is_empty() || !text_of(params, "face").is_empty();
+    if supported && !overridden {
+        return changed;
+    }
     let plane = form_layout::fold(
         ui,
         ("ex-plane", op),
         Msg::FieldSketchPlane.text(),
-        false,
+        supported,
         |ui| {
             let mut c = false;
+            if supported {
+                let p = gustave_widgets::style::theme(ui.ctx()).palette;
+                controls::colored(ui, Msg::SketchPlaneOverride.text(), p.warning);
+            }
             if text_of(params, "face").is_empty() {
                 let planes = plane_options(cx);
                 c |= ref_combo_with(
@@ -1838,7 +1859,7 @@ fn base_value(doc: &Document, params: &Json, key: &str) -> Option<(f64, bool)> {
         Json::Number(n) => n.as_f64().map(|x| (x, false)),
         Json::String(t) if !t.trim().is_empty() => {
             let t = t.trim().strip_prefix('=').unwrap_or(t.trim());
-            if let Ok(x) = t.replace(',', ".").parse::<f64>() {
+            if let Some(x) = gustave_units::parse_number(t) {
                 return Some((x, false));
             }
             let q = EvalContext::evaluate_in(doc, t).ok()?;

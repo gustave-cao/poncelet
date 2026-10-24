@@ -1,0 +1,145 @@
+//! Sessions du lot 3 de la revue doc 19 (dialogues et saisie) : remplacement d'un
+//! dialogue modifié, raccourcis pendant un dialogue, état d'un dialogue fermé, Valider
+//! bloqué par une erreur, virgule décimale, extrusion sur une face.
+
+use super::{App, key, plate_with_pocket_sketch};
+use crate::model::tests_support::plate_host;
+use egui::Modifiers;
+use serde_json::json;
+
+fn open(app: &mut App, op: &str) {
+    app.shell.run_entry(&app.ctx.clone(), op);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+}
+
+fn open_op(app: &App) -> Option<String> {
+    app.shell.open_operation().map(str::to_string)
+}
+
+#[test]
+fn a_modified_dialog_is_not_replaced_without_asking() {
+    // R-305 : une autre commande ne remplace plus en silence un dialogue modifié.
+    let mut app = App::new(plate_host());
+    open(&mut app, "design.chamfer");
+    // Non modifié : remplacé sans question.
+    open(&mut app, "design.fillet");
+    assert_eq!(open_op(&app).as_deref(), Some("design.fillet"));
+    assert!(app.shell.pending_replacement().is_none());
+    // Modifié : la question est posée, le dialogue reste.
+    app.shell.update_dialog(&json!({"radius": "3 mm"}), false);
+    app.frame(Vec::new());
+    open(&mut app, "design.chamfer");
+    assert_eq!(open_op(&app).as_deref(), Some("design.fillet"));
+    assert_eq!(app.shell.pending_replacement(), Some("design.chamfer"));
+    // « Continuer » : rien ne change.
+    app.shell.resolve_replacement(false);
+    app.frame(Vec::new());
+    assert_eq!(open_op(&app).as_deref(), Some("design.fillet"));
+    assert_eq!(
+        app.shell.dialog().expect("fillet").draft_params()["radius"],
+        "3 mm"
+    );
+    // « Abandonner et ouvrir » : le nouveau dialogue remplace l'ancien.
+    open(&mut app, "design.chamfer");
+    app.shell.resolve_replacement(true);
+    app.frame(Vec::new());
+    assert_eq!(open_op(&app).as_deref(), Some("design.chamfer"));
+}
+
+#[test]
+fn single_key_shortcuts_do_nothing_while_a_dialog_is_open() {
+    // R-305 / R-306 : un dialogue d'opération (même ancré) possède le clavier ; Suppr
+    // n'ouvre pas la boîte de suppression par-dessus, E ne remplace pas le dialogue.
+    let mut app = App::new(plate_host());
+    app.shell.select_by_name("Plate");
+    app.frame(Vec::new());
+    open(&mut app, "design.fillet");
+    app.frame(vec![key(egui::Key::E, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(open_op(&app).as_deref(), Some("design.fillet"));
+    app.frame(vec![key(egui::Key::Delete, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(app.wb().remove_dialog().is_none());
+    // Dialogue fermé : la touche agit de nouveau.
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(open_op(&app).is_none());
+    app.frame(vec![key(egui::Key::E, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert_eq!(open_op(&app).as_deref(), Some("design.extrude"));
+}
+
+#[test]
+fn a_closed_dialog_leaves_no_active_field_behind() {
+    // R-307 : champ actif et brouillon d'un dialogue fermé ne survivent pas.
+    let mut app = App::new(plate_host());
+    open(&mut app, "design.hole");
+    assert!(app.wb().active_field().is_some());
+    app.frame(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    assert!(open_op(&app).is_none());
+    assert!(app.wb().active_field().is_none());
+}
+
+#[test]
+fn validate_is_refused_while_the_preview_fails_and_commas_are_decimals() {
+    // R-304 : Valider refusé tant que l'aperçu est en erreur ; l'erreur s'efface à la
+    // modification. R-301 : `12,5 mm` est une distance valide.
+    let mut app = App::new(plate_with_pocket_sketch());
+    app.shell.select_by_name("Poche");
+    app.frame(Vec::new());
+    open(&mut app, "design.extrude");
+    app.shell
+        .update_dialog(&json!({"operation": "new", "distance": "abc"}), true);
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.blocked().is_some(), "{:?}", d.preview_error());
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    assert!(app.shell.host().doc().by_name("Extrude1").is_none());
+    app.shell
+        .update_dialog(&json!({"distance": "12,5 mm"}), false);
+    // Paramètres modifiés : l'ancienne erreur ne compte plus.
+    assert!(
+        app.shell
+            .dialog()
+            .expect("dialog")
+            .preview_error()
+            .is_none()
+    );
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.blocked().is_none(), "{:?}", d.preview_error());
+    app.shell.apply_dialog();
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    assert!(open_op(&app).is_none(), "applied");
+    let doc = app.shell.host().doc();
+    let e = doc
+        .objects()
+        .find(|o| o.kind == "design.extrude" && o.name != "Plate")
+        .expect("extrusion");
+    assert!(
+        matches!(doc.state(e.id), gustave_document::ObjectState::Ok),
+        "{:?}",
+        doc.state(e.id)
+    );
+}
+
+#[test]
+fn extruding_a_sketch_on_a_face_adds_to_its_body() {
+    // R-318 : esquisse posée sur une face → « Ajouter » au corps porteur ; R-322 : pas de
+    // plan d'esquisse propre à la fonction.
+    let mut app = App::new(plate_with_pocket_sketch());
+    app.shell.select_by_name("Poche");
+    app.frame(Vec::new());
+    open(&mut app, "design.extrude");
+    let p = app.shell.dialog().expect("dialog").draft_params();
+    assert_eq!(p["operation"], "join", "{p}");
+    assert_eq!(p["target"], "Plate", "{p}");
+    assert!(p.get("plane").is_none_or(|v| v.is_null()), "{p}");
+    assert!(p.get("face").is_none_or(|v| v.is_null()), "{p}");
+}
