@@ -718,13 +718,15 @@ fn element_picker(
 fn item_text(it: &Json) -> String {
     match it {
         Json::String(s) => readable_element(s),
-        Json::Array(a) => format!(
-            "({})",
-            a.iter()
-                .map(|v| v.as_f64().map_or("?".into(), |f| format!("{f:.2}")))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        // Coordonnées selon la langue : « (38,32 ; 0,87) » en français (R-301, R-317).
+        Json::Array(a) => {
+            let coords: Vec<f64> = a.iter().filter_map(Json::as_f64).collect();
+            if coords.len() == a.len() {
+                gustave_widgets::numfmt::point(&coords, 2)
+            } else {
+                it.to_string()
+            }
+        }
         other => other.to_string(),
     }
 }
@@ -1488,6 +1490,19 @@ pub const HOLE_SIZES: &[&str] = &[
     "M24",
 ];
 
+/// Default depth of a blind hole: twice the nominal diameter of its size (`M6`,
+/// `M6x1-6H` → `12 mm`); `None` when the size gives no diameter.
+pub(crate) fn default_hole_depth(size: &str) -> Option<String> {
+    let digits: String = size
+        .trim()
+        .strip_prefix('M')?
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let d: f64 = digits.parse().ok().filter(|d: &f64| *d > 0.0)?;
+    Some(format!("{} mm", 2.0 * d))
+}
+
 fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.hole";
@@ -1602,6 +1617,14 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         .unwrap_or("blind")
         == "blind"
     {
+        // Profondeur par défaut : deux fois le diamètre nominal (R-317), au lieu d'un
+        // champ vide qui met l'aperçu en erreur.
+        if text_of(params, "depth").trim().is_empty()
+            && let Some(d) = default_hole_depth(&text_of(params, "size"))
+        {
+            set(params, "depth", json!(d));
+            changed = true;
+        }
         changed |= expr(ui, doc, op, "depth", Msg::FieldDepth, params);
         changed |= expr(ui, doc, op, "drill_point", Msg::FieldDrillPoint, params);
     }

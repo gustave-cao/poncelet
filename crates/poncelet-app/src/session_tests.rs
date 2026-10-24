@@ -1632,7 +1632,8 @@ fn readable_names_of_picked_elements() {
     assert_eq!(end, Msg::FaceOf.fmt(&[&Msg::FaceEnd.text(), &"Plate"]));
     let edge = readable_element("Plate/end & Plate/side[1:3]");
     assert!(edge.contains("Plate") && !edge.contains('['), "{edge}");
-    assert!(readable_element("Trous/P3").contains('3'));
+    // Numérotation affichée depuis 1 (R-317) : P3 est le 4e point.
+    assert!(readable_element("Trous/P3").contains('4'));
     assert_eq!(readable_element("Plan1"), "Plan1");
     let four: Vec<(bool, String, String)> = (0..4)
         .map(|i| {

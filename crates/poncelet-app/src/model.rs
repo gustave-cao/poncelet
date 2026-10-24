@@ -276,7 +276,8 @@ pub fn readable_element(name: &str) -> String {
     if let Some((sketch, p)) = name.rsplit_once("/P")
         && let Ok(n) = p.parse::<u32>()
     {
-        return Msg::SketchPointName.fmt(&[&n, &sketch]);
+        // Numérotation affichée depuis 1 (R-317) ; le nom interne reste `P0`.
+        return Msg::SketchPointName.fmt(&[&(n + 1), &sketch]);
     }
     match face(name, false) {
         Some((f, r)) => Msg::FaceOf.fmt(&[&r, &f]),

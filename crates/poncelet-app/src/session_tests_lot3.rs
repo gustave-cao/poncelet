@@ -234,6 +234,19 @@ fn a_pattern_repeats_the_selected_feature() {
 }
 
 #[test]
+fn a_blind_hole_has_a_default_depth() {
+    // R-317 : profondeur par défaut (2 × D) au lieu d'un champ vide en erreur.
+    use crate::dialogs::default_hole_depth;
+    assert_eq!(default_hole_depth("M6").as_deref(), Some("12 mm"));
+    assert_eq!(default_hole_depth("M10x1.5-6H").as_deref(), Some("20 mm"));
+    assert!(default_hole_depth("1/4-20 UNC").is_none());
+    let mut app = App::new(plate_host());
+    open(&mut app, "design.hole");
+    let p = app.shell.dialog().expect("hole").draft_params();
+    assert_eq!(p["depth"], "12 mm", "{p}");
+}
+
+#[test]
 fn a_check_result_is_cleared_when_a_parameter_changes() {
     // R-320 : le résultat d'une lecture ne survit pas à un changement de paramètre.
     let mut app = App::new(plate_host());
