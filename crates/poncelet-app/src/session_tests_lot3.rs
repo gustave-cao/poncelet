@@ -163,6 +163,31 @@ fn value_fields_refuse_an_angle_in_a_length_and_flip_negative_distances() {
 }
 
 #[test]
+fn renaming_to_a_taken_name_keeps_the_field_open() {
+    // R-316 : nom déjà pris → refusé dans le champ, la saisie reste.
+    use egui::Event;
+    let mut app = App::new(crate::model::tests_support::plate_with_fillet());
+    let fillet = app
+        .shell
+        .host()
+        .doc()
+        .by_name("Fillet1")
+        .expect("fillet")
+        .id;
+    app.shell
+        .workbench_mut()
+        .tree_mut()
+        .start_rename(fillet, "");
+    app.frame(Vec::new());
+    app.frame(vec![Event::Text("Plate".into())]);
+    app.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    app.frame(Vec::new());
+    let doc = app.shell.host().doc();
+    assert_eq!(doc.get(fillet).map(|o| o.name.as_str()), Some("Fillet1"));
+    assert!(app.wb().tree().renaming_text() == Some("Plate"));
+}
+
+#[test]
 fn a_check_result_is_cleared_when_a_parameter_changes() {
     // R-320 : le résultat d'une lecture ne survit pas à un changement de paramètre.
     let mut app = App::new(plate_host());
