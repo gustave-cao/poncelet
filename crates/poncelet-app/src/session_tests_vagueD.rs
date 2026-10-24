@@ -482,3 +482,33 @@ fn the_sweep_takes_profile_and_path_from_the_selection() {
         assert_eq!(d["path"], json!("Path"), "{selected}: {d}");
     }
 }
+
+/// R-1140 : les faces d'une liaison sont rédigées lisiblement, et le message d'un côté
+/// manquant nomme le champ comme il est affiché, pas par sa clé « second ».
+#[test]
+fn mate_sides_read_as_text_and_name_the_missing_field() {
+    use gustave_widgets::Msg;
+    let side = crate::dialogs::mate_side_text("plaque1", "Plaque/end");
+    assert!(side.starts_with("plaque1 · "), "{side}");
+    assert!(!side.contains("Plaque/end"), "{side}");
+    let dir = TmpDir::new("mate");
+    let mut app = App::new(crate::demo::assembly_host(&dir.0).expect("demo assembly"));
+    app.shell.run_entry(&app.ctx.clone(), "design.mate");
+    app.frame(Vec::new());
+    app.shell.update_dialog(
+        &json!({"mate": "planar", "first": {"occurrence": "Support2", "face": "Plaque/start"}}),
+        true,
+    );
+    for _ in 0..3 {
+        app.frame(Vec::new());
+        app.shell.wait_idle();
+    }
+    let err = app
+        .shell
+        .dialog()
+        .expect("dialog")
+        .preview_error()
+        .unwrap_or_default()
+        .to_string();
+    assert!(err.contains(Msg::FieldSecondEntity.text()), "{err}");
+}

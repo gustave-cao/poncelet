@@ -3139,6 +3139,12 @@ fn part_datums(doc: &Document, occurrence: &str) -> Vec<String> {
     }
 }
 
+/// Readable text of a mate side: « plaque1 · Face de fin de Extrude1 » (R-1140); a datum
+/// keeps its name.
+pub(crate) fn mate_side_text(occurrence: &str, entity: &str) -> String {
+    format!("{occurrence} · {}", readable_element(entity))
+}
+
 /// One side of a mate: occurrence and face (picked in the 3D view) or datum of the part.
 fn mate_side(ui: &mut Ui, cx: &mut FormCx<'_>, label: Msg, params: &mut Json, key: &str) -> bool {
     field_label(ui, label.text());
@@ -3152,8 +3158,9 @@ fn mate_side(ui: &mut Ui, cx: &mut FormCx<'_>, label: Msg, params: &mut Json, ke
         if occ.is_empty() {
             controls::muted(ui, Msg::PickNone.text());
         } else {
-            let text = format!("{occ} · {entity}");
-            controls::mono(ui, short(&text, 40)).on_hover_text(&text);
+            // R-1140 : face rédigée lisiblement ; le nom interne reste en infobulle.
+            let text = mate_side_text(&occ, entity);
+            controls::label(ui, short(&text, 48)).on_hover_text(format!("{occ} · {entity}"));
         }
     });
     let mut changed = false;
