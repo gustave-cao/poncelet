@@ -149,3 +149,89 @@ fn editing_a_fillet_can_add_an_edge() {
     }
     assert_eq!(row(&app, "Fillet1"), RowState::Ok);
 }
+
+/// Time (ms, median of 5) of one `sketch.draw` committed in sketch `name` — a small
+/// circle at `at(k)`, inside the profile so that it stays valid and every downstream
+/// feature really rebuilds — with or without the downstream deferred (R-115, R-808);
+/// each draw is undone.
+fn draw_ms(
+    host: &mut gustave_shell::DocumentHost,
+    name: &str,
+    at: impl Fn(usize) -> [f64; 2],
+    deferred: bool,
+) -> f64 {
+    let id = host.doc().by_name(name).expect("sketch").id;
+    host.defer_dependants(deferred.then_some(id));
+    host.wait_idle();
+    let mut t: Vec<f64> = (0..5)
+        .map(|k| {
+            let t0 = std::time::Instant::now();
+            host.execute(
+                "sketch.draw",
+                json!({"sketch": name, "shape": {"circle": {"center": at(k), "radius": 1}}}),
+                ExecOptions::default(),
+            )
+            .expect("draw");
+            assert!(host.errors().is_empty(), "{:?}", host.errors());
+            let ms = t0.elapsed().as_secs_f64() * 1e3;
+            host.undo().expect("undo");
+            ms
+        })
+        .collect();
+    host.defer_dependants(None);
+    host.wait_idle();
+    t.sort_by(f64::total_cmp);
+    t[2]
+}
+
+// Mesure (release) : coût d'un trait validé dans une esquisse utilisée, sur la démo et
+// sur une pièce de 22 fonctions, avec et sans report de l'aval.
+// `cargo test --release -p poncelet-app lot8::measure -- --ignored --nocapture`
+#[test]
+#[ignore = "mesure de performance (release)"]
+fn measure_sketch_draw_cost_with_deferred_downstream() {
+    let mut demo = crate::demo::demo_host();
+    let (a, b) = (
+        draw_ms(&mut demo, "Profil", |k| [15.0 + 3.0 * k as f64, 10.0], false),
+        draw_ms(&mut demo, "Profil", |k| [15.0 + 3.0 * k as f64, 10.0], true),
+    );
+    println!("perf demo: sketch.draw in « Profil » {a:.1} ms, deferred {b:.1} ms");
+    let mut h = crate::demo::new_host(gustave_document::Document::new("perf"));
+    let run = |h: &mut gustave_shell::DocumentHost, op: &str, p: serde_json::Value| {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    };
+    run(&mut h, "sketch.create", json!({"name": "Base"}));
+    run(
+        &mut h,
+        "sketch.rectangle",
+        json!({"sketch": "Base", "corner": [0, 0], "width": "320 mm", "height": "200 mm"}),
+    );
+    run(
+        &mut h,
+        "design.extrude",
+        json!({"profile": "Base", "distance": "20 mm"}),
+    );
+    for k in 0..20 {
+        let name = format!("P{k}");
+        run(
+            &mut h,
+            "design.sketch.create",
+            json!({"name": name, "face": "Extrude1/end"}),
+        );
+        run(
+            &mut h,
+            "sketch.add_circle",
+            json!({"sketch": name, "center": [15.0 + (k % 10) as f64 * 28.0, 30.0 + (k / 10) as f64 * 60.0], "radius": 6}),
+        );
+        run(
+            &mut h,
+            "design.extrude",
+            json!({"profile": name, "distance": "5 mm", "direction": "reverse", "operation": "cut"}),
+        );
+    }
+    let (a, b) = (
+        draw_ms(&mut h, "Base", |k| [20.0 + 10.0 * k as f64, 170.0], false),
+        draw_ms(&mut h, "Base", |k| [20.0 + 10.0 * k as f64, 170.0], true),
+    );
+    println!("perf 22 features: sketch.draw in « Base » {a:.1} ms, deferred {b:.1} ms");
+}
