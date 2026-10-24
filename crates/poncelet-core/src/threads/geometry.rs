@@ -9,6 +9,8 @@
 //!
 //! - 60° ISO 68-1 / Unified : plats `P/8` au sommet, `P/4` au fond (profil de base) ;
 //! - 60° NPT : hauteur `0,8 P`, troncatures égales (`0,033 P`) ;
+//! - personnalisé (ADR-0020) : trapèze ISO généralisé à l'angle et à la profondeur
+//!   choisis, plat `P/8` au sommet de la vis et `P/4` au sommet de l'écrou ;
 //! - 55° Whitworth : arrondis de rayon `0,137329 P` tangents aux flancs, discrétisés à
 //!   la tolérance de corde ; les arrondis de sommet des filets voisins sont suivis
 //!   jusqu'à `δ = 0,03 P` du milieu (bande résiduelle de hauteur ≈ `0,0033 P`, sous la
@@ -55,7 +57,7 @@ pub fn extra_half_width(
     mode: ProfileMode,
     clearance: f64,
 ) -> Result<f64, String> {
-    let beta = (0.5 * spec.family.form().angle_deg()).to_radians();
+    let beta = (0.5 * spec.angle_deg()).to_radians();
     Ok(match mode {
         ProfileMode::Basic => 0.0,
         ProfileMode::Print => {
@@ -184,9 +186,35 @@ fn too_wide(w: f64) -> String {
     format!("the thread groove ({w:.3} mm) is as wide as the pitch: reduce the clearance")
 }
 
-/// Depth of the internal groove below the basic major diameter (the nut crest).
-fn depth_int(form: Form, p: f64) -> f64 {
-    form.major_to_minor(p) / 2.0
+/// Trapezoidal profile of a 60° ISO / Unified / NPT or custom thread: half-angle
+/// `β`, depth of the external groove below the basic major diameter, half-width of
+/// the external root flat and of the internal root flat (at the major diameter).
+fn trapezoid(spec: &ThreadSpec) -> Option<(f64, f64, f64, f64)> {
+    let p = spec.pitch_mm;
+    if let Some(c) = &spec.custom {
+        // Profil ISO généralisé : plat de P/8 au sommet de la vis, P/4 au sommet de
+        // l'écrou ; les fonds se déduisent de l'angle et de la profondeur.
+        let beta = (0.5 * c.flank_angle_deg).to_radians();
+        let tb = beta.tan();
+        let depth = c.depth_mm;
+        return Some((
+            beta,
+            depth,
+            (7.0 * p / 16.0 - depth * tb).max(0.0),
+            (3.0 * p / 8.0 - depth * tb).max(0.0),
+        ));
+    }
+    let form = spec.family.form();
+    let beta = (0.5 * form.angle_deg()).to_radians();
+    let h = form.sharp_height(p);
+    match form {
+        Form::Iso60 => Some((beta, 5.0 * h / 8.0, p / 8.0, p / 16.0)),
+        Form::Npt60 => {
+            let f = 0.5 * (h - 0.8 * p) * beta.tan();
+            Some((beta, 0.8 * p, f, f))
+        }
+        Form::Whitworth55 => None,
+    }
 }
 
 /// Groove profile (closed polygon, counter-clockwise in `(dz, dr)`).
@@ -203,24 +231,11 @@ pub fn groove(
 ) -> Result<Vec<GroovePoint>, String> {
     let p = spec.pitch_mm;
     let form = spec.family.form();
-    let beta = (0.5 * form.angle_deg()).to_radians();
-    let tb = beta.tan();
     use ThreadPart::{Crest, FlankMinus, FlankPlus, Root};
     let mut pts: Vec<GroovePoint> = Vec::new();
-    match form {
-        Form::Iso60 | Form::Npt60 => {
-            // Profondeur du creux mâle et demi-largeur du fond.
-            let (depth, half_root, half_top_int) = match form {
-                Form::Iso60 => {
-                    let h = form.sharp_height(p);
-                    (5.0 * h / 8.0, p / 8.0, p / 16.0)
-                }
-                _ => {
-                    let h = form.sharp_height(p);
-                    let f = 0.5 * (h - 0.8 * p);
-                    (0.8 * p, f * tb, f * tb)
-                }
-            };
+    match trapezoid(spec) {
+        Some((beta, depth, half_root, half_top_int)) => {
+            let tb = beta.tan();
             // Demi-largeur limitée à P/2 − 0,015·P (les tours voisins de l'outil ne
             // se touchent pas) ; au-delà, parois verticales jusqu'à la hauteur
             // demandée hors matière.
@@ -230,7 +245,7 @@ pub fn groove(
                 let w0 = half_top_int + extra;
                 let w = |dr: f64| w0 + (-dr) * tb;
                 let inner = outer.min(-0.05 * p);
-                let crest = -depth_int(form, p);
+                let crest = -0.5 * spec.major_to_minor();
                 if w(inner) <= w_lim {
                     pts.push((-w(inner), inner, Crest));
                     pts.push((w(inner), inner, FlankPlus));
@@ -269,7 +284,9 @@ pub fn groove(
                 }
             }
         }
-        Form::Whitworth55 if internal => {
+        None if internal => {
+            let beta = (0.5 * form.angle_deg()).to_radians();
+            let tb = beta.tan();
             // Creux femelle : arrondi de fond (au diamètre extérieur) et flancs
             // droits prolongés jusque hors matière. Les arrondis de sommet de
             // l'écrou (côté face) sont dans le vide : la face est au-dessus de leur
@@ -320,7 +337,7 @@ pub fn groove(
                 pts.push((-w_lim, tl.1 - (w_lim - tl.0.abs()) / tb, Crest));
             }
         }
-        Form::Whitworth55 => {
+        None => {
             // Rognage des arrondis voisins de la face : là où l'arc est descendu de
             // dm sous son sommet (le corps est tronqué au préalable à 0,03·P sous le
             // sommet : ni contact rasant avec la face, ni copeau mince).

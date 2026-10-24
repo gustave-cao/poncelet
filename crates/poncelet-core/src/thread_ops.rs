@@ -1,5 +1,5 @@
-//! Thread operations: `design.thread`, `design.thread.check`, `design.thread.report`,
-//! `design.thread.sizes`.
+//! Thread operations: `design.thread`, `design.thread.suggest`, `design.thread.check`,
+//! `design.thread.report`, `design.thread.sizes`.
 //!
 //! Conception (français) : `design.thread` crée la fonction `design.thread` (voir
 //! [`crate::thread_feature`]) après avoir vérifié qu'elle s'évalue (tout ou rien) ;
@@ -8,7 +8,9 @@
 //! taraudages du perçage), les recontrôle et juge un appariement mâle / femelle.
 //! `design.thread.report` donne, par famille, la révision, le statut, les sources et
 //! le résultat des invariants de toutes les lignes (doc 16 §6). `design.thread.sizes`
-//! liste les lignes d'une famille.
+//! liste les lignes d'une famille. `design.thread.suggest` (lecture) mesure une face et
+//! propose les filetages classés par écart, avec la mise aux cotes nécessaire
+//! ([`crate::threads::suggest`], doc 19 R-1001).
 
 use crate::bodyops::HOLE_KIND;
 use crate::feature_ops::{
@@ -16,7 +18,7 @@ use crate::feature_ops::{
     target_tip,
 };
 use crate::ops::{expr_value, fail, new_name, recompute, shape};
-use crate::thread_feature::{THREAD_KIND, analyse_face};
+use crate::thread_feature::{THREAD_KIND, analyse_face, suggest_for_face};
 use crate::threads::check::{FaceMeasure, Severity};
 use crate::threads::invariants::row_violations;
 use crate::threads::{
@@ -48,9 +50,35 @@ struct ThreadParams {
     #[serde(default)]
     designation: Option<String>,
     /// Family instead of a designation: `metric-coarse`, `metric-fine`, `unc`, `unf`,
-    /// `unef`, `g`, `r`, `rc`, `rp`, `npt` (aliases accepted).
+    /// `unef`, `g`, `r`, `rc`, `rp`, `npt` (aliases accepted), or `custom` for a thread
+    /// described by `major_diameter`, `pitch` / `tpi`, `flank_angle`, `taper`, `depth`.
     #[serde(default)]
     standard: Option<String>,
+    /// Custom thread: nominal (major) diameter, number (mm) or expression; at the start
+    /// of the thread for a tapered one.
+    #[serde(default)]
+    major_diameter: Option<serde_json::Value>,
+    /// Custom thread: included flank angle, number (degrees) or expression (default
+    /// 60°; 55° Whitworth, 30° trapezoidal, 29° Acme).
+    #[serde(default)]
+    flank_angle: Option<serde_json::Value>,
+    /// Custom thread: taper on the diameter, `none` (default), `1:16`, a ratio
+    /// (`0.0625`) or an angle expression (half-angle of the cone, `"1.79 deg"`).
+    #[serde(default)]
+    taper: Option<serde_json::Value>,
+    /// Custom thread: radial thread depth `(d − d1) / 2`, number (mm) or expression
+    /// (default 5H/8 of the fundamental triangle, as ISO 68-1).
+    #[serde(default)]
+    depth: Option<serde_json::Value>,
+    /// Custom thread: standard row it was derived from (`M10x1.5`), informative.
+    #[serde(default)]
+    base: Option<String>,
+    /// Bring the face to the size of the thread when it does not fit: a shaft too big
+    /// is turned down to the major diameter, too small built up to it; a hole too small
+    /// is bored to the tap drill, too big filled and drilled at it (parallel threads;
+    /// cosmetic or modelled). Default false: a face that does not fit is refused.
+    #[serde(default)]
+    sizing: bool,
     /// Size with `standard`: `M10`, `1/4`, `#10`, `1-1/2`…
     #[serde(default)]
     size: Option<String>,
@@ -110,6 +138,40 @@ struct ThreadParams {
     /// Start from the other end of the face.
     #[serde(default)]
     reverse: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SuggestParams {
+    /// Body (or one of its features); default: the latest body.
+    #[serde(default)]
+    target: Option<String>,
+    /// Cylindrical or conical face (persistent name).
+    face: String,
+    /// Preferred family for a cylindrical face (`metric-coarse` by default; `unc`,
+    /// `g`, `rp`…); `npt` or `r` / `rc` for a conical one.
+    #[serde(default)]
+    family: Option<String>,
+}
+
+/// Measured face of [`SuggestResult`].
+#[derive(Serialize, JsonSchema)]
+struct SuggestFace {
+    /// Diameter at the middle of the face (mm).
+    diameter_mm: f64,
+    /// The face is a hole.
+    internal: bool,
+    /// Taper on the diameter (0 for a cylinder).
+    taper: f64,
+    /// Axial length of the face (mm).
+    length_mm: f64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SuggestResult {
+    /// The measured face.
+    face: SuggestFace,
+    /// Candidates, best first (the first one is the proposal).
+    suggestions: Vec<crate::threads::suggest::ThreadSuggestion>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -238,12 +300,14 @@ pub struct SizesResult {
 }
 
 fn family_of(text: &str) -> Result<Family, OpError> {
-    Family::parse(text).ok_or_else(|| {
-        fail(format!(
-            "unknown thread family `{text}` (metric-coarse, metric-fine, unc, unf, unef, g, \
-             r, rc, rp, npt)"
-        ))
-    })
+    Family::parse(text)
+        .filter(|f| *f != Family::Custom)
+        .ok_or_else(|| {
+            fail(format!(
+                "unknown thread family `{text}` (metric-coarse, metric-fine, unc, unf, unef, \
+                 g, r, rc, rp, npt)"
+            ))
+        })
 }
 
 /// Threads recorded by a feature (thread or tapped hole) and its face measure.
@@ -403,7 +467,12 @@ pub(crate) fn register(r: &mut Registry) {
          turns). Cosmetic by default (an attribute for drawings); `modeled` cuts the \
          helical groove (multi-start, left hand, runout, entry chamfer) with faces \
          `Thread1/flank[+]`, `flank[-]`, `crest`, `root`, `runout`. The thread starts at \
-         the free end of the face (`reverse` for the other end).",
+         the free end of the face (`reverse` for the other end). `sizing` brings a face \
+         that does not fit to the size of the thread (turned down, built up, bored or \
+         filled on the threaded extent, faces `Thread1/rev[90:k]`, output \
+         `face_sizing`). `standard: custom` describes a thread outside the tables \
+         (`major_diameter`, `pitch` or `tpi`, `flank_angle`, `taper`, `depth`; no \
+         normative check). `design.thread.suggest` proposes the size of a face.",
         Risk::Write,
         vec![
             (
@@ -422,6 +491,14 @@ pub(crate) fn register(r: &mut Registry) {
                 "Internal G 1/2 in a hole",
                 json!({"face": "Hole1/h0/wall", "designation": "G 1/2"}),
             ),
+            (
+                "M10 on a Ø11 shaft, turned down to Ø10",
+                json!({"face": "Extrude1/side", "designation": "M10", "sizing": true}),
+            ),
+            (
+                "Custom Ø10 × 1.1, 55°",
+                json!({"face": "Extrude1/side", "standard": "custom", "major_diameter": 10, "pitch": 1.1, "flank_angle": 55, "base": "M10x1.5"}),
+            ),
         ],
         |s, p: ThreadParams| -> Result<BodyOpCreated, OpError> {
             recompute(s);
@@ -438,10 +515,16 @@ pub(crate) fn register(r: &mut Registry) {
                 let (_, up) = capture_face(s, None, Some(tip), f)?;
                 o = o.with("up_to_face", selection_json(&[up])?);
             }
+            let custom = p
+                .standard
+                .as_deref()
+                .and_then(Family::parse)
+                .is_some_and(|f| f == Family::Custom);
             for (k, v) in [
                 ("designation", &p.designation),
                 ("standard", &p.standard),
                 ("size", &p.size),
+                ("base", &p.base),
                 ("tolerance_class", &p.tolerance_class),
                 ("hand", &p.hand),
                 ("kind", &p.kind),
@@ -454,7 +537,42 @@ pub(crate) fn register(r: &mut Registry) {
                 }
             }
             if let Some(v) = &p.pitch {
-                o = o.with("pitch", num_or_text(v, "pitch")?);
+                o = o.with(
+                    "pitch",
+                    if custom {
+                        expr_value(v, "pitch", "mm")?
+                    } else {
+                        num_or_text(v, "pitch")?
+                    },
+                );
+            }
+            if let Some(v) = &p.major_diameter {
+                o = o.with("major_diameter", expr_value(v, "major_diameter", "mm")?);
+            }
+            if let Some(v) = &p.depth {
+                o = o.with("depth", expr_value(v, "depth", "mm")?);
+            }
+            if let Some(v) = &p.flank_angle {
+                o = o.with("flank_angle", expr_value(v, "flank_angle", "deg")?);
+            }
+            if let Some(v) = &p.taper {
+                o = o.with(
+                    "taper",
+                    match v {
+                        serde_json::Value::Number(n) => Value::Real(
+                            n.as_f64().ok_or_else(|| fail("`taper`: invalid number"))?,
+                        ),
+                        serde_json::Value::String(t)
+                            if crate::threads::custom::parse_taper(t).is_ok() =>
+                        {
+                            Value::Text(t.trim().to_string())
+                        }
+                        other => expr_value(other, "taper", "deg")?,
+                    },
+                );
+            }
+            if p.sizing {
+                o = o.with("sizing", Value::Bool(true));
             }
             if let Some(v) = p.tpi {
                 o = o.with("tpi", Value::Real(v));
@@ -481,6 +599,45 @@ pub(crate) fn register(r: &mut Registry) {
             }
             let id = add_checked(s, o, format!("Thread {}", body_name(s, tip)))?;
             Ok(body_op_created(s, id, "thread"))
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.thread.suggest",
+        "Suggest the thread of a face",
+        "Measures a cylindrical or conical face and lists the threads that suit it, best \
+         first: a shaft is compared with the major diameter, a hole with the tap drill \
+         (or the nominal diameter), a 1:16 cone with the gauge diameter of ISO 7 (R / Rc) \
+         and NPT. A cylinder gets ISO metric coarse sizes unless `family` asks for \
+         another. Each candidate gives its deviation (face − reference), whether it fits \
+         as it is and, otherwise, the `sizing` that `design.thread` can apply (turn \
+         down, build up, bore, fill). Ties: removing material before adding it, then \
+         table order.",
+        Risk::Read,
+        vec![
+            ("Shaft", json!({"face": "Extrude1/side"})),
+            (
+                "Hole, UNC sizes",
+                json!({"face": "Hole1/h0/wall", "family": "unc"}),
+            ),
+        ],
+        |s, p: SuggestParams| {
+            recompute(s);
+            let tip = target_tip(s, p.target.as_deref(), "thread")?;
+            let (_, sel) = capture_face(s, None, Some(tip), &p.face)?;
+            let built = shape(s, tip)?;
+            let ids = [sel.id.parse::<TopoId>().map_err(fail)?];
+            let g = analyse_face(&built, &ids).map_err(fail)?;
+            let family = p.family.as_deref().map(family_of).transpose()?;
+            Ok(SuggestResult {
+                face: SuggestFace {
+                    diameter_mm: 2.0 * g.radius(0.5 * (g.s_min + g.s_max)),
+                    internal: g.internal,
+                    taper: 2.0 * g.k.abs(),
+                    length_mm: g.s_max - g.s_min,
+                },
+                suggestions: suggest_for_face(&g, family),
+            })
         },
     ));
 

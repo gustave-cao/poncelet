@@ -1,0 +1,281 @@
+//! Automatic choice of the thread that best suits a measured face
+//! (`design.thread.suggest`, doc 19 R-1001).
+//!
+//! Conception (français) : la proposition part de la face mesurée (diamètre au milieu,
+//! conicité, intérieur / extérieur). Face cylindrique : famille demandée (celle du
+//! document ou du dialogue) ou, à défaut, métrique ISO à pas gros ; diamètre de
+//! référence = diamètre nominal pour un arbre, avant-trou (ou nominal, trou modélisé au
+//! nominal) pour un trou. Face conique 1:16 : ISO 7 (R, ou Rc pour un trou) et NPT, au
+//! diamètre de jauge. Les candidats sont classés par écart absolu ; à égalité, une
+//! mise aux cotes par **enlèvement** (arbre trop gros, trou trop petit) passe avant un
+//! **ajout** de matière, puis l'ordre des tables (tri stable : résultat déterministe).
+//! Chaque candidat dit s'il convient tel quel (zones de [`super::check`]) et, sinon,
+//! quelle mise aux cotes ferait l'affaire (diamètre visé : nominal pour un arbre,
+//! avant-trou pour un trou). Les filetages coniques ne sont pas mis aux cotes (le cône
+//! se crée avec `create_taper`). La proposition n'est jamais un verrou.
+
+use super::check::diameter_fits;
+use super::{FAMILIES, Family, ThreadSpec, all_specs};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// How a face is brought to the size of its thread (`sizing`, R-1002).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SizingAction {
+    /// Shaft too big: turned down to the major diameter.
+    Remove,
+    /// Shaft too small: material added up to the major diameter.
+    Add,
+    /// Hole too small: bored to the tap drill diameter.
+    Bore,
+    /// Hole too big: filled, then drilled at the tap drill diameter.
+    Fill,
+}
+
+impl SizingAction {
+    /// Identifier (`remove`, `add`, `bore`, `fill`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SizingAction::Remove => "remove",
+            SizingAction::Add => "add",
+            SizingAction::Bore => "bore",
+            SizingAction::Fill => "fill",
+        }
+    }
+
+    /// `true` when material is removed.
+    pub fn removes(self) -> bool {
+        matches!(self, SizingAction::Remove | SizingAction::Bore)
+    }
+}
+
+/// Sizing of a face for a thread.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FaceSizing {
+    /// What is done.
+    pub action: SizingAction,
+    /// Face diameter before (mm).
+    pub from_diameter_mm: f64,
+    /// Face diameter after (mm): major diameter (shaft) or tap drill (hole).
+    pub to_diameter_mm: f64,
+}
+
+/// A candidate thread for a face, best first in [`suggest`].
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct ThreadSuggestion {
+    /// Family identifier (`metric-coarse`, `rc`, `npt`…).
+    pub family: String,
+    /// Table row, usable as `designation` (`M10x1.5`, `Rc 1/2`).
+    pub designation: String,
+    /// Diameter the face is compared with (mm): major diameter of a shaft, tap drill
+    /// or nominal diameter of a hole, gauge diameter of a taper thread.
+    pub reference_diameter_mm: f64,
+    /// Measured face diameter (mm).
+    pub face_diameter_mm: f64,
+    /// Face diameter minus the reference (mm).
+    pub deviation_mm: f64,
+    /// The face fits the thread as it is (accepted diameters of the default class).
+    pub fits: bool,
+    /// Sizing that would make it fit (parallel threads only; `None` when it fits).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sizing: Option<FaceSizing>,
+}
+
+/// Taper of a face considered conical (on the diameter).
+const TAPER_MIN: f64 = 0.004;
+
+/// Sizing of a face of diameter `d` for a parallel row (`None` when it fits).
+pub fn sizing_for(spec: &ThreadSpec, internal: bool, d: f64, tol: f64) -> Option<FaceSizing> {
+    let class = spec.family.default_class(internal);
+    if spec.taper.is_some() || diameter_fits(spec, internal, class, d, tol) {
+        return None;
+    }
+    let (action, to) = if internal {
+        let to = spec.tap_drill_mm;
+        (
+            if d < to {
+                SizingAction::Bore
+            } else {
+                SizingAction::Fill
+            },
+            to,
+        )
+    } else {
+        let to = spec.major_mm;
+        (
+            if d > to {
+                SizingAction::Remove
+            } else {
+                SizingAction::Add
+            },
+            to,
+        )
+    };
+    Some(FaceSizing {
+        action,
+        from_diameter_mm: d,
+        to_diameter_mm: to,
+    })
+}
+
+fn candidate(spec: &ThreadSpec, internal: bool, d: f64, tol: f64) -> ThreadSuggestion {
+    let reference = match spec.taper {
+        Some(t) if internal => t.gauge_major_mm - spec.major_to_minor(),
+        Some(t) => t.gauge_major_mm,
+        None if internal => {
+            // Trou à l'avant-trou, ou modélisé au nominal : la référence la plus proche.
+            if (spec.major_mm - d).abs() < (spec.tap_drill_mm - d).abs() {
+                spec.major_mm
+            } else {
+                spec.tap_drill_mm
+            }
+        }
+        None => spec.major_mm,
+    };
+    let class = spec.family.default_class(internal);
+    ThreadSuggestion {
+        family: spec.family.id().into(),
+        designation: spec.row_name(),
+        reference_diameter_mm: reference,
+        face_diameter_mm: d,
+        deviation_mm: d - reference,
+        fits: diameter_fits(spec, internal, class, d, tol),
+        sizing: sizing_for(spec, internal, d, tol),
+    }
+}
+
+/// Ranks candidates: absolute deviation (µm), then fits / removal / addition, then
+/// table order (stable sort).
+fn rank(v: &mut [ThreadSuggestion]) {
+    let key = |s: &ThreadSuggestion| {
+        let dev = (s.deviation_mm.abs() * 1000.0).round() as i64;
+        let action = match s.sizing {
+            None if s.fits => 0,
+            None => 3,
+            Some(z) if z.action.removes() => 1,
+            Some(_) => 2,
+        };
+        (dev, action)
+    };
+    v.sort_by_key(key);
+}
+
+/// Candidate threads for a face of diameter `d` (mm, at the middle of the face), hole
+/// or shaft, with a taper on the diameter `taper`; `family` is the preferred family
+/// (document or dialog), `tol` the modelling tolerance on diameters. Best first;
+/// empty for a conical face that is not 1:16.
+pub fn suggest(
+    d: f64,
+    internal: bool,
+    taper: f64,
+    family: Option<Family>,
+    tol: f64,
+) -> Vec<ThreadSuggestion> {
+    let tol = tol.max(1e-3);
+    let mut out: Vec<ThreadSuggestion> = Vec::new();
+    if taper.abs() > TAPER_MIN {
+        if (taper.abs() - 1.0 / 16.0).abs() > TAPER_MIN {
+            return out;
+        }
+        let iso7 = if internal { Family::Rc } else { Family::R };
+        let families: Vec<Family> = match family {
+            Some(Family::Npt) => vec![Family::Npt],
+            Some(Family::R | Family::Rc | Family::Rp) => vec![iso7],
+            _ => vec![iso7, Family::Npt],
+        };
+        out = all_specs()
+            .iter()
+            .filter(|s| families.contains(&s.family))
+            .map(|s| candidate(s, internal, d, tol))
+            .collect();
+        rank(&mut out);
+        out.truncate(6);
+        return out;
+    }
+    // Famille préférée (cylindre) : celle demandée si elle est cylindrique, sinon le
+    // métrique ISO à pas gros ; R demandé pour un trou : Rp (EN 10226-1).
+    let preferred = match family {
+        Some(Family::R) if internal => Family::Rp,
+        Some(f) if !f.tapered() && f != Family::Custom && f.allows(internal) => f,
+        _ => Family::MetricCoarse,
+    };
+    let mut best: Vec<ThreadSuggestion> = all_specs()
+        .iter()
+        .filter(|s| s.family == preferred)
+        .map(|s| candidate(s, internal, d, tol))
+        .collect();
+    rank(&mut best);
+    best.truncate(6);
+    // Autres familles cylindriques : seulement les tailles qui conviennent telles quelles.
+    let mut others: Vec<ThreadSuggestion> = FAMILIES
+        .iter()
+        .filter(|f| **f != preferred && !f.tapered() && f.allows(internal))
+        .flat_map(|f| all_specs().iter().filter(move |s| s.family == *f))
+        .map(|s| candidate(s, internal, d, tol))
+        .filter(|c| c.fits)
+        .collect();
+    rank(&mut others);
+    others.truncate(4);
+    best.extend(others);
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first(d: f64, internal: bool, taper: f64) -> ThreadSuggestion {
+        suggest(d, internal, taper, None, 0.01)
+            .into_iter()
+            .next()
+            .expect("a suggestion")
+    }
+
+    #[test]
+    fn shafts_and_holes_get_the_closest_metric_size() {
+        let s = first(10.0, false, 0.0);
+        assert_eq!(s.designation, "M10x1.5");
+        assert!(s.fits && s.sizing.is_none());
+        let s = first(9.8, false, 0.0);
+        assert_eq!(s.designation, "M10x1.5");
+        assert!(s.fits);
+        assert!((s.deviation_mm + 0.2).abs() < 1e-9);
+        // Ø11 : M10 (enlèvement) passe avant M12 (ajout) à écart égal.
+        let s = first(11.0, false, 0.0);
+        assert_eq!(s.designation, "M10x1.5");
+        assert!(!s.fits);
+        assert_eq!(
+            s.sizing,
+            Some(FaceSizing {
+                action: SizingAction::Remove,
+                from_diameter_mm: 11.0,
+                to_diameter_mm: 10.0
+            })
+        );
+        let s = first(8.5, true, 0.0);
+        assert_eq!(s.designation, "M10x1.5");
+        assert!(s.fits);
+        let s = first(8.3, true, 0.0);
+        assert_eq!(s.designation, "M10x1.5");
+        assert_eq!(s.sizing.map(|z| z.action), Some(SizingAction::Bore));
+        // Trou Ø8 : M8 modélisé au nominal.
+        assert_eq!(first(8.0, true, 0.0).designation, "M8x1.25");
+    }
+
+    #[test]
+    fn conical_faces_get_pipe_tapers_and_the_order_is_stable() {
+        let rc = crate::threads::lookup(Family::Rc, "1/2", None, None).expect("Rc 1/2");
+        let d = rc.taper.expect("taper").gauge_major_mm - rc.major_to_minor();
+        let s = first(d, true, 1.0 / 16.0);
+        assert_eq!(s.designation, "Rc 1/2");
+        assert!(s.sizing.is_none());
+        assert!(suggest(10.0, false, 0.2, None, 0.01).is_empty());
+        let a = suggest(11.0, false, 0.0, None, 0.01);
+        let b = suggest(11.0, false, 0.0, None, 0.01);
+        assert_eq!(a, b);
+        // Famille demandée : UNC.
+        let u = suggest(6.35, false, 0.0, Some(Family::Unc), 0.01);
+        assert_eq!(u[0].designation, "1/4-20 UNC");
+    }
+}

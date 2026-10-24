@@ -994,3 +994,296 @@ fn iso7_gas_tapping_defaults_to_rp() {
     assert_eq!(r["details"]["threads"][0]["designation"], "Rp 1/2", "{r}");
     assert!(r["details"]["note"].as_str().is_some(), "{r}");
 }
+
+// ------------------------------------------------ lot 10 : choix, mise aux cotes, libre
+
+/// `design.thread.suggest` on a face: the first candidate.
+fn suggestion(s: &mut Session, face: &str) -> J {
+    let r = run(s, "design.thread.suggest", json!({ "face": face }));
+    r["suggestions"][0].clone()
+}
+
+#[test]
+fn suggest_proposes_the_closest_size_with_its_sizing() {
+    // Arbre Ø10 : M10 tel quel ; Ø9,8 : dans la tolérance 6g.
+    let mut s = session();
+    let side = shaft(&mut s, 5.0, 20.0);
+    let c = suggestion(&mut s, &side);
+    assert_eq!(c["designation"], "M10x1.5");
+    assert_eq!(c["fits"], true);
+    assert!(c.get("sizing").is_none(), "{c}");
+    let mut s = session();
+    let side = shaft(&mut s, 4.9, 20.0);
+    let c = suggestion(&mut s, &side);
+    assert_eq!(c["designation"], "M10x1.5");
+    assert_eq!(c["fits"], true);
+    assert!(
+        (c["deviation_mm"].as_f64().expect("dev") + 0.2).abs() < 1e-3,
+        "{c}"
+    );
+    // Ø11 : M10 proposé, la face sera ramenée à Ø10.
+    let mut s = session();
+    let side = shaft(&mut s, 5.5, 20.0);
+    let n = s.doc.len();
+    let r = run(&mut s, "design.thread.suggest", json!({ "face": side }));
+    assert!((r["face"]["diameter_mm"].as_f64().expect("d") - 11.0).abs() < 1e-3);
+    assert_eq!(r["face"]["internal"], false);
+    let c = &r["suggestions"][0];
+    assert_eq!(c["designation"], "M10x1.5");
+    assert_eq!(c["fits"], false);
+    assert_eq!(c["sizing"]["action"], "remove");
+    assert_eq!(c["sizing"]["to_diameter_mm"], 10.0);
+    assert_eq!(r["suggestions"][1]["designation"], "M12x1.75");
+    assert_eq!(r["suggestions"][1]["sizing"]["action"], "add");
+    // Lecture seule : rien n'est créé.
+    assert_eq!(s.doc.len(), n);
+    // Trou Ø8,5 : avant-trou du M10.
+    let mut s = session();
+    let wall = holed_block(&mut s, 8.5);
+    let c = suggestion(&mut s, &wall);
+    assert_eq!(c["designation"], "M10x1.5");
+    assert_eq!(c["fits"], true);
+    // Famille demandée.
+    let mut s = session();
+    let side = shaft(&mut s, 3.175, 20.0);
+    let r = run(
+        &mut s,
+        "design.thread.suggest",
+        json!({ "face": side, "family": "unc" }),
+    );
+    assert_eq!(r["suggestions"][0]["designation"], "1/4-20 UNC");
+}
+
+fn sizing_volume(s: &Session, name: &str) -> f64 {
+    json_out(s, name, "face_sizing")["volume_mm3"]
+        .as_f64()
+        .expect("volume_mm3")
+}
+
+#[test]
+fn sizing_turns_down_builds_up_bores_and_fills() {
+    use std::f64::consts::PI;
+    let close = |a: f64, b: f64, what: &str| {
+        assert!((a - b).abs() <= 0.03 * b.abs() + 1.0, "{what}: {a} vs {b}");
+    };
+    // Arbre Ø11 → M10 : enlèvement sur toute la face.
+    let mut s = session();
+    let side = shaft(&mut s, 5.5, 20.0);
+    let v0 = volume(&s, "Extrude1");
+    let e = fails(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "designation": "M10"}),
+    );
+    assert!(e.contains("`sizing`"), "{e}");
+    let r = run(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "designation": "M10", "sizing": true}),
+    );
+    let z = &r["details"]["face_sizing"];
+    assert_eq!(z["action"], "remove");
+    assert!((z["from_diameter_mm"].as_f64().expect("from") - 11.0).abs() < 1e-3);
+    assert_eq!(z["to_diameter_mm"], 10.0);
+    let removed = PI * (5.5 * 5.5 - 25.0) * 20.0;
+    close(v0 - volume(&s, "Thread1"), removed, "remove");
+    close(-sizing_volume(&s, "Thread1"), removed, "remove (summary)");
+    assert_eq!(r["details"]["face_measure"]["diameter_mm"], 10.0);
+    let face = z["face"].as_str().expect("face").to_string();
+    assert!(face.starts_with("Thread1/rev[90:"), "{face}");
+    assert_eq!(r["details"]["threads"][0]["faces"], json!([face]));
+    assert!(
+        topo_ids(&s, "Thread1").contains(&face),
+        "{:?}",
+        topo_ids(&s, "Thread1")
+    );
+    let c = run(&mut s, "design.check", json!({}));
+    assert_eq!(c["ok"], true, "{c}");
+
+    // Arbre Ø9 → M10 sur 12 mm : ajout de matière.
+    let mut s = session();
+    let side = shaft(&mut s, 4.5, 20.0);
+    let v0 = volume(&s, "Extrude1");
+    run(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "designation": "M10", "sizing": true, "extent": "length", "length": "12 mm"}),
+    );
+    assert_eq!(json_out(&s, "Thread1", "face_sizing")["action"], "add");
+    let added = PI * (25.0 - 4.5 * 4.5) * 12.0;
+    close(volume(&s, "Thread1") - v0, added, "add");
+    close(sizing_volume(&s, "Thread1"), added, "add (summary)");
+
+    // Trou Ø8 → M10 : alésage à l'avant-trou Ø8,5.
+    let mut s = session();
+    let wall = holed_block(&mut s, 8.0);
+    let v0 = volume(&s, "Hole1");
+    run(
+        &mut s,
+        "design.thread",
+        json!({"face": wall, "designation": "M10", "sizing": true}),
+    );
+    assert_eq!(json_out(&s, "Thread1", "face_sizing")["action"], "bore");
+    close(
+        v0 - volume(&s, "Thread1"),
+        PI * (4.25 * 4.25 - 16.0) * 20.0,
+        "bore",
+    );
+
+    // Trou Ø9,5 → M10 : rebouchage puis perçage à Ø8,5, modélisé.
+    let mut s = session();
+    let wall = holed_block(&mut s, 9.5);
+    let v0 = volume(&s, "Hole1");
+    run(
+        &mut s,
+        "design.thread",
+        json!({"face": wall, "designation": "M10", "sizing": true, "representation": "modeled"}),
+    );
+    assert_eq!(json_out(&s, "Thread1", "face_sizing")["action"], "fill");
+    let filled = PI * (4.75 * 4.75 - 4.25 * 4.25) * 20.0;
+    // Le filet modélisé retire une partie de la matière ajoutée.
+    let dv = volume(&s, "Thread1") - v0;
+    assert!(dv > 0.2 * filled && dv < filled, "fill: {dv} vs {filled}");
+    assert!(topo_ids(&s, "Thread1").iter().any(|t| t == "Thread1/crest"));
+
+    // Paroi trop mince : refus clair.
+    let mut s = session();
+    let wall = holed_block(&mut s, 8.0);
+    let e = fails(
+        &mut s,
+        "design.thread",
+        json!({"face": wall, "designation": "M48", "sizing": true}),
+    );
+    assert!(e.contains("wall"), "{e}");
+}
+
+#[test]
+fn modelled_thread_on_a_sized_shaft() {
+    let mut s = session();
+    let side = shaft(&mut s, 5.5, 20.0);
+    run(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "designation": "M10", "sizing": true, "representation": "modeled",
+               "extent": "length", "length": "12 mm"}),
+    );
+    let ids = topo_ids(&s, "Thread1");
+    for part in ["flank[+]", "flank[-]", "crest", "root"] {
+        assert!(ids.contains(&format!("Thread1/{part}")), "{part}: {ids:?}");
+    }
+    // Sommet du filet au nominal (Ø10) : section axiale.
+    let sec = section(&s, "Thread1", 0.3);
+    let (_, rmax) = radius_range(&sec, (2.0, 10.0));
+    assert!((rmax - 5.0).abs() < 0.05, "crest radius {rmax}");
+}
+
+#[test]
+fn custom_threads_from_free_properties() {
+    // Ø10 × 1,1 à 60°, cosmétique, parti de M10.
+    let mut s = session();
+    let side = shaft(&mut s, 5.0, 20.0);
+    let r = run(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "standard": "custom", "major_diameter": 10, "pitch": 1.1, "base": "M10x1.5"}),
+    );
+    let t = &r["details"]["threads"][0];
+    assert_eq!(t["family"], "custom");
+    assert_eq!(t["designation"], "Ø10x1.1");
+    assert_eq!(t["pitch_mm"], 1.1);
+    assert_eq!(t["form"]["angle_deg"], 60.0);
+    assert!(t.get("table_ref").is_none());
+    assert_eq!(t["custom"]["base"], "M10x1.5");
+    let c = run(&mut s, "design.thread.check", json!({}));
+    assert_eq!(c["ok"], true, "{c}");
+    let issues = c["threads"][0]["issues"].as_array().expect("issues");
+    assert!(issues.iter().any(|i| i["code"] == "custom"), "{issues:?}");
+    // Modélisé à 60° et à 55° (expressions et paramètres acceptés).
+    for (angle, pitch) in [(json!(60), json!("1.1 mm")), (json!("55 deg"), json!("=p"))] {
+        let mut s = session();
+        run(
+            &mut s,
+            "core.parameter.set",
+            json!({"name": "p", "value": "1.25 mm", "unit": "mm"}),
+        );
+        let side = shaft(&mut s, 5.0, 20.0);
+        let v0 = volume(&s, "Extrude1");
+        let r = run(
+            &mut s,
+            "design.thread",
+            json!({"face": side, "standard": "custom", "major_diameter": "10 mm", "pitch": pitch,
+                   "flank_angle": angle, "representation": "modeled", "extent": "length", "length": "10 mm"}),
+        );
+        let t = &r["details"]["threads"][0];
+        assert!(volume(&s, "Thread1") < v0 - 10.0, "{t}");
+        let sec = section(&s, "Thread1", 0.0);
+        let p = t["pitch_mm"].as_f64().expect("pitch");
+        let a = t["form"]["angle_deg"].as_f64().expect("angle");
+        let share = flank_share(&sec, 0.5 * a, (2.0, 8.0));
+        assert!(share > 0.5, "angle {a}: flank share {share}");
+        let (rmin, _) = radius_range(&sec, (2.0, 8.0));
+        let depth = 0.625 * 0.5 * p / (0.5 * a).to_radians().tan();
+        assert!(
+            (5.0 - rmin - depth).abs() < 0.05,
+            "depth {} vs {depth}",
+            5.0 - rmin
+        );
+    }
+    // Conique libre 1:10, cône créé sur le cylindre.
+    let mut s = session();
+    let side = shaft(&mut s, 6.0, 20.0);
+    let v0 = volume(&s, "Extrude1");
+    let r = run(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "standard": "custom", "major_diameter": 10, "pitch": 1.5,
+               "taper": "1:10", "create_taper": true, "extent": "length", "length": "12 mm"}),
+    );
+    let t = &r["details"]["threads"][0];
+    assert_eq!(t["designation"], "Ø10x1.5 1:10");
+    assert!((t["taper"]["ratio"].as_f64().expect("ratio") - 0.1).abs() < 1e-12);
+    assert!(volume(&s, "Thread1") < v0 - 1.0);
+    // Validations.
+    let mut s = session();
+    let side = shaft(&mut s, 5.0, 20.0);
+    let e = fails(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "standard": "custom", "major_diameter": 10}),
+    );
+    assert!(e.contains("pitch"), "{e}");
+    let e = fails(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "standard": "custom", "major_diameter": 10, "pitch": 1.5, "depth": 2}),
+    );
+    assert!(e.contains("too large"), "{e}");
+}
+
+#[test]
+fn custom_thread_attribute_round_trips() {
+    use poncelet_core::threads::{CustomInput, Hand, Thread, ThreadKind, custom_spec};
+    let spec = custom_spec(&CustomInput {
+        major_mm: 10.0,
+        pitch_mm: Some(1.1),
+        flank_angle_deg: Some(55.0),
+        ..CustomInput::default()
+    })
+    .expect("spec");
+    let t = Thread::from_spec(&spec, ThreadKind::External, "", Hand::Right, 1).expect("thread");
+    let j = serde_json::to_value(&t).expect("json");
+    let back: Thread = serde_json::from_value(j).expect("read back");
+    assert_eq!(back, t);
+    assert_eq!(back.spec(), Some(spec));
+    // Un attribut de table n'écrit pas `custom` : format inchangé.
+    let old = Thread::from_spec(
+        poncelet_core::threads::find_size("M10").expect("M10"),
+        ThreadKind::External,
+        "",
+        Hand::Right,
+        1,
+    )
+    .expect("M10");
+    let j = serde_json::to_value(&old).expect("json");
+    assert!(j.get("custom").is_none());
+}

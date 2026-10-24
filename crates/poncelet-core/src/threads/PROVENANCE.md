@@ -230,6 +230,16 @@ Les désignations `PT 1/2`, `PF 1/4` et `PS 3/8` sont lues. `PT` désigne le mâ
 taraudage conique se désigne Rc (un R sur une face intérieure est refusé, avec Rc ou Rp
 proposés).
 
+### Filetages personnalisés (`custom`, ADR-0020)
+
+Ce ne sont **pas** des données de table : diamètre, pas, angle, conicité et profondeur
+viennent de l'utilisateur. Aucune source, aucune révision, aucune ligne dans
+`design.thread.sizes` ni dans `design.thread.report`. Seuls sont calculés par nos soins :
+la profondeur par défaut (`5H/8`, comme ISO 68-1), l'avant-trou (milieu de la zone
+indicative `D1` à `D1 + 0,25 P`, arrondi à 0,1 mm) et des zones de diamètres
+**indicatives** (`d − 0,2 P` à `d` ; `D1` à `D1 + 0,25 P`), sans valeur normative. Le
+contrôle de pièce le rappelle (code `custom`).
+
 ## Contrôles automatiques
 
 - `threads/invariants.rs` est exécuté par `cargo test` et par `design.thread.report`.

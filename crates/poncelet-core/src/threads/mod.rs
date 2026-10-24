@@ -18,17 +18,20 @@
 //! `G 1/2 A`, `Rc 1/2`, `1/2-14 NPT`.
 
 pub mod check;
+pub mod custom;
 pub mod family;
 pub mod geometry;
 pub mod invariants;
 pub(crate) mod iso_metric;
 pub(crate) mod npt;
 pub(crate) mod pipe;
+pub mod suggest;
 #[cfg(test)]
 mod tests;
 pub(crate) mod unified;
 
 pub use check::{Pairing, PairingVerdict, ThreadIssue, check_thread, pairing};
+pub use custom::{CustomInput, CustomProfile, custom_spec};
 pub use family::{FAMILIES, Family, Form, SOURCES, Source, Status, TableInfo, source};
 
 use schemars::JsonSchema;
@@ -221,17 +224,56 @@ pub struct ThreadSpec {
     pub sources: Vec<&'static str>,
     /// Remark (values not cross-checked…).
     pub note: &'static str,
+    /// Profile of a custom thread (`None` for a table row).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<CustomProfile>,
 }
 
 impl ThreadSpec {
+    /// Included flank angle (degrees): the family's, or the custom one.
+    pub fn angle_deg(&self) -> f64 {
+        self.custom
+            .as_ref()
+            .map_or_else(|| self.family.form().angle_deg(), |c| c.flank_angle_deg)
+    }
+
+    /// Difference between the major and the pitch diameter.
+    pub fn major_to_pitch(&self) -> f64 {
+        match &self.custom {
+            // Ligne primitive aux 3/5 de la profondeur (comme 3H/8 sur 5H/8 en ISO).
+            Some(c) => 1.2 * c.depth_mm,
+            None => self.family.form().major_to_pitch(self.pitch_mm),
+        }
+    }
+
+    /// Difference between the major and the basic minor diameter.
+    pub fn major_to_minor(&self) -> f64 {
+        match &self.custom {
+            Some(c) => 2.0 * c.depth_mm,
+            None => self.family.form().major_to_minor(self.pitch_mm),
+        }
+    }
+
     /// Basic pitch diameter.
     pub fn pitch_diameter_mm(&self) -> f64 {
-        self.major_mm - self.family.form().major_to_pitch(self.pitch_mm)
+        self.major_mm - self.major_to_pitch()
     }
 
     /// Basic minor diameter.
     pub fn minor_diameter_mm(&self) -> f64 {
-        self.major_mm - self.family.form().major_to_minor(self.pitch_mm)
+        self.major_mm - self.major_to_minor()
+    }
+
+    /// Name of the basic profile (`ISO 68-1 (60°)`, `custom 55°, depth 0.6 mm`).
+    pub fn profile_name(&self) -> String {
+        match &self.custom {
+            Some(c) => format!(
+                "custom {}°, depth {} mm",
+                fmt_num(c.flank_angle_deg),
+                fmt_num(c.depth_mm)
+            ),
+            None => self.family.form().profile_name().to_string(),
+        }
     }
 
     /// Unique row name: `M10x1.25`, `1/4-20 UNC`, `G 1/2`, `Rc 1/2`, `1/2-14 NPT`.
@@ -255,6 +297,7 @@ impl ThreadSpec {
                 pipe_size(&self.size),
                 fmt_num(self.tpi.unwrap_or(0.0))
             ),
+            Family::Custom => custom::row_name(self),
         }
     }
 
@@ -279,6 +322,10 @@ impl ThreadSpec {
             Family::R | Family::Rc | Family::Npt => {
                 Err("tapered thread: toleranced by the position of the gauge plane".into())
             }
+            Family::Custom if self.taper.is_some() => {
+                Err("tapered thread: toleranced by the position of the gauge plane".into())
+            }
+            Family::Custom => Ok(custom::limits(self, internal)),
         }
     }
 
@@ -287,6 +334,7 @@ impl ThreadSpec {
         let lh = hand == Hand::Left;
         let class = class.trim();
         match self.family {
+            Family::Custom => custom::designation(self, lh, starts),
             Family::MetricCoarse | Family::MetricFine => {
                 // ISO 965-1 : M10x1.25-6g ; multi-filets : M16xPh3P1.5-6H.
                 let mut d = if starts > 1 {
@@ -809,6 +857,9 @@ pub struct Thread {
     /// Faces carrying the thread (persistent names).
     #[serde(default)]
     pub faces: Vec<String>,
+    /// Profile of a custom thread (`family = "custom"`); absent for table rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom: Option<CustomProfile>,
 }
 
 fn one() -> u32 {
@@ -853,8 +904,8 @@ impl Thread {
         if starts == 0 {
             return Err("`starts` must be at least 1".into());
         }
-        let form = spec.family.form();
         let table = spec.family.table();
+        let custom = spec.family == Family::Custom;
         let taper = spec.taper.map(|t| Taper {
             ratio: t.ratio,
             // Mâle : plan de jauge à L1 du petit bout ; femelle : sur la face d'entrée.
@@ -882,8 +933,8 @@ impl Thread {
             starts,
             kind,
             form: Some(ThreadForm {
-                angle_deg: form.angle_deg(),
-                profile: form.profile_name().into(),
+                angle_deg: spec.angle_deg(),
+                profile: spec.profile_name(),
             }),
             length_mm: None,
             start_offset_mm: None,
@@ -892,20 +943,41 @@ impl Thread {
             drill_practice: None,
             taper,
             representation: Representation::Cosmetic,
-            table_ref: Some(TableRef {
+            table_ref: (!custom).then(|| TableRef {
                 family: spec.family.id().into(),
                 revision: table.revision.to_string(),
                 row: spec.row_name(),
                 status: Some(spec.status),
             }),
             faces: Vec::new(),
+            custom: spec.custom.clone(),
         })
     }
 
-    /// The table row of this thread, if it still exists.
-    pub fn spec(&self) -> Option<&'static ThreadSpec> {
+    /// The table row of this thread, if it still exists (rebuilt from the recorded
+    /// profile for a custom thread).
+    pub fn spec(&self) -> Option<ThreadSpec> {
         let fam = Family::parse(&self.family)?;
-        lookup(fam, &self.size, self.pitch_mm, self.tpi).ok()
+        if fam == Family::Custom {
+            let c = self.custom.as_ref()?;
+            return custom_spec(&CustomInput {
+                major_mm: self.nominal_diameter_mm,
+                pitch_mm: if self.tpi.is_some() {
+                    None
+                } else {
+                    self.pitch_mm
+                },
+                tpi: self.tpi,
+                flank_angle_deg: Some(c.flank_angle_deg),
+                taper_ratio: c.taper_ratio,
+                depth_mm: Some(c.depth_mm),
+                base: c.base.clone(),
+            })
+            .ok();
+        }
+        lookup(fam, &self.size, self.pitch_mm, self.tpi)
+            .ok()
+            .cloned()
     }
 
     /// `true` for an internal thread.

@@ -100,6 +100,7 @@ pub(crate) fn specs() -> Vec<ThreadSpec> {
                 tap_drill_mm: round_to(tap, 4),
                 tap_drill_practice: practice,
                 taper: Some(taper),
+                custom: None,
                 status: Status::CrossChecked,
                 sources: vec!["wiki-npt", "ames-npt", "etb-npt"],
                 note: "",

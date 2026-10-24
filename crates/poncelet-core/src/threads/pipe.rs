@@ -248,6 +248,7 @@ fn base(family: Family, size: &str, d: f64, tpi: f64) -> ThreadSpec {
         tap_drill_mm: drill(d, p, 0.8),
         tap_drill_practice: "about 80 % thread: D − 0.8 × 2h, rounded to 0.1 mm",
         taper: None,
+        custom: None,
         status: Status::Draft,
         sources: Vec::new(),
         note: "",
