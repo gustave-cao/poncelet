@@ -10,6 +10,7 @@
 //! Les paramètres ne sont jamais mis de côté (ils sont globaux).
 
 use gustave_document::{Document, EvalContext, Object, ObjectId, ObjectState, Value};
+use gustave_shell::doc_view::fault_text;
 use gustave_viewport::{SceneLine, Vec3, ViewEdge, ViewMesh};
 use poncelet_core::assembly::{
     AssemblyStatus, Interference, InterferenceOptions, MATE_KIND, OCCURRENCE_KIND, assembly_status,
@@ -67,7 +68,7 @@ pub struct FeatureRow {
     pub parent: Option<ObjectId>,
 }
 
-/// State of an object for the tree.
+/// State of an object for the tree (texts in the interface language, R-402).
 pub fn row_state(doc: &Document, o: &Object) -> RowState {
     if doc.is_rolled_back(o.id) {
         return RowState::RolledBack;
@@ -77,9 +78,9 @@ pub fn row_state(doc: &Document, o: &Object) -> RowState {
         // référence est perdue (l'assistant de réparation la propose alors).
         return match poncelet_core::rebuild::disabled_fault(o) {
             Some(f) if poncelet_core::dressup::is_needs_repair(&f) => {
-                RowState::NeedsRepair(f.message)
+                RowState::NeedsRepair(fault_text(&f))
             }
-            Some(f) => RowState::Disabled(f.message),
+            Some(f) => RowState::Disabled(fault_text(&f)),
             None => RowState::Suppressed,
         };
     }
@@ -87,10 +88,10 @@ pub fn row_state(doc: &Document, o: &Object) -> RowState {
         ObjectState::Ok => RowState::Ok,
         ObjectState::Dirty => RowState::Dirty,
         ObjectState::Error(f) if poncelet_core::dressup::is_needs_repair(&f) => {
-            RowState::NeedsRepair(f.message)
+            RowState::NeedsRepair(fault_text(&f))
         }
-        ObjectState::Error(f) => RowState::Error(f.message),
-        ObjectState::Blocked(f) => RowState::Blocked(f.message),
+        ObjectState::Error(f) => RowState::Error(fault_text(&f)),
+        ObjectState::Blocked(f) => RowState::Blocked(fault_text(&f)),
     }
 }
 

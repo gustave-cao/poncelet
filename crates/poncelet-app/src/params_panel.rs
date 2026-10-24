@@ -51,6 +51,19 @@ pub struct ParamEntry {
     pub users: Vec<ParamUser>,
 }
 
+/// French sentence of a `core.parameter.list` problem category (R-402).
+fn problem_text(kind: &str) -> &'static str {
+    match kind {
+        "cycle" => Msg::ParamProblemCycle,
+        "unknown_name" => Msg::ParamProblemUnknownName,
+        "units" => Msg::ParamProblemUnits,
+        "syntax" => Msg::ParamProblemSyntax,
+        "input_error" => Msg::ParamProblemInput,
+        _ => Msg::ParamProblemOther,
+    }
+    .text()
+}
+
 /// Business label of a use (`used_by` of `core.parameter.list`): « Profil · cote C8 »,
 /// « Plaque · Distance », or the name of the parameter using it.
 fn usage_label(u: &Json) -> String {
@@ -141,12 +154,15 @@ pub fn param_entries(doc: &Document, list: Option<&Json>) -> Vec<ParamEntry> {
                 .and_then(|out| out.get("value"))
                 .map(value_text)
                 .unwrap_or_default(),
-            error: match r.and_then(|r| r["problem"]["message"].as_str()) {
-                Some(m) => Some(m.to_string()),
-                None => match doc.state(o.id) {
-                    ObjectState::Error(f) | ObjectState::Blocked(f) => Some(f.message),
-                    _ => None,
-                },
+            // Texte rédigé à partir du code de l'erreur (R-402) ; la catégorie du problème
+            // de `core.parameter.list` sert de repli.
+            error: match doc.state(o.id) {
+                ObjectState::Error(f) | ObjectState::Blocked(f) => {
+                    Some(gustave_shell::doc_view::fault_text(&f))
+                }
+                _ => r
+                    .and_then(|r| r["problem"]["kind"].as_str())
+                    .map(|k| problem_text(k).to_string()),
             },
             comment: match o.props.get("comment") {
                 Some(Value::Text(c)) => c.clone(),

@@ -2270,6 +2270,9 @@ mod lot2;
 /// Sessions du lot 3 de la revue doc 19 (dialogues et saisie).
 #[path = "session_tests_lot3.rs"]
 mod lot3;
+// Revue doc 19, lot 4 (textes et erreurs).
+#[path = "session_tests_lot4.rs"]
+mod lot4;
 // Revue doc 19, lot 7 (assemblage).
 #[path = "session_tests_lot7.rs"]
 mod lot7;

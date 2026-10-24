@@ -922,7 +922,7 @@ impl Engine {
                             .kernel
                             .boolean(&cur, &tools, kind, &o.name)
                             .map_err(|e| {
-                                fail(crate::feature::boolean_error(e, op, &target.body))
+                                crate::feature::boolean_error(e, op, &target.body).map_message(fail)
                             })?;
                         cur = unwrap_names(&r.shape, &o.name)?;
                     }

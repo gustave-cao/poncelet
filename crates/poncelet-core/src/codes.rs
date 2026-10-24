@@ -54,9 +54,46 @@ pub const PROFILE_INVALID_LOOP: &str = "profile.invalid_loop";
 /// Issue: a sketch entity cannot be turned into a curve. Params: `entity`.
 pub const PROFILE_BAD_ENTITY: &str = "profile.bad_entity";
 /// The mates of an assembly cannot all be satisfied (refused). Params: `mates`
-/// (descriptions of the unsatisfied mates).
+/// (English descriptions of the unsatisfied mates), `mate_names` (their names).
 pub const MATES_OVER_CONSTRAINED: &str = "assembly.mates_over_constrained";
 /// The part file to insert in an assembly does not exist. Params: `path`.
 pub const PART_NOT_FOUND: &str = "assembly.part_not_found";
 /// The revolution axis does not lie in the sketch plane. Params: `profile`.
 pub const REVOLVE_AXIS_OFF_PLANE: &str = "revolve.axis_off_plane";
+/// A curved face where a planar one is needed (sketch support, plane, hole face…).
+/// Params: `face` (stored name).
+pub const FACE_NOT_PLANAR: &str = "face.not_planar";
+/// A boolean with a target body leaves no material (a cut removing the whole body…).
+/// Params: `operation` (`new`, `join`, `cut`, `intersect`), `body`.
+pub const KERNEL_EMPTY_RESULT: &str = "kernel.empty_result";
+/// The kernel failed to compute a boolean with a target body (volumes touching only
+/// along an edge or at a point…). Params: `operation`, `body`.
+pub const KERNEL_BOOLEAN_FAILED: &str = "kernel.boolean_failed";
+
+// --- Notes de suppression (`design.remove`, champ `reasons` de chaque impact) : ce qui
+// arrive à un objet quand on en supprime un autre. Ce ne sont pas des erreurs ; elles
+// portent un code pour que l'interface rédige son propre texte (R-402).
+
+/// Its `target` builds on another body now. Params: `to`, `deleted`.
+pub const REMOVE_REBUILDS_ON: &str = "remove.rebuilds_on";
+/// A reference refers to another body now. Params: `key`, `to`, `deleted`.
+pub const REMOVE_REFERS_TO: &str = "remove.refers_to";
+/// The feature starts its own body now. Params: `deleted` when known.
+pub const REMOVE_NEW_BODY: &str = "remove.new_body";
+/// A selection lost the deleted elements and keeps the others. Params: `key`, `count`.
+pub const REMOVE_REFERENCES_DROPPED: &str = "remove.references_dropped";
+/// A deleted input was dropped from the inputs.
+pub const REMOVE_INPUT_DROPPED: &str = "remove.input_dropped";
+/// An expression got the current value of a deleted object. Params: `key`, `value`,
+/// `input`.
+pub const REMOVE_VALUE_INLINED: &str = "remove.value_inlined";
+/// Entities of a sketch were deleted. Params: `count`.
+pub const REMOVE_ENTITIES_DELETED: &str = "remove.entities_deleted";
+/// Positions taken from deleted sketch points were dropped. Params: `sketch`, `count`.
+pub const REMOVE_POSITIONS_LOST: &str = "remove.positions_lost";
+/// The profile keeps its closed contours, its open curves are ignored. Params:
+/// `profile`.
+pub const REMOVE_CLOSED_CONTOURS: &str = "remove.closed_contours";
+/// Lost references were reconnected (or dropped) automatically. Params:
+/// `reconnected`, `dropped` (counts).
+pub const REMOVE_AUTO_REPAIRED: &str = "remove.auto_repaired";

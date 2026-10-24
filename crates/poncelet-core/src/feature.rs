@@ -863,18 +863,30 @@ struct Prepared {
     closed_only: bool,
 }
 
-/// User-facing message of a failed boolean with a target body.
-pub(crate) fn boolean_error(e: KernelError, operation: Operation, body: &str) -> String {
+/// Error of a failed boolean with a target body: [`crate::codes::KERNEL_EMPTY_RESULT`]
+/// when nothing is left, [`crate::codes::KERNEL_BOOLEAN_FAILED`] when the kernel fails
+/// (params `operation`, `body`), a generic fault for other kernel errors.
+pub(crate) fn boolean_error(e: KernelError, operation: Operation, body: &str) -> Fault {
     match e {
-        KernelError::EmptyResult => match operation {
-            Operation::Cut => format!("the cut removes the whole body `{body}`"),
-            _ => format!("the {operation} with body `{body}` leaves nothing"),
-        },
-        KernelError::BooleanFailed(m) => format!(
-            "{operation} with body `{body}` failed: {m} (bodies touching only along an edge \
-             or at a point are not supported; adjust a dimension slightly)"
-        ),
-        other => kernel_error(other),
+        KernelError::EmptyResult => Fault::new(
+            crate::codes::KERNEL_EMPTY_RESULT,
+            match operation {
+                Operation::Cut => format!("the cut removes the whole body `{body}`"),
+                _ => format!("the {operation} with body `{body}` leaves nothing"),
+            },
+        )
+        .with("operation", operation.as_str())
+        .with("body", body),
+        KernelError::BooleanFailed(m) => Fault::new(
+            crate::codes::KERNEL_BOOLEAN_FAILED,
+            format!(
+                "{operation} with body `{body}` failed: {m} (bodies touching only along an \
+                 edge or at a point are not supported; adjust a dimension slightly)"
+            ),
+        )
+        .with("operation", operation.as_str())
+        .with("body", body),
+        other => Fault::generic(kernel_error(other)),
     }
 }
 

@@ -164,7 +164,7 @@ impl RemoveDialog {
         }
         self.impact = match &o.result {
             Ok((r, _)) => Impact::Ready(r.result.clone()),
-            Err(e) => Impact::Failed(e.to_string()),
+            Err(e) => Impact::Failed(gustave_shell::doc_view::op_error_text(e)),
         };
         true
     }
@@ -239,7 +239,7 @@ impl RemoveDialog {
             },
         )
         .map(|r| Some(r.result))
-        .map_err(|e| e.to_string())
+        .map_err(|e| gustave_shell::doc_view::op_error_text(&e))
     }
 
     /// Toast after the deletion (R-205): what was rebuilt, what needs repair.
@@ -365,17 +365,28 @@ impl RemoveDialog {
     }
 }
 
-/// Short reason of an impact (the first sentence of the core's detail).
-fn short_reason(detail: &str) -> String {
-    let first = detail
-        .split(". ")
-        .next()
-        .unwrap_or(detail)
-        .trim_end_matches('.');
-    if first.chars().count() > 90 {
-        format!("{}…", first.chars().take(90).collect::<String>())
+/// Reasons of an impact in the interface language, worded from the coded `reasons` of
+/// the core (ADR-0021, R-402): never the English `detail`.
+pub fn impact_reasons(impact: &Json) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in impact["reasons"].as_array().into_iter().flatten() {
+        let Ok(f) = serde_json::from_value::<gustave_document::Fault>(r.clone()) else {
+            continue;
+        };
+        let t = gustave_shell::doc_view::fault_text(&f);
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Short reason of an impact (the first reason, cut at 90 characters).
+fn short_reason(reason: &str) -> String {
+    if reason.chars().count() > 90 {
+        format!("{}…", reason.chars().take(90).collect::<String>())
     } else {
-        first.to_string()
+        reason.to_string()
     }
 }
 
@@ -436,9 +447,10 @@ fn impact_list(ui: &mut egui::Ui, report: &Json, salt: &str, deleted: &[String])
                     let name = i["name"].as_str().unwrap_or("?");
                     let outcome = outcome_label(i["outcome"].as_str().unwrap_or(""));
                     let r = controls::colored(ui, format!("• {name} — {outcome}"), color);
-                    if let Some(d) = i["detail"].as_str().filter(|d| !d.is_empty()) {
-                        r.on_hover_text(d);
-                        controls::muted(ui, format!("   {}", short_reason(d)));
+                    let reasons = impact_reasons(i);
+                    if let Some(first) = reasons.first() {
+                        r.on_hover_text(reasons.join("\n"));
+                        controls::muted(ui, format!("   {}", short_reason(first)));
                     }
                 }
             }
