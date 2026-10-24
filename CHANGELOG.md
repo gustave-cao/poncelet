@@ -6,6 +6,37 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot 1b (esquisse : références, accrochages, outils, saisie)
+
+- **Références d'esquisse** (R-102, R-107) : origine, axes et arêtes de la face support
+  projetées sont des entités ordinaires de l'esquisse, de construction et fixes
+  (`Entity::external`), qu'on accroche, contraint et cote sans cas particulier ; à
+  chaque recalcul, chaque arête projetée suit l'arête de même nom (une cote vers un
+  bord suit la pièce). `design.sketch.references` (idempotente) ;
+  `design.sketch.create` accepte `references: true` (même étape d'annulation) ; la
+  nouvelle esquisse de l'interface les reçoit, une esquisse existante les reçoit à
+  l'entrée. Suppression, ajustement et glisser refusés avec le code
+  `sketch.reference_geometry` (ADR-0021).
+- **Esquisse active seule utilisable** (R-103) : celles du même repère sont grisées et
+  non pointables, les autres masquées.
+- **Accrochages** (R-107) : milieu, quadrant, intersection, sur courbe, origine ; le
+  clic accroché crée la contrainte (`Midpoint`, `PointOnLine`, `PointOnCircle`) ;
+  grille affichée ≠ accrochée (bascule « Accrocher à la grille », désactivée par
+  défaut) ; Alt suspend l'accrochage.
+- **Glisser** (R-108) : `sketch.drag_entity` (ligne translatée, rayon d'un cercle ou
+  d'un arc) ; `sketch.drag_point` accepte `coincident_with` : un point lâché sur un
+  autre y devient coïncident.
+- **Outils** (R-109) : Arc 3 points, Polygone (côtés égaux, cercle de construction),
+  Rainure, Ajuster (`sketch.trim`, T), Prolonger (`sketch.extend`), bascule
+  Construction (X).
+- **Saisie** : lettres et « ( » vont au premier champ pendant une forme, Tab aussi
+  (R-111, `Workbench::keyboard_captured`) ; valeur préremplie de la bulle de cote
+  sélectionnée, rayon et ouverture d'arc à la même étape (R-112) ; bulle de cote de
+  largeur fixe (R-113) ; Échap dans un champ le vide, l'Échap d'un dialogue ne quitte
+  plus l'esquisse, polyligne refermée terminée (R-114).
+- **Entrée et sortie** : outil Ligne actif dans une nouvelle esquisse (R-119) ;
+  « Vue 3D » termine l'esquisse, un dialogue `design.*` ramène au modèle (R-120).
+
 ### Ajouté
 
 - **Filetages : proposition, mise aux cotes, filetage personnalisé** (doc 19, lot 10 ;
