@@ -60,6 +60,9 @@ fn mode(
     })
 }
 
+/// Id of the « Cut » action (`design.extrude` pre-filled with `operation = cut`).
+pub const CUT_ACTION: &str = "design.extrude.cut";
+
 /// Contexts of the tool bar (doc 17 E-01): 2D sketch, 3D part, assembly.
 const SKETCH: &[&str] = &["sketch"];
 const PART: &[&str] = &["part"];
@@ -72,10 +75,13 @@ fn section(title: Msg, contexts: &'static [&'static str]) -> ToolEntry {
 
 /// Tool-bar action opening an operation dialog.
 fn action(icon: Icon, label: Msg, hint: Msg, op: &'static str, key: Option<Key>) -> ToolEntry {
-    action_with(icon, label, hint, op, json!({}), key)
+    action_with(None, icon, label, hint, op, json!({}), key)
 }
 
+/// Tool-bar action opening an operation dialog with a pre-fill; `id` is required when
+/// another action opens the same operation (revue doc 19, R-001).
 fn action_with(
+    id: Option<&'static str>,
     icon: Icon,
     label: Msg,
     hint: Msg,
@@ -84,6 +90,7 @@ fn action_with(
     key: Option<Key>,
 ) -> ToolEntry {
     ToolEntry::Action(ActionItem {
+        id,
         icon,
         label,
         hint: Some(hint),
@@ -103,6 +110,7 @@ fn command(
     prominent: bool,
 ) -> ToolEntry {
     ToolEntry::Action(ActionItem {
+        id: None,
         icon,
         label,
         hint: Some(hint),
@@ -204,7 +212,9 @@ fn config(renderer: String) -> ShellConfig {
                 "design.extrude",
                 Some(Key::E),
             ),
+            // « Enlèvement » : sa propre action (même opération, `operation = cut`).
             action_with(
+                Some(CUT_ACTION),
                 Icon::Extrude,
                 Msg::ToolCut,
                 Msg::TipCut,

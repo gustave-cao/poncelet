@@ -207,7 +207,9 @@ pub fn datum_lines(d: &DatumView, s: &DatumScale, color: [u8; 4], on_top: bool) 
     }
 }
 
-fn segment_distance(px: f64, py: f64, a: Vec3, b: Vec3) -> f64 {
+/// Screen distance from `(px, py)` to the projected segment `a b`, and the parameter of
+/// the nearest point along it (0 at `a`, 1 at `b`).
+fn segment_distance(px: f64, py: f64, a: Vec3, b: Vec3) -> (f64, f64) {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let l2 = dx * dx + dy * dy;
     let t = if l2 > 1e-12 {
@@ -215,7 +217,10 @@ fn segment_distance(px: f64, py: f64, a: Vec3, b: Vec3) -> f64 {
     } else {
         0.0
     };
-    ((px - a.x - dx * t).powi(2) + (py - a.y - dy * t).powi(2)).sqrt()
+    (
+        ((px - a.x - dx * t).powi(2) + (py - a.y - dy * t).powi(2)).sqrt(),
+        t,
+    )
 }
 
 /// Screen tolerance of construction geometry picking (pixels).
@@ -223,19 +228,25 @@ pub const DATUM_TOLERANCE_PX: f64 = 7.0;
 
 /// Construction object under the screen position `(sx, sy)` (pixels from the top-left of
 /// the viewport): the nearest point, axis or plane border within the tolerance, else a
-/// plane whose square contains the position when `body_hit` is `false` (nothing else
-/// under the cursor).
+/// plane whose square contains the position when `body_depth` is `None` (nothing else
+/// under the cursor). `body_depth` is the distance along the view ray of the body under
+/// the cursor: construction geometry behind it is hidden and cannot be picked (revue
+/// doc 19, R-016 — the visible face wins over a reference plane behind the part).
 pub fn pick_datum(
     datums: &[DatumView],
     s: &DatumScale,
     frame: &ViewFrame,
     sx: f64,
     sy: f64,
-    body_hit: bool,
+    body_depth: Option<f64>,
 ) -> Option<ObjectId> {
+    let ray = frame.ray(sx, sy);
+    let hidden = |p: Vec3| {
+        body_depth.is_some_and(|t| (p - ray.origin).dot(ray.dir) > t + 1e-3 * t.abs().max(1.0))
+    };
     let mut best: Option<(f64, ObjectId)> = None;
-    let mut consider = |d: f64, id: ObjectId| {
-        if d <= DATUM_TOLERANCE_PX && best.is_none_or(|(bd, _)| d < bd) {
+    let mut consider = |d: f64, at: Vec3, id: ObjectId| {
+        if d <= DATUM_TOLERANCE_PX && !hidden(at) && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, id));
         }
     };
@@ -245,20 +256,27 @@ pub fn pick_datum(
             DatumShape::Point(p) => {
                 if let Some(q) = proj(p) {
                     // Les points passent avant les axes et les bords de plans.
-                    consider(((q.x - sx).powi(2) + (q.y - sy).powi(2)).sqrt() * 0.5, d.id);
+                    consider(
+                        ((q.x - sx).powi(2) + (q.y - sy).powi(2)).sqrt() * 0.5,
+                        p,
+                        d.id,
+                    );
                 }
             }
             DatumShape::Axis { origin, direction } => {
-                let [a, b] = axis_segment(origin, direction, s);
-                if let (Some(a), Some(b)) = (proj(a), proj(b)) {
-                    consider(segment_distance(sx, sy, a, b), d.id);
+                let [a3, b3] = axis_segment(origin, direction, s);
+                if let (Some(a), Some(b)) = (proj(a3), proj(b3)) {
+                    let (dist, u) = segment_distance(sx, sy, a, b);
+                    consider(dist, a3.lerp(b3, u), d.id);
                 }
             }
             DatumShape::Plane(f) => {
                 let c = plane_corners(&f, s);
                 for i in 0..4 {
-                    if let (Some(a), Some(b)) = (proj(c[i]), proj(c[(i + 1) % 4])) {
-                        consider(segment_distance(sx, sy, a, b), d.id);
+                    let (a3, b3) = (c[i], c[(i + 1) % 4]);
+                    if let (Some(a), Some(b)) = (proj(a3), proj(b3)) {
+                        let (dist, u) = segment_distance(sx, sy, a, b);
+                        consider(dist, a3.lerp(b3, u), d.id);
                     }
                 }
             }
@@ -267,11 +285,10 @@ pub fn pick_datum(
     if let Some((_, id)) = best {
         return Some(id);
     }
-    if body_hit {
+    if body_depth.is_some() {
         return None;
     }
     // Intérieur d'un plan : le plus proche le long du rayon.
-    let ray = frame.ray(sx, sy);
     let mut inside: Option<(f64, ObjectId)> = None;
     for d in datums {
         let DatumShape::Plane(f) = d.shape else {
@@ -343,20 +360,37 @@ mod tests {
         let frame = cam.frame(800.0, 800.0, &Bounds3::EMPTY);
         let p = frame.project(Vec3::new(30.0, 20.0, 8.0)).expect("point");
         assert_eq!(
-            pick_datum(&d, &s, &frame, p.x + 2.0, p.y, true),
+            pick_datum(&d, &s, &frame, p.x + 2.0, p.y, Some(1e9)),
             Some(d[2].id)
         );
         let corner = plane_corners(&f, &s)[0].lerp(plane_corners(&f, &s)[1], 0.5);
         let q = frame.project(corner).expect("border");
         assert_eq!(
-            pick_datum(&d, &s, &frame, q.x, q.y + 1.0, true),
+            pick_datum(&d, &s, &frame, q.x, q.y + 1.0, Some(1e9)),
             Some(d[0].id)
         );
         // Inside the plane square: only when no body is under the cursor.
         let inner = s.center + Vec3::new(s.half * 0.5, s.half * 0.3, 20.0 - s.center.z);
         let r = frame.project(inner).expect("inner");
-        assert_eq!(pick_datum(&d, &s, &frame, r.x, r.y, false), Some(d[0].id));
-        assert_eq!(pick_datum(&d, &s, &frame, r.x, r.y, true), None);
+        assert_eq!(pick_datum(&d, &s, &frame, r.x, r.y, None), Some(d[0].id));
+        assert_eq!(pick_datum(&d, &s, &frame, r.x, r.y, Some(1e9)), None);
+        // R-016 : un corps devant le bord du plan (ou devant le point) le masque.
+        let ray = frame.ray(q.x, q.y + 1.0);
+        let edge_t = (corner - ray.origin).dot(ray.dir);
+        assert_eq!(
+            pick_datum(&d, &s, &frame, q.x, q.y + 1.0, Some(edge_t - 5.0)),
+            None
+        );
+        assert_eq!(
+            pick_datum(&d, &s, &frame, q.x, q.y + 1.0, Some(edge_t + 5.0)),
+            Some(d[0].id)
+        );
+        let ray = frame.ray(p.x + 2.0, p.y);
+        let point_t = (Vec3::new(30.0, 20.0, 8.0) - ray.origin).dot(ray.dir);
+        assert_ne!(
+            pick_datum(&d, &s, &frame, p.x + 2.0, p.y, Some(point_t - 5.0)),
+            Some(d[2].id)
+        );
         // Display items.
         let it = plane_item(&d[0], &f, &s, [1, 2, 3, 80]);
         assert_eq!(it.mesh.triangle_count(), 2);

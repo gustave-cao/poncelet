@@ -319,6 +319,9 @@ pub struct PonceletWorkbench {
     sketch_pts: (u64, Vec<SketchPoint3>, HashSet<String>),
     /// Sketch point under the cursor (reference `<sketch>/P<id>`).
     hovered_sketch_point: Option<String>,
+    /// Drawing tool chosen without a targeted sketch (R-013): given back once the new
+    /// sketch is created on the chosen support.
+    pending_tool: Option<&'static str>,
 }
 
 /// A drag of an occurrence in the 3D view (`design.occurrence.drag`, previewed on the
@@ -409,6 +412,20 @@ impl PonceletWorkbench {
     /// The 3D viewport (camera, renderer).
     pub fn view(&self) -> &Viewport3d {
         &self.view
+    }
+
+    /// Name of the construction plane (base planes included while choosing a support)
+    /// picked at `(sx, sy)` in the last frame of the 3D view, with the body under the
+    /// cursor at `body_depth` along the ray (tests of R-016).
+    #[cfg(test)]
+    pub fn datum_at(&mut self, sx: f64, sy: f64, body_depth: Option<f64>) -> Option<String> {
+        let mut datums = self.visible_datums();
+        if self.support_choice.is_some() {
+            datums.extend(self.base_planes());
+        }
+        let frame = self.view.last_frame()?;
+        let id = pick_datum(&datums, &self.datum_scale(), frame, sx, sy, body_depth)?;
+        datums.into_iter().find(|d| d.id == id).map(|d| d.name)
     }
 
     /// Bodies shown at the last frame.
@@ -925,8 +942,9 @@ impl PonceletWorkbench {
             .height(26.0)
             .show(&mut child)
             .clicked()
+            && self.mode != Mode::Sketch
         {
-            self.mode = Mode::Sketch;
+            self.enter_sketch(cx, None);
         }
         controls::vseparator(&mut child, 18.0);
         let ortho = self.view.camera.projection == Projection::Orthographic;
@@ -1335,7 +1353,7 @@ impl PonceletWorkbench {
                 &out.frame,
                 sx,
                 sy,
-                self.view.hovered().is_some(),
+                self.view.hovered().map(|h| h.t),
             )
         });
         if hovered != self.hovered_datum {
@@ -1364,7 +1382,7 @@ impl PonceletWorkbench {
             let add = out.modifiers.shift || out.modifiers.command;
             let pointer = out.response.interact_pointer_pos().map(local);
             let datum = pointer.and_then(|(sx, sy)| {
-                pick_datum(&datums, &dscale, &out.frame, sx, sy, click.is_some())
+                pick_datum(&datums, &dscale, &out.frame, sx, sy, click.map(|h| h.t))
             });
             let mut event = None;
             let sketch_point = match (pointer, self.wants_sketch_points(cx)) {
@@ -2024,6 +2042,31 @@ impl PonceletWorkbench {
         }
     }
 
+    /// Sketch explicitly targeted by the selection (the sketch itself, or one of its
+    /// entities), if any.
+    fn targeted_sketch(doc: &Document, selection: &Selection) -> Option<String> {
+        gustave_shell::doc_view::selected_object(doc, selection)
+            .filter(|o| o.kind == "sketch.sketch")
+            .map(|o| o.name.clone())
+    }
+
+    /// « 2D sketch » or a drawing tool (R-013): edits the targeted sketch; without one,
+    /// starts a new sketch (support choice) instead of drawing in some sketch of the
+    /// document. `tool` is the drawing tool to give back once the sketch exists.
+    fn enter_sketch(&mut self, cx: &mut ViewportContext<'_>, tool: Option<&'static str>) {
+        if Self::targeted_sketch(cx.host.doc(), cx.selection).is_some() {
+            self.mode = Mode::Sketch;
+            *cx.active_tool = tool;
+            return;
+        }
+        self.new_sketch(cx);
+        if self.mode == Mode::Sketch {
+            *cx.active_tool = tool;
+        } else {
+            self.pending_tool = tool;
+        }
+    }
+
     /// Starts choosing another support for the sketch `name` (`design.sketch.place`).
     pub fn change_support(&mut self, name: &str) {
         self.mode = Mode::Model;
@@ -2099,8 +2142,12 @@ impl PonceletWorkbench {
                 }
                 let msg = match choice {
                     SupportChoice::New => {
-                        // Nouvelle esquisse : on y entre, outil Ligne prêt (E-10/E-13).
+                        // Nouvelle esquisse : on y entre, outil Ligne prêt (E-10/E-13) ; l'outil
+                        // de tracé qui a lancé la création reprend (R-013).
                         self.mode = Mode::Sketch;
+                        if let Some(t) = self.pending_tool.take() {
+                            *cx.active_tool = Some(t);
+                        }
                         Msg::SketchCreatedOn.fmt(&[&name, &label])
                     }
                     SupportChoice::Place(_) => Msg::SketchPlacedOn.fmt(&[&name, &label]),
@@ -2290,9 +2337,14 @@ impl Workbench for PonceletWorkbench {
         self.is_assembly = part_views(cx.host.views()).is_some_and(|v| v.assembly.is_some());
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
-        // Choosing a sketching tool enters the 2D sketch editor.
-        if cx.active_tool.is_some() {
-            self.mode = Mode::Sketch;
+        // Choosing a sketching tool enters the 2D sketch editor — of the targeted sketch,
+        // else of a new one (support choice, R-013).
+        if self.support_choice.is_none() {
+            self.pending_tool = None;
+        }
+        if self.mode == Mode::Model && cx.active_tool.is_some() {
+            let tool = cx.active_tool.take();
+            self.enter_sketch(cx, tool);
         }
         self.selection = cx.selection.clone();
         match self.mode {
@@ -2731,6 +2783,20 @@ impl Workbench for PonceletWorkbench {
                             .last()
                             .map(|o| o.name.clone())
                     });
+                // Enlèvement / ajout / intersection (R-001) : la cible est le corps qui
+                // porte la face d'esquisse.
+                let combines = params
+                    .get("operation")
+                    .and_then(Json::as_str)
+                    .is_some_and(|o| o != "new");
+                if combines
+                    && params.get("target").is_none()
+                    && let Some((_, body)) = sketch
+                        .as_deref()
+                        .and_then(|s| crate::model::sketch_face_support(doc, s))
+                {
+                    params["target"] = json!(body);
+                }
                 if let Some(s) = sketch {
                     params["profile"] = json!(s);
                 }

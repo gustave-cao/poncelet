@@ -1100,6 +1100,10 @@ impl eframe::App for ScriptedApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.shell.ui(ui, frame);
+        if self.driver.finished {
+            // Fin du scénario : la fenêtre se ferme sans la question des modifications.
+            self.shell.allow_close();
+        }
         self.driver.on_ui(ui.ctx());
     }
 }

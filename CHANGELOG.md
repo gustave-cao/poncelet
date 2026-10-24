@@ -63,6 +63,28 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ### Corrigé
 
+- **Intégrité de l'interface (revue doc 19, lot 0a)** :
+  - « Enlèvement » ouvre bien un enlèvement (titre « Enlèvement », `operation = cut`,
+    cible = corps de la face d'esquisse) et non une extrusion « Nouveau corps » : chaque
+    action de la barre a son propre identifiant (R-001).
+  - Quitter, la croix de la fenêtre, Ouvrir et les fichiers récents demandent
+    « Enregistrer / Ne pas enregistrer / Annuler » quand le document est modifié (R-002).
+  - Après un clic dans la frise d'historique : bandeau « État antérieur — Revenir au
+    présent », et une modification faite depuis cet état est confirmée avant de perdre
+    les étapes suivantes (R-003).
+  - Dialogues dédiés : la valeur affichée par une liste est celle écrite (axe de
+    révolution, taille de perçage, méthode…) ; la taille est conservée au passage en
+    Taraudé ; le plan d'esquisse vide affiche « — plan de l'esquisse — », le sens d'une
+    extrusion non choisi « Automatique » (R-006).
+  - Saisie dynamique : Entrée est refusée tant qu'un champ tapé est invalide, avec la
+    raison sous le champ (R-009).
+  - « Esquisse 2D » et les outils de tracé sans esquisse ciblée lancent une nouvelle
+    esquisse (choix du support) au lieu de dessiner dans la première esquisse du
+    document (R-013).
+  - La barre de contraintes ne propose plus une contrainte redondante, contradictoire
+    ou qui réduit une courbe à un point (essai à blanc, R-015).
+  - Choix du support d'une esquisse : la face visible l'emporte sur le bord d'un plan
+    de référence situé derrière la pièce (R-016).
 - La frise de l'historique ne passe plus sous la zone d'état de la barre du bas.
 - Tests de capture : un serveur Xvfb privé par capture (`-displayfd`), plus d'échec
   quand les tests tournent en parallèle.

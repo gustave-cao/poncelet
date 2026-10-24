@@ -356,6 +356,18 @@ fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &m
     false
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Values shown by the choice lists drawn on this thread, `(key, value)` (tests of
+    /// R-006: what is shown is what is written).
+    pub static SHOWN: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Choice list writing `key`. Rule of the dedicated dialogs (revue doc 19, R-006): the
+/// value shown is the value written — an absent `key` takes `default` in the parameters
+/// as soon as the list is drawn (the dry run then sees it); without default, the list
+/// shows « — choose — ».
 fn combo(
     ui: &mut Ui,
     id: &str,
@@ -365,18 +377,62 @@ fn combo(
     options: &[(&str, &str)],
     default: &str,
 ) -> bool {
+    combo_with(
+        ui,
+        id,
+        label,
+        params,
+        key,
+        options,
+        default,
+        Msg::ComboChoose,
+    )
+}
+
+/// [`combo`] whose empty value has a meaning shown by `empty` (« — sketch plane — »:
+/// the operation keeps the placement of the sketch); `default` is then usually empty.
+#[allow(clippy::too_many_arguments)]
+fn combo_with(
+    ui: &mut Ui,
+    id: &str,
+    label: Msg,
+    params: &mut Json,
+    key: &str,
+    options: &[(&str, &str)],
+    default: &str,
+    empty: Msg,
+) -> bool {
     field_label(ui, label.text());
+    let mut changed = false;
+    if !default.is_empty() && params.get(key).is_none_or(Json::is_null) {
+        set(params, key, json!(default));
+        changed = true;
+    }
     let current = params
         .get(key)
         .and_then(Json::as_str)
-        .unwrap_or(default)
+        .unwrap_or_default()
         .to_string();
-    let shown = options
-        .iter()
-        .find(|(v, _)| *v == current)
-        .map_or(current.clone(), |(_, l)| (*l).to_string());
-    let mut changed = false;
+    #[cfg(test)]
+    if !current.is_empty() {
+        SHOWN.with(|s| s.borrow_mut().push((key.to_string(), current.clone())));
+    }
+    let shown = if current.is_empty() {
+        empty.text().to_string()
+    } else {
+        options
+            .iter()
+            .find(|(v, _)| *v == current)
+            .map_or(current.clone(), |(_, l)| (*l).to_string())
+    };
     controls::dropdown(ui, id, &shown, |ui| {
+        if default.is_empty() && !current.is_empty() {
+            // Revenir à la valeur vide (placement de l'esquisse…).
+            if controls::choice_item(ui, false, empty.text()) {
+                remove(params, key);
+                changed = true;
+            }
+        }
         for (v, l) in options {
             if controls::choice_item(ui, current == *v, l) {
                 set(params, key, json!(v));
@@ -466,11 +522,37 @@ fn ref_combo(
     options: &[String],
     default: &str,
 ) -> bool {
+    ref_combo_with(
+        ui,
+        cx,
+        id,
+        label,
+        params,
+        key,
+        options,
+        default,
+        Msg::ComboChoose,
+    )
+}
+
+/// [`ref_combo`] whose empty value has a meaning shown by `empty` ([`combo_with`]).
+#[allow(clippy::too_many_arguments)]
+fn ref_combo_with(
+    ui: &mut Ui,
+    cx: &mut FormCx<'_>,
+    id: &str,
+    label: Msg,
+    params: &mut Json,
+    key: &str,
+    options: &[String],
+    default: &str,
+    empty: Msg,
+) -> bool {
     let opts: Vec<(&str, &str)> = options.iter().map(|n| (n.as_str(), n.as_str())).collect();
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            changed |= combo(ui, id, label, params, key, &opts, default);
+            changed |= combo_with(ui, id, label, params, key, &opts, default, empty);
         });
     });
     picker_toggle(ui, key, cx.active);
@@ -816,7 +898,8 @@ fn revolve_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             let mut c = false;
             if text_of(params, "face").is_empty() {
                 let planes = plane_options(cx);
-                c |= ref_combo(
+                // Vide : le plan de l'esquisse (une valeur écrite le remplacerait).
+                c |= ref_combo_with(
                     ui,
                     cx,
                     "rev-plane",
@@ -824,7 +907,8 @@ fn revolve_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
                     params,
                     "plane",
                     &planes,
-                    "XY",
+                    "",
+                    Msg::PlaneOfSketch,
                 );
             }
             c |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
@@ -1083,14 +1167,17 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         ("normal", Msg::DirNormal.text()),
         ("reverse", Msg::DirReverse.text()),
     ];
-    changed |= combo(
+    // Sens absent : celui du cœur (normale ; vers la matière pour un enlèvement, R-008),
+    // affiché « Automatique » plutôt qu'un « Normal » qui ne serait pas écrit.
+    changed |= combo_with(
         ui,
         "ex-dir",
         Msg::FieldDirection,
         params,
         "direction",
         &dirs,
-        "normal",
+        "",
+        Msg::DirAuto,
     );
     changed |= operation_combo(ui, "ex", params, doc);
     // Sections repliables, fermées par défaut : dépouille, plan d'esquisse.
@@ -1107,7 +1194,7 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             let mut c = false;
             if text_of(params, "face").is_empty() {
                 let planes = plane_options(cx);
-                c |= ref_combo(
+                c |= ref_combo_with(
                     ui,
                     cx,
                     "ex-plane",
@@ -1115,7 +1202,8 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
                     params,
                     "plane",
                     &planes,
-                    "XY",
+                    "",
+                    Msg::PlaneOfSketch,
                 );
             }
             c |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
@@ -1306,6 +1394,16 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     );
     let kind = text_of(params, "hole_type");
     if kind == "tapped" {
+        // Passage en Taraudé (R-006) : la taille de vis choisie (ou celle affichée par
+        // défaut) devient la désignation correspondante, au lieu d'une liste vide.
+        let current = text_of(params, "size");
+        if current.is_empty() || HOLE_SIZES.contains(&current.as_str()) {
+            let nominal = if current.is_empty() { "M6" } else { &current };
+            if let Some(row) = row_of_designation(nominal) {
+                set(params, "size", json!(row));
+                changed = true;
+            }
+        }
         // Taraudé : toutes les familles qui existent en intérieur.
         changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
         let family = family_of_designation(&text_of(params, "size"));
@@ -1330,8 +1428,14 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     } else {
         let current = text_of(params, "size");
         if !current.is_empty() && !HOLE_SIZES.contains(&current.as_str()) {
-            // Retour d'un taraudage : taille de vis ISO par défaut.
-            remove(params, "size");
+            // Retour d'un taraudage : la vis de même diamètre nominal (M6x1 → M6), sinon
+            // la taille ISO par défaut.
+            let nominal = current.split(['x', '-']).next().unwrap_or_default();
+            if HOLE_SIZES.contains(&nominal) {
+                set(params, "size", json!(nominal));
+            } else {
+                remove(params, "size");
+            }
             remove(params, "drill_practice");
             changed = true;
         }

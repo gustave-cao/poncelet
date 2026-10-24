@@ -226,6 +226,11 @@ pub struct SketchEditor {
     /// Deletion of entities of a sketch used by features, confirmed by the impact
     /// dialog of the workbench (E-50).
     remove_request: Option<crate::remove_dialog::RemoveTarget>,
+    /// Sketch being edited (kept while the selection moves to another object).
+    current: Option<String>,
+    /// Constraints offered by the floating bar for `(revision, sketch, entities)`.
+    #[allow(clippy::type_complexity)]
+    bar_kinds: Option<((u64, String, Vec<u32>), Vec<(ConstrainKind, Msg)>)>,
 }
 
 fn status_label(s: ConstraintStatus) -> String {
@@ -279,6 +284,69 @@ const CONSTRAIN_KINDS: [(ConstrainKind, Msg); 10] = [
 
 fn p2((x, y): (f64, f64)) -> Point2 {
     Point2::new(x, y)
+}
+
+/// Size of every curve of a sketch: line length, circle and arc radius.
+fn curve_sizes(s: &gustave_sketch::Sketch) -> Vec<(gustave_sketch::EntityId, f64)> {
+    use gustave_sketch::EntityKind;
+    s.entities()
+        .filter_map(|(id, e)| {
+            let size = match e.kind {
+                EntityKind::Line { start, end } => {
+                    let (a, b) = (s.point(start).ok()?, s.point(end).ok()?);
+                    (a.x - b.x).hypot(a.y - b.y)
+                }
+                EntityKind::Circle { radius, .. } => s.param(radius).ok()?,
+                EntityKind::Arc { center, start, .. } => {
+                    let (c, a) = (s.point(center).ok()?, s.point(start).ok()?);
+                    (a.x - c.x).hypot(a.y - c.y)
+                }
+                EntityKind::Point { .. } => return None,
+            };
+            Some((id, size))
+        })
+        .collect()
+}
+
+/// Redundant and conflicting constraints of a solve.
+fn over_set(r: &gustave_sketch::SolveReport) -> usize {
+    match &r.status {
+        gustave_sketch::SketchStatus::OverConstrained {
+            redundant,
+            conflicting,
+        } => redundant.len() + conflicting.len(),
+        _ => 0,
+    }
+}
+
+/// Dry run of the constraint `kind` on `entities` (revue doc 19, R-015): `true` when it
+/// would apply cleanly — the sketch still solves, no constraint becomes redundant or
+/// conflicting, no curve collapses (a horizontal line made vertical becomes a point).
+/// The floating bar offers only those constraints.
+fn constraint_applies(s: &gustave_sketch::Sketch, kind: ConstrainKind, entities: &[u32]) -> bool {
+    let Ok(list) = constraints_for(s, kind, entities) else {
+        return false;
+    };
+    if list.is_empty() {
+        return false;
+    }
+    let mut before = s.clone();
+    let before_report = before.solve();
+    let mut after = before.clone();
+    for c in list {
+        if after.add_constraint(c).is_err() {
+            return false;
+        }
+    }
+    let report = after.solve();
+    if !report.converged || over_set(&report) > over_set(&before_report) {
+        return false;
+    }
+    let sizes = curve_sizes(&before);
+    let collapsed = curve_sizes(&after)
+        .iter()
+        .any(|(id, size)| *size <= 1e-6 && sizes.iter().any(|(i, prev)| i == id && *prev > 1e-6));
+    !collapsed
 }
 
 fn pos(p: ScreenPt) -> egui::Pos2 {
@@ -422,13 +490,19 @@ fn ghost_overlay(ghost: &Ghost, scenes: &[SketchScene], o: &mut ToolOverlay) {
 }
 
 impl SketchEditor {
-    /// Active sketch: the selected one, else the first one.
-    fn active_sketch(scenes: &[SketchScene], selection: &Selection) -> Option<String> {
+    /// Active sketch: the selected one, else the one being edited (revue doc 19, R-013:
+    /// never « the first sketch of the document », which may be a profile consumed by a
+    /// feature; without either, the first click creates a new sketch).
+    fn active_sketch(
+        scenes: &[SketchScene],
+        selection: &Selection,
+        current: Option<&str>,
+    ) -> Option<String> {
         selection
             .object
             .as_ref()
             .and_then(|id| scenes.iter().find(|s| s.object_id == *id))
-            .or_else(|| scenes.first())
+            .or_else(|| scenes.iter().find(|s| Some(s.name.as_str()) == current))
             .map(|s| s.name.clone())
     }
 
@@ -503,6 +577,7 @@ impl SketchEditor {
         self.boxing = None;
         self.dim_drag = None;
         self.finish = false;
+        self.current = None;
     }
 
     /// Mirrors the multiple selection in the shell selection (first entity).
@@ -914,6 +989,7 @@ impl SketchEditor {
             follow
         };
         let (_, invalid) = self.typed_values(doc, fields);
+        let reason = invalid.iter().flatten().next().cloned();
         let infos = crate::dialogs::param_infos(doc);
         let mut enter = false;
         let mut create = None;
@@ -945,7 +1021,7 @@ impl SketchEditor {
                                 .hide_value()
                                 .lock_focus(true)
                                 .empty_completions(false)
-                                .invalid(invalid[i])
+                                .invalid(invalid[i].is_some())
                                 .create_parameter(label)
                                 .show(ui);
                             if focus == Some(i) {
@@ -969,22 +1045,41 @@ impl SketchEditor {
                             self.dyn_input.texts[i] = r.text;
                         }
                     });
-                    ui.label(egui::RichText::new(Msg::SkDynHint.text()).small().weak());
+                    match &reason {
+                        // Raison du refus sous les champs (R-009).
+                        Some(why) => {
+                            let red = gustave_widgets::style::theme(ui.ctx()).palette.danger;
+                            ui.label(
+                                egui::RichText::new(Msg::SkDynInvalid.fmt(&[why]))
+                                    .small()
+                                    .color(red.to_egui()),
+                            );
+                        }
+                        None => {
+                            ui.label(egui::RichText::new(Msg::SkDynHint.text()).small().weak());
+                        }
+                    }
                 });
             });
         if let Some((i, angular, c)) = create {
             self.dyn_input.create = Some((i, c.name, dim_source(&c.value, angular)));
         }
         // Le fantôme est recalculé par l'appelant (`Sketcher::refresh`).
-        let (typed, _) = self.typed_values(doc, fields);
+        let (typed, invalid) = self.typed_values(doc, fields);
         self.sketcher.set_typed(typed);
+        // Entrée refusée tant qu'un champ tapé est invalide (R-009) : sinon l'étape serait
+        // validée à la position du curseur, sans la valeur tapée. Le champ garde le focus.
+        if enter && let Some(i) = invalid.iter().position(Option::is_some) {
+            self.dyn_input.focus = Some(i);
+            return false;
+        }
         enter
     }
 
-    /// Values of the fields that evaluate, and which fields do not.
-    fn typed_values(&self, doc: &Document, fields: &[InputField]) -> (Typed, Vec<bool>) {
+    /// Values of the fields that evaluate, and why the others do not.
+    fn typed_values(&self, doc: &Document, fields: &[InputField]) -> (Typed, Vec<Option<String>>) {
         let mut typed = Typed::default();
-        let mut invalid = vec![false; fields.len()];
+        let mut invalid = vec![None; fields.len()];
         for (i, f) in fields.iter().enumerate() {
             let text = self.dyn_input.texts.get(i).map(|t| t.trim()).unwrap_or("");
             if text.is_empty() {
@@ -992,7 +1087,7 @@ impl SketchEditor {
             }
             match eval_typed(doc, text, f.is_angular()) {
                 Ok(v) => typed.set(*f, Some(v)),
-                Err(_) => invalid[i] = true,
+                Err(e) => invalid[i] = Some(if e.is_empty() { text.to_string() } else { e }),
             }
         }
         (typed, invalid)
@@ -1154,7 +1249,8 @@ impl SketchEditor {
         }
         let frame = self.view.interact(ui, &base);
         let r = frame.response.clone();
-        let sketch = Self::active_sketch(&base, cx.selection);
+        let sketch = Self::active_sketch(&base, cx.selection, self.current.as_deref());
+        self.current.clone_from(&sketch);
         let sk = SketchContext {
             sketch,
             snap: self.snap_settings(cx.prefs.show_grid, &opts),
@@ -1752,11 +1848,20 @@ impl SketchEditor {
         let kinds: Vec<(ConstrainKind, Msg)> = if ents.is_empty() {
             Vec::new()
         } else {
-            CONSTRAIN_KINDS
-                .iter()
-                .copied()
-                .filter(|(k, _)| constraints_for(&s, *k, &ents).is_ok_and(|v| !v.is_empty()))
-                .collect()
+            // Essai à blanc de chaque contrainte, mis en cache par révision et sélection.
+            let key = (cx.revision, name.clone(), ents.clone());
+            match &self.bar_kinds {
+                Some((k, kinds)) if *k == key => kinds.clone(),
+                _ => {
+                    let kinds: Vec<(ConstrainKind, Msg)> = CONSTRAIN_KINDS
+                        .iter()
+                        .copied()
+                        .filter(|(k, _)| constraint_applies(&s, *k, &ents))
+                        .collect();
+                    self.bar_kinds = Some((key, kinds.clone()));
+                    kinds
+                }
+            }
         };
         let can_dim = !ents.is_empty() && infer_dimension(&s, &ents, DimensionKind::Auto).is_ok();
         let mut action: Option<Action> = None;
@@ -2399,5 +2504,68 @@ mod tests {
             (w - 40.0).abs() < 1e-6 && (hh - 20.0).abs() < 1e-6,
             "{w} × {hh}"
         );
+    }
+
+    // ------------------------------------------------------------ lot 0a (doc 19)
+
+    #[test]
+    fn enter_is_refused_while_a_typed_field_is_invalid() {
+        // R-009 : Entrée avec un champ invalide ne trace pas à la position du curseur.
+        let mut h = Harness::new(Some("rectangle"));
+        h.frame(Vec::new());
+        let a = h.screen(0.0, 0.0);
+        h.click(a, PointerButton::Primary);
+        h.frame(vec![Event::PointerMoved(h.screen(30.0, 15.0))]);
+        h.text("40");
+        h.key(Key::Tab);
+        h.text("zz");
+        assert_eq!(h.wb.dyn_input.texts, ["40", "zz"]);
+        let steps = h.host.doc().undo_labels().len();
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert_eq!(h.host.doc().undo_labels().len(), steps, "nothing drawn");
+        assert_eq!(h.wb.dyn_input.texts, ["40", "zz"], "typed values kept");
+        // Corrigé, Entrée valide avec les valeurs tapées.
+        h.key(Key::Backspace);
+        h.key(Key::Backspace);
+        h.text("20");
+        assert_eq!(h.wb.dyn_input.texts, ["40", "20"]);
+        h.key(Key::Enter);
+        assert_eq!(h.host.doc().undo_labels().len(), steps + 1);
+        let (w, hh) = rect_size(&h.sketch());
+        assert!(
+            (w - 40.0).abs() < 1e-6 && (hh - 20.0).abs() < 1e-6,
+            "{w} × {hh}"
+        );
+    }
+
+    #[test]
+    fn constraint_bar_offers_only_constraints_that_apply_cleanly() {
+        // R-015 : essai à blanc des contraintes proposées par la barre flottante.
+        use gustave_sketch::{Constraint as C, Sketch};
+        let mut s = Sketch::new();
+        let l1 = s.add_line_xy(Point2::new(-25.0, 30.0), Point2::new(25.0, 30.0));
+        let l2 = s.add_line_xy(Point2::new(-25.0, 0.0), Point2::new(25.0, 0.0));
+        let l3 = s.add_line_xy(Point2::new(40.0, 0.0), Point2::new(50.0, 20.0));
+        s.add_constraint(C::Horizontal { line: l1 }).expect("h1");
+        s.add_constraint(C::Horizontal { line: l2 }).expect("h2");
+        let _ = s.solve();
+        let id = |l: gustave_sketch::LineId| l.0.0;
+        // Ligne déjà horizontale : « Vertical » la réduirait à un point.
+        assert!(!constraint_applies(&s, ConstrainKind::Vertical, &[id(l1)]));
+        // Deux horizontales : « Parallèle » serait redondante.
+        assert!(!constraint_applies(
+            &s,
+            ConstrainKind::Parallel,
+            &[id(l1), id(l2)]
+        ));
+        // Ligne libre : « Vertical », « Horizontal » et « Parallèle » s'appliquent.
+        assert!(constraint_applies(&s, ConstrainKind::Vertical, &[id(l3)]));
+        assert!(constraint_applies(&s, ConstrainKind::Horizontal, &[id(l3)]));
+        assert!(constraint_applies(
+            &s,
+            ConstrainKind::Parallel,
+            &[id(l1), id(l3)]
+        ));
     }
 }
