@@ -1187,5 +1187,42 @@ fn r1124_floating_bars_stay_in_the_canvas_and_fields_fit_expressions() {
     let narrow = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
     assert_eq!(bottom_bar_width(narrow), 760.0);
 }
+// R-1123 : hexagone tracé à l'outil Polygone : un seul symbole « =6 » pour ses égalités ;
+// le bouton « Coïncidences » masque les symboles de coïncidence (les contraintes restent).
+#[test]
+fn r1123_polygon_symbols_are_grouped_and_coincidences_can_be_hidden() {
+    let mut h = Harness::new(Some("polygon"));
+    h.frame(Vec::new());
+    h.click(h.screen(0.0, 0.0), PointerButton::Primary);
+    let at = h.screen(20.0, 0.0);
+    h.frame(vec![Event::PointerMoved(at)]);
+    h.frame(Vec::new());
+    h.click(at, PointerButton::Primary);
+    h.frame(Vec::new());
+    let scenes = sketch_scenes(h.host.doc());
+    let symbols: Vec<gustave_canvas2d::ConstraintSymbol> =
+        scenes[0].glyphs.iter().map(|g| g.symbol).collect();
+    use gustave_canvas2d::ConstraintSymbol as S;
+    let equal = symbols
+        .iter()
+        .filter(|s| matches!(s, S::Equal | S::EqualGroup(_)))
+        .count();
+    assert_eq!(equal, 1, "{symbols:?}");
+    assert!(symbols.contains(&S::EqualGroup(6)), "{symbols:?}");
+    let coincident = symbols.iter().filter(|s| **s == S::Coincident).count();
+    let constraints = h.sketch().constraints().count();
+    let mut filtered = scenes.clone();
+    h.wb.hide_coincident = true;
+    h.wb.filter_glyphs(&mut filtered);
+    assert!(
+        filtered[0].glyphs.iter().all(|g| g.symbol != S::Coincident),
+        "coincidences hidden"
+    );
+    assert_eq!(
+        filtered[0].glyphs.len(),
+        scenes[0].glyphs.len() - coincident
+    );
+    assert_eq!(h.sketch().constraints().count(), constraints, "constraints stay");
+}
 // FIN-DES-TESTS-VAGUE-B
 

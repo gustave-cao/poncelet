@@ -305,6 +305,8 @@ pub struct SketchEditor {
     dim_menu: Option<(DimHit, egui::Pos2)>,
     /// Constraint symbols hidden (revue doc 19, R-104).
     hide_glyphs: bool,
+    /// Coincidence symbols hidden (vague de contrôle, R-1123).
+    hide_coincident: bool,
     /// The constraint menu of the selection is open (tool-bar « Contrainte », R-106).
     constrain_menu: bool,
     /// « Contrainte » was asked from the tool bar (opens the menu, or explains).
@@ -1656,6 +1658,7 @@ impl SketchEditor {
         // Références de l'esquisse éditée (R-102) ; seule elle est utilisable (R-103).
         self.sync_references(cx, sketch.as_deref());
         refs_tools::decorate(cx.host.doc(), &mut base, sketch.as_deref());
+        self.filter_glyphs(&mut base);
         // Entrer dans l'outil Cote reprend la sélection comme premiers choix.
         if dim_mode && !self.was_dim_mode {
             self.take_selection_as_picks(cx, &base);
@@ -1907,6 +1910,7 @@ impl SketchEditor {
             _ => self.cache.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
         };
         refs_tools::decorate(cx.host.doc(), &mut scenes, self.current.as_deref());
+        self.filter_glyphs(&mut scenes);
         // Texte de cote en cours de déplacement : suit le curseur.
         if let Some((d, Some(at))) = self.dim_drag
             && let Some(a) = scenes
@@ -2643,7 +2647,29 @@ impl SketchEditor {
                 {
                     self.hide_glyphs = !self.hide_glyphs;
                 }
+                // Coïncidences masquables (vague de contrôle, R-1123) : les plus nombreuses
+                // sur une forme composée.
+                if !self.hide_glyphs
+                    && Button::new(Msg::SkShowCoincidences.text())
+                        .selected(!self.hide_coincident)
+                        .tooltip(Msg::SkShowCoincidencesHint.text())
+                        .height(22.0)
+                        .show(ui)
+                        .clicked()
+                {
+                    self.hide_coincident = !self.hide_coincident;
+                }
             });
+    }
+
+    /// Removes the coincidence symbols when they are hidden (R-1123).
+    fn filter_glyphs(&self, scenes: &mut [SketchScene]) {
+        if self.hide_coincident {
+            for s in scenes {
+                s.glyphs
+                    .retain(|g| g.symbol != gustave_canvas2d::ConstraintSymbol::Coincident);
+            }
+        }
     }
 
     /// Context menu of a dimension or a constraint symbol (right click): edit, switch
