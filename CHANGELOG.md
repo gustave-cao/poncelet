@@ -6,6 +6,44 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, vague de contrôle, lot D
+
+Fichiers, assemblage, STEP, filetage cosmétique, mise en page. Changements de Poncelet,
+du socle `gustave-ui` et du noyau (`kernel-api`, `kernel-mesh`, `kernel-step`), qui n'ont
+pas de journal propre.
+
+- **Export STEP** (R-1137) : cônes exacts (`CONICAL_SURFACE` : pointe de foret, fraisure,
+  chanfrein de révolution) ; les cylindres voisins d'un chanfrein ou d'un trou borgne
+  restent exacts. Le message de fin compte les cônes, la note du dialogue est à jour.
+- **Insérer une pièce** (R-1136) : bouton « Parcourir… », pièces du dossier listées ;
+  seule la première occurrence est fixée par défaut, et le dialogue ne le dit que dans
+  ce cas. Chemins préremplis absolus même pour un document ouvert par un chemin
+  relatif (R-1138).
+- **Ouvrir** (R-1139) : un fichier qui n'est pas un document Gustave est refusé dans le
+  sélecteur, qui reste ouvert, avec le nom seul ; la fin d'un long chemin reste visible.
+- **Liaison** (R-1140) : faces rédigées en clair ; un côté manquant est nommé par son
+  libellé (« Seconde entité »).
+- **Arbre** (R-1141) : le clic droit sélectionne la ligne ; « Placer la barre de reprise
+  ici » n'est proposé que pour les fonctions.
+- **Filetage cosmétique** (R-1142) : anneaux sur chaque position d'un perçage taraudé,
+  conservés après un congé, un chanfrein ou une poche en aval.
+- **Ruban** (R-1143) : plus aucun libellé coupé ; en manque de place, les dernières
+  sections se replient en boutons à menu titrés, puis en icônes avec infobulle.
+- **Paramètres** (R-1144) : panneau de largeur stable, carte sur deux lignes ; définition
+  circulaire et mot réservé expliqués sous la ligne.
+- **Congé, chanfrein** (R-1145, partiel) : l'erreur du noyau désigne l'arête en échec
+  (`KernelError::BlendFailed`, paramètre `edge`), nommée en clair dans l'arbre.
+- **Champs de sélection** (R-1146) : cliquer un champ actif le laisse actif.
+- **Balayage** (R-1147) : profil et trajectoire repris de l'esquisse sélectionnée.
+- **Boîte d'impact** (R-1148) : un bouton par colonne, texte aligné à gauche.
+- **Listes de sélection** (R-1149) : croix de retrait dans une colonne fixe, nom coupé à
+  sa place, nom complet en infobulle.
+- **Modification** (R-1150) : plus de changement fantôme « extent set to blind ».
+- **Assemblage** (R-1151) : le bandeau d'état reste au-dessus de l'encadré de tâche.
+- **Vue 3D** (R-1152) : la grille du sol ne se dessine plus sur les corps situés sous
+  z = 0 ; (R-1153) normales lissées sans franchir les plis de plus de 40° : plus
+  d'ombrage strié sur un lissage carré → carré.
+
 ### Revue doc 19, lot 9 (nouvelles fonctions)
 
 Changements de Poncelet, du socle `gustave-ui` et du noyau `kernel-mesh` (qui n'ont pas
