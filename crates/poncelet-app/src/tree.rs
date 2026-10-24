@@ -798,6 +798,11 @@ impl FeatureTree {
         is_hidden: bool,
         ev: &mut TreeEvents,
     ) {
+        // R-1141 : le clic droit sélectionne la ligne (Propriétés, surbrillance) : on voit
+        // sur quoi agira le menu.
+        if resp.secondary_clicked() {
+            ev.clicked = Some(row.id);
+        }
         controls::context_menu(ui, resp, |ui| {
             // « Modifier… » en tête (R-210) : le double-clic n'est plus à deviner.
             if crate::edit::editable(&row.kind)
@@ -865,7 +870,10 @@ impl FeatureTree {
             {
                 ev.action = Some((row.id, TreeAction::ToggleHidden));
             }
-            if controls::menu_item(ui, None, Msg::TreeRollHere.text(), None, true).clicked() {
+            // La barre de reprise ne concerne que les fonctions (R-1141).
+            if offers_roll_here(&row.kind)
+                && controls::menu_item(ui, None, Msg::TreeRollHere.text(), None, true).clicked()
+            {
                 ev.action = Some((row.id, TreeAction::RollHere));
             }
             controls::separator(ui);
@@ -985,6 +993,12 @@ pub fn move_target(rows: &[FeatureRow], from: usize, gap: usize) -> Option<(Obje
         Some(r) => Some((id, MoveTo::Before(r.id))),
         None => rows.last().map(|r| (id, MoveTo::After(r.id))),
     }
+}
+
+/// Whether the context menu of a row offers « Move the rollback bar here »: features
+/// only, not the components, occurrences and mates of an assembly (R-1141).
+pub fn offers_roll_here(kind: &str) -> bool {
+    !is_assembly_kind(kind)
 }
 
 #[cfg(test)]

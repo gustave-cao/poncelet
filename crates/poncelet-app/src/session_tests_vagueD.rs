@@ -211,3 +211,47 @@ fn cosmetic_rings_on_every_tapped_hole_and_after_a_fillet() {
     assert_eq!(ring_centres(&app), centres);
 }
 
+
+/// R-1141 : le clic droit sur une ligne de l'arbre la sélectionne ; « Placer la barre
+/// de reprise ici » n'est proposé que pour les fonctions.
+#[test]
+fn right_click_in_the_tree_selects_the_row() {
+    use egui::{Event, Modifiers, PointerButton};
+    let dir = TmpDir::new("rightclick");
+    let mut app = App::new(crate::demo::assembly_host(&dir.0).expect("demo assembly"));
+    let doc = app.shell.host().doc();
+    let mate = doc
+        .objects()
+        .find(|o| o.kind == poncelet_core::assembly::MATE_KIND)
+        .expect("mate")
+        .name
+        .clone();
+    let axe = doc.by_name("Axe1").expect("Axe1").id;
+    app.click(super::row_center(&app, &mate));
+    assert_ne!(
+        app.shell.selection().object.as_deref(),
+        Some(axe.to_string().as_str())
+    );
+    let at = super::row_center(&app, "Axe1");
+    app.frame(vec![Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        app.frame(vec![Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    app.frame(Vec::new());
+    assert_eq!(
+        app.shell.selection().object.as_deref(),
+        Some(axe.to_string().as_str())
+    );
+    assert!(!crate::tree::offers_roll_here(
+        poncelet_core::assembly::OCCURRENCE_KIND
+    ));
+    assert!(!crate::tree::offers_roll_here(
+        poncelet_core::assembly::MATE_KIND
+    ));
+    assert!(crate::tree::offers_roll_here("design.extrude"));
+}
