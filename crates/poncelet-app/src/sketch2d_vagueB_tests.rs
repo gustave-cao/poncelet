@@ -816,3 +816,74 @@ fn pair_34_reference_and_driving_from_the_context_menu() {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// Autres entrées du lot B.
+// ---------------------------------------------------------------------------------------
+
+// R-1110 : une esquisse neuve n'est pas « Totalement contrainte · 7 entités » ; ses
+// références ne sont ni comptées, ni listées, ni numérotées.
+#[test]
+fn r1110_references_are_not_counted_as_geometry() {
+    use gustave_shell::doc_view;
+    fn find(n: &gustave_widgets::tree::TreeNode) -> Option<gustave_widgets::tree::TreeNode> {
+        if n.label == "S" {
+            return Some(n.clone());
+        }
+        n.children.iter().find_map(find)
+    }
+    let sketch_node = |doc: &Document| {
+        doc_view::tree_nodes(doc)
+            .iter()
+            .find_map(find)
+            .expect("sketch node")
+    };
+    let (mut h, _) = setup(&[]);
+    let theme = gustave_design_tokens::Theme::light();
+    let doc = h.host.doc();
+    let o = doc.by_name("S").expect("sketch").clone();
+    let sk = doc_view::object_sketch(doc, &o).expect("sketch");
+    assert!(sk.entities().count() >= 7, "origin and axes are there");
+    assert_eq!(doc_view::sketch_counts(&sk), (0, 0));
+    assert_eq!(
+        doc_view::sketch_status_text(doc, &o).as_deref(),
+        Some(Msg::SketchEmpty.text())
+    );
+    let scenes = sketch_scenes(doc);
+    let (chip, color) = status_chip(&scenes[0], &theme);
+    assert!(chip.ends_with(Msg::SketchEmpty.text()), "{chip}");
+    assert_eq!(color, theme.palette.text_muted);
+    assert!(sketch_node(doc).children.is_empty(), "no reference listed");
+    // Un segment : 3 entités (2 points, 1 ligne) numérotées depuis 1.
+    h.exec(
+        "sketch.draw",
+        json!({"sketch": "S", "shape": {"line": {"start": [5, 5], "end": [25, 5]}}}),
+    );
+    h.frame(Vec::new());
+    let doc = h.host.doc();
+    let o = doc.by_name("S").expect("sketch").clone();
+    let sk = doc_view::object_sketch(doc, &o).expect("sketch");
+    assert_eq!(doc_view::sketch_counts(&sk).0, 3);
+    let labels: Vec<String> = sketch_node(doc)
+        .children
+        .iter()
+        .map(|c| c.label.clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            format!("{} 1", Msg::Point.text()),
+            format!("{} 2", Msg::Point.text()),
+            format!("{} 3", Msg::Line.text()),
+        ]
+    );
+    assert_ne!(
+        doc_view::sketch_status_text(doc, &o).as_deref(),
+        Some(Msg::SketchEmpty.text())
+    );
+    let x = axis(&h, "S", false);
+    assert_eq!(doc_view::entity_number(&sk, x), None);
+    let scenes = sketch_scenes(doc);
+    assert!(!status_chip(&scenes[0], &theme).0.ends_with(Msg::SketchEmpty.text()));
+}
+// FIN-DES-TESTS-VAGUE-B
+

@@ -300,6 +300,25 @@ fn status_label(s: ConstraintStatus) -> String {
     }
 }
 
+/// Text and colour of the status chip of a sketch: « Vide » in grey while it holds only
+/// its references (origin, axes, projected edges; revue doc 19, vague de contrôle,
+/// R-1110), else its constraint state.
+fn status_chip(
+    s: &SketchScene,
+    theme: &gustave_design_tokens::Theme,
+) -> (String, gustave_design_tokens::Rgba) {
+    if s.prims.iter().all(|p| s.is_reference(p.entity)) {
+        return (
+            format!("{} · {}", s.name, Msg::SketchEmpty.text()),
+            theme.palette.text_muted,
+        );
+    }
+    (
+        format!("{} · {}", s.name, status_label(s.status)),
+        status_color(&theme.viewport, s.status),
+    )
+}
+
 fn tool_hint(tool: Option<ToolKind>, dragging: bool) -> Msg {
     if dragging {
         return Msg::HintDragging;
@@ -1847,13 +1866,7 @@ impl SketchEditor {
             Msg::ViewportHint
         };
         let overlay = ViewOverlay {
-            chip: chip_scene.map(|i| {
-                let s = &scenes[i];
-                (
-                    format!("{} · {}", s.name, status_label(s.status)),
-                    status_color(&cx.theme.viewport, s.status),
-                )
-            }),
+            chip: chip_scene.map(|i| status_chip(&scenes[i], cx.theme)),
             // Mode construction rappelé devant la consigne de l'outil (R-109).
             hint: Some(if tool_active && self.sketcher.construction() {
                 format!("{} · {}", Msg::SkConstructionMode.text(), hint.text())

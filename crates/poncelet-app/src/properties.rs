@@ -130,6 +130,17 @@ pub fn sketch_section(
     let status = sketch_status(doc, o);
     ui.add_space(10.0);
     controls::section_header(ui, Msg::SketchConstraintsTitle.text());
+    // Esquisse sans tracé : « Vide » (ses références ne sont pas de la géométrie, R-1110).
+    let empty = gustave_shell::doc_view::object_sketch(doc, o)
+        .is_some_and(|sk| !gustave_shell::doc_view::sketch_has_geometry(&sk));
+    if empty {
+        controls::colored(
+            ui,
+            Msg::SketchEmpty.text().to_string(),
+            theme.palette.text_muted,
+        );
+        return;
+    }
     let label = match status {
         ConstraintStatus::Fully => Msg::FullyConstrained.text().to_string(),
         ConstraintStatus::Under(dof) => Msg::UnderConstrained.fmt(&[&dof]),
