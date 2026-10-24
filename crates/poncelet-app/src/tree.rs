@@ -182,6 +182,12 @@ pub fn kind_label(kind: &str) -> &'static str {
         "design.component" => Msg::KindComponent,
         "design.occurrence" => Msg::KindOccurrence,
         "design.mate" => Msg::ToolMate,
+        // Revue doc 19, vague de contrôle, lot C (R-1127) : plus de « design.sweep ».
+        "design.sweep" => Msg::ToolSweep,
+        "design.loft" => Msg::ToolLoft,
+        "design.check" => Msg::ToolCheck,
+        "design.interference" => Msg::ToolInterference,
+        "design.measure" => Msg::ToolMeasure,
         _ => return "",
     }
     .text()

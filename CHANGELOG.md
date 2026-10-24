@@ -37,6 +37,37 @@ Changements de Poncelet et du socle `gustave-ui` (qui n'a pas de journal propre)
   bulle reste dans le canevas.
 - **Cote de référence puis Entrée** (R-1107) : le focus revient au champ après un clic sur
   la case, et Entrée est lue au niveau de la bulle.
+### Revue doc 19, vague de contrôle, lot C (textes et formats, R-1126 à R-1135)
+
+Changements de Poncelet, du socle `gustave-ui` et du cœur `gustave-core` (qui n'ont pas de
+journal propre).
+
+- **Format décimal** (R-1126) : « 12,5 » est accepté dans les champs à flèches (Déplacer,
+  rotation, départs de filet : `numfmt::drag_value`) au lieu de revenir à 0 ; éditeur de cote,
+  champs à expression, Propriétés, coordonnées d'occurrence, écarts de liaison, mesures et
+  résumés affichent la virgule. Un nombre sans unité tapé dans une longueur ou un angle de
+  Propriétés reçoit son unité.
+- **Anglais restant** (R-1127) : erreurs d'expression (« référence inconnue »), valeur nulle,
+  fichier qui n'est pas un document Gustave, « Impossible de prolonger », libellés d'annulation
+  de l'esquisse et de l'assemblage, toast « Enlèvement : appliqué », types Balayage et Lissage.
+  Nouveaux codes ADR-0021 `sketch.nothing_to_extend` et `value.zero`.
+- **Propriétés** (R-1128) : « À droite », « Toute la face », « Cosmétique » ; « Désignation »
+  pour le filetage ; entités de liaison résumées (« Face de Axe »).
+- **Vérifier et Interférences** (R-1129) : résultat rédigé, verdict en tête puis une ligne par
+  problème ; JSON au mode développeur ; formulaire sans section de filetage quand il n'y en a
+  pas, « Tous les corps » par défaut.
+- **Noms par défaut français** (R-1130) : Esquisse1, Extrusion1, Congé1, Liaison1, Plan1… pour
+  ce que crée l'interface ; les documents existants et les scripts gardent leurs noms.
+- **Ouverture des dialogues** (R-1131) : plus d'erreur rouge tant qu'un champ obligatoire est
+  vide ; indication neutre à la place. Le message générique ne conseille plus Ctrl+Z.
+- **Vue vide** (R-1132) : message propre à l'assemblage (« Insérer une pièce ») et conseil
+  réalisable en pièce.
+- **Notifications** (R-1133) : nom du fichier seul et chemin en infobulle (export, ouverture,
+  pièce ouverte) ; notifications vidées au changement de document.
+- **Touches et accessibilité** (R-1134, R-1135) : Suppr, Retour arrière, Entrée, Échap, Maj
+  dans les raccourcis affichés ; noms accessibles d'egui en français.
+- Test de garde `session_tests_vagueC.rs` : chaque dialogue de la barre, les erreurs
+  courantes, Propriétés d'une pièce riche et d'un assemblage, sans mot anglais ni nombre à point.
 
 ### Revue doc 19, lot 9 (nouvelles fonctions)
 

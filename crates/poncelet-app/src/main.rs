@@ -15,6 +15,7 @@
 mod args;
 mod constraint_list;
 mod datums;
+mod default_names;
 mod demo;
 mod dialogs;
 mod edit;
@@ -27,6 +28,7 @@ mod properties;
 mod region_pick;
 mod remove_dialog;
 mod renderer;
+mod result_text;
 mod script;
 #[cfg(test)]
 mod session_tests;
@@ -495,6 +497,9 @@ fn main() -> ExitCode {
     } else {
         demo::new_host(gustave_document::Document::new(""))
     };
+    // Noms par défaut français des objets créés depuis l'interface (R-1130) ; les
+    // sessions de test gardent les noms du cœur, sauf celles du lot C.
+    let host = host.with_default_names(default_names::default_name_prefix);
     let select = args.demo.then_some(demo::SELECTED);
 
     let (renderer, renderer_name) = renderer::choose(args.renderer.as_deref());

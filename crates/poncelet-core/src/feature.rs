@@ -199,23 +199,24 @@ pub(crate) fn quantity_prop(
     expected: Dimension,
     example: &str,
     plain_ok: bool,
-) -> Result<Option<f64>, String> {
+) -> Result<Option<f64>, Fault> {
     let Some(raw) = o.props.get(key) else {
         return Ok(None);
     };
-    let v = ctx.eval_value(raw).map_err(|e| format!("`{key}`: {e}"))?;
+    // Erreur d'expression codée (`expr.*`, R-1127) : l'interface la rédige elle-même.
+    let v = ctx.eval_value_fault(raw).map_err(|f| f.with("key", key))?;
     let q = v.as_quantity().ok_or_else(|| {
-        format!(
+        Fault::from(format!(
             "`{key}` must be {} (e.g. `{example}`), got {}",
             describe_dimension(expected),
             v.type_name()
-        )
+        ))
     })?;
     let d = q.dimension();
     if expected == Dimension::ANGLE && d.is_none() {
         let x = q.base_value().to_radians();
         if !x.is_finite() {
-            return Err(format!("`{key}` is not a finite number"));
+            return Err(format!("`{key}` is not a finite number").into());
         }
         return Ok(Some(x));
     }
@@ -225,11 +226,12 @@ pub(crate) fn quantity_prop(
             describe_dimension(expected),
             source_text(raw),
             describe_dimension(d)
-        ));
+        )
+        .into());
     }
     let x = q.base_value();
     if !x.is_finite() {
-        return Err(format!("`{key}` is not a finite number"));
+        return Err(format!("`{key}` is not a finite number").into());
     }
     Ok(Some(x))
 }
@@ -699,7 +701,7 @@ fn extrude_tool(
             let distance = quantity_prop(ctx, o, "distance", Dimension::LENGTH, "10 mm", true)?
                 .ok_or("missing `distance` (e.g. `10 mm` or `thickness`)")?;
             if distance.abs() < 1e-9 {
-                return Err("`distance` must not be zero".into());
+                return Err(crate::dressup::zero_value("distance"));
             }
             (distance * sign, None)
         }
@@ -806,7 +808,7 @@ fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Resu
     let angle = quantity_prop(ctx, o, "angle", Dimension::ANGLE, "360 deg", false)?
         .unwrap_or(std::f64::consts::TAU);
     if angle.abs() < 1e-9 {
-        return Err("`angle` must not be zero".into());
+        return Err(crate::dressup::zero_value("angle"));
     }
     if angle.abs() > std::f64::consts::TAU + 1e-9 {
         return Err("`angle` must not exceed a full turn (360 deg)".into());
@@ -864,7 +866,11 @@ fn revolve_tool(ctx: &EvalContext<'_>, o: &Object, sketch: &SketchInput) -> Resu
 
 /// Offset of the sketch plane.
 pub(crate) fn plane_offset(ctx: &EvalContext<'_>, o: &Object) -> Result<f64, String> {
-    Ok(quantity_prop(ctx, o, "plane_offset", Dimension::LENGTH, "5 mm", true)?.unwrap_or(0.0))
+    Ok(
+        quantity_prop(ctx, o, "plane_offset", Dimension::LENGTH, "5 mm", true)
+            .map_err(|f| f.message)?
+            .unwrap_or(0.0),
+    )
 }
 
 /// Material id (or `custom`) and density (kg/mm³) of a feature.

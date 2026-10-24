@@ -384,7 +384,7 @@ pub(crate) fn field_quantity(
             Some(d) if d == Dimension::LENGTH => Quantity::mm(n),
             _ => Quantity::new(n, "").map_err(|e| e.to_string())?,
         },
-        None => EvalContext::evaluate_in(doc, t)?,
+        None => gustave_shell::doc_view::evaluate_text(doc, t)?,
     };
     match expected {
         // Sans unité : nombre pris dans l'unité du champ (cotes et propriétés, R-010).
@@ -1042,7 +1042,11 @@ fn starts_field(ui: &mut Ui, params: &mut Json) -> bool {
         .unwrap_or(1)
         .clamp(1, 8) as u32;
     let mut n = current;
-    ui.add(egui::DragValue::new(&mut n).range(1..=8).speed(0.05));
+    ui.add(
+        gustave_widgets::numfmt::drag_value(&mut n, "", 0)
+            .range(1..=8)
+            .speed(0.05),
+    );
     if n == current {
         return false;
     }
@@ -2148,7 +2152,7 @@ fn family_and_size_with(
             .max_height(260.0)
             .show(ui, |ui| {
                 for r in &rows {
-                    let label = format!("{} · Ø{}", r.row, fmt_mm(r.major_mm));
+                    let label = format!("{} · Ø{}", r.row, shown_mm(r.major_mm));
                     if controls::choice_item(ui, current_row.as_deref() == Some(&r.row), &label) {
                         picked = Some(r.row.clone());
                     }
@@ -2198,14 +2202,20 @@ fn fmt_mm(v: f64) -> String {
     t.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// Millimetres shown to the user, in the interface language (`12,5`, R-1126);
+/// [`fmt_mm`] writes the sources stored in the document.
+fn shown_mm(v: f64) -> String {
+    gustave_widgets::numfmt::number(v, 3)
+}
+
 /// Signed millimetres: `+1`, `−0.2`.
 fn signed_mm(v: f64) -> String {
     if v.abs() < 5e-4 {
         "0".into()
     } else if v > 0.0 {
-        format!("+{}", fmt_mm(v))
+        format!("+{}", shown_mm(v))
     } else {
-        format!("−{}", fmt_mm(-v))
+        format!("−{}", shown_mm(-v))
     }
 }
 
@@ -2495,7 +2505,13 @@ fn thread_dimensions(
             if text_of(&dims, "depth").trim().is_empty()
                 && let Some(s) = spec
             {
-                controls::muted(ui, format!("= {} mm", fmt_mm(0.5 * s.major_to_minor())));
+                controls::muted(
+                    ui,
+                    format!(
+                        "= {}",
+                        gustave_widgets::numfmt::mm(0.5 * s.major_to_minor(), 3)
+                    ),
+                );
             }
             if custom {
                 controls::muted(ui, Msg::ThreadCustomNote.text());
@@ -2613,10 +2629,10 @@ fn sizing_option(
     controls::colored(
         ui,
         Msg::ThreadSizingSummary.fmt(&[
-            &fmt_mm(z.from_diameter_mm),
-            &fmt_mm(z.to_diameter_mm),
+            &shown_mm(z.from_diameter_mm),
+            &shown_mm(z.to_diameter_mm),
             &what.text(),
-            &format!("{sign}{:.2}", cm3),
+            &format!("{sign}{}", gustave_widgets::numfmt::fixed(cm3, 2)),
         ]),
         color,
     );
@@ -2645,12 +2661,12 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             if f.tapered() {
                 what = format!(
                     "{what}, {}",
-                    Msg::ThreadTapered.fmt(&[&format!("{:.1}", 1.0 / f.taper)])
+                    Msg::ThreadTapered.fmt(&[&gustave_widgets::numfmt::fixed(1.0 / f.taper, 1)])
                 );
             }
             controls::muted(
                 ui,
-                Msg::ThreadFaceMeasure.fmt(&[&fmt_mm(f.diameter_mm), &what]),
+                Msg::ThreadFaceMeasure.fmt(&[&shown_mm(f.diameter_mm), &what]),
             );
             Some(*f)
         }
@@ -2904,11 +2920,20 @@ fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         assembly_check(ui, cx);
         return false;
     }
-    let mut opts: Vec<(&str, &str)> = vec![("", Msg::FieldWholeBody.text())];
-    opts.extend(names.iter().map(|n| (n.as_str(), n.as_str())));
+    // Valeur vide : « Tous les corps », sans « — choisir — » (R-1129).
+    let opts: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
     let mut b = json!({"b": text_of(params, "body")});
     let mut changed = false;
-    if combo(ui, "check-body", Msg::FieldTarget, &mut b, "b", &opts, "") {
+    if combo_with(
+        ui,
+        "check-body",
+        Msg::FieldTarget,
+        &mut b,
+        "b",
+        &opts,
+        "",
+        Msg::ExportAllBodies,
+    ) {
         match b["b"].as_str() {
             Some("") | None => remove(params, "body"),
             Some(x) => set(params, "body", json!(x)),
@@ -2917,6 +2942,10 @@ fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     }
     // Assemblage (R-707) : liaisons, interférences, fichiers des pièces.
     assembly_check(ui, cx);
+    // Sans filetage, ni liste ni appariement (R-1129).
+    if poncelet_core::thread_checks(doc, &[]).is_ok_and(|t| t.is_empty()) {
+        return changed;
+    }
     let entries = thread_list(ui, doc);
     ui.add_space(4.0);
     controls::section_header(ui, Msg::ChecksPairing.text());
@@ -3351,7 +3380,7 @@ fn mm_number(
             ParsedInput::Expression(e) => e.clone(),
             _ => return Err(String::new()),
         };
-        EvalContext::evaluate_in(doc, &text).map(|q| q.to_string())
+        gustave_shell::doc_view::evaluate_text(doc, &text).map(|q| q.to_string())
     };
     let r = ValueField::new((op, key), &src)
         .evaluator(&eval)
@@ -3665,12 +3694,7 @@ fn move_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
             controls::muted(ui, *axis);
             moved |= ui
-                .add(
-                    egui::DragValue::new(&mut t[i])
-                        .speed(0.5)
-                        .suffix(" mm")
-                        .max_decimals(3),
-                )
+                .add(gustave_widgets::numfmt::drag_value(&mut t[i], "mm", 3).speed(0.5))
                 .changed();
         }
     });
@@ -3707,12 +3731,7 @@ fn move_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     });
     field_label(ui, Msg::FieldRotationAngle.text());
     turned |= ui
-        .add(
-            egui::DragValue::new(&mut angle)
-                .speed(1.0)
-                .suffix(" °")
-                .max_decimals(2),
-        )
+        .add(gustave_widgets::numfmt::drag_value(&mut angle, "°", 2).speed(1.0))
         .changed();
     if turned {
         let v = match axis.as_str() {

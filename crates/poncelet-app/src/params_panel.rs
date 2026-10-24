@@ -22,7 +22,7 @@
 //! constructeur de vues de Poncelet), [`parameter_users`] donne les objets dépendants.
 
 use egui::Ui;
-use gustave_document::{Document, EvalContext, ObjectId, ObjectState, Value};
+use gustave_document::{Document, ObjectId, ObjectState, Value};
 use gustave_shell::doc_view::value_text;
 use gustave_widgets::Msg;
 use gustave_widgets::controls::{self, Button};
@@ -354,7 +354,7 @@ pub fn check_parameter_value(
     if let Some(path) = cycle_path(doc, name, &value) {
         return Err(Msg::ParamCircular.fmt(&[&path.join(" → ")]));
     }
-    let q = EvalContext::evaluate_in(doc, &value).map_err(|e| Msg::ParamExprError.fmt(&[&e]))?;
+    let q = gustave_shell::doc_view::evaluate_text(doc, &value)?;
     if !unit.is_empty()
         && let Ok(u) = format!("1 {unit}").parse::<gustave_units::Quantity>()
         && u.dimension() != q.dimension()
@@ -371,9 +371,7 @@ pub fn expression_error(doc: &Document, text: &str) -> Option<String> {
     if text.trim().is_empty() {
         return Some(Msg::ParamExprError.fmt(&[&"—"]));
     }
-    EvalContext::evaluate_in(doc, text)
-        .err()
-        .map(|e| Msg::ParamExprError.fmt(&[&e]))
+    gustave_shell::doc_view::evaluate_text(doc, text).err()
 }
 
 /// State of the table (edit buffers and pending errors).
@@ -611,7 +609,7 @@ impl ParamTable {
                 _ => return Err(String::new()),
             };
             let value = check_parameter_value(doc, &e.name, &text, &e.unit)?;
-            EvalContext::evaluate_in(doc, &value).map(|q| q.to_string())
+            gustave_shell::doc_view::evaluate_text(doc, &value).map(|q| q.to_string())
         };
         let mut field = ValueField::new(("param", view, e.id), &e.expression)
             .params(&others)

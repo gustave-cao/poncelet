@@ -171,7 +171,9 @@ fn count_prop(
     let n = match o.props.get(key) {
         None => return default.ok_or_else(|| format!("missing `{key}` (number of instances)")),
         Some(Value::Int(i)) => *i as f64,
-        Some(_) => quantity_prop(ctx, o, key, Dimension::NONE, "4", true)?.unwrap_or(0.0),
+        Some(_) => quantity_prop(ctx, o, key, Dimension::NONE, "4", true)
+            .map_err(|f| f.message)?
+            .unwrap_or(0.0),
     };
     if !(n.fract() == 0.0 && n >= 1.0) {
         return Err(format!(
@@ -250,7 +252,7 @@ fn instances(
                 return Err(format!("a pattern is limited to {MAX_INSTANCES} instances").into());
             }
             if s1.abs() < 1e-9 || (d2.is_some() && s2.abs() < 1e-9) {
-                return Err("`spacing` must not be zero".into());
+                return Err(crate::dressup::zero_value("spacing"));
             }
             if let Some(d2) = d2
                 && d1.cross(d2).length() < 1e-9

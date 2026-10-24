@@ -9,7 +9,6 @@
 use gustave_document::{Document, Object};
 use gustave_shell::ShellRequest;
 use gustave_sketch::{Constraint, ConstraintId, EntityId, EntityKind, Sketch};
-use gustave_sketch_tools::ops::measured_text;
 use gustave_widgets::Msg;
 use gustave_widgets::controls::{self, Button};
 use serde_json::json;
@@ -40,7 +39,9 @@ pub fn constraint_label(s: &Sketch, id: ConstraintId, c: &Constraint) -> String 
         Some(m) => m.text().to_string(),
         None if c.value().is_some() => {
             let v = s.measure(c).or(c.value()).unwrap_or_default();
-            Msg::SkConstraintDimension.fmt(&[&measured_text(v, c.is_angular())])
+            // Même format que le canevas : `12,5 mm`, `30°` (R-1126).
+            Msg::SkConstraintDimension
+                .fmt(&[&gustave_canvas2d::scene::value_text(v, c.is_angular())])
         }
         None => Msg::SkConstraintOther.fmt(&[&c.kind_name()]),
     };

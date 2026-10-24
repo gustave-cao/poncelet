@@ -20,6 +20,9 @@ pub const BASE_DISABLED: &str = "feature.base_disabled";
 pub const NO_EFFECT: &str = "feature.no_effect";
 /// A size (radius, distance, depth, density…) is zero or negative. Params: `key`.
 pub const NOT_POSITIVE: &str = "value.not_positive";
+/// A signed size (extrusion distance, revolution angle, pattern spacing) is zero.
+/// Params: `key` (review doc 19, R-1127).
+pub const ZERO_VALUE: &str = "value.zero";
 
 /// Disabled by `design.remove`: it uses an object that is disabled. Params: `input`.
 pub const INPUT_DISABLED: &str = "feature.input_disabled";

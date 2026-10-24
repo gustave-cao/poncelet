@@ -460,6 +460,11 @@ enum Sizes {
     },
 }
 
+/// [`codes::ZERO_VALUE`] error of property `key`.
+pub(crate) fn zero_value(key: &str) -> Fault {
+    Fault::new(codes::ZERO_VALUE, format!("`{key}` must not be zero")).with("key", key)
+}
+
 /// [`codes::NOT_POSITIVE`] error of property `key`.
 pub(crate) fn not_positive(key: &str) -> Fault {
     Fault::new(codes::NOT_POSITIVE, format!("`{key}` must be positive")).with("key", key)

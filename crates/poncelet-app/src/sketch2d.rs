@@ -41,7 +41,7 @@ use gustave_document::{Document, EvalContext, Value};
 use gustave_math::Point2;
 use gustave_shell::{DocumentHost, PreviewKind, Selection, ViewportContext};
 use gustave_sketch::{Constraint, ConstraintId};
-use gustave_sketch_tools::ops::{DimensionKind, infer_dimension, measured_text};
+use gustave_sketch_tools::ops::{DimensionKind, infer_dimension};
 use gustave_sketch_tools::{
     ConstrainKind, ConstrainParams, DeleteParams, DimTool, DimensionParams, FinishedPreview, Ghost,
     InputField, OpClient, PointRole, PreviewRequest, SetDrivenParams, SketchContext, Sketcher,
@@ -891,10 +891,13 @@ impl SketchEditor {
             .and_then(|o| o.props.get(&format!("dim_{}", d.constraint)))
         {
             // Angle littéral affiché avec « ° » (R-406) ; relu tel quel par l'analyseur.
-            Some(Value::Expr(src)) if !driven => gustave_shell::doc_view::degree_sign(src),
+            // Nombres dans la langue de l'interface, comme sur le canevas (R-1126).
+            Some(Value::Expr(src)) if !driven => {
+                gustave_widgets::numfmt::localize(&gustave_shell::doc_view::degree_sign(src))
+            }
             _ => s
                 .measure(c)
-                .map(|v| gustave_shell::doc_view::degree_sign(&measured_text(v, angular)))
+                .map(|v| gustave_canvas2d::scene::value_text(v, angular))
                 .unwrap_or_default(),
         };
         let at = scene
@@ -996,7 +999,8 @@ impl SketchEditor {
                 let driven = driven || ed.reference;
                 let mut p = p.clone();
                 p.driven = driven;
-                p.value = (!driven && !text.is_empty()).then(|| text.clone());
+                // Texte inchangé : la mesure exacte, pas sa valeur arrondie (R-1126).
+                p.value = (!driven && !text.is_empty() && !unchanged).then(|| text.clone());
                 ("sketch.dimension", p.to_json())
             }
             // Rien de changé : Entrée referme simplement l'éditeur.
@@ -1011,7 +1015,7 @@ impl SketchEditor {
                     sketch: ed.sketch.clone(),
                     constraint: *constraint,
                     driven: ed.reference,
-                    value: (!ed.reference && !text.is_empty()).then(|| text.clone()),
+                    value: (!ed.reference && !text.is_empty() && !unchanged).then(|| text.clone()),
                 })
                 .unwrap_or_default(),
             ),
@@ -2021,10 +2025,9 @@ impl SketchEditor {
                             .ok()
                             .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
                         let (text, angular) = match measured {
-                            Some((v, a)) => (
-                                gustave_shell::doc_view::degree_sign(&measured_text(v, a)),
-                                a,
-                            ),
+                            // Même texte que le canevas (R-1126) ; validé sans changement,
+                            // la cote prend la mesure exacte.
+                            Some((v, a)) => (gustave_canvas2d::scene::value_text(v, a), a),
                             None => (String::new(), false),
                         };
                         self.editor = Some(DimEditor {
@@ -3160,7 +3163,8 @@ mod tests {
         h.click(at, PointerButton::Primary);
         h.click(at, PointerButton::Primary);
         let ed = h.wb.editor.as_ref().expect("editor");
-        assert_eq!(ed.text, "40 mm");
+        // Texte localisé (espace insécable avant l'unité, R-1126).
+        assert_eq!(ed.text.replace('\u{a0}', " "), "40 mm");
         let before = h.undo_count();
         h.wb.editor.as_mut().expect("editor").text = "55".into();
         h.frame(Vec::new());
@@ -3202,7 +3206,11 @@ mod tests {
         assert_eq!(g.op, "sketch.dimension");
         h.click(h.screen(28.0, -3.0), PointerButton::Primary);
         let ed = h.wb.editor.as_ref().expect("editor");
-        assert!(ed.text.ends_with(" mm"), "{}", ed.text);
+        assert!(
+            ed.text.replace('\u{a0}', " ").ends_with(" mm"),
+            "{}",
+            ed.text
+        );
         h.wb.editor.as_mut().expect("editor").text = "Longueur".into();
         h.frame(Vec::new());
         let before = h.undo_count();

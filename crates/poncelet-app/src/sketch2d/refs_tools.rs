@@ -147,8 +147,14 @@ impl SketchEditor {
         };
         let params = json!({"sketch": scene.name, "entity": hit.entity, "at": [at.0, at.1]});
         if let Err(e) = cx.host.execute(op, params, ExecOptions::default()) {
-            cx.toasts
-                .push(ToastKind::Error, Msg::SkTrimFailed.fmt(&[&e]));
+            // Verbe propre à l'outil et phrase rédigée depuis le code (R-1127).
+            let msg = if extend {
+                Msg::SkExtendFailed
+            } else {
+                Msg::SkTrimFailed
+            };
+            let text = gustave_shell::doc_view::op_error_text(&e);
+            cx.toasts.push(ToastKind::Error, msg.fmt(&[&text]));
         }
     }
 }
