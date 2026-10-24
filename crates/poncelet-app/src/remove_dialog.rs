@@ -27,6 +27,9 @@ pub struct RemoveTarget {
     pub sketch: Option<String>,
     /// Entities of `sketch`.
     pub entities: Vec<u32>,
+    /// Constraints and dimensions of `sketch` deleted in the same step (revue doc 19,
+    /// R-121).
+    pub constraints: Vec<u32>,
 }
 
 impl RemoveTarget {
@@ -49,7 +52,8 @@ impl RemoveTarget {
 
     /// Nothing to delete.
     pub fn is_empty(&self) -> bool {
-        self.features.is_empty() && (self.sketch.is_none() || self.entities.is_empty())
+        self.features.is_empty()
+            && (self.sketch.is_none() || (self.entities.is_empty() && self.constraints.is_empty()))
     }
 
     /// Parameters of `design.remove` / `design.remove.impact`.
@@ -63,6 +67,9 @@ impl RemoveTarget {
         if let Some(s) = &self.sketch {
             p["sketch"] = json!(s);
             p["entities"] = json!(self.entities);
+            if !self.constraints.is_empty() {
+                p["constraints"] = json!(self.constraints);
+            }
         }
         p
     }
