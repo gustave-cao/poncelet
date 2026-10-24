@@ -360,6 +360,14 @@ pub fn thread_checks(doc: &Document, only: &[String]) -> Result<Vec<ThreadCheckE
                         } else {
                             "error"
                         },
+                        // Code et valeurs de l'erreur de la fonction (R-402) : l'interface
+                        // en rédige le texte (`fault_code` + paramètres de la faute).
+                        params: m
+                            .params
+                            .clone()
+                            .into_iter()
+                            .chain([("fault_code".to_string(), m.code.clone().into())])
+                            .collect(),
                         message: m.message,
                     }],
                 });

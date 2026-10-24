@@ -99,7 +99,7 @@ impl SketchEditor {
             Ok(_) => self.view.request_fit(),
             Err(e) => cx.toasts.push(
                 ToastKind::Warning,
-                Msg::OpFailed.fmt(&[&"design.sketch.references", &e]),
+                gustave_shell::doc_view::op_failed("design.sketch.references", &e),
             ),
         }
     }

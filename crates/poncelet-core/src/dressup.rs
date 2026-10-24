@@ -19,7 +19,7 @@
 use crate::cache::{BuiltShape, StableHasher};
 use crate::codes;
 use crate::feature::{
-    Engine, Evaluated, Operation, kernel_error, material_of, quantity_prop, target_input, text_prop,
+    Engine, Evaluated, Operation, material_of, quantity_prop, target_input, text_prop,
 };
 use gustave_document::{EvalContext, Fault, Feature, Object, Outputs, Value};
 use gustave_units::Dimension;
@@ -590,13 +590,7 @@ impl Engine {
                 },
             ),
         }
-        .map_err(|e| {
-            format!(
-                "{what} of body `{}` failed: {}",
-                target.body,
-                kernel_error(e)
-            )
-        })?;
+        .map_err(|e| crate::feature::feature_kernel_fault(e, what, &target.body))?;
         let built = Arc::new(BuiltShape::new(&self.kernel, op.shape, op.history)?);
         self.cache.insert(o.id, key, built.clone());
         Ok(Evaluated {

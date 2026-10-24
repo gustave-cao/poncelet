@@ -108,17 +108,19 @@ fn solve_and_write(
 ) -> Result<Vec<String>, OpError> {
     let sol = solve_document(doc, drag);
     if refuse_conflicts && !sol.solution.converged {
-        let names: Vec<String> = sol
+        let unsatisfied: Vec<(String, f64)> = sol
             .problem
             .mates
             .iter()
             .zip(&sol.solution.residuals)
             .filter(|(_, r)| **r > super::solver::SATISFIED_TOLERANCE)
-            .filter_map(|(id, r)| {
-                doc.get(*id)
-                    .map(|o| format!("`{}` (residual {r:.4} mm)", o.name))
-            })
+            .filter_map(|(id, r)| doc.get(*id).map(|o| (o.name.clone(), *r)))
             .collect();
+        let names: Vec<String> = unsatisfied
+            .iter()
+            .map(|(n, r)| format!("`{n}` (residual {r:.4} mm)"))
+            .collect();
+        let mate_names: Vec<String> = unsatisfied.into_iter().map(|(n, _)| n).collect();
         return Err(OpError::Failed(
             gustave_document::Fault::new(
                 crate::codes::MATES_OVER_CONSTRAINED,
@@ -128,7 +130,8 @@ fn solve_and_write(
                     names.join(", ")
                 ),
             )
-            .with("mates", names),
+            .with("mates", names)
+            .with("mate_names", mate_names),
         ));
     }
     let moved_names = sol

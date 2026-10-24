@@ -149,9 +149,14 @@ pub struct Impact {
     pub kind: String,
     /// What happens to it.
     pub outcome: Outcome,
-    /// Why, in plain words.
+    /// Why, in plain words (English).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
+    /// Why, structured (ADR-0021): one fault per reason with a code (`remove.*` notes,
+    /// or the error that disables the object) and its parameters, for an interface to
+    /// word its own text. Reasons without a code are left out (see `detail`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<Fault>,
 }
 
 /// Result of `design.remove` (or one mode of `design.remove.impact`).
@@ -189,7 +194,7 @@ pub(crate) struct Removal {
 struct Recorder {
     order: HashMap<ObjectId, usize>,
     names: HashMap<ObjectId, (String, String)>,
-    items: HashMap<ObjectId, (Outcome, Vec<String>)>,
+    items: HashMap<ObjectId, (Outcome, Vec<Fault>)>,
 }
 
 impl Recorder {
@@ -204,11 +209,11 @@ impl Recorder {
         }
     }
 
-    fn note(&mut self, id: ObjectId, outcome: Outcome, detail: impl Into<String>) {
+    fn note(&mut self, id: ObjectId, outcome: Outcome, detail: impl Into<Fault>) {
         let detail = detail.into();
         let e = self.items.entry(id).or_insert((outcome, Vec::new()));
         e.0 = e.0.max(outcome);
-        if !detail.is_empty() && !e.1.contains(&detail) {
+        if !detail.message.is_empty() && !e.1.contains(&detail) {
             e.1.push(detail);
         }
     }
@@ -218,11 +223,19 @@ impl Recorder {
     }
 
     /// Recorded objects in document order.
-    fn sorted(&self) -> Vec<(ObjectId, Outcome, String)> {
+    fn sorted(&self) -> Vec<(ObjectId, Outcome, String, Vec<Fault>)> {
         let mut v: Vec<_> = self
             .items
             .iter()
-            .map(|(id, (o, d))| (*id, *o, d.join("; ")))
+            .map(|(id, (o, d))| {
+                let text: Vec<&str> = d.iter().map(|f| f.message.as_str()).collect();
+                let coded: Vec<Fault> = d
+                    .iter()
+                    .filter(|f| !f.is(gustave_document::codes::GENERIC))
+                    .cloned()
+                    .collect();
+                (*id, *o, text.join("; "), coded)
+            })
             .collect();
         v.sort_by_key(|(id, ..)| self.order.get(id).copied().unwrap_or(usize::MAX));
         v
@@ -232,7 +245,7 @@ impl Recorder {
 /// Internal result: the report plus outcomes by id (for `cascade`).
 struct Outcomes {
     report: RemoveReport,
-    by_id: Vec<(ObjectId, Outcome, String)>,
+    by_id: Vec<(ObjectId, Outcome, String, Vec<Fault>)>,
 }
 
 /// Why a feature is disabled only because it uses `name` (design.repair re-enables it
@@ -363,7 +376,7 @@ fn dependants_closure(doc: &Document, seeds: &[ObjectId]) -> Vec<ObjectId> {
 
 /// One change decided by the reconstruction loop.
 enum Fix {
-    Set(Vec<(String, Option<Value>)>, Outcome, String),
+    Set(Vec<(String, Option<Value>)>, Outcome, Fault),
     Disable(Outcome, Fault),
 }
 
@@ -381,7 +394,11 @@ fn decide(s: &mut Session, o: &gustave_document::Object, fault: &Fault) -> Resul
         return Ok(Fix::Set(
             vec![("contours".into(), Some(Value::Text("closed".into())))],
             Outcome::ReferencesDropped,
-            format!("keeps the closed contours of `{sk}`; its open curves are ignored"),
+            Fault::new(
+                codes::REMOVE_CLOSED_CONTOURS,
+                format!("keeps the closed contours of `{sk}`; its open curves are ignored"),
+            )
+            .with("profile", sk.as_str()),
         ));
     }
     if fault.is(codes::BASE_DISABLED) {
@@ -392,7 +409,10 @@ fn decide(s: &mut Session, o: &gustave_document::Object, fault: &Fault) -> Resul
                     ("operation".into(), Some(Value::Text("new".into()))),
                 ],
                 Outcome::Reconnected,
-                "starts its own body now (the features it built on are gone or disabled)".into(),
+                Fault::new(
+                    codes::REMOVE_NEW_BODY,
+                    "starts its own body now (the features it built on are gone or disabled)",
+                ),
             ));
         }
         return Ok(Fix::Disable(
@@ -422,13 +442,16 @@ fn decide(s: &mut Session, o: &gustave_document::Object, fault: &Fault) -> Resul
             } else {
                 Outcome::ReferencesDropped
             };
+            let note = Fault::new(codes::REMOVE_AUTO_REPAIRED, detail.join("; "))
+                .with("reconnected", ar.reconnected.len())
+                .with("dropped", ar.dropped.len());
             return Ok(Fix::Set(
                 ar.edits
                     .into_iter()
                     .map(|(k, v)| (k.to_string(), Some(v)))
                     .collect(),
                 outcome,
-                detail.join("; "),
+                note,
             ));
         }
     }
@@ -529,10 +552,19 @@ fn remove_in_place(
                         edits.push((*u, k.clone(), Some(Value::Ref(p))));
                         let pn = rec.name(p);
                         let d = if k == "target" {
-                            format!("builds on `{pn}` now (`{xname}` was deleted)")
+                            Fault::new(
+                                codes::REMOVE_REBUILDS_ON,
+                                format!("builds on `{pn}` now (`{xname}` was deleted)"),
+                            )
                         } else {
-                            format!("`{k}` refers to `{pn}` now, the body before `{xname}`")
-                        };
+                            Fault::new(
+                                codes::REMOVE_REFERS_TO,
+                                format!("`{k}` refers to `{pn}` now, the body before `{xname}`"),
+                            )
+                            .with("key", k.as_str())
+                        }
+                        .with("to", pn.as_str())
+                        .with("deleted", xname.as_str());
                         rec.note(*u, Outcome::Reconnected, d);
                     } else if k == "target" && is_design_kind(&uo.kind) {
                         edits.push((*u, "target".into(), None));
@@ -541,7 +573,11 @@ fn remove_in_place(
                             rec.note(
                                 *u,
                                 Outcome::Reconnected,
-                                format!("starts its own body now (`{xname}` started it)"),
+                                Fault::new(
+                                    codes::REMOVE_NEW_BODY,
+                                    format!("starts its own body now (`{xname}` started it)"),
+                                )
+                                .with("deleted", xname.as_str()),
                             );
                         } else {
                             to_disable.push((
@@ -600,7 +636,12 @@ fn remove_in_place(
                             rec.note(
                                 *u,
                                 Outcome::ReferencesDropped,
-                                format!("`{k}` no longer includes {}", lost.join(", ")),
+                                Fault::new(
+                                    codes::REMOVE_REFERENCES_DROPPED,
+                                    format!("`{k}` no longer includes {}", lost.join(", ")),
+                                )
+                                .with("key", k.as_str())
+                                .with("count", lost.len()),
                             );
                         }
                         None => {
@@ -628,7 +669,11 @@ fn remove_in_place(
                 .copied()
                 .collect();
             inputs.push((*u, kept));
-            rec.note(*u, Outcome::ReferencesDropped, "lost a deleted input");
+            rec.note(
+                *u,
+                Outcome::ReferencesDropped,
+                Fault::new(codes::REMOVE_INPUT_DROPPED, "lost a deleted input"),
+            );
         }
     }
 
@@ -665,7 +710,13 @@ fn remove_in_place(
                     rec.note(
                         use_.object,
                         Outcome::ValueInlined,
-                        format!("`{}` = `{n}` (it used `{name}`)", use_.key),
+                        Fault::new(
+                            codes::REMOVE_VALUE_INLINED,
+                            format!("`{}` = `{n}` (it used `{name}`)", use_.key),
+                        )
+                        .with("key", use_.key.as_str())
+                        .with("value", n.as_str())
+                        .with("input", name),
                     );
                     slot.1 = n;
                 }
@@ -736,13 +787,17 @@ fn remove_in_place(
         rec.note(
             *sk,
             Outcome::Rebuilt,
-            format!(
-                "entities {} deleted",
-                gone.iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            Fault::new(
+                codes::REMOVE_ENTITIES_DELETED,
+                format!(
+                    "entities {} deleted",
+                    gone.iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+            .with("count", gone.len()),
         );
         let old_solved: Option<Sketch> = match before.outputs(*sk).and_then(|o| o.get("solved")) {
             Some(Value::Json(j)) => serde_json::from_value(j.clone()).ok(),
@@ -793,10 +848,15 @@ fn remove_in_place(
                         rec.note(
                             u,
                             Outcome::ReferencesDropped,
-                            format!(
-                                "loses positions {} (deleted from `{skname}`)",
-                                lost.join(", ")
-                            ),
+                            Fault::new(
+                                codes::REMOVE_POSITIONS_LOST,
+                                format!(
+                                    "loses positions {} (deleted from `{skname}`)",
+                                    lost.join(", ")
+                                ),
+                            )
+                            .with("sketch", skname.as_str())
+                            .with("count", lost.len()),
                         );
                     }
                 } else if let Some(old) = &old_solved {
@@ -810,10 +870,15 @@ fn remove_in_place(
                         rec.note(
                             u,
                             Outcome::ReferencesDropped,
-                            format!(
-                                "loses positions {} (deleted from `{skname}`)",
-                                lost.join(", ")
-                            ),
+                            Fault::new(
+                                codes::REMOVE_POSITIONS_LOST,
+                                format!(
+                                    "loses positions {} (deleted from `{skname}`)",
+                                    lost.join(", ")
+                                ),
+                            )
+                            .with("sketch", skname.as_str())
+                            .with("count", lost.len()),
                         );
                     }
                 }
@@ -867,7 +932,7 @@ fn remove_in_place(
         Ok::<_, OpError>(())
     })?;
     for (id, outcome, reason) in to_disable {
-        rec.note(id, outcome, reason.message);
+        rec.note(id, outcome, reason);
     }
 
     // 3. Reconstruction.
@@ -904,7 +969,7 @@ fn remove_in_place(
             Fix::Disable(outcome, reason) => {
                 s.doc
                     .transact(label.clone(), origin.clone(), |t| disable(t, id, &reason))?;
-                rec.note(id, outcome, reason.message);
+                rec.note(id, outcome, reason);
             }
         }
     }
@@ -927,7 +992,7 @@ fn remove_in_place(
             Ok::<_, OpError>(())
         })?;
         for (id, m) in stuck {
-            rec.note(id, disabled_outcome(&m), m.message);
+            rec.note(id, disabled_outcome(&m), m);
         }
         recompute(s);
     }
@@ -940,14 +1005,15 @@ fn remove_in_place(
     let by_id = rec.sorted();
     let impacts: Vec<Impact> = by_id
         .iter()
-        .filter(|(_, o, _)| *o != Outcome::Deleted)
-        .map(|(id, outcome, detail)| {
+        .filter(|(_, o, ..)| *o != Outcome::Deleted)
+        .map(|(id, outcome, detail, reasons)| {
             let (name, kind) = rec.names.get(id).cloned().unwrap_or_default();
             Impact {
                 name,
                 kind,
                 outcome: *outcome,
                 detail: detail.clone(),
+                reasons: reasons.clone(),
             }
         })
         .collect();
@@ -1021,8 +1087,8 @@ fn cascade_removal(
         let more: Vec<(ObjectId, String)> = out
             .by_id
             .into_iter()
-            .filter(|(id, o, _)| o.is_casualty() && !cur.objects.contains(id))
-            .map(|(id, _, d)| (id, d))
+            .filter(|(id, o, ..)| o.is_casualty() && !cur.objects.contains(id))
+            .map(|(id, _, d, _)| (id, d))
             .collect();
         if more.is_empty() {
             return Ok((cur, why));

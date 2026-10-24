@@ -879,7 +879,7 @@ impl Engine {
                 let r = self
                     .kernel
                     .shell(&base.solid, &ids, t, &o.name)
-                    .map_err(|e| fail(kernel_error(e)))?;
+                    .map_err(|e| crate::feature::feature_kernel_fault(e, what, &target.body))?;
                 r.shape
             }
             Plan::Hole => {
@@ -888,8 +888,10 @@ impl Engine {
                     .kernel
                     .boolean(&base.solid, &tool, BooleanKind::Difference, &o.name)
                     .map_err(|e| match e {
-                        KernelError::EmptyResult => fail("the holes remove the whole body".into()),
-                        e => fail(kernel_error(e)),
+                        KernelError::EmptyResult => {
+                            Fault::from(fail("the holes remove the whole body".into()))
+                        }
+                        e => crate::feature::feature_kernel_fault(e, what, &target.body),
                     })?;
                 unwrap_names(&r.shape, &o.name)?
             }
@@ -922,7 +924,7 @@ impl Engine {
                             .kernel
                             .boolean(&cur, &tools, kind, &o.name)
                             .map_err(|e| {
-                                fail(crate::feature::boolean_error(e, op, &target.body))
+                                crate::feature::boolean_error(e, op, &target.body).map_message(fail)
                             })?;
                         cur = unwrap_names(&r.shape, &o.name)?;
                     }

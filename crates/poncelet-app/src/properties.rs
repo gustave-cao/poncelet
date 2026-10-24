@@ -346,7 +346,11 @@ mod tests {
         let list = s.suggest_constraints();
         assert!(!list.is_empty());
         let l = suggestion_label(&list[0]);
-        assert!(l.contains('2') || l.contains('0'), "{l}");
+        // Sans numéro d'entité interne (R-405) : un chiffre n'apparaît qu'avec une valeur.
+        assert!(
+            !l.is_empty() && (l.contains("mm") || !l.chars().any(|c| c.is_ascii_digit())),
+            "{l}"
+        );
         let p = suggestion_params("S", &list[0]);
         assert_eq!(p["sketch"], "S");
         assert!(p["constraint"].is_object());

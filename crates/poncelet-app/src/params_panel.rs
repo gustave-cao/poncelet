@@ -51,17 +51,38 @@ pub struct ParamEntry {
     pub users: Vec<ParamUser>,
 }
 
-/// Business label of a use (`used_by` of `core.parameter.list`): « Profil · cote C8 »,
-/// « Plaque · Distance », or the name of the parameter using it.
-fn usage_label(u: &Json) -> String {
+/// French sentence of a `core.parameter.list` problem category (R-402).
+fn problem_text(kind: &str) -> &'static str {
+    match kind {
+        "cycle" => Msg::ParamProblemCycle,
+        "unknown_name" => Msg::ParamProblemUnknownName,
+        "units" => Msg::ParamProblemUnits,
+        "syntax" => Msg::ParamProblemSyntax,
+        "input_error" => Msg::ParamProblemInput,
+        _ => Msg::ParamProblemOther,
+    }
+    .text()
+}
+
+/// Business label of a use (`used_by` of `core.parameter.list`): « Profil · cote
+/// Distance 2 », « Plaque · Distance », or the name of the parameter using it.
+fn usage_label(doc: &Document, u: &Json) -> String {
     let object = u["object"].as_str().unwrap_or_default();
     let property = u["property"].as_str().unwrap_or_default();
     match u["role"].as_str() {
         Some("parameter") => object.to_string(),
-        Some("dimension") => match property.strip_prefix("dim_") {
-            Some(n) => Msg::ParamUserDimension.fmt(&[&object, &n]),
-            None => format!("{object} · {property}"),
-        },
+        // Cote nommée par son type et son rang, jamais « C8 » (R-405).
+        Some("dimension") => {
+            let name = property
+                .strip_prefix("dim_")
+                .and_then(|n| n.parse::<u32>().ok())
+                .and_then(|n| {
+                    let o = doc.by_name(object)?;
+                    gustave_shell::doc_view::dimension_name(doc, o, n)
+                })
+                .unwrap_or_default();
+            Msg::ParamUserDimension.fmt(&[&object, &name])
+        }
         Some(_) => {
             let field = crate::present::field_label(property).map_or(property, |m| m.text());
             format!("{object} · {field}")
@@ -141,12 +162,15 @@ pub fn param_entries(doc: &Document, list: Option<&Json>) -> Vec<ParamEntry> {
                 .and_then(|out| out.get("value"))
                 .map(value_text)
                 .unwrap_or_default(),
-            error: match r.and_then(|r| r["problem"]["message"].as_str()) {
-                Some(m) => Some(m.to_string()),
-                None => match doc.state(o.id) {
-                    ObjectState::Error(f) | ObjectState::Blocked(f) => Some(f.message),
-                    _ => None,
-                },
+            // Texte rédigé à partir du code de l'erreur (R-402) ; la catégorie du problème
+            // de `core.parameter.list` sert de repli.
+            error: match doc.state(o.id) {
+                ObjectState::Error(f) | ObjectState::Blocked(f) => {
+                    Some(gustave_shell::doc_view::fault_text(&f))
+                }
+                _ => r
+                    .and_then(|r| r["problem"]["kind"].as_str())
+                    .map(|k| problem_text(k).to_string()),
             },
             comment: match o.props.get("comment") {
                 Some(Value::Text(c)) => c.clone(),
@@ -157,7 +181,7 @@ pub fn param_entries(doc: &Document, list: Option<&Json>) -> Vec<ParamEntry> {
                     .iter()
                     .map(|u| ParamUser {
                         object: u["object"].as_str().unwrap_or_default().to_string(),
-                        label: usage_label(u),
+                        label: usage_label(doc, u),
                     })
                     .collect(),
                 None => parameter_users(doc, o.id)

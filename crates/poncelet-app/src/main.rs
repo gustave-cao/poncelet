@@ -31,6 +31,7 @@ mod session_tests;
 #[cfg(test)]
 mod session_tests_lot6;
 mod sketch2d;
+mod thread_texts;
 mod tree;
 mod workbench;
 
@@ -279,7 +280,7 @@ fn config(renderer: String) -> ShellConfig {
             // « Enlèvement » : sa propre action (même opération, `operation = cut`).
             action_with(
                 Some(CUT_ACTION),
-                Icon::Extrude,
+                Icon::Cut,
                 Msg::ToolCut,
                 Msg::TipCut,
                 "design.extrude",
@@ -373,7 +374,7 @@ fn config(renderer: String) -> ShellConfig {
             ),
             action(Icon::Mate, Msg::ToolMate, Msg::TipMate, "design.mate", None),
             action(
-                Icon::Check,
+                Icon::Interference,
                 Msg::ToolInterference,
                 Msg::TipInterference,
                 "design.interference",
@@ -390,7 +391,7 @@ fn config(renderer: String) -> ShellConfig {
                 false,
             ),
             action(
-                Icon::Check,
+                Icon::Verify,
                 Msg::ToolCheck,
                 Msg::TipCheck,
                 "design.check",

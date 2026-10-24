@@ -417,8 +417,8 @@ pub(crate) fn resolve_edge(
 }
 
 /// Plane of a set of faces (they must be planar and coplanar): area centroid and
-/// outward normal.
-pub(crate) fn planar_faces(shape: &BuiltShape, ids: &[TopoId]) -> Result<(Point3, Vec3), String> {
+/// outward normal. A curved face gives [`crate::codes::FACE_NOT_PLANAR`].
+pub(crate) fn planar_faces(shape: &BuiltShape, ids: &[TopoId]) -> Result<(Point3, Vec3), Fault> {
     let mesh = shape.solid.mesh();
     let idx: Vec<u32> = ids
         .iter()
@@ -442,11 +442,13 @@ pub(crate) fn planar_faces(shape: &BuiltShape, ids: &[TopoId]) -> Result<(Point3
     }
     let name = ids.first().map(ToString::to_string).unwrap_or_default();
     if area <= 0.0 {
-        return Err(format!("face `{name}` has no area"));
+        return Err(format!("face `{name}` has no area").into());
     }
+    let not_planar =
+        |m: String| Fault::new(crate::codes::FACE_NOT_PLANAR, m).with("face", name.as_str());
     let n = n
         .normalized()
-        .ok_or_else(|| format!("face `{name}` is not planar"))?;
+        .ok_or_else(|| not_planar(format!("face `{name}` is not planar")))?;
     let centroid = Point3::ORIGIN + c * (1.0 / area);
     for t in tris {
         let tn = mesh.normals[t];
@@ -456,9 +458,9 @@ pub(crate) fn planar_faces(shape: &BuiltShape, ids: &[TopoId]) -> Result<(Point3
             .map(|p| (*p - centroid).dot(n).abs())
             .fold(0.0, f64::max);
         if (tn.length() > 0.5 && tn.dot(n) < 1.0 - 1e-9) || off > 1e-6 {
-            return Err(format!(
+            return Err(not_planar(format!(
                 "face `{name}` is not planar (a curved face cannot hold a sketch or a plane)"
-            ));
+            )));
         }
     }
     Ok((centroid, n))

@@ -165,7 +165,7 @@ fn icon_of(kind: &str) -> Icon {
 /// Label of an object kind (row tooltips).
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
-        "sketch.sketch" => Msg::ToolSketch,
+        "sketch.sketch" => Msg::ModeSketch,
         "design.extrude" => Msg::ToolExtrude,
         "design.revolve" => Msg::ToolRevolve,
         "design.fillet" => Msg::ToolFillet,

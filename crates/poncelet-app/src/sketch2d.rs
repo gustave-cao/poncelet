@@ -420,19 +420,38 @@ fn pos(p: ScreenPt) -> egui::Pos2 {
 /// in mm (degrees for angles); quantities, expressions and parameter names are evaluated
 /// against the document. The source kept is the driving expression of the dimension.
 fn eval_typed(doc: &Document, text: &str, angular: bool) -> Result<TypedValue, String> {
+    use gustave_document::{Fault, codes};
+    use gustave_shell::doc_view::fault_text;
     let src = dim_source(text, angular);
-    let q = EvalContext::evaluate_in(doc, &src)?;
+    // Messages rédigés à partir des codes (revue doc 19, R-402) : jamais « {dimension} ? »
+    // ni la valeur nue.
+    let q = EvalContext::evaluate_detailed(doc, &src)
+        .map_err(|e| fault_text(&gustave_document::expr_fault(&e)))?;
     let expected = if angular {
         Dimension::ANGLE
     } else {
         Dimension::LENGTH
     };
     if q.dimension() != expected && !q.dimension().is_none() {
-        return Err(format!("{expected} ?"));
+        let f = Fault::new(
+            codes::SKETCH_DIMENSION_UNITS,
+            format!("expected {expected}"),
+        )
+        .with("expected", expected.to_string())
+        .with("got", q.dimension().to_string());
+        return Err(fault_text(&f));
     }
     let v = q.base_value();
-    if !v.is_finite() || (!angular && v <= 0.0) {
-        return Err(format!("{v}"));
+    if !v.is_finite() {
+        return Err(fault_text(&Fault::new(
+            codes::SKETCH_NON_FINITE,
+            "non-finite value",
+        )));
+    }
+    if !angular && v <= 0.0 {
+        let f =
+            Fault::new(codes::SKETCH_INVALID_VALUE, format!("invalid value {v}")).with("value", v);
+        return Err(fault_text(&f));
     }
     Ok(TypedValue::new(v, src))
 }
@@ -594,7 +613,7 @@ impl SketchEditor {
     fn report_click(
         &mut self,
         cx: &mut ViewportContext<'_>,
-        r: Result<gustave_sketch_tools::ClickEvent, String>,
+        r: Result<gustave_sketch_tools::ClickEvent, gustave_document::Fault>,
     ) {
         match r {
             Ok(ev) => {
@@ -609,7 +628,10 @@ impl SketchEditor {
                     }
                 }
             }
-            Err(e) => cx.toasts.push(ToastKind::Error, Msg::DrawFailed.fmt(&[&e])),
+            Err(e) => cx.toasts.push(
+                ToastKind::Error,
+                Msg::DrawFailed.fmt(&[&gustave_shell::doc_view::fault_text(&e)]),
+            ),
         }
     }
 
@@ -847,10 +869,11 @@ impl SketchEditor {
             .by_name(&scene.name)
             .and_then(|o| o.props.get(&format!("dim_{}", d.constraint)))
         {
-            Some(Value::Expr(src)) if !driven => src.clone(),
+            // Angle littéral affiché avec « ° » (R-406) ; relu tel quel par l'analyseur.
+            Some(Value::Expr(src)) if !driven => gustave_shell::doc_view::degree_sign(src),
             _ => s
                 .measure(c)
-                .map(|v| measured_text(v, angular))
+                .map(|v| gustave_shell::doc_view::degree_sign(&measured_text(v, angular)))
                 .unwrap_or_default(),
         };
         let at = scene
@@ -933,7 +956,7 @@ impl SketchEditor {
             }
             Err(e) => {
                 if let Some(ed) = &mut self.editor {
-                    ed.error = Some(e.to_string());
+                    ed.error = Some(gustave_shell::doc_view::op_error_text(&e));
                 }
             }
         }
@@ -994,7 +1017,7 @@ impl SketchEditor {
                 let msg = if over && op == "sketch.set_driven" {
                     Msg::SkDimReferenceRefused.text().to_string()
                 } else {
-                    e.to_string()
+                    gustave_shell::doc_view::op_error_text(&e)
                 };
                 if let Some(ed) = &mut self.editor {
                     ed.over = matches!(ed.target, EditTarget::New(_)) && over && !ed.reference;
@@ -1732,7 +1755,7 @@ impl SketchEditor {
                 }
                 Err(e) => cx.toasts.push(
                     ToastKind::Error,
-                    Msg::OpFailed.fmt(&[&"core.parameter.set", &e]),
+                    gustave_shell::doc_view::op_failed("core.parameter.set", &e),
                 ),
             }
         }
@@ -1945,7 +1968,10 @@ impl SketchEditor {
                             .ok()
                             .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
                         let (text, angular) = match measured {
-                            Some((v, a)) => (measured_text(v, a), a),
+                            Some((v, a)) => (
+                                gustave_shell::doc_view::degree_sign(&measured_text(v, a)),
+                                a,
+                            ),
                             None => (String::new(), false),
                         };
                         self.editor = Some(DimEditor {
@@ -2042,7 +2068,10 @@ impl SketchEditor {
             if r.drag_stopped.is_some()
                 && let Err(e) = self.sketcher.end_drag(&mut HostClient(cx.host))
             {
-                cx.toasts.push(ToastKind::Error, Msg::DragFailed.fmt(&[&e]));
+                cx.toasts.push(
+                    ToastKind::Error,
+                    Msg::DragFailed.fmt(&[&gustave_shell::doc_view::fault_text(&e)]),
+                );
             }
         }
         if let Some((d, _)) = self.dim_drag {
@@ -2056,7 +2085,10 @@ impl SketchEditor {
                         cx.host
                             .execute("sketch.dimension.place", params, ExecOptions::default())
                     {
-                        cx.toasts.push(ToastKind::Error, Msg::DragFailed.fmt(&[&e]));
+                        cx.toasts.push(
+                            ToastKind::Error,
+                            Msg::DragFailed.fmt(&[&gustave_shell::doc_view::op_error_text(&e)]),
+                        );
                     }
                 }
             }
@@ -2208,7 +2240,7 @@ impl SketchEditor {
                 tools.guide = Some((anchor, h.at));
             }
             if let Some(e) = self.sketcher.error() {
-                tools.message = Some((h.at, e.to_string()));
+                tools.message = Some((h.at, gustave_shell::doc_view::fault_text(e)));
             }
         }
         if let Some(t) = self.sketcher.tool_state() {

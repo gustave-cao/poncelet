@@ -576,7 +576,11 @@ impl OccurrenceDrag {
                 self.error = None;
             }
             Err(gustave_api::OpError::Cancelled(_)) => {}
-            Err(e) => self.error = Some(Msg::OccurrenceDragBlocked.fmt(&[&e.fault().message])),
+            Err(e) => {
+                self.error = Some(
+                    Msg::OccurrenceDragBlocked.fmt(&[&gustave_shell::doc_view::op_error_text(e)]),
+                );
+            }
         }
     }
 
@@ -997,7 +1001,7 @@ impl PonceletWorkbench {
         };
         let rows = feature_rows(cx.host.doc());
         let label = match k.min(rows.len()) {
-            k if k == rows.len() => Msg::RollForward.text().to_string(),
+            k if k == rows.len() => Msg::RollbackEndOfTree.text().to_string(),
             0 => Msg::RollbackStart.text().to_string(),
             k => rows[k - 1].name.clone(),
         };
@@ -1010,7 +1014,10 @@ impl PonceletWorkbench {
                 .push(ToastKind::Info, Msg::RollbackApplied.fmt(&[&label])),
             Err(e) => cx.toasts.push(
                 ToastKind::Error,
-                Msg::OpFailed.fmt(&[&Msg::RollbackBar.text(), &e]),
+                Msg::OpFailed.fmt(&[
+                    &Msg::RollbackBar.text(),
+                    &gustave_shell::doc_view::op_error_text(&e),
+                ]),
             ),
         }
     }
@@ -1025,7 +1032,7 @@ impl PonceletWorkbench {
             };
             if let Err(e) = cx.host.execute(op, params, ExecOptions::default()) {
                 cx.toasts
-                    .push(ToastKind::Error, Msg::OpFailed.fmt(&[&op, &e]));
+                    .push(ToastKind::Error, gustave_shell::doc_view::op_failed(op, &e));
             }
         }
         for c in &cmds {
@@ -2534,7 +2541,7 @@ fn thread_properties(ui: &mut egui::Ui, doc: &Document, o: &gustave_document::Ob
             };
             controls::colored(
                 ui,
-                format!("• {}", i["message"].as_str().unwrap_or("")),
+                format!("• {}", crate::thread_texts::issue_text_json(&i)),
                 color,
             );
         }
@@ -2775,22 +2782,32 @@ impl PonceletWorkbench {
         let info = match probe {
             Ok(r) if r.result["valid"].as_bool() == Some(true) => r.result,
             Ok(r) => {
-                let why = r.result["message"].as_str().unwrap_or("").to_string();
+                // Raison rédigée à partir du code (R-402), jamais le message anglais.
+                let why = gustave_widgets::messages::fault_text(
+                    r.result["code"].as_str().unwrap_or("generic"),
+                    &Default::default(),
+                    r.result["message"].as_str().unwrap_or(""),
+                );
                 cx.toasts
                     .push(ToastKind::Warning, Msg::SketchSupportInvalid.fmt(&[&why]));
                 return false;
             }
             Err(e) => {
-                cx.toasts
-                    .push(ToastKind::Warning, Msg::SketchSupportInvalid.fmt(&[&e]));
+                cx.toasts.push(
+                    ToastKind::Warning,
+                    Msg::SketchSupportInvalid.fmt(&[&gustave_shell::doc_view::op_error_text(&e)]),
+                );
                 return false;
             }
         };
-        let label = support["face"]
-            .as_str()
-            .or(support["plane"].as_str())
-            .unwrap_or("")
-            .to_string();
+        // Support nommé en mots (« Face d'extrémité de Plaque »), jamais `Plaque/end`
+        // (R-405).
+        let label = crate::model::readable_element(
+            support["face"]
+                .as_str()
+                .or(support["plane"].as_str())
+                .unwrap_or(""),
+        );
         let (op, params) = match &choice {
             SupportChoice::New => {
                 // Arêtes de la face, origine et axes ajoutés à la création, même étape
@@ -2835,7 +2852,7 @@ impl PonceletWorkbench {
             }
             Err(e) => {
                 cx.toasts
-                    .push(ToastKind::Error, Msg::OpFailed.fmt(&[&op, &e]));
+                    .push(ToastKind::Error, gustave_shell::doc_view::op_failed(op, &e));
                 false
             }
         }
@@ -3824,11 +3841,27 @@ impl Workbench for PonceletWorkbench {
                 .map(String::from);
             let stored = l["id"].as_str().unwrap_or("?");
             ui.add_space(6.0);
-            controls::label(ui, Msg::RepairLost.fmt(&[&index, &short(stored, 60)]));
+            // Noms lisibles, numérotés depuis 1 ; le nom persistant reste en infobulle
+            // (R-405). La raison anglaise du nommage topologique n'est pas affichée en
+            // français (R-402).
+            controls::label(
+                ui,
+                Msg::RepairLost.fmt(&[
+                    &(index + 1),
+                    &short(&crate::model::readable_element(stored), 80),
+                ]),
+            )
+            .on_hover_text(stored);
             if let Some(k) = &key {
-                controls::muted(ui, Msg::RepairKey.fmt(&[k]));
+                let field = crate::present::field_label(k).map_or_else(
+                    || Msg::RepairKeyUnknown.text().to_string(),
+                    |m| m.text().to_string(),
+                );
+                controls::muted(ui, Msg::RepairKey.fmt(&[&field]));
             }
-            if let Some(reason) = l["reason"].as_str() {
+            if gustave_widgets::i18n::lang() == gustave_widgets::Lang::En
+                && let Some(reason) = l["reason"].as_str()
+            {
                 controls::muted(ui, reason);
             }
             let waiting = self
@@ -4238,10 +4271,13 @@ mod lot7_tests {
                 None,
             ))
         } else {
-            Err(gustave_api::OpError::failed(gustave_document::Fault::new(
-                "generic",
-                "blocked by Pivot1",
-            )))
+            Err(gustave_api::OpError::failed(
+                gustave_document::Fault::new(
+                    "assembly.mates_over_constrained",
+                    "blocked by Pivot1",
+                )
+                .with("mate_names", json!(["Pivot1"])),
+            ))
         };
         let views: gustave_shell::Views = std::sync::Arc::new(crate::model::PartViews::default());
         PreviewOutcome {
