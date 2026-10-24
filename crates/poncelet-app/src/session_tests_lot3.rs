@@ -143,3 +143,21 @@ fn extruding_a_sketch_on_a_face_adds_to_its_body() {
     assert!(p.get("plane").is_none_or(|v| v.is_null()), "{p}");
     assert!(p.get("face").is_none_or(|v| v.is_null()), "{p}");
 }
+
+#[test]
+fn value_fields_refuse_an_angle_in_a_length_and_flip_negative_distances() {
+    // R-314 : pas d'unité d'angle dans une longueur (ni l'inverse) ; un signe négatif
+    // tapé dans la distance d'une extrusion passe dans « Sens ».
+    use crate::dialogs::{expected_dimension, field_quantity, negative_literal};
+    let h = plate_host();
+    let doc = h.doc();
+    let length = expected_dimension("distance");
+    assert!(field_quantity(doc, "5 deg", length).is_err());
+    assert!(field_quantity(doc, "12,5", length).is_ok());
+    assert!(field_quantity(doc, "30 mm", expected_dimension("angle")).is_err());
+    assert!(field_quantity(doc, "30", expected_dimension("angle")).is_ok());
+    assert_eq!(negative_literal("-5 mm").as_deref(), Some("5 mm"));
+    assert_eq!(negative_literal("-2,5").as_deref(), Some("2,5"));
+    assert!(negative_literal("-L").is_none());
+    assert!(negative_literal("5").is_none());
+}

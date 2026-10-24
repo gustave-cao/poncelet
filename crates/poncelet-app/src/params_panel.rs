@@ -10,7 +10,10 @@
 //! `core.parameter.delete` (un paramètre encore utilisé est remplacé par sa valeur dans
 //! chaque expression, `replace_with_value`, après avertissement). Les erreurs sont dites
 //! en clair avant d'envoyer quoi que ce soit : nom invalide ou déjà pris, expression
-//! incorrecte.
+//! incorrecte, définition circulaire (« largeur → hauteur → largeur »), unité incohérente ;
+//! un nombre sans unité prend l'unité du paramètre (revue doc 19, R-312). Les messages
+//! d'une ligne s'effacent dès que le document change (annulation, paramètre manquant
+//! créé…, R-313).
 //!
 //! « Utilisé par » et les erreurs viennent de `core.parameter.list` (champ `used_by` :
 //! cote d'esquisse, propriété de fonction ou autre paramètre), calculé par le worker
@@ -262,7 +265,84 @@ pub fn rename_error(doc: &Document, from: &str, to: &str) -> Option<String> {
     None
 }
 
+/// Units offered for a parameter (empty: none).
+pub const PARAM_UNITS: &[&str] = &["", "mm", "cm", "m", "in", "deg", "rad"];
+
+/// Circular definition that `value` would create for the parameter `name`: the path of
+/// parameter names (`["largeur", "hauteur", "largeur"]`), if any.
+pub fn cycle_path(doc: &Document, name: &str, value: &str) -> Option<Vec<String>> {
+    let is_param = |n: &str| doc.by_name(n).is_some_and(|o| o.kind == "core.parameter");
+    let refs = |text: &str| -> Vec<String> {
+        identifiers(text)
+            .into_iter()
+            .filter(|n| *n == name || is_param(n))
+            .map(str::to_string)
+            .collect()
+    };
+    let expr_of = |n: &str| -> String {
+        match doc.by_name(n).and_then(|o| o.props.get("value")) {
+            Some(Value::Expr(e)) | Some(Value::Text(e)) => e.clone(),
+            _ => String::new(),
+        }
+    };
+    // Parcours en profondeur depuis les paramètres cités par la nouvelle valeur.
+    let mut stack: Vec<Vec<String>> = refs(value)
+        .into_iter()
+        .map(|r| vec![name.to_string(), r])
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(path) = stack.pop() {
+        let last = path.last().cloned().unwrap_or_default();
+        if last == name {
+            return Some(path);
+        }
+        if !seen.insert(last.clone()) {
+            continue;
+        }
+        for r in refs(&expr_of(&last)) {
+            let mut p = path.clone();
+            p.push(r);
+            stack.push(p);
+        }
+    }
+    None
+}
+
+/// Checks the expression typed for the parameter `name` of unit `unit` before anything
+/// is sent (R-312): syntax and evaluation, circular definition, unit. Returns the value to
+/// send — a plain number takes the unit of the parameter (`200` → `200 mm`).
+pub fn check_parameter_value(
+    doc: &Document,
+    name: &str,
+    text: &str,
+    unit: &str,
+) -> Result<String, String> {
+    let t = text.trim();
+    let src = t.strip_prefix('=').map_or(t, str::trim);
+    if src.is_empty() {
+        return Err(Msg::ParamExprError.fmt(&[&"—"]));
+    }
+    let value = if !unit.is_empty() && gustave_units::parse_number(src).is_some() {
+        format!("{src} {unit}")
+    } else {
+        src.to_string()
+    };
+    if let Some(path) = cycle_path(doc, name, &value) {
+        return Err(Msg::ParamCircular.fmt(&[&path.join(" → ")]));
+    }
+    let q = EvalContext::evaluate_in(doc, &value).map_err(|e| Msg::ParamExprError.fmt(&[&e]))?;
+    if !unit.is_empty()
+        && let Ok(u) = format!("1 {unit}").parse::<gustave_units::Quantity>()
+        && u.dimension() != q.dimension()
+    {
+        return Err(Msg::ParamUnitMismatch
+            .fmt(&[&gustave_widgets::numfmt::localize(&q.to_string()), &unit]));
+    }
+    Ok(value)
+}
+
 /// Why the expression is wrong (clear message), if it is.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn expression_error(doc: &Document, text: &str) -> Option<String> {
     if text.trim().is_empty() {
         return Some(Msg::ParamExprError.fmt(&[&"—"]));
@@ -275,11 +355,13 @@ pub fn expression_error(doc: &Document, text: &str) -> Option<String> {
 /// State of the table (edit buffers and pending errors).
 #[derive(Debug, Clone, Default)]
 pub struct ParamTable {
-    names: std::collections::HashMap<ObjectId, String>,
-    units: std::collections::HashMap<ObjectId, String>,
-    comments: std::collections::HashMap<ObjectId, String>,
-    /// Last refused edit of a row (clear message).
+    /// Edit buffers, per view (the list of the tab and the window are separate, R-313).
+    names: std::collections::HashMap<(View, ObjectId), String>,
+    comments: std::collections::HashMap<(View, ObjectId), String>,
+    /// Last refused edit of a row (clear message), until the document changes.
     errors: std::collections::HashMap<ObjectId, String>,
+    /// Signature of the parameters when the errors were recorded.
+    seen: u64,
     /// The wide table window is open.
     pub window: bool,
 }
@@ -289,17 +371,40 @@ const COL_EXPR: f32 = 210.0;
 const COL_COMMENT: f32 = 170.0;
 
 /// Where a row is drawn (the widget ids of the list and of the table differ).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum View {
+    #[default]
     List,
     Table,
 }
 
 impl ParamTable {
+    /// Forgets the refused edits once the parameters changed (undo, missing parameter
+    /// created…): their messages no longer apply (R-313).
+    fn sync(&mut self, entries: &[ParamEntry]) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for e in entries {
+            (&e.name, &e.expression, &e.unit, &e.value, &e.error).hash(&mut h);
+        }
+        let sig = h.finish();
+        if sig != self.seen {
+            self.seen = sig;
+            self.errors.clear();
+        }
+    }
+
+    /// Message shown for the row of `id` (tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn error_of(&self, id: ObjectId) -> Option<&str> {
+        self.errors.get(&id).map(String::as_str)
+    }
+
     /// Draws the compact list (tree panel tab); returns the edits made this frame.
     pub fn show(&mut self, ui: &mut Ui, doc: &Document, list: Option<&Json>) -> Vec<ParamEdit> {
         let mut edits = Vec::new();
         let entries = param_entries(doc, list);
+        self.sync(&entries);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             if Button::new(Msg::ParamTableTitle.text())
@@ -354,6 +459,7 @@ impl ParamTable {
         }
         let mut open = true;
         let entries = param_entries(doc, list);
+        self.sync(&entries);
         egui::Window::new(Msg::ParamTableTitle.text())
             .id(egui::Id::unique("poncelet-param-table"))
             .open(&mut open)
@@ -421,7 +527,10 @@ impl ParamTable {
         view: View,
     ) -> Option<ParamEdit> {
         let id = egui::Id::unique(("param-name", view, e.id));
-        let name = self.names.entry(e.id).or_insert_with(|| e.name.clone());
+        let name = self
+            .names
+            .entry((view, e.id))
+            .or_insert_with(|| e.name.clone());
         if !ui.memory(|m| m.has_focus(id)) && *name != e.name {
             // Renommé ailleurs (annulation…) : on suit le document.
             *name = e.name.clone();
@@ -468,18 +577,23 @@ impl ParamTable {
             .into_iter()
             .filter(|p| p.name != e.name)
             .collect();
+        // Contrôle à la frappe (R-312) : une saisie refusée reste en rouge avec sa
+        // raison, Entrée ne l'envoie pas.
         let eval = |p: &ParsedInput| -> Result<String, String> {
             let text = match p {
-                ParsedInput::Number(n) => return Ok(format!("{n}")),
-                ParsedInput::Quantity(q) => return Ok(q.to_string()),
+                ParsedInput::Number(n) => format!("{n}"),
+                ParsedInput::Quantity(q) => q.to_string(),
                 ParsedInput::Expression(e) => e.clone(),
                 _ => return Err(String::new()),
             };
-            EvalContext::evaluate_in(doc, &text).map(|q| q.to_string())
+            let value = check_parameter_value(doc, &e.name, &text, &e.unit)?;
+            EvalContext::evaluate_in(doc, &value).map(|q| q.to_string())
         };
         let mut field = ValueField::new(("param", view, e.id), &e.expression)
             .params(&others)
             .evaluator(&eval)
+            .strict(true)
+            .keep_invalid(true)
             .width(w);
         if view == View::Table {
             field = field.hide_value();
@@ -488,16 +602,16 @@ impl ParamTable {
         if v.trim() == e.expression {
             return None;
         }
-        match expression_error(doc, &v) {
-            Some(err) => {
+        match check_parameter_value(doc, &e.name, &v, &e.unit) {
+            Err(err) => {
                 self.errors.insert(e.id, err);
                 None
             }
-            None => {
+            Ok(value) => {
                 self.errors.remove(&e.id);
                 Some(ParamEdit::Set {
                     name: e.name.clone(),
-                    value: v.trim().to_string(),
+                    value,
                     unit: (!e.unit.is_empty()).then(|| e.unit.clone()),
                 })
             }
@@ -508,7 +622,7 @@ impl ParamTable {
         let id = egui::Id::unique(("param-comment", e.id));
         let text = self
             .comments
-            .entry(e.id)
+            .entry((View::Table, e.id))
             .or_insert_with(|| e.comment.clone());
         if !ui.memory(|m| m.has_focus(id)) && *text != e.comment {
             *text = e.comment.clone();
@@ -526,28 +640,34 @@ impl ParamTable {
         })
     }
 
+    /// Unit of the parameter: a list (R-313), not free text.
     fn unit_field(&mut self, ui: &mut Ui, e: &ParamEntry, view: View) -> Option<ParamEdit> {
-        let id = egui::Id::unique(("param-unit", view, e.id));
-        let unit = self.units.entry(e.id).or_insert_with(|| e.unit.clone());
-        if !ui.memory(|m| m.has_focus(id)) && *unit != e.unit {
-            *unit = e.unit.clone();
-        }
-        let r = ui
-            .add_sized(
-                [44.0, 22.0],
-                egui::TextEdit::singleline(unit)
-                    .id(id)
-                    .desired_width(44.0)
-                    .hint_text(Msg::ParamUnit.text()),
-            )
-            .on_hover_text(Msg::ParamUnit.text());
-        (r.lost_focus() && unit.trim() != e.unit).then(|| {
-            let u = unit.trim();
-            ParamEdit::Set {
-                name: e.name.clone(),
-                value: e.expression.clone(),
-                unit: (!u.is_empty()).then(|| u.to_string()),
+        let shown = |u: &str| {
+            if u.is_empty() {
+                Msg::ParamNoUnit.text().to_string()
+            } else {
+                u.to_string()
             }
+        };
+        let mut units: Vec<&str> = PARAM_UNITS.to_vec();
+        if !units.contains(&e.unit.as_str()) {
+            units.push(&e.unit);
+        }
+        let mut picked = None;
+        ui.push_id(("param-unit", view, e.id), |ui| {
+            controls::dropdown(ui, "unit", &shown(&e.unit), |ui| {
+                for u in &units {
+                    if controls::choice_item(ui, *u == e.unit, &shown(u)) && *u != e.unit {
+                        picked = Some(u.to_string());
+                    }
+                }
+            })
+            .on_hover_text(Msg::ParamUnit.text());
+        });
+        picked.map(|u| ParamEdit::Set {
+            name: e.name.clone(),
+            value: e.expression.clone(),
+            unit: (!u.is_empty()).then_some(u),
         })
     }
 
@@ -759,6 +879,57 @@ mod tests {
         assert_eq!(rename_error(doc, "hauteur", "h2"), None);
         assert!(expression_error(doc, "largeur / 2").is_none());
         assert!(expression_error(doc, "inconnu * 2").is_some());
+    }
+
+    /// Revue doc 19, R-313 : un message refusé s'efface quand le document change.
+    #[test]
+    fn row_errors_are_forgotten_when_the_document_changes() {
+        let mut h = crate::demo::demo_host();
+        let mut t = ParamTable::default();
+        let entries = param_entries(h.doc(), None);
+        t.sync(&entries);
+        let id = entries[0].id;
+        t.errors.insert(id, "refusé".into());
+        // Même document : le message reste.
+        t.sync(&param_entries(h.doc(), None));
+        assert_eq!(t.error_of(id), Some("refusé"));
+        h.execute(
+            "core.parameter.set",
+            json!({"name": "nouveau", "value": "3 mm"}),
+            gustave_api::ExecOptions::default(),
+        )
+        .expect("set");
+        t.sync(&param_entries(h.doc(), None));
+        assert_eq!(t.error_of(id), None);
+    }
+
+    /// Revue doc 19, R-312 : définition circulaire et unité vérifiées avant l'envoi.
+    #[test]
+    fn circular_definitions_and_units_are_refused_before_sending() {
+        let h = crate::demo::demo_host();
+        let doc = h.doc();
+        // hauteur = largeur / 2 : largeur = hauteur * 2 boucle.
+        let err = check_parameter_value(doc, "largeur", "hauteur * 2", "mm").expect_err("cycle");
+        assert!(err.contains("largeur → hauteur → largeur"), "{err}");
+        let err = check_parameter_value(doc, "largeur", "largeur + 1 mm", "mm").expect_err("self");
+        assert!(err.contains("largeur → largeur"), "{err}");
+        // Nombre nu : unité de la colonne ; virgule décimale acceptée.
+        assert_eq!(
+            check_parameter_value(doc, "largeur", "200", "mm").as_deref(),
+            Ok("200 mm")
+        );
+        assert_eq!(
+            check_parameter_value(doc, "largeur", "12,5", "mm").as_deref(),
+            Ok("12,5 mm")
+        );
+        // Unité incohérente : refusée.
+        assert!(check_parameter_value(doc, "largeur", "30 deg", "mm").is_err());
+        assert!(check_parameter_value(doc, "largeur", "inconnu", "mm").is_err());
+        assert!(check_parameter_value(doc, "largeur", "hauteur * 3", "mm").is_err());
+        assert_eq!(
+            check_parameter_value(doc, "hauteur", "largeur / 4", "mm").as_deref(),
+            Ok("largeur / 4")
+        );
     }
 
     #[test]

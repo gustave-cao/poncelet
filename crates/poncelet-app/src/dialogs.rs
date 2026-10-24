@@ -328,32 +328,112 @@ pub fn take_creations(
         .collect()
 }
 
+/// Dimension expected by a value field of the dedicated dialogs (`None`: not checked,
+/// e.g. counts). A plain number is in mm (lengths) or degrees (angles).
+pub(crate) fn expected_dimension(key: &str) -> Option<gustave_units::Dimension> {
+    use gustave_units::Dimension;
+    match key {
+        "angle" | "draft" | "flank_angle" => Some(Dimension::ANGLE),
+        "distance" | "radius" | "thickness" | "depth" | "plane_offset" | "x" | "y" | "z"
+        | "spacing" | "spacing2" | "tolerance" | "length" | "pitch" | "chamfer" | "clearance"
+        | "runout" | "start_offset" | "thread_depth" => Some(Dimension::LENGTH),
+        _ => None,
+    }
+}
+
+/// Length beyond which a value field warns (R-314): 10 m, far beyond a usual part.
+const HUGE_LENGTH_MM: f64 = 10_000.0;
+
+/// Evaluated value of a field text in the document (a plain number is taken in the
+/// unit of `expected`), checked against the expected dimension (R-314: no angle in a
+/// length).
+pub(crate) fn field_quantity(
+    doc: &Document,
+    text: &str,
+    expected: Option<gustave_units::Dimension>,
+) -> Result<gustave_units::Quantity, String> {
+    use gustave_units::{Dimension, Quantity};
+    let t = text.trim().strip_prefix('=').map_or(text.trim(), str::trim);
+    let q = match gustave_units::parse_number(t) {
+        Some(n) => match expected {
+            Some(d) if d == Dimension::ANGLE => {
+                Quantity::new(n, "deg").map_err(|e| e.to_string())?
+            }
+            Some(d) if d == Dimension::LENGTH => Quantity::mm(n),
+            _ => Quantity::new(n, "").map_err(|e| e.to_string())?,
+        },
+        None => EvalContext::evaluate_in(doc, t)?,
+    };
+    match expected {
+        // Sans unité : nombre pris dans l'unité du champ (cotes et propriétés, R-010).
+        Some(d) if q.dimension() != d && !q.dimension().is_none() => {
+            let what = if d == Dimension::ANGLE {
+                Msg::FieldExpectsAngle
+            } else {
+                Msg::FieldExpectsLength
+            };
+            Err(what.text().to_string())
+        }
+        _ => Ok(q),
+    }
+}
+
 /// Value field (doc 17 E-20): value with unit, expression or parameter name; every valid
-/// keystroke updates the parameters (live preview).
+/// keystroke updates the parameters (live preview). A text that does not evaluate, or
+/// whose dimension is not the field's (an angle in a length), is refused in the field
+/// (in red, with the reason) and not sent (R-304, R-314).
 fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &mut Json) -> bool {
     field_label(ui, label.text());
     let src = text_of(params, key);
     let infos = param_infos(doc);
+    let expected = expected_dimension(key);
     let eval = |p: &gustave_widgets::expr_field::ParsedInput| -> Result<String, String> {
         use gustave_widgets::expr_field::ParsedInput;
         let text = match p {
-            ParsedInput::Number(n) => return Ok(format!("{n}")),
-            ParsedInput::Quantity(q) => return Ok(q.to_string()),
+            ParsedInput::Number(n) => format!("{n}"),
+            ParsedInput::Quantity(q) => q.to_string(),
             ParsedInput::Expression(e) => e.clone(),
             _ => return Err(String::new()),
         };
-        EvalContext::evaluate_in(doc, &text).map(|q| q.to_string())
+        field_quantity(doc, &text, expected).map(|q| q.to_string())
     };
     let r = ValueField::new((op, key), &src)
         .params(&infos)
         .evaluator(&eval)
         .live(true)
+        .strict(true)
         .keep_invalid(true)
         .create_parameter(label.text())
         .show(ui);
+    // Valeur démesurée : signalée sans être refusée (R-314).
+    if expected == Some(gustave_units::Dimension::LENGTH)
+        && let Ok(q) = field_quantity(doc, &r.text, expected)
+        && q.base_value().abs() > HUGE_LENGTH_MM
+    {
+        let p = gustave_widgets::style::theme(ui.ctx()).palette;
+        controls::colored(
+            ui,
+            Msg::FieldHugeLength.fmt(&[&gustave_widgets::numfmt::mm(q.base_value(), 0)]),
+            p.warning,
+        );
+    }
     if let Some(c) = r.create_parameter {
         queue_creation(ui.ctx(), key, &c.name, &c.value);
         set(params, key, json!(c.name));
+        return true;
+    }
+    // Distance négative d'une extrusion (R-314) : à la validation du champ, le signe
+    // passe dans « Sens » (le champ garde la distance, « Sens » dit le côté).
+    if op == "design.extrude"
+        && key == "distance"
+        && let Some(abs) = r.committed.as_deref().and_then(negative_literal)
+    {
+        set(params, key, expr_json(&abs));
+        let flipped = match text_of(params, "direction").as_str() {
+            "reverse" => "normal",
+            _ => "reverse",
+        };
+        set(params, "direction", json!(flipped));
         return true;
     }
     if let Some(t) = r.changed.or(r.committed) {
@@ -364,6 +444,15 @@ fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &m
         }
     }
     false
+}
+
+/// `5 mm` for `-5 mm` (a negative number or quantity typed in a field); `None` for
+/// anything else (positive values, expressions).
+pub(crate) fn negative_literal(text: &str) -> Option<String> {
+    let rest = text.trim().strip_prefix('-')?.trim();
+    let literal = gustave_units::parse_number(rest).is_some()
+        || rest.parse::<gustave_units::Quantity>().is_ok();
+    literal.then(|| rest.to_string())
 }
 
 #[cfg(test)]
