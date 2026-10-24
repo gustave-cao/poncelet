@@ -2996,6 +2996,18 @@ impl Workbench for PonceletWorkbench {
     }
 }
 
+/// Feature selected in the tree as the seed of a pattern or a mirror (R-319): the
+/// dialog repeats it, not the whole body.
+fn seed_from_selection(params: &mut Json, selected: Option<&gustave_document::Object>) {
+    if params
+        .get("seeds")
+        .is_none_or(|v| v.as_array().is_none_or(Vec::is_empty))
+        && let Some(o) = selected.filter(|o| crate::dialogs::is_seed_kind(&o.kind))
+    {
+        params["seeds"] = json!([o.name]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3031,17 +3043,5 @@ mod tests {
             p,
             json!({"feature": "Fillet1", "reference": 0, "face": "E/start"})
         );
-    }
-}
-
-/// Feature selected in the tree as the seed of a pattern or a mirror (R-319): the
-/// dialog repeats it, not the whole body.
-fn seed_from_selection(params: &mut Json, selected: Option<&gustave_document::Object>) {
-    if params
-        .get("seeds")
-        .is_none_or(|v| v.as_array().is_none_or(Vec::is_empty))
-        && let Some(o) = selected.filter(|o| crate::dialogs::is_seed_kind(&o.kind))
-    {
-        params["seeds"] = json!([o.name]);
     }
 }

@@ -477,7 +477,7 @@ impl FeatureTree {
         };
         // Nom déjà pris : le champ reste ouvert, bordé de rouge, avec la raison (R-316).
         let typed = buf.trim().to_string();
-        let taken = typed != current && self.taken.iter().any(|n| *n == typed);
+        let taken = typed != current && self.taken.contains(&typed);
         if taken {
             let danger = gustave_widgets::style::theme(ui.ctx())
                 .palette
