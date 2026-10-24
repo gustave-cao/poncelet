@@ -3322,7 +3322,8 @@ fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
                 dir,
                 PART_EXTENSIONS,
                 &label,
-            );
+            )
+            .with_check(gustave_shell::host::is_document);
             ui.ctx().data_mut(|d| d.insert_temp(insert_browse_id(), fd));
         }
     });
