@@ -339,6 +339,35 @@ fn rgba(c: gustave_design_tokens::Rgba) -> [u8; 4] {
     [c.r, c.g, c.b, c.a]
 }
 
+impl PonceletWorkbench {
+    /// Readable state of the workbench for the scenario driver (`--script`): mode, 3D
+    /// picks, field of the open dialog receiving the clicks, sketch editor state.
+    pub fn script_state(&self) -> Vec<String> {
+        let mut out = vec![format!(
+            "workbench.mode: {:?}{}",
+            self.mode,
+            if self.is_assembly { " (assembly)" } else { "" }
+        )];
+        let picks: Vec<String> = self
+            .picks
+            .iter()
+            .map(|p| format!("{:?} {}", p.kind, p.name))
+            .collect();
+        out.push(format!("workbench.picks: [{}]", picks.join("; ")));
+        out.push(format!("workbench.selection_filter: {:?}", self.filter));
+        if let Some((op, field)) = &self.active_field {
+            out.push(format!("workbench.active_field: {op} {field:?}"));
+        }
+        if self.move_mode {
+            out.push("workbench.move_mode: true".into());
+        }
+        if self.mode == Mode::Sketch {
+            out.extend(self.sketch.script_state());
+        }
+        out
+    }
+}
+
 // Accessors used by the headless sessions (tests).
 #[cfg_attr(not(test), allow(dead_code))]
 impl PonceletWorkbench {

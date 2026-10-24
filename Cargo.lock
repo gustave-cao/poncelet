@@ -2861,7 +2861,9 @@ dependencies = [
  "image",
  "pollster",
  "poncelet-core",
+ "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

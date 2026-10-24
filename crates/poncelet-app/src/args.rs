@@ -16,6 +16,8 @@ Options:
   --demo-assembly        open a demo assembly (its parts are written to a temporary
                          folder)
   --screenshot <PNG>     render a few frames, save a PNG of the window and exit
+  --script <TOML>        run a UX scenario (injected pointer/keyboard events, captures,
+                         readable state dumps), then exit; see tools/README-scenarios.md
   --theme <THEME>        light | dark | high-contrast
   --lang <LANG>          fr | en
   --size <WxH>           window size in logical pixels (default 1280x800)
@@ -37,6 +39,8 @@ pub struct Args {
     pub demo_assembly: bool,
     /// Screenshot output.
     pub screenshot: Option<PathBuf>,
+    /// UX scenario to run (`--script`).
+    pub script: Option<PathBuf>,
     /// Theme override.
     pub theme: Option<ThemeKind>,
     /// Language override.
@@ -69,6 +73,7 @@ impl Args {
                 "--demo-assembly" => a.demo_assembly = true,
                 "-h" | "--help" => a.help = true,
                 "--screenshot" => a.screenshot = Some(PathBuf::from(value("--screenshot")?)),
+                "--script" => a.script = Some(PathBuf::from(value("--script")?)),
                 "--theme" => {
                     let v = value("--theme")?;
                     a.theme = Some(ThemeKind::from_id(&v).ok_or(format!("unknown theme `{v}`"))?);
@@ -101,6 +106,11 @@ impl Args {
         }
         if u8::from(a.demo) + u8::from(a.demo_assembly) + u8::from(a.path.is_some()) > 1 {
             return Err("--demo, --demo-assembly and PATH are mutually exclusive".into());
+        }
+        if a.script.is_some() && a.screenshot.is_some() {
+            return Err(
+                "--script and --screenshot are mutually exclusive (use a `capture` step)".into(),
+            );
         }
         Ok(a)
     }
@@ -140,6 +150,11 @@ mod tests {
         assert!(p(&["a.gustave", "b.gustave"]).is_err());
         assert!(p(&["--demo", "a.gustave"]).is_err());
         assert!(p(&["--wat"]).is_err());
+        assert!(p(&["--script", "a.toml", "--screenshot", "b.png"]).is_err());
+        assert_eq!(
+            p(&["--demo", "--script", "a.toml"]).expect("ok").script,
+            Some(PathBuf::from("a.toml"))
+        );
         assert_eq!(
             p(&["doc.gustaveproj"]).expect("ok").path,
             Some(PathBuf::from("doc.gustaveproj"))

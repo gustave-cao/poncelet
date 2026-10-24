@@ -1,1 +1,3 @@
 /target
+# Sorties des scénarios d'interface (tools/ux-run.sh)
+ux-out/

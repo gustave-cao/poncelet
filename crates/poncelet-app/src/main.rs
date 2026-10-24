@@ -8,6 +8,8 @@
 //! poncelet --screenshot OUT.png [--theme light|dark|high-contrast] [--size 1280x800]
 //!          [--lang fr|en] [PATH | --demo]
 //! poncelet --renderer wgpu|glow         force a rendering backend
+//! poncelet --script SCENARIO.toml [--size 1600x1000] [PATH | --demo | --demo-assembly]
+//!                                       drive the interface (UX reviews, `script`)
 //! ```
 
 mod args;
@@ -21,6 +23,7 @@ mod present;
 mod properties;
 mod remove_dialog;
 mod renderer;
+mod script;
 #[cfg(test)]
 mod session_tests;
 mod sketch2d;
@@ -362,6 +365,19 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // Scénario d'interface : lu avant d'ouvrir la fenêtre (erreur de syntaxe → code 2).
+    let script = match &args.script {
+        Some(p) => match script::load(p) {
+            Ok(steps) => Some((steps, script::ScriptOutcome::default())),
+            Err(e) => {
+                eprintln!("poncelet: script: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
+    let script_outcome = script.as_ref().map(|(_, o)| o.clone());
+
     // Document.
     let host = if let Some(path) = &args.path {
         let mut h = demo::new_host(gustave_document::Document::new(""));
@@ -395,8 +411,8 @@ fn main() -> ExitCode {
         None => (None, None),
     };
     let options = ShellOptions {
-        // Screenshots are reproducible: no user preferences involved.
-        prefs_path: if screenshot.is_some() {
+        // Screenshots and scenarios are reproducible: no user preferences involved.
+        prefs_path: if screenshot.is_some() || script.is_some() {
             None
         } else {
             Preferences::default_path()
@@ -436,13 +452,34 @@ fn main() -> ExitCode {
             if let Some(name) = select {
                 shell.select_by_name(name);
             }
-            Ok(Box::new(shell))
+            match script {
+                Some((steps, outcome)) => Ok(Box::new(script::ScriptedApp::new(
+                    &cc.egui_ctx,
+                    shell,
+                    steps,
+                    outcome,
+                ))),
+                None => Ok(Box::new(shell)),
+            }
         }),
     );
     if let Err(e) = result {
         eprintln!("poncelet: {e}");
         eprintln!("poncelet: hint: try `--renderer glow` (OpenGL) or `--renderer wgpu`.");
         return ExitCode::FAILURE;
+    }
+    if let Some(outcome) = script_outcome {
+        match outcome.lock().ok().and_then(|mut o| o.take()) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => {
+                eprintln!("poncelet: script: {e}");
+                return ExitCode::FAILURE;
+            }
+            None => {
+                eprintln!("poncelet: script: the window closed before the end of the scenario");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     if let Some(outcome) = outcome {
         match outcome.lock().ok().and_then(|mut o| o.take()) {

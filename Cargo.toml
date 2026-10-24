@@ -43,6 +43,8 @@ serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: exact f64 parsing, so documents (sketch JSON) reload bit-identically.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 schemars = "0.8"
+# Scénarios d'interface de poncelet-app (`--script`) ; même version que gustave-ui.
+toml = "0.8"
 tempfile = "3"
 
 [workspace.lints.rust]

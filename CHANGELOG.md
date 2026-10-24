@@ -8,6 +8,13 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ### Ajouté
 
+- **Pilote de scénarios d'interface** (`poncelet --script scenario.toml`) : étapes TOML
+  injectant de vrais événements egui (clics, glisser, molette, touches, texte, clic sur
+  un widget désigné par son nom accessible), attente du calcul, captures PNG et vidages
+  texte de l'état (widgets visibles et coordonnées, mode, sélection, arbre, dialogue,
+  toasts) ; `tools/ux-run.sh` lance un Xvfb privé ; doc `tools/README-scenarios.md`.
+  Les boutons, éléments de menu et sections repliables de `gustave-widgets` exposent
+  désormais leur nom à l'accessibilité.
 - **Suppression avec reconstruction** (doc 17, E-50 ; ADR 0019) : `design.remove`
   (modes `rebuild` et `cascade`, une étape d'annulation) et la requête à blanc
   `design.remove.impact` ; suppression d'entités d'esquisse ; fonctions désactivées

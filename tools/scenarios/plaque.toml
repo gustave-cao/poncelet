@@ -1,0 +1,96 @@
+# Scénario de bout en bout : plaque 80 × 50 × 10 mm sur un document vide.
+#
+#   tools/ux-run.sh tools/scenarios/plaque.toml
+#
+# Esquisse sur le plan XY, rectangle tracé par saisie dynamique (largeur, Tab, hauteur,
+# Entrée), fin de l'esquisse, extrusion de 10 mm. Fenêtre 1600x1000 (défaut de ux-run.sh) :
+# les coordonnées absolues ci-dessous (clics dans la vue d'esquisse) en dépendent.
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Nouvelle esquisse : la vue 3D demande le support"
+click_label = "Esquisse"
+
+[[step]]
+click_label = "Plan XY"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/plaque-1-esquisse.png"
+
+[[step]]
+comment = "Outil rectangle (raccourci R), premier coin dans la vue 2D"
+key = "R"
+
+[[step]]
+click = [700, 600]
+
+[[step]]
+comment = "Le curseur en haut à droite : les champs de saisie suivent la taille"
+move = [900, 450]
+
+[[step]]
+comment = "Taper un nombre remplit le premier champ (largeur), Tab passe à la hauteur"
+text = "80"
+
+[[step]]
+key = "Tab"
+
+[[step]]
+text = "50"
+
+[[step]]
+capture = "ux-out/plaque-2-saisie.png"
+
+[[step]]
+key = "Enter"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+dump = "ux-out/plaque-3-rectangle.txt"
+
+[[step]]
+click_label = "Terminer l'esquisse"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Extrusion"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Champ Distance du dialogue (sans libellé propre : son texte d'aide)"
+click_label = "valeur avec unité ou = expression"
+
+[[step]]
+text = "10"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/plaque-4-apercu.png"
+
+[[step]]
+dump = "ux-out/plaque-4-apercu.txt"
+
+[[step]]
+click_label = "Valider"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/plaque-5-extrusion.png"
+
+[[step]]
+dump = "ux-out/plaque-5-extrusion.txt"

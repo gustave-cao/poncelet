@@ -1025,6 +1025,45 @@ impl SketchEditor {
 }
 
 impl SketchEditor {
+    /// Readable state of the editor for the scenario driver (`--script`): active tool,
+    /// dynamic input fields, selection, dimension editor.
+    pub fn script_state(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let tool = self.sketcher.tool_state();
+        out.push(format!(
+            "sketch.tool: {}",
+            tool.map_or("none".to_string(), |t| format!("{:?}", t.kind()))
+        ));
+        if let Some(t) = tool {
+            let fields: Vec<String> = t
+                .input_fields()
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let text = self.dyn_input.texts.get(i).map_or("", String::as_str);
+                    format!("{f:?}={text:?}")
+                })
+                .collect();
+            if !fields.is_empty() {
+                out.push(format!("sketch.dynamic_input: {}", fields.join(", ")));
+            }
+        }
+        out.push(format!(
+            "sketch.selected: {} entities, {} dimensions",
+            self.sel.len(),
+            self.sel_dims.len()
+        ));
+        if let Some(ed) = &self.editor {
+            out.push(format!(
+                "sketch.dimension_editor: text={:?} error={:?}",
+                ed.text, ed.error
+            ));
+        }
+        out
+    }
+}
+
+impl SketchEditor {
     /// Screen position of the sketch point `(x, y)` in the 2D view (tests).
     #[cfg(test)]
     pub fn screen_of(&self, x: f64, y: f64) -> egui::Pos2 {

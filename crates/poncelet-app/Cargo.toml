@@ -28,6 +28,9 @@ gustave-viewport = { workspace = true }
 poncelet-core = { workspace = true }
 egui = { workspace = true }
 serde_json = { workspace = true }
+# UX scenarios (`--script`): TOML steps.
+serde = { workspace = true }
+toml = { workspace = true }
 pollster = { workspace = true }
 
 # System clipboard (arboard; its Windows backend clipboard-win is BSL-1.0, allowed).

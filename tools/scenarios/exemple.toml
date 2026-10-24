@@ -1,0 +1,34 @@
+# Scénario d'exemple : démo → capture → clic sur un outil de la barre → vidage → Échap.
+#
+#   tools/ux-run.sh tools/scenarios/exemple.toml --demo
+#
+# Les chemins relatifs des captures et vidages partent du dossier courant.
+
+[[step]]
+comment = "Laisser le recalcul de la démo se terminer"
+wait_idle = true
+
+[[step]]
+capture = "ux-out/exemple-1-demo.png"
+
+[[step]]
+dump = "ux-out/exemple-1-demo.txt"
+
+[[step]]
+comment = "Outil Congé de la barre d'outils (ouvre son dialogue)"
+click_label = "Congé"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/exemple-2-conge.png"
+
+[[step]]
+dump = "ux-out/exemple-2-conge.txt"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+capture = "ux-out/exemple-3-echap.png"

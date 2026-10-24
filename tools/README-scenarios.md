@@ -1,0 +1,162 @@
+# Scénarios d'interface de Poncelet (`--script`)
+
+Le pilote de scénarios fait utiliser la **vraie application** par un programme ou un agent
+relecteur d'ergonomie, sans outil d'automatisation externe : Poncelet lit une liste
+d'étapes TOML, injecte de vrais événements egui (souris, molette, clavier, texte) au début
+de chaque image, capture la fenêtre en PNG et écrit des vidages texte de l'interface
+(widgets visibles et leurs coordonnées, mode, sélection, arbre, dialogue ouvert, toasts).
+À la fin du scénario, l'application se ferme.
+
+```sh
+# Depuis repos/poncelet : serveur X virtuel privé, binaire de publication, nettoyage.
+tools/ux-run.sh tools/scenarios/exemple.toml --demo
+tools/ux-run.sh tools/scenarios/plaque.toml               # document vide
+tools/ux-run.sh mon-scenario.toml --demo-assembly --size 1280x800 --theme dark
+
+# Directement (un affichage X doit exister) :
+poncelet --script scenario.toml [--size 1600x1000] [--demo | --demo-assembly | CHEMIN]
+```
+
+`tools/ux-run.sh` construit `poncelet` en mode publication dans
+`$CARGO_TARGET_DIR` (défaut `~/.cache/gustave-target/ux-driver`), sauf si `PONCELET_BIN`
+désigne un binaire déjà construit ; il lance un `Xvfb` privé (`-displayfd`, plusieurs
+scénarios peuvent tourner en parallèle), retire `WAYLAND_DISPLAY` pour forcer X11, impose
+`--size 1600x1000` si aucune taille n'est donnée et rend le code de sortie de `poncelet`.
+
+**Codes de sortie** : `0` scénario terminé ; `1` échec d'une étape (message sur stderr :
+`poncelet: script: step 9 (click label "Lissage"): label "Lissage" not found…`) ou fenêtre
+fermée avant la fin ; `2` scénario illisible (syntaxe, action inconnue) ou arguments
+invalides. Les captures et vidages déjà écrits restent sur le disque.
+
+Les préférences de l'utilisateur ne sont ni lues ni écrites (comme `--screenshot`) : un
+scénario se rejoue à l'identique.
+
+## Syntaxe
+
+Un scénario est une suite de tables `[[step]]` exécutées dans l'ordre. **Chaque étape
+contient exactement une action**, plus d'éventuelles options. Les coordonnées sont en
+points egui (pixels logiques ; avec `pixels_per_point = 1`, ce sont des pixels de la
+capture), origine en haut à gauche de la fenêtre.
+
+| Action | Effet |
+|---|---|
+| `move = [x, y]` | déplace le pointeur |
+| `click = [x, y]` | clic (déplacement, appui, relâchement sur trois images) |
+| `double_click = [x, y]` | double clic |
+| `drag = { from = [x, y], to = [x, y], button = "left", steps = 10 }` | glisser : appui, `steps` déplacements intermédiaires, relâchement |
+| `scroll = { at = [x, y], delta = [dx, dy] }` | molette en points ; `dy > 0` fait « descendre le contenu » (dans la vue 3D : zoom avant) |
+| `key = "S"` | appui puis relâchement d'une touche (noms egui : `A`…`Z`, `Num0`…`Num9`, `Enter`, `Escape`, `Tab`, `Delete`, `Backspace`, `Space`, `F1`…, `ArrowUp`… ; alias `Esc`, `Echap`, `Entrée`, `Suppr`) |
+| `text = "80"` | événement de saisie de texte (ce que produit la frappe de caractères) |
+| `click_label = "Esquisse"` | clic au centre du widget dont le nom accessible correspond |
+| `double_click_label = "…"` | double clic sur un widget désigné par son nom |
+| `hover_label = "…"` | survol d'un widget (infobulles : faire suivre d'un `wait_frames = 40`) |
+| `wait_frames = n` | laisse passer `n` images |
+| `wait_idle = true` | attend que le travailleur de calcul, l'aperçu du dialogue et les commandes en attente soient au repos (trois images de suite) ; délai maximal `timeout` (60 s par défaut) |
+| `capture = "sortie/etape.png"` | capture PNG de la fenêtre |
+| `dump = "sortie/etape.txt"` | vidage texte de l'état de l'interface (voir plus bas) |
+
+| Option | Valeurs |
+|---|---|
+| `button` | `"left"` (défaut), `"right"`, `"middle"` (clics et glisser) |
+| `mods` | liste parmi `"ctrl"`, `"shift"`, `"alt"` ; tenus pendant toute l'étape (`click` avec `mods = ["shift"]` : Maj+clic ; `key = "Z"` avec `mods = ["ctrl"]` : Ctrl+Z) |
+| `nth` | rang de la correspondance pour `*_label` (0 par défaut) |
+| `role` | restreint `*_label` à un rôle AccessKit (`"Button"`, `"TextInput"`, `"CheckBox"`, `"ComboBox"`, `"Label"`…) |
+| `timeout` | délai maximal de `wait_idle`, en secondes |
+| `comment` | texte libre, ignoré |
+
+Les chemins relatifs de `capture` et `dump` partent du **dossier courant** ; les dossiers
+manquants sont créés. Après chaque étape d'entrée, le pilote laisse passer deux images
+pour que l'interface se mette à jour avant l'étape suivante.
+
+### Désignation par libellé
+
+`click_label`, `double_click_label` et `hover_label` cherchent parmi les widgets visibles
+de l'arbre d'accessibilité (AccessKit) produit par egui, dans cet ordre :
+
+1. nom exact (première ligne du nom accessible : le libellé visible) ;
+2. même nom sans tenir compte de la casse ;
+3. nom contenant le texte (sans casse) ;
+4. infobulle contenant le texte (sans casse), par exemple `"Raccourci : F"`.
+
+Le premier niveau qui trouve quelque chose l'emporte ; `nth` choisit parmi ses
+correspondances, dans l'ordre du vidage (barre de titre, barre d'outils, panneaux, vue,
+dialogues). Un widget hors de la fenêtre est ignoré ; un widget désactivé est cliqué quand
+même, avec un avertissement sur stderr. Un champ de saisie sans libellé propre porte son
+texte d'aide (`"valeur avec unité ou = expression"`).
+
+## Le vidage (`dump`)
+
+```text
+# Poncelet: interface state (step 7, frame 26)
+window: 1600x1000 points, pixels_per_point=1, pointer=[405, 68]
+mode: part (Pièce)                         ← part | sketch | assembly
+active_tool: none                          ← outil de tracé du shell (rectangle, line…)
+document: support-moteur (modified) revision=15 busy=false
+selection: Conge1 (id …)
+workbench.mode: Model
+workbench.picks: [Face Plaque/end]         ← faces/arêtes cliquées dans la vue 3D
+workbench.active_field: design.fillet Some("edges")
+sketch.tool: Rectangle                     ← en esquisse seulement
+sketch.dynamic_input: Width="80", Height="50"
+dialog: design.fillet computing=false needs_confirmation=false
+dialog.params: {"target":"Plaque","edges":[],"faces":[]}
+dialog.preview_error: …                    ← erreur de l'aperçu à blanc
+dialog.preview_changes: + Extrude1 (design.extrude) added
+
+## Toasts (1)
+- [Success] Extrusion : appliqué
+
+## Document tree
+- Objets — 2
+  - Plaque — design.extrude
+  - Conge1 — design.fillet [ERROR: …]
+
+## Visible widgets (87; coordinates in points, click at `center`)
+#13  Button         "Congé" rect=[384, 46, 42, 44] center=[405, 68] tip="Arrondit les arêtes…"
+#86  TextInput      "valeur avec unité ou = expression" rect=[…] center=[1396, 353]
+#83  CheckBox       "Masqué" rect=[…] center=[1360, 710] checked=false
+#28  Button         "Rien à rétablir" rect=[…] center=[1480, 74] DISABLED
+```
+
+Chaque widget indique son rôle, son nom, son rectangle `[x, y, largeur, hauteur]`, son
+centre (le point à cliquer), et selon le cas `tip=` (infobulle), `value=` (contenu d'un
+champ), `checked=` (bouton enfoncé, case cochée, section dépliée), `DISABLED`, `FOCUSED`,
+`OFFSCREEN`.
+
+## Conseils
+
+- **Commencer par un `dump`** (et une `capture`) pour connaître les libellés et les
+  coordonnées, puis écrire la suite. Préférer `click_label` aux coordonnées : il survit
+  aux changements de mise en page et de taille de fenêtre.
+- Mettre un `wait_idle = true` après tout ce qui recalcule (ouverture d'un document,
+  validation d'un dialogue, saisie d'une valeur dans un dialogue avec aperçu), avant une
+  capture ou un vidage.
+- La vue 3D et la vue d'esquisse ne sont pas décrites widget par widget : y cliquer par
+  coordonnées, en s'aidant de la capture. Les coordonnées dépendent de `--size` ; garder
+  la même taille (1600x1000 par défaut avec `ux-run.sh`) entre l'exploration et le
+  scénario final.
+- La saisie dynamique des outils d'esquisse se fait avec `text` (un nombre tapé remplit
+  le premier champ), `key = "Tab"` pour passer au champ suivant, `key = "Enter"` pour
+  valider (voir `scenarios/plaque.toml`).
+- `key = "A"` n'envoie que la touche, pas le caractère : pour écrire dans un champ, le
+  cliquer puis utiliser `text`. Inversement, les raccourcis (`S`, `E`, `R`…) sont ignorés
+  tant qu'un champ de texte a le focus : `key = "Escape"` ou un clic dans la vue le lui
+  retire.
+- Les infobulles apparaissent après un délai : `hover_label` puis `wait_frames = 40`.
+- Les libellés suivent la langue de l'interface (`--lang fr|en`) ; un scénario écrit en
+  français ne trouve pas ses libellés en anglais.
+
+## Pièges et limites
+
+- Le pilote ne voit que ce qu'egui expose à l'accessibilité : un widget dessiné à la main
+  sans information d'accessibilité n'a pas de nom (il n'apparaît pas dans le vidage). Les
+  boutons, éléments de menu, sections repliables et boutons de la barre d'outils de
+  `gustave-widgets` en ont ; certains éléments (frise de l'historique, lignes de l'arbre)
+  ont le rôle `Unknown`.
+- L'arbre d'accessibilité et l'état sont ceux de l'image précédente : après une action qui
+  ouvre une fenêtre animée, laisser passer quelques images (`wait_frames`) avant de
+  chercher ses widgets.
+- Le double clic repose sur l'horloge réelle (deux clics à moins de 0,3 s) : sur une
+  machine très chargée, il peut être vu comme deux clics simples.
+- Sous Xvfb, le rendu passe par le pilote logiciel ou le GPU disponible : les captures ne
+  sont pas comparables au pixel près d'une machine à l'autre.

@@ -229,3 +229,50 @@ fn assembly_interference_is_highlighted() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Scenario driver (`--script`): a click on a tool-bar button found by its accessible
+/// name opens the dialog, the dump describes it, the capture is written; an unknown
+/// label fails with the step number, after the earlier capture.
+#[test]
+fn script_mode_drives_the_interface() {
+    if skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("poncelet-script-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let (dump, shot, never) = (dir.join("dump.txt"), dir.join("a.png"), dir.join("b.png"));
+    let scenario = dir.join("scenario.toml");
+    let text = format!(
+        "[[step]]\nwait_idle = true\n[[step]]\nclick_label = \"Congé\"\n\
+         [[step]]\nwait_idle = true\n[[step]]\ndump = {:?}\n[[step]]\nkey = \"Escape\"\n\
+         [[step]]\ncapture = {:?}\n[[step]]\nclick_label = \"Pas de widget de ce nom\"\n\
+         [[step]]\ncapture = {:?}\n",
+        dump.display().to_string(),
+        shot.display().to_string(),
+        never.display().to_string()
+    );
+    std::fs::write(&scenario, text).expect("scenario");
+
+    let display = VirtualDisplay::start();
+    let output = Command::new(env!("CARGO_BIN_EXE_poncelet"))
+        .env("DISPLAY", &display.display)
+        .env_remove("WAYLAND_DISPLAY")
+        .args(["--demo", "--lang", "fr", "--size", "1280x800", "--script"])
+        .arg(&scenario)
+        .output()
+        .expect("run poncelet");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("step 7") && stderr.contains("Pas de widget de ce nom"),
+        "{stderr}"
+    );
+    let dump = std::fs::read_to_string(&dump).expect("dump written");
+    assert!(dump.contains("dialog: design.fillet"), "{dump}");
+    assert!(dump.contains("mode: part"), "{dump}");
+    assert!(dump.contains("\"Valider\""), "{dump}");
+    let img = image::open(&shot).expect("capture written").to_rgba8();
+    assert!(img.width() >= 1200, "{:?}", img.dimensions());
+    assert!(!never.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
