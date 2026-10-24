@@ -6,6 +6,37 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot 9 (nouvelles fonctions)
+
+Changements de Poncelet, du socle `gustave-ui` et du noyau `kernel-mesh` (qui n'ont pas
+de journal propre).
+
+- **Mesurer** (R-901) : opération en lecture `design.measure` (distance minimale entre
+  points, sommets, arêtes, faces et corps avec ses deux points et ses composantes ;
+  angle entre arêtes droites ou faces planes ; rayon et diamètre d'une arête
+  circulaire ou d'une face cylindrique ; entraxe ; longueur, aire, volume) et outil non
+  modal « Mesurer » de la section Contrôle (touche M) : panneau dans la vue et cote
+  temporaire, aucune étape d'annulation. Mesure dans l'esquisse : non faite.
+- **Régions de profil** (R-902) : arrangement planaire des courbes d'une esquisse
+  (découpe aux croisements et jonctions en T), propriété `regions` des extrusions,
+  révolutions et balayages, régions choisies d'un clic dans la vue (survol hachuré) ;
+  sans `regions`, comportement inchangé. Une ligne qui traverse un rectangle donne deux
+  régions extrudables séparément. `contours` inconnu refusé dès la création ; faux
+  « contour ouvert » remplacés par la proposition des régions, vrais bouts ouverts
+  toujours signalés. Opération `design.profile.regions`. Codes `profile.unknown_contours`,
+  `profile.region_lost`, `profile.regions_available`.
+- **Axe de révolution par clic, balayage, lissage** (R-903) : axe pris sur une ligne de
+  l'esquisse ou une arête droite d'un corps (référence persistante) ; `design.sweep`
+  (profil le long d'un chemin de lignes et d'arcs tangents, ouvert ou fermé) et
+  `design.loft` (faces réglées entre sections), dialogues dédiés avec aperçu, entrées
+  Balayage et Lissage de la section Fonctions. Noyau : `MeshKernel::sweep_path`
+  (repère à rotation minimale) et `MeshKernel::loft`. Codes `revolve.axis_not_straight`,
+  `sweep.path_invalid`, `sweep.not_tangent`, `loft.section_invalid`.
+- **Filtres de sélection** (R-904) : filtres « Sommets » (sommets nommés des maillages
+  affichés) et « Corps », option « Visibles seulement » des rectangles de sélection.
+- **Ruban** : marge des boutons ramenée à 3 px et densité intermédiaire (libellés
+  raccourcis à 4 lettres) avant les icônes seules, pour garder des libellés à 1280 px.
+
 ### Revue doc 19, lot 5 (vue, navigation, mise en page)
 
 Changements de Poncelet et du socle `gustave-ui` (qui n'a pas de journal propre).
