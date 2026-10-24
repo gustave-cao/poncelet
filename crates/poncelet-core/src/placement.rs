@@ -99,6 +99,35 @@ impl Frame {
         })
     }
 
+    /// Frame of the plane through `point` with normal `normal` whose x axis follows the
+    /// canonical x axis of `stored` (the normal of the face when it was selected),
+    /// projected on the plane. The canonical frame switches its seed axis when the
+    /// normal comes close to world X, which turned a face sketch by 90° when a parameter
+    /// tilted its face (review R-014); the stored normal keeps the x axis continuous.
+    /// Identical to [`Frame::canonical`] while the face keeps its normal.
+    pub fn following(point: Point3, normal: Vec3, stored: Option<Vec3>) -> Option<Self> {
+        let canonical = Self::canonical(point, normal);
+        let (Some(c), Some(n0)) = (canonical, stored.and_then(|s| s.normalized())) else {
+            return canonical;
+        };
+        let n = c.normal;
+        if (n - n0).length() <= 1e-9 {
+            return canonical;
+        }
+        let x0 = Self::canonical(Point3::ORIGIN, n0)?.x;
+        let along = x0 - n * x0.dot(n);
+        if along.length() < 1e-3 {
+            return canonical;
+        }
+        let x = along.normalized()?;
+        Some(Self {
+            origin: c.origin,
+            x,
+            y: n.cross(x),
+            normal: n,
+        })
+    }
+
     /// The same frame moved by `d` along the normal.
     pub fn offset(&self, d: f64) -> Self {
         Self {
@@ -346,7 +375,10 @@ pub(crate) fn resolve_faces(
         };
         match resolver.resolve_face(&r) {
             Ok(r) => out.push(r.ids),
-            Err(e) => lost.push(LostReference::from_repair(i, sel, &e)),
+            Err(e) => match crate::dressup::exact_candidate(&e) {
+                Some(kernel_api::EntityId::Face(id)) => out.push(vec![id.clone()]),
+                _ => lost.push(LostReference::from_repair(i, sel, &e)),
+            },
         }
     }
     if !lost.is_empty() {
@@ -375,7 +407,12 @@ pub(crate) fn resolve_edge(
             length: sel.size,
         })
         .map(|r| r.ids)
-        .map_err(|e| SelectionError::Lost(vec![LostReference::from_repair(0, sel, &e)]))
+        .or_else(|e| match crate::dressup::exact_candidate(&e) {
+            Some(kernel_api::EntityId::Edge(id)) => Ok(vec![id.clone()]),
+            _ => Err(SelectionError::Lost(vec![LostReference::from_repair(
+                0, sel, &e,
+            )])),
+        })
 }
 
 /// Plane of a set of faces (they must be planar and coplanar): area centroid and
@@ -447,7 +484,8 @@ pub(crate) fn face_frame(
         .map_err(|e| key_message(e.message(&o.name), key))?;
     let ids = faces.into_iter().next().unwrap_or_default();
     let (c, n) = planar_faces(&shape, &ids)?;
-    Frame::canonical(c, n).ok_or_else(|| format!("face `{}` has no normal", sel.id))
+    let stored = sel.dir.map(|a| Vec3::new(a[0], a[1], a[2]));
+    Frame::following(c, n, stored).ok_or_else(|| format!("face `{}` has no normal", sel.id))
 }
 
 /// Adds the property key to the repair hint of a "needs repair" message (the default

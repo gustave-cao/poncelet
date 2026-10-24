@@ -66,6 +66,30 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 - La frise de l'historique ne passe plus sous la zone d'état de la barre du bas.
 - Tests de capture : un serveur Xvfb privé par capture (`-displayfd`), plus d'échec
   quand les tests tournent en parallèle.
+- **Intégrité du modèle (revue doc 19, lot 0, cœur)** — plus de géométrie fausse annoncée
+  comme valide :
+  - contours d'esquisse qui se croisent ou se chevauchent refusés avec un message
+    (le volume était compté deux fois) (R-004) ;
+  - renommer une fonction réécrit, dans la même étape d'annulation, les références à ses
+    faces et arêtes (`Extrude1/end` → `Plaque/end`) ; une référence perdue dont un seul
+    candidat est exactement à sa place (0 mm, même direction) est reprise sans
+    réparation manuelle (R-005) ;
+  - congés ou chanfreins séparés qui se recouvrent sur une face (« lentille ») refusés
+    par le noyau ; rayon négatif en erreur (R-007) ;
+  - un enlèvement sans sens explicite part vers la matière (esquisse sur une face) ; un
+    enlèvement ou un perçage qui ne retire rien est une erreur « sans effet » (R-008) ;
+  - un nombre sans unité dans un angle de fonction (révolution, dépouille, chanfrein,
+    répétition…) est lu en degrés, comme pour les cotes d'esquisse (R-010) ;
+  - le repère d'une esquisse sur face ne pivote plus de 90° quand un paramètre incline
+    la face (axe x reprojeté depuis la normale mémorisée) (R-014).
+  - `gustave-core` : une cote d'angle sans unité (nombre, expression `90/2`, paramètre
+    sans unité) est en degrés, y compris par `sketch.set_dimension` (R-010) ; les cotes
+    d'angle et d'inclinaison créées désormais sont orientées (même valeur ⇒ même forme,
+    quel que soit l'historique des saisies) et un angle entre deux droites est borné à
+    ]0, 180[ ° avec un message (R-011) ; les noms réservés du langage d'expression
+    (`pi`, `mm`, `in`, `deg`, `sin`…) sont refusés et un renommage dont une réécriture
+    échoue est annulé (R-012) ; horizontale + verticale sur une même ligne (et les
+    contraintes qui réduisent une ligne à un point) refusées avec un message (R-015).
 
 ## [1.0.0-rc.1] — 2026-10-23
 

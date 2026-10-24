@@ -257,15 +257,20 @@ pub(crate) fn resolve_vertex(
         .map_err(|e: kernel_api::ParseIdError| SelectionError::Invalid(e.to_string()))?;
     let topo = shape.solid.topology();
     let (edges, vertices) = (topo.edge_descriptors(), topo.vertex_descriptors());
-    let r = Resolver::new(&shape.faces, &edges, &vertices)
+    let ids = Resolver::new(&shape.faces, &edges, &vertices)
         .with_histories(&[&shape.history])
         .resolve_vertex(&VertexReference {
             id,
             position: sel.at.map(|a| Point3::new(a[0], a[1], a[2])),
         })
-        .map_err(|e| SelectionError::Lost(vec![LostReference::from_repair(0, sel, &e)]))?;
-    let v = r
-        .ids
+        .map(|r| r.ids)
+        .or_else(|e| match crate::dressup::exact_candidate(&e) {
+            Some(kernel_api::EntityId::Vertex(v)) => Ok(vec![v.clone()]),
+            _ => Err(SelectionError::Lost(vec![LostReference::from_repair(
+                0, sel, &e,
+            )])),
+        })?;
+    let v = ids
         .first()
         .ok_or_else(|| SelectionError::Invalid("vertex lost".into()))?;
     vertices

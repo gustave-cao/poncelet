@@ -677,15 +677,24 @@ fn lost_hole_face_needs_repair_and_is_reconnected() {
         .find(|f| f["feature"] == "Hole1")
         .expect("hole");
     assert_eq!(f["lost"][0]["key"], "face");
-    let r = run(
+    let r = exec(
         &mut s,
         "design.repair",
         json!({"feature": "Hole1", "key": "face", "reference": 0, "face": "Extrude2/in0(Extrude1/end)"}),
-    );
+        false,
+    )
+    .expect("repair")
+    .result;
     // The hole is now drilled from the top face, at the same position… inside the
-    // through pocket: nothing left to drill there, so move it.
-    assert!(r["state"] == "ok" || r["state"] == "error", "{r}");
+    // through pocket: nothing left to drill there (an error, not a silent success), so
+    // move it.
+    assert_eq!(r["state"], "error", "{r}");
     let id = s.doc.by_name("Hole1").expect("hole").id;
+    assert!(
+        matches!(s.doc.state(id), ObjectState::Error(m) if m.contains("no effect")),
+        "{:?}",
+        s.doc.state(id)
+    );
     run(
         &mut s,
         "core.property.set",

@@ -23,7 +23,7 @@ use gustave_document::{EvalContext, Feature, Object, Outputs, Value};
 use gustave_units::Dimension;
 use kernel_api::gustave_math::{Point3, Vec3};
 use kernel_api::{
-    ChamferParams, EdgeDescriptor, EdgeId, EdgeReference, FaceDescriptor, FaceReference,
+    ChamferParams, EdgeDescriptor, EdgeId, EdgeReference, EntityId, FaceDescriptor, FaceReference,
     FilletParams, Kernel, NeedsRepair, Resolver, TopoId, VertexDescriptor,
 };
 use schemars::JsonSchema;
@@ -277,6 +277,25 @@ impl SelectionError {
     }
 }
 
+/// Distance (mm) and angle (rad) below which a repair candidate lies exactly where the
+/// lost reference was.
+const EXACT_CANDIDATE: (f64, f64) = (1e-6, 1e-6);
+
+/// Replacement taken without asking the user (review R-005): the only candidate of the
+/// same kind lying exactly where the lost reference was (same position, same direction).
+/// A rename, a re-created sketch entity… leave such a twin behind; asking the user to
+/// pick it is pointless.
+pub(crate) fn exact_candidate(e: &NeedsRepair) -> Option<&EntityId> {
+    let exact = |c: &&kernel_api::RepairCandidate| {
+        c.entity.kind() == e.kind
+            && c.distance.is_some_and(|d| d <= EXACT_CANDIDATE.0)
+            && c.angle.is_none_or(|a| a <= EXACT_CANDIDATE.1)
+    };
+    let mut it = e.candidates.iter().filter(exact);
+    let first = it.next()?;
+    it.next().is_none().then_some(&first.entity)
+}
+
 /// Edges and vertices of a built shape.
 pub fn shape_edges(shape: &BuiltShape) -> (Vec<EdgeDescriptor>, Vec<VertexDescriptor>) {
     let t = shape.solid.topology();
@@ -340,7 +359,38 @@ pub fn resolve_selections(
                     }
                 }
             }
-            Err(e) => lost.push(LostReference::from_repair(i, sel, &e)),
+            Err(e) => {
+                let twin = match (sel.select, exact_candidate(&e)) {
+                    (SelectKind::Edge, Some(EntityId::Edge(id))) => Some(vec![id.clone()]),
+                    (SelectKind::Face, Some(EntityId::Face(id))) => resolver
+                        .edges_of_face(&FaceReference {
+                            id: id.clone(),
+                            normal: None,
+                            centroid: None,
+                            area: None,
+                        })
+                        .ok()
+                        .map(|r| r.ids),
+                    _ => None,
+                };
+                match twin {
+                    Some(ids) => {
+                        statuses.push(SelectionStatus {
+                            key: String::new(),
+                            index: i,
+                            id: sel.id.clone(),
+                            step: "geometric".into(),
+                            edges: ids.iter().map(ToString::to_string).collect(),
+                        });
+                        for e in ids {
+                            if !out.contains(&e) {
+                                out.push(e);
+                            }
+                        }
+                    }
+                    None => lost.push(LostReference::from_repair(i, sel, &e)),
+                }
+            }
         }
     }
     if !lost.is_empty() {

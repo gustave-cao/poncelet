@@ -924,6 +924,16 @@ impl Engine {
         };
         let history = history_of(&base, &solid);
         let built = Arc::new(BuiltShape::new(&self.kernel, solid, history)?);
+        if o.kind == HOLE_KIND
+            && crate::feature::same_volume(base.unit_mass.volume, built.unit_mass.volume)
+        {
+            // Perçage hors de la face, ou dans une poche vide : rien n'est retiré (R-008).
+            return Err(format!(
+                "the hole has no effect: it removes no material from body `{}` (check its \
+                 positions: they must lie on the face)",
+                target.body
+            ));
+        }
         self.cache.insert(o.id, key, built.clone());
         Ok(Evaluated {
             shape: built,

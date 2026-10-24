@@ -10,7 +10,9 @@
 use gustave_geom::{Arc2, Circle2, Curve2, Line2};
 use gustave_math::{BBox2, Point2, Point3, Tolerance, Transform3, Vec3};
 use gustave_sketch::{ArcId, CircleId, EntityKind, LineId, Sketch};
-use kernel_api::{LoopPolygon, Profile, ProfileLoop, detect_loops, point_in_polygon};
+use kernel_api::{
+    LoopPolygon, Profile, ProfileLoop, detect_loops, point_in_polygon, segments_intersect,
+};
 use serde::Serialize;
 use std::fmt;
 use std::str::FromStr;
@@ -264,6 +266,21 @@ pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
         (diag * 1e-4).max(tol * 10.0)
     };
     let polys: Vec<LoopPolygon> = loops.iter().map(|l| l.polygon(chord)).collect();
+    // Contours qui se croisent ou se chevauchent (R-004) : l'imbrication ci-dessous ne
+    // teste qu'un point sonde, et deux contours extérieurs sécants donneraient deux
+    // solides qui s'interpénètrent (volume compté deux fois). On refuse tout le profil.
+    let crossings = crossing_loops(&polys);
+    if !crossings.is_empty() {
+        for (a, b) in crossings {
+            d.issues.push(format!(
+                "closed contours {} and {} cross or overlap each other; separate them, or \
+                 redraw them as a single contour",
+                loop_label(&loops[a]),
+                loop_label(&loops[b])
+            ));
+        }
+        return d;
+    }
     let areas: Vec<f64> = polys.iter().map(|p| p.signed_area().abs()).collect();
     let mut order: Vec<usize> = (0..polys.len()).collect();
     order.sort_by(|&a, &b| {
@@ -304,6 +321,66 @@ pub fn diagnose_curves(sc: &SketchCurves, frame: Transform3) -> Diagnosis {
         }
     }
     d
+}
+
+/// Entity ids of a loop, for messages (`E2, E5, E8, E11`).
+fn loop_label(l: &ProfileLoop) -> String {
+    let mut ids: Vec<u32> = l.segments.iter().map(|s| s.tag).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let names: Vec<String> = ids.iter().map(|i| format!("E{i}")).collect();
+    format!("({})", names.join(", "))
+}
+
+/// Pairs of distinct loops whose polygons touch, cross or overlap (sorted, each pair
+/// once). Self-intersections are left to [`Profile::new`].
+fn crossing_loops(polys: &[LoopPolygon]) -> Vec<(usize, usize)> {
+    let boxes: Vec<BBox2> = polys
+        .iter()
+        .map(|p| BBox2::from_points(p.points.iter().copied()))
+        .collect();
+    let mut out = Vec::new();
+    for i in 0..polys.len() {
+        for j in i + 1..polys.len() {
+            if !boxes[i].intersects(&boxes[j]) {
+                continue;
+            }
+            if polygons_touch(&polys[i].points, &polys[j].points) {
+                out.push((i, j));
+            }
+        }
+    }
+    out
+}
+
+/// `true` when an edge of `a` touches or crosses an edge of `b`.
+fn polygons_touch(a: &[Point2], b: &[Point2]) -> bool {
+    let edge = |p: &[Point2], k: usize| (p[k], p[(k + 1) % p.len()]);
+    // Edges of `b` sorted by their smallest x, for a simple sweep.
+    let mut eb: Vec<(f64, f64, f64, f64, usize)> = (0..b.len())
+        .map(|k| {
+            let (c, d) = edge(b, k);
+            (c.x.min(d.x), c.x.max(d.x), c.y.min(d.y), c.y.max(d.y), k)
+        })
+        .collect();
+    eb.sort_by(|u, v| u.0.total_cmp(&v.0).then(u.4.cmp(&v.4)));
+    for k in 0..a.len() {
+        let (p, q) = edge(a, k);
+        let (x0, x1, y0, y1) = (p.x.min(q.x), p.x.max(q.x), p.y.min(q.y), p.y.max(q.y));
+        for &(bx0, _, by0, by1, kb) in eb.iter().filter(|e| e.1 >= x0) {
+            if bx0 > x1 {
+                break;
+            }
+            if by1 < y0 || by0 > y1 {
+                continue;
+            }
+            let (c, d) = edge(b, kb);
+            if segments_intersect(p, q, c, d) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Explains why curves belong to no closed loop.

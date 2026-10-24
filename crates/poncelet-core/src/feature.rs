@@ -28,7 +28,9 @@ use gustave_document::{EvalContext, Feature, Object, ObjectId, Outputs, Value};
 use gustave_math::{Point2, Point3, Vec3};
 use gustave_sketch::{EntityId, EntityKind, LineId, Sketch};
 use gustave_units::{Dimension, Quantity};
-use kernel_api::{Axis, BooleanKind, ExtrudeParams, Kernel, KernelError, Profile, RevolveParams};
+use kernel_api::{
+    Axis, BooleanKind, ExtrudeParams, Kernel, KernelError, Profile, RevolveParams, point_in_polygon,
+};
 use kernel_mesh::{MeshKernel, MeshSolid};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -177,7 +179,9 @@ fn source_text(v: &Value) -> String {
 }
 
 /// Evaluates a quantity property and checks its dimension. Plain numbers are accepted
-/// in base units when `plain_ok` (mm for lengths).
+/// in base units when `plain_ok` (mm for lengths); for an angle, a plain number is
+/// always read in **degrees** (`90` = `90 deg`), the single rule shared with sketch
+/// dimensions (review R-010).
 pub(crate) fn quantity_prop(
     ctx: &EvalContext<'_>,
     o: &Object,
@@ -198,6 +202,13 @@ pub(crate) fn quantity_prop(
         )
     })?;
     let d = q.dimension();
+    if expected == Dimension::ANGLE && d.is_none() {
+        let x = q.base_value().to_radians();
+        if !x.is_finite() {
+            return Err(format!("`{key}` is not a finite number"));
+        }
+        return Ok(Some(x));
+    }
     if d != expected && !(plain_ok && d.is_none()) {
         return Err(format!(
             "`{key}` must be {} (e.g. `{example}`), got `{}`, which is {}",
@@ -457,6 +468,96 @@ fn first_hit(mesh: &kernel_api::Mesh, p: Point3, d: Vec3) -> Option<f64> {
     best
 }
 
+/// Number of intersections (`t > eps`) of the ray `p + t d` with a mesh.
+fn ray_hits(mesh: &kernel_api::Mesh, p: Point3, d: Vec3) -> usize {
+    let mut n = 0;
+    for i in 0..mesh.triangles.len() {
+        let [a, b, c] = mesh.triangle(i);
+        let e1 = b - a;
+        let e2 = c - a;
+        let h = d.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-14 {
+            continue;
+        }
+        let f = 1.0 / det;
+        let sv = p - a;
+        let u = f * sv.dot(h);
+        if !(0.0..=1.0).contains(&u) {
+            continue;
+        }
+        let q = sv.cross(e1);
+        let v = f * d.dot(q);
+        if v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        if f * e2.dot(q) > 1e-9 {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// `true` when a point is inside a closed mesh (ray parity along a skewed direction,
+/// unlikely to graze an edge of a CAD-like mesh).
+fn point_inside(mesh: &kernel_api::Mesh, p: Point3) -> bool {
+    let d = Vec3::new(0.512_345_678_9, 0.312_457_913_7, 0.761_928_374_6);
+    let d = d.normalized().unwrap_or(Vec3::Z);
+    ray_hits(mesh, p, d) % 2 == 1
+}
+
+/// A point strictly inside the region of a profile (sketch coordinates): the centroid
+/// of a triangle-like corner of the outer loop that lies outside every hole.
+fn interior_point(p: &Profile, tol: f64) -> Option<Point2> {
+    let polys = p.polygons(tol);
+    let (outer, holes) = polys.split_first()?;
+    let pts = &outer.points;
+    let n = pts.len();
+    let inside = |q: Point2| {
+        point_in_polygon(q, &outer.points) && !holes.iter().any(|h| point_in_polygon(q, &h.points))
+    };
+    let area: f64 = outer.signed_area();
+    if area.abs() > 0.0 {
+        // Centroïde de l'aire d'abord (cas le plus courant : rectangle, disque).
+        let (mut cx, mut cy) = (0.0, 0.0);
+        for i in 0..n {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            let cr = a.x * b.y - b.x * a.y;
+            cx += (a.x + b.x) * cr;
+            cy += (a.y + b.y) * cr;
+        }
+        let c = Point2::new(cx / (6.0 * area), cy / (6.0 * area));
+        if inside(c) {
+            return Some(c);
+        }
+    }
+    (0..n)
+        .map(|i| {
+            let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+            Point2::new((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0)
+        })
+        .find(|q| inside(*q))
+}
+
+/// `true` when the material of `mesh` lies behind the sketch plane (against its normal)
+/// under the profile and not in front of it: the natural direction of a cut.
+fn material_is_behind(mesh: &kernel_api::Mesh, frame: &Frame, sketch: &SketchInput) -> bool {
+    let d = diagnose_curves(&sketch.curves, frame.transform());
+    let eps = 1e-3;
+    for p in &d.profiles {
+        let Some(q) = interior_point(p, 1e-3) else {
+            continue;
+        };
+        let w = p.to_world(q);
+        let front = point_inside(mesh, w + frame.normal * eps);
+        let back = point_inside(mesh, w - frame.normal * eps);
+        if front != back {
+            return back;
+        }
+    }
+    false
+}
+
 /// Signed distance along the sketch normal from the sketch plane to a plane parallel
 /// to it.
 fn distance_to_plane(frame: &Frame, plane: &Frame, what: &str) -> Result<f64, String> {
@@ -488,7 +589,17 @@ fn extrude_tool(
     let extent = extent_of(o)?;
     let symmetric = bool_prop(o, "symmetric")?;
     let reverse = match text_prop(o, "direction")?.as_deref().map(str::trim) {
-        None | Some("") | Some("normal") => false,
+        // Sens par défaut d'un enlèvement : vers la matière (R-008). Une esquisse posée
+        // sur une face a pour normale la normale sortante : sans cela, l'enlèvement
+        // partirait dans le vide.
+        None | Some("") => match target {
+            Some(t) if !symmetric && operation_of(o)? == Operation::Cut => {
+                let shape = engine.target_shape(ctx, t, depth)?;
+                material_is_behind(shape.solid.mesh(), frame, sketch)
+            }
+            _ => false,
+        },
+        Some("normal") => false,
         Some("reverse") | Some("reversed") => true,
         Some(other) => {
             return Err(format!(
@@ -751,6 +862,30 @@ pub(crate) fn boolean_error(e: KernelError, operation: Operation, body: &str) ->
         ),
         other => kernel_error(other),
     }
+}
+
+/// `true` when two volumes are equal within round-off (relative 1e-9).
+pub(crate) fn same_volume(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Fails when a cut left its target unchanged (R-008): the tool does not reach the body,
+/// e.g. a pocket extruded away from the face it is sketched on. A feature with no effect
+/// must not be reported as a success.
+fn check_material_removed(
+    before: &kernel_api::MassProperties,
+    after: &kernel_api::MassProperties,
+    feature: &str,
+    target: &Option<TargetInput>,
+) -> Result<(), String> {
+    if !same_volume(before.volume, after.volume) {
+        return Ok(());
+    }
+    let body = target.as_ref().map_or(feature, |t| t.body.as_str());
+    Err(format!(
+        "the cut has no effect: the tool does not remove any material from body `{body}` \
+         (check the direction — `reverse` — and the distance)"
+    ))
 }
 
 /// Builds solids for design features (shared by the extrude and revolve features).
@@ -1021,11 +1156,18 @@ impl Engine {
                     .boolean(&base.solid, &tool_solid, kind, &o.name)
                     .map_err(|e| boolean_error(e, operation, &t.body))?;
                 history.extend(r.history);
-                r.shape
+                Some((r.shape, base))
             }
-            _ => tool_solid,
+            _ => None,
+        };
+        let (solid, base) = match solid {
+            Some((s, base)) => (s, Some(base)),
+            None => (tool_solid, None),
         };
         let built = Arc::new(BuiltShape::new(&self.kernel, solid, history)?);
+        if let (Operation::Cut, Some(base)) = (operation, &base) {
+            check_material_removed(&base.unit_mass, &built.unit_mass, &o.name, &p.target)?;
+        }
         self.cache.insert(o.id, key, built.clone());
         Ok(Evaluated {
             shape: built,

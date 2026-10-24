@@ -489,11 +489,22 @@ fn errors_are_reported_on_objects() {
     let msg = errors_of(&res, "Extrude1");
     assert!(msg.contains("profile `S` is over-constrained"), "{msg}");
     run(&mut s, "core.history.undo", json!({}));
+    // A line both horizontal and vertical is refused outright (R-015).
+    let e = poncelet_core::registry()
+        .execute(
+            &mut s,
+            "sketch.add_constraint",
+            json!({"sketch": "S", "constraint": {"Vertical": {"line": bottom}}}),
+            ExecOptions::default(),
+        )
+        .expect_err("refused");
+    assert!(e.to_string().contains("shrink it to a point"), "{e}");
     // Conflicting constraint: the sketch fails, the extrusion is blocked.
+    let right = rect["lines"][1].clone();
     let res = exec(
         &mut s,
         "sketch.add_constraint",
-        json!({"sketch": "S", "constraint": {"Vertical": {"line": bottom}}}),
+        json!({"sketch": "S", "constraint": {"Parallel": {"a": bottom, "b": right}}}),
     );
     assert!(
         errors_of(&res, "S").contains("over-constrained"),
