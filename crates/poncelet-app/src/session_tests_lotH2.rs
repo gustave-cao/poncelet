@@ -397,6 +397,67 @@ fn the_check_includes_the_pairing_chosen() {
     assert!(r.get("pairing").is_none(), "{r}");
 }
 
+/// Block 40 × 40 × 20 (`Block`) with a through hole Ø`d` at its centre (`Hole1`).
+fn block_with_hole(d: f64) -> DocumentHost {
+    let mut h = crate::demo::new_host(Document::new("t"));
+    exec(&mut h, "sketch.create", json!({"name": "B"}));
+    exec(
+        &mut h,
+        "sketch.rectangle",
+        json!({"sketch": "B", "corner": [0, 0], "width": "40 mm", "height": "40 mm"}),
+    );
+    exec(
+        &mut h,
+        "design.extrude",
+        json!({"name": "Block", "profile": "B", "distance": "20 mm"}),
+    );
+    exec(
+        &mut h,
+        "design.hole",
+        json!({"face": "Block/end", "positions": [[20, 20]], "diameter": format!("{d} mm"),
+               "extent": "through_all"}),
+    );
+    h
+}
+
+// R-1556 (FIL-6) — Trou Ø12 : deux conventions nommées, une meilleure proposition par
+// convention ; l'avant-trou d'abord (M14).
+
+#[test]
+fn a_hole_offers_the_tap_drill_size_first_and_names_the_conventions() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut app = App::new(block_with_hole(12.0));
+    settle(&mut app);
+    open(&mut app, "design.thread");
+    app.shell
+        .update_dialog(&json!({"face": "Hole1/rev[1:4]", "target": "Block"}), true);
+    settle(&mut app);
+    let p = draft(&app);
+    assert_eq!(p["designation"], "M14x2", "{p}");
+    assert_ne!(p["sizing"], true, "{p}");
+    let list = poncelet_core::threads::suggest::suggest(12.0, true, 0.0, None, 0.01);
+    let labels: Vec<String> = list
+        .iter()
+        .map(crate::dialogs::suggestion_label)
+        .collect();
+    assert!(labels[0].starts_with("M14x2 — avant-trou Ø 12"), "{labels:?}");
+    assert!(
+        labels[1].starts_with("M12x1.75 — trou au nominal Ø 12"),
+        "{labels:?}"
+    );
+    assert_eq!(
+        labels.iter().filter(|l| l.contains("au nominal")).count(),
+        1,
+        "{labels:?}"
+    );
+    // Le libellé affiché dans la liste est celui de la proposition retenue.
+    let texts = painted(&mut app);
+    assert!(
+        texts.iter().any(|t| t.0.starts_with("M14x2 — avant-trou")),
+        "{texts:?}"
+    );
+}
+
 #[allow(dead_code)]
 fn unused() {
     let _ = shaft as fn() -> DocumentHost;

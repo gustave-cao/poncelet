@@ -2554,15 +2554,26 @@ fn set_designation(params: &mut Json, row: &str, sizing: bool) {
     set(params, "sizing", json!(sizing));
 }
 
-/// Label of a suggestion in the list.
-fn suggestion_label(c: &poncelet_core::threads::suggest::ThreadSuggestion) -> String {
+/// Label of a suggestion in the list: the size, the diameter it is compared with (for a
+/// hole, its convention: tap drill or nominal, revue doc 19, lot H2, R-1556) and the
+/// deviation.
+pub(crate) fn suggestion_label(c: &poncelet_core::threads::suggest::ThreadSuggestion) -> String {
+    use poncelet_core::threads::suggest::SuggestReference as R;
     let dev = signed_mm(c.deviation_mm);
+    let d = gustave_widgets::numfmt::mm(c.reference_diameter_mm, 3);
+    let reference = match c.reference {
+        R::TapDrill => Msg::SuggestRefTapDrill,
+        R::Nominal => Msg::SuggestRefNominal,
+        R::Major => Msg::SuggestRefMajor,
+        R::Gauge => Msg::SuggestRefGauge,
+    }
+    .fmt(&[&d]);
     if c.fits {
-        Msg::ThreadSuggestFits.fmt(&[&c.designation, &dev])
+        Msg::ThreadSuggestFits.fmt(&[&c.designation, &dev, &reference])
     } else if c.sizing.is_some() {
-        Msg::ThreadSuggestSizing.fmt(&[&c.designation, &dev])
+        Msg::ThreadSuggestSizing.fmt(&[&c.designation, &dev, &reference])
     } else {
-        Msg::ThreadSuggestOff.fmt(&[&c.designation, &dev])
+        Msg::ThreadSuggestOff.fmt(&[&c.designation, &dev, &reference])
     }
 }
 

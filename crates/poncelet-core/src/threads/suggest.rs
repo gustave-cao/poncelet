@@ -4,9 +4,14 @@
 //! Conception (français) : la proposition part de la face mesurée (diamètre au milieu,
 //! conicité, intérieur / extérieur). Face cylindrique : famille demandée (celle du
 //! document ou du dialogue) ou, à défaut, métrique ISO à pas gros ; diamètre de
-//! référence = diamètre nominal pour un arbre, avant-trou (ou nominal, trou modélisé au
-//! nominal) pour un trou. Face conique 1:16 : ISO 7 (R, ou Rc pour un trou) et NPT, au
-//! diamètre de jauge. Les candidats sont classés par écart absolu ; à égalité, une
+//! référence = diamètre nominal pour un arbre ; pour un trou, deux conventions
+//! nommées (revue doc 19, lot H2, R-1556) : **avant-trou** (le trou est percé au
+//! diamètre de taraudage, convention par défaut des outils de CAO) et **trou au
+//! nominal** (le trou est modélisé au diamètre de la vis). Chaque candidat dit sa
+//! convention ; la liste ne garde qu'une meilleure proposition « au nominal » (si elle
+//! convient), placée après la meilleure à l'avant-trou sauf si celle-ci ne convient pas
+//! ou s'écarte davantage, puis les autres tailles à l'avant-trou. Face conique 1:16 :
+//! ISO 7 (R, ou Rc pour un trou) et NPT, au diamètre de jauge. Les candidats sont classés par écart absolu ; à égalité, une
 //! mise aux cotes par **enlèvement** (arbre trop gros, trou trop petit) passe avant un
 //! **ajout** de matière, puis l'ordre des tables (tri stable : résultat déterministe).
 //! Chaque candidat dit s'il convient tel quel (zones de [`super::check`]) et, sinon,
@@ -61,6 +66,32 @@ pub struct FaceSizing {
     pub to_diameter_mm: f64,
 }
 
+/// Diameter a candidate is compared with (revue doc 19, lot H2, R-1556).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestReference {
+    /// Major diameter of a shaft.
+    Major,
+    /// Tap drill diameter: the hole is drilled for tapping.
+    TapDrill,
+    /// Nominal diameter: the hole is modelled at the size of the screw.
+    Nominal,
+    /// Gauge diameter of a taper thread.
+    Gauge,
+}
+
+impl SuggestReference {
+    /// Identifier (`major`, `tap_drill`, `nominal`, `gauge`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SuggestReference::Major => "major",
+            SuggestReference::TapDrill => "tap_drill",
+            SuggestReference::Nominal => "nominal",
+            SuggestReference::Gauge => "gauge",
+        }
+    }
+}
+
 /// A candidate thread for a face, best first in [`suggest`].
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct ThreadSuggestion {
@@ -71,6 +102,8 @@ pub struct ThreadSuggestion {
     /// Diameter the face is compared with (mm): major diameter of a shaft, tap drill
     /// or nominal diameter of a hole, gauge diameter of a taper thread.
     pub reference_diameter_mm: f64,
+    /// What `reference_diameter_mm` is (the convention of a hole).
+    pub reference: SuggestReference,
     /// Measured face diameter (mm).
     pub face_diameter_mm: f64,
     /// Face diameter minus the reference (mm).
@@ -119,25 +152,25 @@ pub fn sizing_for(spec: &ThreadSpec, internal: bool, d: f64, tol: f64) -> Option
     })
 }
 
-fn candidate(spec: &ThreadSpec, internal: bool, d: f64, tol: f64) -> ThreadSuggestion {
-    let reference = match spec.taper {
-        Some(t) if internal => t.gauge_major_mm - spec.major_to_minor(),
-        Some(t) => t.gauge_major_mm,
-        None if internal => {
-            // Trou à l'avant-trou, ou modélisé au nominal : la référence la plus proche.
-            if (spec.major_mm - d).abs() < (spec.tap_drill_mm - d).abs() {
-                spec.major_mm
-            } else {
-                spec.tap_drill_mm
-            }
-        }
-        None => spec.major_mm,
+/// Candidate of `spec` for a face of diameter `d`; `nominal` compares a hole with the
+/// nominal diameter instead of the tap drill.
+fn candidate(spec: &ThreadSpec, internal: bool, d: f64, tol: f64, nominal: bool) -> ThreadSuggestion {
+    let (reference, kind) = match spec.taper {
+        Some(t) if internal => (
+            t.gauge_major_mm - spec.major_to_minor(),
+            SuggestReference::Gauge,
+        ),
+        Some(t) => (t.gauge_major_mm, SuggestReference::Gauge),
+        None if internal && nominal => (spec.major_mm, SuggestReference::Nominal),
+        None if internal => (spec.tap_drill_mm, SuggestReference::TapDrill),
+        None => (spec.major_mm, SuggestReference::Major),
     };
     let class = spec.family.default_class(internal);
     ThreadSuggestion {
         family: spec.family.id().into(),
         designation: spec.row_name(),
         reference_diameter_mm: reference,
+        reference: kind,
         face_diameter_mm: d,
         deviation_mm: d - reference,
         fits: diameter_fits(spec, internal, class, d, tol),
@@ -187,7 +220,7 @@ pub fn suggest(
         out = all_specs()
             .iter()
             .filter(|s| families.contains(&s.family))
-            .map(|s| candidate(s, internal, d, tol))
+            .map(|s| candidate(s, internal, d, tol, false))
             .collect();
         rank(&mut out);
         out.truncate(6);
@@ -203,17 +236,40 @@ pub fn suggest(
     let mut best: Vec<ThreadSuggestion> = all_specs()
         .iter()
         .filter(|s| s.family == preferred)
-        .map(|s| candidate(s, internal, d, tol))
+        .map(|s| candidate(s, internal, d, tol, false))
         .collect();
     rank(&mut best);
+    if internal {
+        // Trou au nominal : une seule proposition, la meilleure, si elle convient ; avant
+        // la meilleure à l'avant-trou seulement si celle-ci ne convient pas ou s'écarte
+        // davantage (à égalité, l'avant-trou d'abord).
+        let mut nominal: Vec<ThreadSuggestion> = all_specs()
+            .iter()
+            .filter(|s| s.family == preferred)
+            .map(|s| candidate(s, internal, d, tol, true))
+            .filter(|c| c.fits)
+            .collect();
+        rank(&mut nominal);
+        if let Some(n) = nominal.into_iter().next() {
+            best.retain(|c| c.designation != n.designation);
+            let key = |c: &ThreadSuggestion| {
+                (!c.fits, (c.deviation_mm.abs() * 1000.0).round() as i64)
+            };
+            let at = usize::from(best.first().is_some_and(|b| key(b) <= key(&n)));
+            best.insert(at.min(best.len()), n);
+        }
+    }
     best.truncate(6);
     // Autres familles cylindriques : seulement les tailles qui conviennent telles quelles.
     let mut others: Vec<ThreadSuggestion> = FAMILIES
         .iter()
         .filter(|f| **f != preferred && !f.tapered() && f.allows(internal))
         .flat_map(|f| all_specs().iter().filter(move |s| s.family == *f))
-        .map(|s| candidate(s, internal, d, tol))
-        .filter(|c| c.fits)
+        .map(|s| candidate(s, internal, d, tol, false))
+        // Trou : à l'avant-trou seulement (une seule proposition au nominal, ci-dessus) ;
+        // une taille dont l'avant-trou s'écarte d'un demi-millimètre ou plus ne
+        // conviendrait qu'au nominal.
+        .filter(|c| c.fits && (!internal || c.deviation_mm.abs() < 0.5))
         .collect();
     rank(&mut others);
     others.truncate(4);
@@ -259,8 +315,44 @@ mod tests {
         let s = first(8.3, true, 0.0);
         assert_eq!(s.designation, "M10x1.5");
         assert_eq!(s.sizing.map(|z| z.action), Some(SizingAction::Bore));
-        // Trou Ø8 : M8 modélisé au nominal.
-        assert_eq!(first(8.0, true, 0.0).designation, "M8x1.25");
+        // Trou Ø8 : M8 modélisé au nominal (M10 demanderait d'aléser à 8,5).
+        let s = first(8.0, true, 0.0);
+        assert_eq!(s.designation, "M8x1.25");
+        assert_eq!(s.reference, SuggestReference::Nominal);
+    }
+
+    #[test]
+    fn a_hole_names_its_two_conventions_once_each() {
+        // Revue doc 19, lot H2 (R-1556) : trou Ø12. M14 (avant-trou 12) d'abord, puis M12
+        // au nominal ; une seule proposition au nominal, les autres à l'avant-trou.
+        let list = suggest(12.0, true, 0.0, None, 0.01);
+        assert_eq!(list[0].designation, "M14x2", "{list:?}");
+        assert_eq!(list[0].reference, SuggestReference::TapDrill);
+        assert!(list[0].fits);
+        assert_eq!(list[1].designation, "M12x1.75", "{list:?}");
+        assert_eq!(list[1].reference, SuggestReference::Nominal);
+        let nominal = list
+            .iter()
+            .filter(|c| c.reference == SuggestReference::Nominal)
+            .count();
+        assert_eq!(nominal, 1, "{list:?}");
+        let names: Vec<&str> = list.iter().map(|c| c.designation.as_str()).collect();
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "{names:?}");
+        // L'écart de chaque ligne se mesure sur la référence qu'elle nomme.
+        for c in &list {
+            assert!(
+                (c.deviation_mm - (c.face_diameter_mm - c.reference_diameter_mm)).abs() < 1e-9
+            );
+        }
+        // Un arbre n'a qu'une convention.
+        assert!(
+            suggest(12.0, false, 0.0, None, 0.01)
+                .iter()
+                .all(|c| c.reference == SuggestReference::Major)
+        );
     }
 
     #[test]
