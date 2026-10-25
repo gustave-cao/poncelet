@@ -223,7 +223,62 @@ fn french_pairing(code: &str, p: &Params) -> String {
             s(p, "external"),
             s(p, "internal")
         ),
+        // Appariement sur les cotes (R-1206) : la cote fautive et l'écart.
+        "angle" => format!(
+            "Angles de profil différents : {}° (mâle) et {}° (femelle).",
+            n(p, "external_deg"),
+            n(p, "internal_deg")
+        ),
+        "pitch" => format!(
+            "Pas différents : {} mm (mâle) et {} mm (femelle), écart {} mm.",
+            n(p, "external_mm"),
+            n(p, "internal_mm"),
+            n(p, "gap_mm")
+        ),
+        "taper" => format!(
+            "Conicités différentes : {} (mâle) et {} (femelle).",
+            s(p, "external"),
+            s(p, "internal")
+        ),
+        "gauge" => format!(
+            "Diamètres de jauge différents (filetages coniques) : écart {} mm.",
+            n(p, "gap_mm")
+        ),
+        "clearance" => format!(
+            "Interférence sur le diamètre {} : mâle jusqu'à Ø {} mm, femelle dès Ø {} mm, \
+             écart {} mm.",
+            diameter_name(s(p, "diameter")),
+            n(p, "external_mm"),
+            n(p, "internal_mm"),
+            n(p, "gap_mm")
+        ),
+        "engagement" => format!(
+            "Aucun engagement radial : Ø majeur du mâle dès {} mm, Ø mineur de la femelle \
+             jusqu'à {} mm (écart {} mm).",
+            n(p, "external_mm"),
+            n(p, "internal_mm"),
+            n(p, "gap_mm")
+        ),
+        "dimensions_ok" if s(p, "diameter").is_empty() => {
+            "Mêmes profil, pas, conicité et diamètre de jauge.".into()
+        }
+        "dimensions_ok" => format!(
+            "Cotes compatibles : jeu minimal {} mm sur le diamètre {}, engagement radial {} mm.",
+            n(p, "gap_mm"),
+            diameter_name(s(p, "diameter")),
+            n(p, "engagement_mm")
+        ),
         _ => "Appariement à vérifier.".into(),
+    }
+}
+
+/// French name of a diameter of the pairing (`major`, `pitch`, `minor`).
+fn diameter_name(id: &str) -> &str {
+    match id {
+        "major" => "majeur",
+        "pitch" => "moyen",
+        "minor" => "mineur",
+        other => other,
     }
 }
 
@@ -325,6 +380,13 @@ mod tests {
             "starts",
             "unknown_family",
             "size",
+            "angle",
+            "pitch",
+            "taper",
+            "gauge",
+            "clearance",
+            "engagement",
+            "dimensions_ok",
         ] {
             let params = p(&[("external", "npt".into()), ("internal", "g".into())]);
             let t = french_pairing(code, &params);
@@ -334,6 +396,33 @@ mod tests {
                 assert!(!padded.contains(w), "{code}: « {w} » in {t}");
             }
         }
+    }
+
+    #[test]
+    fn dimension_pairings_name_the_diameter_and_the_gap() {
+        // R-1206 : la phrase nomme la cote fautive et l'écart, nombres à la française.
+        let t = french_pairing(
+            "clearance",
+            &p(&[
+                ("diameter", "pitch".into()),
+                ("external_mm", "9.1".into()),
+                ("internal_mm", "9.026".into()),
+                ("gap_mm", "-0.074".into()),
+            ]),
+        );
+        assert!(
+            t.contains("diamètre moyen") && t.contains("-0,074 mm"),
+            "{t}"
+        );
+        let t = french_pairing(
+            "dimensions_ok",
+            &p(&[
+                ("diameter", "major".into()),
+                ("gap_mm", "0.05".into()),
+                ("engagement_mm", "0.6".into()),
+            ]),
+        );
+        assert!(t.contains("0,05 mm sur le diamètre majeur"), "{t}");
     }
 
     #[test]

@@ -1,0 +1,84 @@
+# Lot E, R-1201 : perçage à cotes libres, vides par défaut ; suggestion facultative.
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Perçage"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s1-1-ouverture-champs-vides.png"
+
+[[step]]
+comment = "face supérieure"
+click = [700, 560]
+
+[[step]]
+comment = "une position"
+click = [780, 640]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "valeur avec unité ou = expression"
+nth = 0
+
+[[step]]
+text = "5,5 mm"
+
+[[step]]
+click_label = "valeur avec unité ou = expression"
+nth = 0
+
+[[step]]
+text = "6 mm"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s1-2-cotes-libres.png"
+
+[[step]]
+dump = "out/s1-2-cotes-libres.txt"
+
+[[step]]
+click_label = "Simple"
+role = "ComboBox"
+
+[[step]]
+click_label = "Lamé"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Remplit les champs"
+
+[[step]]
+click_label = "M5 ·"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s1-3-suggestion-lamage.png"
+
+[[step]]
+dump = "out/s1-3-suggestion-lamage.txt"
+
+[[step]]
+click_label = "Valider"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s1-4-valide.png"
+
+[[step]]
+dump = "out/s1-4-valide.txt"

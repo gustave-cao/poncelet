@@ -1,0 +1,189 @@
+# Lot E, R-1204 / R-1206 : filetage personnalisé sur la vis, puis taraudage apparié.
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Filetage"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "face de la vis Ø12"
+click = [1010, 720]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Personnalisé"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "1,75"
+role = "TextInput"
+
+[[step]]
+key = "A"
+mods = ["ctrl"]
+
+[[step]]
+text = "1,1 mm"
+
+[[step]]
+click_label = "60"
+role = "TextInput"
+
+[[step]]
+key = "A"
+mods = ["ctrl"]
+
+[[step]]
+text = "55 deg"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s4-1-vis-personnalisee.png"
+
+[[step]]
+dump = "out/s4-1-vis-personnalisee.txt"
+
+[[step]]
+click_label = "Valider"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Filetage"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "paroi d'un alésage Ø12 de la plaque"
+click = [668, 478]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1450, 600], delta = [0, -1500] }
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+dump = "out/s4-2-taraudage.txt"
+
+[[step]]
+click_label = "Apparier avec…"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1450, 600], delta = [0, -1500] }
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+dump = "out/s4-3-apparier.txt"
+
+[[step]]
+capture = "out/s4-3-apparier.png"
+
+[[step]]
+click_label = "— rien —"
+role = "ComboBox"
+
+[[step]]
+click_label = "Filetage1"
+role = "Button"
+
+[[step]]
+click_label = "0 mm"
+role = "TextInput"
+
+[[step]]
+text = "0,05 mm"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s4-4-verdict-avant.png"
+
+[[step]]
+dump = "out/s4-4-verdict-avant.txt"
+
+[[step]]
+click_label = "Reprendre ses cotes"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1450, 600], delta = [0, -3000] }
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+capture = "out/s4-5-verdict-apres.png"
+
+[[step]]
+dump = "out/s4-5-verdict-apres.txt"
+
+[[step]]
+click_label = "Valider"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Vérifier"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s4-6-verifier.png"
+
+[[step]]
+dump = "out/s4-6-verifier.txt"
+
+[[step]]
+click_label = "— rien —"
+role = "ComboBox"
+
+[[step]]
+click_label = "Filetage1"
+role = "Button"
+
+[[step]]
+click_label = "— rien —"
+role = "ComboBox"
+
+[[step]]
+click_label = "Filetage2"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s4-7-verifier-appariement.png"
+
+[[step]]
+dump = "out/s4-7-verifier-appariement.txt"

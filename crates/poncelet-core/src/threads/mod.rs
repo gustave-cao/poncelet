@@ -23,6 +23,8 @@ pub mod family;
 pub mod geometry;
 pub mod invariants;
 pub(crate) mod iso_metric;
+mod mating;
+pub use mating::{MatingThread, mating_thread};
 pub(crate) mod npt;
 pub(crate) mod pipe;
 pub mod suggest;
@@ -31,7 +33,7 @@ mod tests;
 pub(crate) mod unified;
 
 pub use check::{Pairing, PairingVerdict, ThreadIssue, check_thread, pairing};
-pub use custom::{CustomInput, CustomProfile, custom_spec};
+pub use custom::{CustomInput, CustomLimits, CustomProfile, custom_spec};
 pub use family::{FAMILIES, Family, Form, SOURCES, Source, Status, TableInfo, source};
 
 use schemars::JsonSchema;
@@ -972,6 +974,8 @@ impl Thread {
                 taper_ratio: c.taper_ratio,
                 depth_mm: Some(c.depth_mm),
                 base: c.base.clone(),
+                limits: c.limits,
+                name: c.name.clone(),
             })
             .ok();
         }

@@ -481,8 +481,33 @@ fn custom_taper(ctx: &EvalContext<'_>, o: &Object) -> Result<Option<f64>, String
     }
 }
 
+/// Limits of sizes of a custom thread (`major_min` … `minor_max`, doc 19 R-1204);
+/// `None` when no bound is given.
+fn custom_limits(
+    ctx: &EvalContext<'_>,
+    o: &Object,
+) -> Result<Option<crate::threads::custom::CustomLimits>, String> {
+    use crate::threads::custom::{CustomLimits, LIMIT_KEYS};
+    let mut v = [None; 6];
+    for (slot, k) in v.iter_mut().zip(LIMIT_KEYS) {
+        *slot = custom_length(ctx, o, k, "9.8 mm")?;
+    }
+    let l = CustomLimits::from_values(v);
+    Ok((!l.is_empty()).then_some(l))
+}
+
 /// Row of a custom thread (`standard = "custom"`) from its properties.
 pub(crate) fn custom_thread_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<ThreadSpec, String> {
+    custom_thread_spec_with(ctx, o, "depth")
+}
+
+/// [`custom_thread_spec`] reading the radial thread depth under `depth_key` (`depth` for
+/// a thread, `profile_depth` for a tapped hole, whose `depth` is the drill depth).
+pub(crate) fn custom_thread_spec_with(
+    ctx: &EvalContext<'_>,
+    o: &Object,
+    depth_key: &str,
+) -> Result<ThreadSpec, String> {
     let major = custom_length(ctx, o, "major_diameter", "10 mm")?
         .ok_or("a custom thread needs a `major_diameter` (e.g. `10 mm`)")?;
     let angle = match o.props.get("flank_angle") {
@@ -508,8 +533,10 @@ pub(crate) fn custom_thread_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<Th
         tpi: plain_number(o, "tpi")?,
         flank_angle_deg: angle,
         taper_ratio: custom_taper(ctx, o)?,
-        depth_mm: custom_length(ctx, o, "depth", "0.8 mm")?,
+        depth_mm: custom_length(ctx, o, depth_key, "0.8 mm")?,
         base: text_prop(o, "base")?,
+        limits: custom_limits(ctx, o)?,
+        name: text_prop(o, "custom_name")?,
     })
 }
 

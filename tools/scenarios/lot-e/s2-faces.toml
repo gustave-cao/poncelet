@@ -1,0 +1,178 @@
+# Lot E, R-1203 : deux faces de diamètres différents dans un seul dialogue ;
+# R-1204 : bascule Personnalisé ; R-1205 : enregistrement.
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Filetage"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "face du gros arbre (Ø12)"
+click = [650, 500]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "face du petit arbre (Ø8), ajoutée"
+click = [965, 680]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s2-1-deux-faces.png"
+
+[[step]]
+dump = "out/s2-1-deux-faces.txt"
+
+[[step]]
+click_label = "Valider"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s2-2-valide.png"
+
+[[step]]
+dump = "out/s2-2-valide.txt"
+
+[[step]]
+comment = "annuler : une seule étape retire les deux filetages"
+key = "Z"
+mods = ["ctrl"]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+dump = "out/s2-3-annule.txt"
+
+[[step]]
+click_label = "Filetage"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click = [650, 500]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Personnalisé"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s2-4-personnalise.png"
+
+[[step]]
+dump = "out/s2-4-personnalise.txt"
+
+[[step]]
+scroll = { at = [1450, 600], delta = [0, -1500] }
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+click_label = "Limites des diamètres (facultatif)"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1450, 600], delta = [0, -1500] }
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+click_label = "Enregistrer ce filetage…"
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+click_label = "Nom du filetage"
+role = "TextInput"
+
+[[step]]
+text = "Spécial 12"
+
+[[step]]
+click_label = "Enregistrer"
+role = "Button"
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+scroll = { at = [1450, 600], delta = [0, -1500] }
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+capture = "out/s2-5-limites-nom-enregistrer.png"
+
+[[step]]
+dump = "out/s2-5-limites-nom-enregistrer.txt"
+
+[[step]]
+click_label = "Annuler"
+role = "Button"
+nth = 1
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Filetage"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click = [965, 680]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Personnalisé"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1450, 600], delta = [0, -1500] }
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+click_label = "— saisie libre —"
+role = "ComboBox"
+
+[[step]]
+wait_frames = 5
+
+[[step]]
+capture = "out/s2-6-filetage-enregistre-propose.png"
+
+[[step]]
+dump = "out/s2-6-filetage-enregistre-propose.txt"

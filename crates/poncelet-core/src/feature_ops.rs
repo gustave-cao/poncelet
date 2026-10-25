@@ -472,6 +472,24 @@ pub(crate) fn body_op_created(s: &Session, id: ObjectId, what: &str) -> BodyOpCr
     }
 }
 
+impl BodyOpCreated {
+    /// Adds the features created in the same step (doc 19 R-1203): their objects go to
+    /// `created`, their names to `details.features` (this one first).
+    pub(crate) fn merge(&mut self, more: Vec<BodyOpCreated>) {
+        if more.is_empty() {
+            return;
+        }
+        let mut names = vec![json!(self.name)];
+        for m in more {
+            names.push(json!(m.name));
+            self.created.extend(m.created);
+        }
+        if let Some(d) = self.details.as_object_mut() {
+            d.insert("features".into(), serde_json::Value::Array(names));
+        }
+    }
+}
+
 /// Note when an external-only ISO 7 designation (`R 1/2`) was given for a tapped hole
 /// or an internal thread: the tapping made is Rp (default) or Rc (doc 17, E-60).
 fn iso7_tapping_note(s: &Session, o: &Object) -> Option<String> {

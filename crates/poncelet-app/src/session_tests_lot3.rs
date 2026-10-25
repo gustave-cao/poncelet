@@ -234,16 +234,13 @@ fn a_pattern_repeats_the_selected_feature() {
 }
 
 #[test]
-fn a_blind_hole_has_a_default_depth() {
-    // R-317 : profondeur par défaut (2 × D) au lieu d'un champ vide en erreur.
-    use crate::dialogs::default_hole_depth;
-    assert_eq!(default_hole_depth("M6").as_deref(), Some("12 mm"));
-    assert_eq!(default_hole_depth("M10x1.5-6H").as_deref(), Some("20 mm"));
-    assert!(default_hole_depth("1/4-20 UNC").is_none());
+fn a_blind_hole_depth_is_a_free_field() {
+    // R-317 remplacé par R-1201 (lot E, demande de l'utilisateur) : plus de profondeur
+    // préremplie ; le champ est libre et vide, Valider refusé tant qu'il manque.
     let mut app = App::new(plate_host());
     open(&mut app, "design.hole");
     let p = app.shell.dialog().expect("hole").draft_params();
-    assert_eq!(p["depth"], "12 mm", "{p}");
+    assert!(p.get("depth").is_none_or(|d| d.is_null()), "{p}");
     // R-304 : face obligatoire manquante → Valider refusé.
     assert!(app.shell.dialog().expect("hole").blocked().is_some());
 }

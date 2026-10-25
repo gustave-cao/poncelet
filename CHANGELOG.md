@@ -34,6 +34,56 @@ Changements de Poncelet, du socle `gustave-ui`, de `gustave-features` (gustave-c
 - **Export STEP** (R-1137) : un trou qui débouche dans une paroi parallèle à son axe reste
   un `CYLINDRICAL_SURFACE` exact. Une pointe de foret coupée par la paroi (bord
   hyperbolique) reste en facettes, comptées.
+### Revue doc 19, lot E (perçage et filetage, R-1201 à R-1206)
+
+Ce lot répond aux demandes de l'utilisateur et suit l'ADR-0023. Il touche Poncelet et le
+socle `gustave-ui` : les textes français sont dans le bloc lot E de `i18n.rs`, et la
+phrase de `thread.point_refused` dans `messages.rs`. `gustave-ui` n'a pas de journal
+propre.
+
+- **Perçage à cotes libres** (R-1201)
+  - Champs du dialogue : diamètre, profondeur, lamage (Ø, profondeur), fraisure (Ø,
+    angle) et pointe. Ils sont libres et vides par défaut, et acceptent une valeur, une
+    expression ou un paramètre.
+  - La taille normalisée (« Passage de vis », « Ø de perçage ») n'est qu'une suggestion
+    qui remplit ces champs.
+  - Valider reste grisé tant que le diamètre ou la profondeur manque, et la raison est
+    donnée en français.
+  - Un document ancien (`size` seul) se relit à l'identique.
+- **Filetage depuis des points** (R-1202)
+  - `design.thread` accepte `points` : points d'esquisse, sommets, points de
+    construction ou coordonnées.
+  - Chaque point devient un perçage taraudé au diamètre de taraudage, avec un filet de
+    1,5 d et une marge de trois pas. La longueur, la profondeur et le Ø se règlent.
+  - Tout se fait en une seule étape d'annulation.
+  - Un filetage modélisé depuis un point est refusé (`thread.point_refused`).
+  - Les perçages prennent le préfixe `hole_prefix` (« Perçage » dans l'interface
+    française).
+- **Plusieurs faces** (R-1203)
+  - `design.thread` accepte `faces`, avec une fonction par face.
+  - Une face d'un autre diamètre reçoit sa propre désignation (`{face, designation,
+    sizing}`).
+  - Le dialogue liste les faces et les points. Un clic ajoute un élément, un nouveau
+    clic le retire, et la sélection courante peut être reprise.
+  - Les fonctions créées ensemble partagent le préfixe du premier nom (Filetage1,
+    Filetage2).
+- **Filetage personnalisé** (R-1204)
+  - Une bascule « Normalisé / Personnalisé » est en tête du dialogue.
+  - En personnalisé, la section est ouverte : entrées, limites facultatives des
+    diamètres (`major_min` … `minor_max`, enregistrées dans l'attribut) et nom.
+- **Bibliothèque de filetages** (R-1205)
+  - « Enregistrer ce filetage… » écrit dans
+    `<configuration>/poncelet/thread-library.toml`.
+  - La liste « Filetages enregistrés » remplit le dialogue.
+  - Le document garde toujours la définition complète.
+  - En mode capture ou script, la bibliothèque reste en mémoire seulement.
+- **Appariement sur les cotes** (R-1206)
+  - Dès qu'un côté est personnalisé, le verdict porte sur l'angle, le pas et la
+    conicité, puis sur le jeu des diamètres majeur, moyen et mineur et sur l'engagement.
+    Il nomme la cote fautive et donne l'écart.
+  - « Apparier avec… » reprend les cotes de l'autre filetage avec le jeu choisi
+    (`mating_thread`) et affiche le verdict en direct. Vérifier donne le même verdict.
+- Pilote de scénarios : `tools/scenarios/lot-e` (documents et quatre scénarios).
 
 ### Revue doc 19, vague de contrôle, lot A (régressions et bloquants)
 

@@ -351,6 +351,11 @@ pub(crate) struct HoleSpec {
     thread: Option<Thread>,
 }
 
+/// Row of a tapped hole: a table row or a custom thread (doc 19 R-1202).
+struct TappedRow<'a> {
+    spec: &'a crate::threads::ThreadSpec,
+}
+
 fn hole_type(o: &Object) -> Result<HoleType, String> {
     Ok(
         match text_prop(o, "hole_type")?
@@ -398,13 +403,25 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
     let mut taper_ream: Option<f64> = None;
     let diameter = match ty {
         HoleType::Tapped => {
-            let s = size
-                .as_deref()
-                .ok_or("a tapped hole needs a `size` (e.g. `M6`, `1/4-20 UNC`, `Rc 1/2`)")?;
-            // R (extérieur) : le taraudage est Rp par défaut (EN 10226-1), Rc si demandé.
-            let (d, _) =
-                crate::threads::internal_designation(s).map_err(|e| format!("tapped hole: {e}"))?;
-            if !d.spec.family.allows(true) {
+            // Taraudage personnalisé (doc 19 R-1202) : même description que la fonction
+            // filetage (`standard = "custom"`, ADR-0020) ; sinon une désignation.
+            let (spec, s, d_hand, d_class, d_starts) = if crate::thread_feature::is_custom(o) {
+                let spec = crate::thread_feature::custom_thread_spec_with(ctx, o, "profile_depth")
+                    .map_err(|e| format!("tapped hole: {e}"))?;
+                let s = spec.row_name();
+                (spec, s, Hand::Right, String::new(), 1)
+            } else {
+                let s = size
+                    .clone()
+                    .ok_or("a tapped hole needs a `size` (e.g. `M6`, `1/4-20 UNC`, `Rc 1/2`)")?;
+                // R (extérieur) : le taraudage est Rp par défaut (EN 10226-1), Rc si
+                // demandé.
+                let (d, _) = crate::threads::internal_designation(&s)
+                    .map_err(|e| format!("tapped hole: {e}"))?;
+                (d.spec.clone(), s, d.hand, d.class.clone(), 1)
+            };
+            let s = s.as_str();
+            if !spec.family.allows(true) {
                 return Err(format!(
                     "`{s}` is an external thread: tap the matching internal thread instead"
                 )
@@ -412,10 +429,17 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             }
             let hand = match text_prop(o, "hand")? {
                 Some(h) => Hand::parse(&h)?,
-                None => d.hand,
+                None => d_hand,
             };
-            let class = text_prop(o, "tolerance_class")?.unwrap_or(d.class.clone());
-            let mut t = Thread::from_spec(d.spec, ThreadKind::Internal, &class, hand, 1)?;
+            let class = text_prop(o, "tolerance_class")?.unwrap_or(d_class);
+            let starts = match o.props.get("starts") {
+                None => d_starts,
+                Some(Value::Int(i)) if (1..=16).contains(i) => *i as u32,
+                Some(Value::Real(r)) if r.fract() == 0.0 && (1.0..=16.0).contains(r) => *r as u32,
+                Some(_) => return Err("`starts` must be a whole number from 1 to 16".into()),
+            };
+            let d = TappedRow { spec: &spec };
+            let mut t = Thread::from_spec(d.spec, ThreadKind::Internal, &class, hand, starts)?;
             // Taraudage conique (Rc, NPT) : foret droit (défaut) ou alésoir conique 1:16.
             let practice = text_prop(o, "drill_practice")?
                 .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"));
@@ -427,8 +451,7 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
                 }
                 (Some(tp), Some("taper_ream") | Some("tapered_ream") | Some("ream")) => {
                     // Alésage conique au diamètre intérieur, plan de jauge sur la face.
-                    let top =
-                        tp.gauge_major_mm - d.spec.family.form().major_to_minor(d.spec.pitch_mm);
+                    let top = tp.gauge_major_mm - d.spec.major_to_minor();
                     taper_ream = Some(top);
                     t.drill_practice = Some(
                         "taper ream 1:16 at the minor diameter (gauge plane on the face)".into(),

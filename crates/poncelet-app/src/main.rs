@@ -35,6 +35,7 @@ mod session_tests;
 #[cfg(test)]
 mod session_tests_lot6;
 mod sketch2d;
+mod thread_library;
 mod thread_texts;
 mod tree;
 mod workbench;
@@ -511,6 +512,17 @@ fn main() -> ExitCode {
         }
         None => (None, None),
     };
+    // Bibliothèque de filetages de l'utilisateur (R-1205) : lue hors captures et
+    // scénarios, qui restent reproductibles (bibliothèque en mémoire).
+    if screenshot.is_none()
+        && script.is_none()
+        && let Some(path) = thread_library::default_path()
+    {
+        match thread_library::ThreadLibrary::load(&path) {
+            Ok(lib) => thread_library::install(lib),
+            Err(e) => eprintln!("poncelet: {}: {e}", path.display()),
+        }
+    }
     let options = ShellOptions {
         // Screenshots and scenarios are reproducible: no user preferences involved.
         prefs_path: if screenshot.is_some() || script.is_some() {

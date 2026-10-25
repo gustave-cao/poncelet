@@ -44,6 +44,108 @@ pub struct CustomProfile {
     /// Standard row the thread was derived from (`M10x1.5`), informative.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Limits of sizes chosen by the user (doc 19 R-1204); absent: indicative zones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<CustomLimits>,
+    /// Name given by the user (entry of the thread library, R-1205), informative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Limits of sizes of a custom thread chosen by the user (mm). A missing bound keeps
+/// the indicative one ([`limits`]).
+///
+/// Conception (français) : doc 19 R-1204, ADR-0023. Les bornes saisies remplacent les
+/// zones indicatives dans l'attribut (`Thread::limits`) ; l'appariement mâle / femelle
+/// ([`super::check::pairing`]) en déduit les jeux sur les diamètres majeur, moyen et
+/// mineur.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CustomLimits {
+    /// Smallest major diameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub major_min: Option<f64>,
+    /// Largest major diameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub major_max: Option<f64>,
+    /// Smallest pitch diameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_min: Option<f64>,
+    /// Largest pitch diameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_max: Option<f64>,
+    /// Smallest minor diameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minor_min: Option<f64>,
+    /// Largest minor diameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minor_max: Option<f64>,
+}
+
+/// Property names of [`CustomLimits`] on a thread feature, in order.
+pub const LIMIT_KEYS: [&str; 6] = [
+    "major_min",
+    "major_max",
+    "pitch_min",
+    "pitch_max",
+    "minor_min",
+    "minor_max",
+];
+
+impl CustomLimits {
+    /// Bounds in the order of [`LIMIT_KEYS`].
+    pub fn values(&self) -> [Option<f64>; 6] {
+        [
+            self.major_min,
+            self.major_max,
+            self.pitch_min,
+            self.pitch_max,
+            self.minor_min,
+            self.minor_max,
+        ]
+    }
+
+    /// Limits from bounds in the order of [`LIMIT_KEYS`].
+    pub fn from_values(v: [Option<f64>; 6]) -> Self {
+        Self {
+            major_min: v[0],
+            major_max: v[1],
+            pitch_min: v[2],
+            pitch_max: v[3],
+            minor_min: v[4],
+            minor_max: v[5],
+        }
+    }
+
+    /// `true` when no bound is given.
+    pub fn is_empty(&self) -> bool {
+        self.values().iter().all(Option::is_none)
+    }
+
+    /// Checks the bounds: positive, and each minimum below its maximum.
+    pub fn validate(&self) -> Result<(), String> {
+        let v = self.values();
+        for (k, x) in LIMIT_KEYS.iter().zip(v) {
+            if let Some(x) = x
+                && !(x.is_finite() && x > 0.0)
+            {
+                return Err(format!("`{k}` must be a positive diameter"));
+            }
+        }
+        for i in [0, 2, 4] {
+            if let (Some(a), Some(b)) = (v[i], v[i + 1])
+                && a > b + 1e-12
+            {
+                return Err(format!(
+                    "`{}` ({} mm) is larger than `{}` ({} mm)",
+                    LIMIT_KEYS[i],
+                    fmt_num(a),
+                    LIMIT_KEYS[i + 1],
+                    fmt_num(b)
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What the user typed for a custom thread.
@@ -63,6 +165,10 @@ pub struct CustomInput {
     pub depth_mm: Option<f64>,
     /// Standard row it was derived from.
     pub base: Option<String>,
+    /// Limits of sizes chosen by the user (empty bounds: indicative).
+    pub limits: Option<CustomLimits>,
+    /// Name given by the user (thread library), informative.
+    pub name: Option<String>,
 }
 
 /// Default radial depth of a custom thread: `5H/8`, `H = P / (2 tan(α/2))`.
@@ -171,6 +277,10 @@ pub fn custom_spec(input: &CustomInput) -> Result<ThreadSpec, String> {
             fmt_num(r)
         ));
     }
+    let limits = input.limits.filter(|l| !l.is_empty());
+    if let Some(l) = &limits {
+        l.validate()?;
+    }
     let minor = d - 2.0 * depth;
     let m2p = 1.2 * depth;
     let drill = zone_drill(minor, minor + 0.25 * pitch);
@@ -205,6 +315,12 @@ pub fn custom_spec(input: &CustomInput) -> Result<ThreadSpec, String> {
             depth_mm: depth,
             taper_ratio,
             base: input.base.clone().filter(|b| !b.trim().is_empty()),
+            limits,
+            name: input
+                .name
+                .as_ref()
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty()),
         }),
     })
 }
@@ -239,8 +355,46 @@ pub(crate) fn designation(spec: &ThreadSpec, hand_left: bool, starts: u32) -> St
     d
 }
 
-/// Indicative limits of a custom thread (no standard).
+/// Bound `given` over the indicative range `base` (`lo`, `hi`: defaults of a missing
+/// indicative range).
+fn bounded(
+    base: Option<Range>,
+    min: Option<f64>,
+    max: Option<f64>,
+    lo: f64,
+    hi: f64,
+) -> Option<Range> {
+    if min.is_none() && max.is_none() {
+        return base;
+    }
+    let b = base.unwrap_or(Range { min: lo, max: hi });
+    Some(Range {
+        min: min.unwrap_or(b.min),
+        max: max.unwrap_or(b.max),
+    })
+}
+
+/// Limits of a custom thread: the bounds chosen by the user (R-1204) over the
+/// indicative zones ([`indicative_limits`]).
 pub(crate) fn limits(spec: &ThreadSpec, internal: bool) -> Limits {
+    let base = indicative_limits(spec, internal);
+    let Some(u) = spec.custom.as_ref().and_then(|c| c.limits) else {
+        return base;
+    };
+    let (d, d2, d1) = (
+        spec.major_mm,
+        spec.pitch_diameter_mm(),
+        spec.minor_diameter_mm(),
+    );
+    Limits {
+        major: bounded(base.major, u.major_min, u.major_max, d, f64::INFINITY),
+        pitch: bounded(base.pitch, u.pitch_min, u.pitch_max, d2, d2),
+        minor: bounded(base.minor, u.minor_min, u.minor_max, 0.0, d1),
+    }
+}
+
+/// Indicative limits of a custom thread (no standard).
+pub(crate) fn indicative_limits(spec: &ThreadSpec, internal: bool) -> Limits {
     let p = spec.pitch_mm;
     let (d, d2, d1) = (
         spec.major_mm,
