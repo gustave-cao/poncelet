@@ -313,6 +313,16 @@ impl FeatureTree {
                     header(ui, Msg::Parameters.text());
                     for pr in params {
                         let (r, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+                        // Nom accessible : celui du paramètre (pilote, lecteur d'écran ;
+                        // revue doc 19, lot F, P-7).
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::TreeItem,
+                                true,
+                                selected == Some(pr.id),
+                                &pr.name,
+                            )
+                        });
                         row_bg(ui, r, resp.hovered(), selected == Some(pr.id));
                         Icon::Parameter.paint(
                             ui.painter(),
@@ -359,6 +369,16 @@ impl FeatureTree {
                         self.bar(ui, theme, w, bar, rows.len(), top, &mut ev);
                     }
                     let (r, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click_and_drag());
+                    // Nom accessible : le nom de l'objet, pas son type (revue doc 19,
+                    // lot F, P-7 / P-12) ; l'infobulle garde le type et l'état.
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::TreeItem,
+                            true,
+                            selected == Some(row.id),
+                            &row.name,
+                        )
+                    });
                     let below = i >= shown_bar;
                     row_bg(ui, r, resp.hovered(), selected == Some(row.id));
                     let ink = if below || row.state == RowState::Suppressed {
@@ -632,6 +652,14 @@ impl FeatureTree {
         let p = theme.palette;
         let w = ui.available_width();
         let (r, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::TreeItem,
+                true,
+                selected == Some(row.id),
+                &row.name,
+            )
+        });
         if selected == Some(row.id) {
             ui.painter()
                 .rect_filled(r, 3.0, p.accent.to_egui().gamma_multiply(0.18));
