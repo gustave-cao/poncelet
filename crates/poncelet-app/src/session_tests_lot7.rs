@@ -28,7 +28,7 @@ fn demo_app(tag: &str) -> (App, DemoDir) {
     (app, dir)
 }
 
-/// Screen position of the first candidate whose pick (faded bodies see-through, as in
+/// Screen position of the first candidate whose pick (interfering bodies translucent, as in
 /// the view) is `element` of the body `item`.
 fn spot_on(
     app: &App,
@@ -60,7 +60,7 @@ fn spot_on(
             .map(|b| {
                 let mut it = gustave_viewport::SceneItem::solid(b.name.clone(), b.mesh.clone());
                 if faded.contains(&b.name) {
-                    it.style = gustave_viewport::ItemStyle::Faded;
+                    it.style = gustave_viewport::ItemStyle::Translucent;
                 }
                 it
             })
@@ -422,13 +422,34 @@ fn checking_an_assembly_finds_interferences_and_missing_parts() {
 #[test]
 fn assembly_import_and_export_dialogs_are_dedicated() {
     let (mut app, _dir) = demo_app("dialogs");
-    for (op, title) in [
-        ("design.interference", "Interférences entre pièces"),
-        ("design.import", "Importer un fichier STEP ou un maillage"),
-        ("design.export", "Exporter (STEP, STL, 3MF, OBJ, glTF)"),
-        ("design.mate", "Liaison entre deux pièces"),
-        ("design.occurrence.insert", "Insérer une pièce"),
-        ("design.occurrence.move", "Déplacer une occurrence"),
+    // Lot H1 (R-1506) : en assemblage, « Importer » ouvre l'insertion (composant).
+    for (op, opened, title) in [
+        (
+            "design.interference",
+            "design.interference",
+            "Interférences entre pièces",
+        ),
+        (
+            "design.import",
+            "design.occurrence.insert",
+            "Insérer une pièce",
+        ),
+        (
+            "design.export",
+            "design.export",
+            "Exporter (STEP, STL, 3MF, OBJ, glTF)",
+        ),
+        ("design.mate", "design.mate", "Liaison entre deux pièces"),
+        (
+            "design.occurrence.insert",
+            "design.occurrence.insert",
+            "Insérer une pièce",
+        ),
+        (
+            "design.occurrence.move",
+            "design.occurrence.move",
+            "Déplacer une occurrence",
+        ),
     ] {
         assert!(crate::dialogs::DEDICATED.contains(&op), "{op}");
         app.shell.request(gustave_shell::ShellRequest::Invoke {
@@ -439,7 +460,7 @@ fn assembly_import_and_export_dialogs_are_dedicated() {
         app.frame(Vec::new());
         app.frame(Vec::new());
         let d = app.shell.dialog().expect("dialog");
-        assert_eq!(d.op_id(), op);
+        assert_eq!(d.op_id(), opened);
         assert_eq!(d.title(), title, "{op}");
         app.frame(vec![super::key(egui::Key::Escape, egui::Modifiers::NONE)]);
         app.frame(Vec::new());

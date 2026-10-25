@@ -100,6 +100,11 @@ pub const GRID_SNAP: &str = "ui.sketch.grid_snap";
 /// Tool-bar command turning the « Measure » tool on or off (revue doc 19, R-901).
 pub const MEASURE: &str = "ui.measure";
 
+/// Command replacing « Import » in an assembly (revue doc 19, lot H1, R-1506): the file
+/// is inserted as a component (`design.occurrence.insert` accepts STEP and mesh files),
+/// never imported as a feature outside the components.
+pub const IMPORT_IN_ASSEMBLY: &str = "poncelet.assembly.import";
+
 /// What the support chosen in the 3D view is for (doc 17 E-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupportChoice {
@@ -1841,8 +1846,9 @@ impl PonceletWorkbench {
             .as_ref()
             .and_then(|d| d.last_ok.as_ref().map(|(_, _, b)| b.clone()));
         let shown: Vec<BodyView> = dragged.unwrap_or_else(|| self.bodies().to_vec());
-        // Interférences en surbrillance : corps concernés en arêtes, volumes communs en
-        // couleur d'erreur.
+        // Interférences en surbrillance : corps concernés translucides (ombrés, lisibles
+        // dans tous les thèmes : revue doc 19, lot H1, R-1504 ; en arêtes seules, ils
+        // disparaissaient en thème sombre), volumes communs en couleur d'erreur.
         let clashing: Vec<String> = match &assembly {
             Some(a) if !self.hide_interferences && self.drag.is_none() => a
                 .interferences
@@ -1884,8 +1890,10 @@ impl PonceletWorkbench {
                 continue;
             }
             let mut it = SceneItem::solid(b.name.clone(), b.mesh.clone());
-            if replaced.contains(&b.name) || clashing.contains(&b.name) {
+            if replaced.contains(&b.name) {
                 it.style = ItemStyle::Faded;
+            } else if clashing.contains(&b.name) {
+                it.style = ItemStyle::Translucent;
             }
             scene.items.push(it);
         }
@@ -3703,6 +3711,12 @@ impl PonceletWorkbench {
         &self.sketch
     }
 
+    /// Shows or hides the interferences of an assembly, as the view-bar button (tests).
+    #[cfg(test)]
+    pub fn set_hide_interferences(&mut self, hide: bool) {
+        self.hide_interferences = hide;
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn in_sketch(&self) -> bool {
         self.mode == Mode::Sketch
@@ -3832,6 +3846,15 @@ impl Workbench for PonceletWorkbench {
                 CONSTRUCTION => self.sketch.toggle_construction(),
                 GRID_SNAP => self.sketch.toggle_grid_snap(),
                 MEASURE => self.measure.toggle(),
+                IMPORT_IN_ASSEMBLY => {
+                    cx.toasts
+                        .push(ToastKind::Info, Msg::ImportAsComponent.text().to_string());
+                    cx.requests.push(gustave_shell::ShellRequest::Invoke {
+                        op: "design.occurrence.insert".into(),
+                        params: json!({}),
+                        preview: false,
+                    });
+                }
                 _ => {}
             }
         }
@@ -3892,7 +3915,14 @@ impl Workbench for PonceletWorkbench {
         }
         // Révision tant que le dialogue est ouvert : le recadrage attend une révision
         // plus récente (validation), qu'elle arrive avant ou après la fermeture.
-        if matches!(op.as_deref(), Some("design.extrude" | "design.revolve")) {
+        // Aussi l'import et l'insertion d'une pièce (revue doc 19, lot H1, ENV3-10 : la
+        // 2ᵉ occurrence, posée à côté, sortait du cadre).
+        if matches!(
+            op.as_deref(),
+            Some(
+                "design.extrude" | "design.revolve" | "design.import" | "design.occurrence.insert"
+            )
+        ) {
             self.refit_after = Some(cx.host.revision());
         } else if op.is_some() {
             self.refit_after = None;
@@ -3936,12 +3966,9 @@ impl Workbench for PonceletWorkbench {
         self.was_sketch = self.mode == Mode::Sketch;
         match self.mode {
             Mode::Sketch => {
-                self.sketch.show(ui, cx);
                 // « Terminer l'esquisse » (E-13) : bouton de la barre contextuelle
-                // (Ctrl+Entrée), ou Entrée / Échap sans rien en cours dans l'esquisse.
-                if self.sketch.take_finish_request() {
-                    self.finish_sketch_warned(cx);
-                }
+                // (Ctrl+Entrée) seulement ; Entrée / Échap n'en sortent plus (R-1502).
+                self.sketch.show(ui, cx);
             }
             Mode::Model => self.model_view(ui, cx),
         }
@@ -4002,8 +4029,12 @@ impl Workbench for PonceletWorkbench {
 
     fn action_hint(&self, id: &str) -> Option<String> {
         // « Vérifier » contrôle l'assemblage en mode assemblage (reste de R-1129).
-        (id == "design.check" && self.toolbar_context() == Some("assembly"))
-            .then(|| Msg::TipCheckAssembly.text().to_string())
+        let assembly = self.toolbar_context() == Some("assembly");
+        // Importer, en assemblage : insère le fichier comme composant (lot H1, R-1506).
+        if id == "design.import" && assembly {
+            return Some(Msg::TipImportAssembly.text().to_string());
+        }
+        (id == "design.check" && assembly).then(|| Msg::TipCheckAssembly.text().to_string())
     }
 
     fn toolbar_context(&self) -> Option<&'static str> {
@@ -4871,6 +4902,9 @@ impl Workbench for PonceletWorkbench {
     fn command_for_operation(&self, op: &str) -> Option<&'static str> {
         // Une seule suppression interactive (R-204) : boîte d'impact de `design.remove`.
         // `design.delete` et `core.object.delete` restent aux scripts.
+        if op == "design.import" && self.is_assembly {
+            return Some(IMPORT_IN_ASSEMBLY);
+        }
         matches!(op, "design.delete" | "core.object.delete" | "design.remove").then_some(DELETE)
     }
 

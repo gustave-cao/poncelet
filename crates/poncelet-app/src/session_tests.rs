@@ -1184,9 +1184,9 @@ fn sketch_mode_deletes_entities_not_the_sketch_and_finishes_from_the_keyboard() 
     assert_eq!(doc.undo_labels().len(), undo + 1, "{:?}", doc.undo_labels());
     let s = gustave_sketch_tools::sketch_of(doc, "Croquis").expect("sketch");
     assert!(s.entity(gustave_sketch::EntityId(line)).is_none());
-    // Échap sans rien en cours : « Terminer l'esquisse », retour à la vue 3D.
+    // Échap sans rien en cours : l'esquisse reste ouverte (lot H1, R-1502).
     press(&mut app, egui::Key::Escape);
-    assert!(!app.wb().in_sketch());
+    assert!(app.wb().in_sketch());
 }
 
 // ------------------------------------------------------------------ ergonomie (doc 17)
@@ -2322,3 +2322,8 @@ mod lotE {
 // Revue doc 19, lot G (raccourci du Congé ; fichier propre au lot).
 #[path = "session_tests_lotG.rs"]
 mod lot_g;
+
+// Revue doc 19, lot H1 (avant la 0.1 alpha : esquisse et environnement ; fichier propre au
+// lot).
+#[path = "session_tests_lotH1.rs"]
+mod lot_h1;

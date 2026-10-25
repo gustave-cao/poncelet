@@ -434,6 +434,12 @@ impl FeatureTree {
                         } else {
                             Msg::TreeHide.text()
                         };
+                        // Nom accessible « Masquer Plaque » : le lecteur d'écran sait
+                        // quel objet (revue doc 19, lot H1, ENV3-13).
+                        let name = format!("{tip} {}", row.name);
+                        b.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
+                        });
                         if b.on_hover_text(tip).clicked() {
                             ev.action = Some((row.id, TreeAction::ToggleHidden));
                         }
@@ -724,6 +730,8 @@ impl FeatureTree {
             } else {
                 Msg::TreeHide.text()
             };
+            let name = format!("{tip} {}", row.name);
+            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
             if b.on_hover_text(tip).clicked() {
                 ev.action = Some((row.id, TreeAction::ToggleHidden));
             }
@@ -812,6 +820,15 @@ impl FeatureTree {
         }
         if !resp.has_focus() && !resp.lost_focus() {
             resp.request_focus();
+            // Nom entier sélectionné à l'ouverture (F2, menu, double-clic) : la frappe le
+            // remplace (revue doc 19, lot H1, ENV3-14 : « Extrusion1Plaque »).
+            use egui::text::{CCursor, CCursorRange};
+            let mut state = egui::TextEdit::load_state(ui.ctx(), resp.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(buf.chars().count()),
+            )));
+            state.store(ui.ctx(), resp.id);
         }
         let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
         if escape {

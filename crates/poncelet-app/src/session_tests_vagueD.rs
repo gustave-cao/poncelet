@@ -503,14 +503,14 @@ fn mate_sides_read_as_text_and_name_the_missing_field() {
         app.frame(Vec::new());
         app.shell.wait_idle();
     }
-    let shown = app
-        .shell
-        .dialog()
-        .expect("dialog")
-        .preview_error()
-        .unwrap_or_default()
-        .to_string();
-    assert!(shown.contains(Msg::FieldSecondEntity.text()), "{shown}");
+    // Lot H1 (ENV3-9) : côté manquant dit en neutre (« À compléter : Seconde entité »),
+    // plus en erreur rouge.
+    assert!(app.shell.dialog().expect("dialog").preview_error().is_none());
+    let shown = super::vague_c::shown_texts(&mut app).join("\n");
+    assert!(
+        shown.contains(&Msg::FormIncomplete.fmt(&[&Msg::FieldSecondEntity.text()])),
+        "{shown}"
+    );
 }
 
 /// R-1150 : modifier seulement la distance d'une extrusion n'écrit pas les valeurs par

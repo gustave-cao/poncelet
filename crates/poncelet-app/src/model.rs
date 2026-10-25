@@ -1077,7 +1077,9 @@ pub fn dof_text(n: usize) -> String {
     }
 }
 
-/// Volume of an interference, rounded for people (« 61 mm³ », « 0,4 mm³ »).
+/// Volume of an interference, rounded for people (« 61 mm³ », « 0,4 mm³ »,
+/// « 17 750 mm³ » : milliers séparés par une espace fine insécable en français, revue
+/// doc 19, lot H1, ENV3-14).
 pub fn volume_text(v: f64) -> String {
     let t = if v >= 10.0 {
         format!("{v:.0}")
@@ -1086,7 +1088,23 @@ pub fn volume_text(v: f64) -> String {
     } else {
         format!("{v:.2}")
     };
-    format!("{} mm³", t.replace('.', ","))
+    let fr = gustave_widgets::i18n::lang() == gustave_widgets::i18n::Lang::Fr;
+    let (int, frac) = t
+        .split_once('.')
+        .map_or((t.as_str(), None), |(i, f)| (i, Some(f)));
+    let sep = if fr { '\u{202f}' } else { ',' };
+    let digits: Vec<char> = int.chars().collect();
+    let mut grouped = String::new();
+    for (k, c) in digits.iter().enumerate() {
+        if k > 0 && (digits.len() - k).is_multiple_of(3) && digits.len() > 4 {
+            grouped.push(sep);
+        }
+        grouped.push(*c);
+    }
+    match frac {
+        Some(f) => format!("{grouped}{}{f} mm³", if fr { ',' } else { '.' }),
+        None => format!("{grouped} mm³"),
+    }
 }
 
 impl AssemblyView {
