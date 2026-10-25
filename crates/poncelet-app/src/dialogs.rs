@@ -50,6 +50,14 @@ use poncelet_core::threads::{FAMILIES, Family, PairingVerdict, check::Severity};
 use serde_json::{Value as Json, json};
 use std::sync::OnceLock;
 
+// Revue doc 19, lot E : filetage sur plusieurs faces et à des points, filetage
+// personnalisé, bibliothèque et appariement (fichier propre au lot).
+#[path = "dialogs_lot_e.rs"]
+mod lot_e;
+#[cfg(test)]
+pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
+pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
+
 /// Operations with a dedicated form.
 pub const DEDICATED: &[&str] = &[
     "design.plane",
@@ -122,6 +130,8 @@ pub struct FormCx<'a> {
     /// Measurement of the face of the thread dialog (`Err`: why it is not a cylinder or
     /// a cone), when a face is chosen.
     pub thread_face: Option<Result<ThreadFace, String>>,
+    /// Measurements of the other faces of the thread dialog (`faces`, R-1203), in order.
+    pub thread_faces: Vec<(String, Result<ThreadFace, String>)>,
     /// Male / female features chosen in the pairing section of `design.check`.
     pub pair: &'a mut [String; 2],
     /// Requests to the shell (open another dialog…), sent at the next frame.
@@ -355,10 +365,14 @@ pub fn take_creations(
 pub(crate) fn expected_dimension(key: &str) -> Option<gustave_units::Dimension> {
     use gustave_units::Dimension;
     match key {
-        "angle" | "draft" | "flank_angle" => Some(Dimension::ANGLE),
+        "angle" | "draft" | "flank_angle" | "csink_angle" => Some(Dimension::ANGLE),
         "distance" | "radius" | "thickness" | "depth" | "plane_offset" | "x" | "y" | "z"
         | "spacing" | "spacing2" | "tolerance" | "length" | "pitch" | "chamfer" | "clearance"
         | "runout" | "start_offset" | "thread_depth" => Some(Dimension::LENGTH),
+        // Revue doc 19, lot E : cotes libres du perçage et du filetage personnalisé.
+        "diameter" | "cbore_diameter" | "cbore_depth" | "csink_diameter" | "hole_depth"
+        | "hole_diameter" | "major_diameter" | "major_min" | "major_max" | "pitch_min"
+        | "pitch_max" | "minor_min" | "minor_max" => Some(Dimension::LENGTH),
         _ => None,
     }
 }
@@ -1022,7 +1036,7 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
                 c |= expr(ui, doc, op, "tolerance", Msg::FieldTolerance, params);
             }
             "design.chamfer" => c |= body_combo(ui, "chamfer-target", doc, params),
-            "design.thread" => c |= starts_field(ui, params),
+            "design.thread" if !is_custom_thread(params) => c |= starts_field(ui, params),
             _ => {}
         }
         c | name_field(ui, params)
@@ -1841,10 +1855,24 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         // Cotes libres, vides par défaut (R-1201) : valeur, expression ou paramètre.
         changed |= expr(ui, doc, op, "diameter", Msg::FieldDiameter, params);
         if kind == "counterbore" {
-            changed |= expr(ui, doc, op, "cbore_diameter", Msg::FieldCboreDiameter, params);
+            changed |= expr(
+                ui,
+                doc,
+                op,
+                "cbore_diameter",
+                Msg::FieldCboreDiameter,
+                params,
+            );
             changed |= expr(ui, doc, op, "cbore_depth", Msg::FieldCboreDepth, params);
         } else if kind == "countersink" {
-            changed |= expr(ui, doc, op, "csink_diameter", Msg::FieldCsinkDiameter, params);
+            changed |= expr(
+                ui,
+                doc,
+                op,
+                "csink_diameter",
+                Msg::FieldCsinkDiameter,
+                params,
+            );
             changed |= expr(ui, doc, op, "csink_angle", Msg::FieldCsinkAngle, params);
         }
         hole_size_hint(ui, params, &kind);
@@ -1922,10 +1950,18 @@ fn hole_size_hint(ui: &mut Ui, params: &Json, kind: &str) {
     }
     if kind == "counterbore" {
         if empty("cbore_diameter") {
-            parts.push(format!("{} {}", Msg::FieldCboreDiameter.text(), mm(t.cbore_diameter)));
+            parts.push(format!(
+                "{} {}",
+                Msg::FieldCboreDiameter.text(),
+                mm(t.cbore_diameter)
+            ));
         }
         if empty("cbore_depth") {
-            parts.push(format!("{} {}", Msg::FieldCboreDepth.text(), mm(t.cbore_depth)));
+            parts.push(format!(
+                "{} {}",
+                Msg::FieldCboreDepth.text(),
+                mm(t.cbore_depth)
+            ));
         }
     }
     if kind == "countersink"
@@ -1974,7 +2010,11 @@ fn hole_suggestion(ui: &mut Ui, params: &mut Json, kind: &str) -> bool {
     let fit = suggestion_fit(params);
     let fits = [
         (poncelet_core::hole_std::Fit::Close, "close", Msg::FitClose),
-        (poncelet_core::hole_std::Fit::Normal, "normal", Msg::FitNormal),
+        (
+            poncelet_core::hole_std::Fit::Normal,
+            "normal",
+            Msg::FitNormal,
+        ),
         (poncelet_core::hole_std::Fit::Loose, "loose", Msg::FitLoose),
     ];
     let mut picked = None;
@@ -2193,51 +2233,7 @@ fn family_and_size_with(
     });
     let family = match chosen.filter(|f| *f != family) {
         Some(Family::Custom) => {
-            // Personnalisé : part de la taille choisie (ou du Ø mesuré).
-            let spec = poncelet_core::threads::parse_designation(&current)
-                .ok()
-                .map(|d| d.spec.clone());
-            let (major, pitch, tpi, angle, taper) = match &spec {
-                Some(s) => {
-                    let major = match s.taper {
-                        Some(t) if internal == Some(true) => t.gauge_major_mm,
-                        Some(t) => t.gauge_major_mm - t.gauge_length_mm * t.ratio,
-                        None => s.major_mm,
-                    };
-                    (
-                        major,
-                        s.pitch_mm,
-                        s.tpi,
-                        s.angle_deg(),
-                        s.taper
-                            .map(|t| poncelet_core::threads::custom::taper_text(t.ratio)),
-                    )
-                }
-                None => (face.map_or(10.0, |f| f.diameter_mm), 1.5, None, 60.0, None),
-            };
-            remove(params, key);
-            remove(params, "tolerance_class");
-            set(params, "standard", json!("custom"));
-            set(
-                params,
-                "major_diameter",
-                json!(format!("{} mm", fmt_mm(major))),
-            );
-            match tpi {
-                Some(n) => set(params, "tpi", json!(n)),
-                None => set(params, "pitch", json!(format!("{} mm", fmt_mm(pitch)))),
-            }
-            set(
-                params,
-                "flank_angle",
-                json!(format!("{} deg", fmt_mm(angle))),
-            );
-            if let Some(t) = taper {
-                set(params, "taper", json!(t));
-            }
-            if let Some(s) = &spec {
-                set(params, "base", json!(s.row_name()));
-            }
+            switch_to_custom(params, key, internal, face);
             return true;
         }
         Some(f) => {
@@ -2306,6 +2302,62 @@ fn family_and_size_with(
         pipe_thread_help(ui);
     }
     changed
+}
+
+/// Switches the thread parameters to a custom thread starting from the chosen size
+/// (or from the measured diameter): its diameter, pitch, angle and taper become free
+/// fields (doc 19 R-1003, R-1204).
+pub(crate) fn switch_to_custom(
+    params: &mut Json,
+    key: &str,
+    internal: Option<bool>,
+    face: Option<&ThreadFace>,
+) {
+    let current = text_of(params, key);
+    let spec = poncelet_core::threads::parse_designation(&current)
+        .ok()
+        .map(|d| d.spec.clone());
+    let (major, pitch, tpi, angle, taper) = match &spec {
+        Some(s) => {
+            let major = match s.taper {
+                Some(t) if internal == Some(true) => t.gauge_major_mm,
+                Some(t) => t.gauge_major_mm - t.gauge_length_mm * t.ratio,
+                None => s.major_mm,
+            };
+            (
+                major,
+                s.pitch_mm,
+                s.tpi,
+                s.angle_deg(),
+                s.taper
+                    .map(|t| poncelet_core::threads::custom::taper_text(t.ratio)),
+            )
+        }
+        None => (face.map_or(10.0, |f| f.diameter_mm), 1.5, None, 60.0, None),
+    };
+    remove(params, key);
+    remove(params, "tolerance_class");
+    set(params, "standard", json!("custom"));
+    set(
+        params,
+        "major_diameter",
+        json!(format!("{} mm", fmt_mm(major))),
+    );
+    match tpi {
+        Some(n) => set(params, "tpi", json!(n)),
+        None => set(params, "pitch", json!(format!("{} mm", fmt_mm(pitch)))),
+    }
+    set(
+        params,
+        "flank_angle",
+        json!(format!("{} deg", fmt_mm(angle))),
+    );
+    if let Some(t) = taper {
+        set(params, "taper", json!(t));
+    }
+    if let Some(s) = &spec {
+        set(params, "base", json!(s.row_name()));
+    }
 }
 
 /// Help note of the pipe threads (R, Rp, Rc, G, NPT), translated from
@@ -2785,7 +2837,7 @@ fn sizing_option(
 fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.thread";
-    let mut changed = element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
+    let mut changed = lot_e::selection(ui, params, cx);
     // Un filetage personnalisé n'a pas de classe de tolérance normalisée : une classe
     // restée de la taille précédente (écrite par sa liste) serait refusée par le cœur.
     if params.get("standard").and_then(Json::as_str) == Some("custom")
@@ -2823,21 +2875,29 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         }
         None => None,
     };
+    // Points seuls : un taraudage (R-1202).
+    let kind = face
+        .map(|f| f.internal)
+        .or_else(|| lot_e::points_only(params).then_some(true));
+    changed |= lot_e::mode_switch(ui, params, kind, face.as_ref());
     changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
     changed |= family_and_size_with(
         ui,
         params,
         "thread",
         "designation",
-        face.map(|f| f.internal),
+        kind,
         face.as_ref(),
         true,
     );
-    let internal = face.is_some_and(|f| f.internal);
+    let internal = kind.unwrap_or(false);
     let spec = dialog_spec(doc, params, internal);
     changed |= thread_dimensions(ui, doc, params, spec.as_ref(), internal);
+    changed |= lot_e::custom_extras(ui, doc, params);
     let spec = dialog_spec(doc, params, internal);
     changed |= sizing_option(ui, params, spec.as_ref(), face.as_ref());
+    changed |= lot_e::per_face_sizes(ui, params, cx, face.as_ref());
+    changed |= lot_e::points_section(ui, doc, params, spec.as_ref());
     let family = family_of_designation(&text_of(params, "designation"));
     if let Some(f) = family {
         let classes: Vec<&str> = f
@@ -2948,6 +3008,15 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         changed |= checkbox(ui, Msg::FieldCreateTaper, params, "create_taper", false);
     }
     changed |= checkbox(ui, Msg::FieldReverse, params, "reverse", false);
+    changed |= lot_e::pairing_section(
+        ui,
+        doc,
+        params,
+        cx.editing,
+        kind,
+        spec.as_ref(),
+        face.as_ref(),
+    );
     changed
 }
 
@@ -4112,6 +4181,18 @@ pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> b
         ("edge", PickedKind::Edge) => {
             set(params, "edge", json!(p.name));
             set(params, "body", json!(p.body));
+        }
+        ("faces", PickedKind::Face) if op == "design.thread" => {
+            lot_e::toggle_face(params, &p.name, &p.body);
+        }
+        (
+            "face" | "faces" | "points",
+            PickedKind::SketchPoint | PickedKind::Point | PickedKind::Vertex,
+        ) if op == "design.thread" => {
+            return lot_e::toggle_point(params, ev);
+        }
+        ("points", PickedKind::Face) if op == "design.thread" => {
+            return lot_e::toggle_point(params, ev);
         }
         ("face", PickedKind::Face) => {
             set(params, "face", json!(p.name));

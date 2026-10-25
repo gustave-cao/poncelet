@@ -1,0 +1,75 @@
+# Lot E, R-1202 : filetage depuis des points d'esquisse = perçage taraudé, une étape.
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Filetage"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "premier point d'esquisse"
+click = [722, 507]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "second point d'esquisse"
+click = [858, 587]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s3-1-deux-points.png"
+
+[[step]]
+dump = "out/s3-1-deux-points.txt"
+
+[[step]]
+click_label = "— rien —"
+role = "ComboBox"
+
+[[step]]
+dump = "out/s3-1b-liste.txt"
+
+[[step]]
+capture = "out/s3-1b-liste.png"
+
+[[step]]
+comment = "M2 : visible sans faire défiler la liste"
+click_label = "M2x0.4 ·"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s3-2-apercu.png"
+
+[[step]]
+dump = "out/s3-2-apercu.txt"
+
+[[step]]
+click_label = "Valider"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "out/s3-3-valide.png"
+
+[[step]]
+dump = "out/s3-3-valide.txt"
+
+[[step]]
+key = "Z"
+mods = ["ctrl"]
+
+[[step]]
+wait_idle = true
+
+[[step]]
+dump = "out/s3-4-annule.txt"

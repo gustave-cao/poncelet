@@ -318,6 +318,8 @@ pub struct PonceletWorkbench {
     thread_faces: (u64, HashMap<String, String>),
     /// Measured face of the thread dialog: (face, shape key) → measurement.
     thread_face: Option<((String, u64), Result<ThreadFace, String>)>,
+    /// Face measurements of the thread dialog: (face, shape key) → measurement.
+    face_memo: HashMap<(String, u64), Result<ThreadFace, String>>,
     /// Male / female choice of the pairing section of the check dialog.
     pair: [String; 2],
     /// Requests of the dedicated dialogs, sent at the next frame.
@@ -891,6 +893,7 @@ impl PonceletWorkbench {
             Some((op, Some(f))) if *op == d.op => matches!(
                 (op.as_str(), f.as_str()),
                 ("design.hole", "face" | "positions" | "points")
+                    | ("design.thread", "face" | "faces" | "points")
                     | ("design.plane" | "design.axis", "points")
                     | ("design.point", "xyz")
             ),
@@ -912,13 +915,14 @@ impl PonceletWorkbench {
             .and_then(|s| s.parse::<ObjectId>().ok())
             .and_then(|id| cx.host.doc().get(id))
             .map(|o| o.name.clone());
-        // Un perçage ne propose pas les points des profils déjà consommés (coins d'une
-        // extrusion…) : esquisses libres, sélectionnée ou déjà choisie seulement.
+        // Un perçage, ou un filetage à des points (R-1202), ne propose pas les points des
+        // profils déjà consommés (coins d'une extrusion…) : esquisses libres, sélectionnée
+        // ou déjà choisie seulement.
         let hole = wanted
             && self
                 .active_field
                 .as_ref()
-                .is_some_and(|(op, _)| op == "design.hole");
+                .is_some_and(|(op, _)| op == "design.hole" || op == "design.thread");
         let chosen: Option<String> = self.dialog_draft.as_ref().and_then(|(_, p)| {
             p.get("sketch")
                 .and_then(Json::as_str)
@@ -969,39 +973,72 @@ impl PonceletWorkbench {
             Some(Json::String(s)) => s.clone(),
             _ => crate::dialogs::single_listed_name(params, "face")?,
         };
+        let target = params.get("target").and_then(Json::as_str).unwrap_or("");
+        let (memo, r) = self.measure_named(&face, target, doc)?;
+        self.thread_face = Some((memo, r.clone()));
+        Some(r)
+    }
+
+    /// Measurements of the other faces of the thread dialog (`faces`, R-1203), in order.
+    fn measure_thread_faces(
+        &mut self,
+        params: &Json,
+        doc: &Document,
+    ) -> Vec<(String, Result<ThreadFace, String>)> {
+        let target = params
+            .get("target")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_string();
+        crate::dialogs::thread_extra_faces(params)
+            .into_iter()
+            .filter_map(|f| {
+                let (_, r) = self.measure_named(&f, &target, doc)?;
+                Some((f, r))
+            })
+            .collect()
+    }
+
+    /// Measures the face `face` (body `target` if given), memoised by face name and shape
+    /// key.
+    fn measure_named(
+        &mut self,
+        face: &str,
+        target: &str,
+        doc: &Document,
+    ) -> Option<((String, u64), Result<ThreadFace, String>)> {
         let (tip, key) = match self.editing.as_deref().and_then(|e| input_shape_of(doc, e)) {
             Some(input) => input,
             None => {
-                let target = params.get("target").and_then(Json::as_str).unwrap_or("");
                 let body = self
                     .bodies()
                     .iter()
                     .find(|b| {
-                        b.mesh.face_index(&face).is_some()
+                        b.mesh.face_index(face).is_some()
                             && (target.is_empty() || b.name == target || b.tip_name == target)
                     })
                     .or_else(|| {
                         self.bodies()
                             .iter()
-                            .find(|b| b.mesh.face_index(&face).is_some())
+                            .find(|b| b.mesh.face_index(face).is_some())
                     })?;
                 (body.tip, body.key)
             }
         };
-        let memo = (face.clone(), key);
-        if let Some((m, r)) = &self.thread_face
-            && *m == memo
-        {
-            return Some(r.clone());
+        let memo = (face.to_string(), key);
+        if let Some(r) = self.face_memo.get(&memo) {
+            return Some((memo, r.clone()));
         }
         let shape = poncelet_core::ShapeCache::global().get(tip, key)?;
-        let id = match poncelet_core::parse_topo_id(&face) {
-            Ok(id) => id,
-            Err(e) => return Some(Err(e)),
+        let r = match poncelet_core::parse_topo_id(face) {
+            Ok(id) => poncelet_core::analyse_face(&shape, &[id]).map(|g| ThreadFace::from_geom(&g)),
+            Err(e) => Err(e),
         };
-        let r = poncelet_core::analyse_face(&shape, &[id]).map(|g| ThreadFace::from_geom(&g));
-        self.thread_face = Some((memo, r.clone()));
-        Some(r)
+        if self.face_memo.len() > 256 {
+            self.face_memo.clear();
+        }
+        self.face_memo.insert(memo.clone(), r.clone());
+        Some((memo, r))
     }
 
     /// Selection label of a picked element: its name, and the role of a thread face.
@@ -1283,6 +1320,14 @@ impl PonceletWorkbench {
             self.active_field = Some((op.clone(), Some("points".into())));
         } else if op == "design.hole" && field == "face" {
             self.active_field = Some((op.clone(), Some("positions".into())));
+        }
+        // Filetage (R-1202, R-1203) : la liste qui a reçu le clic devient la liste active
+        // (une face va dans « Faces », un point dans « Points ») ; les clics suivants
+        // ajoutent ou retirent.
+        if op == "design.thread" && ev.picked.kind != PickedKind::Face && field != "points" {
+            self.active_field = Some((op.clone(), Some("points".into())));
+        } else if op == "design.thread" && field == "face" && d.editing.is_none() {
+            self.active_field = Some((op.clone(), Some("faces".into())));
         }
         // Première entité d'une liaison choisie : le clic suivant donne la seconde.
         if op == "design.mate" && field == "first" {
@@ -4524,11 +4569,36 @@ impl Workbench for PonceletWorkbench {
                 }
             }
             "design.thread" => {
-                if let Some(f) = self.picks.iter().find(|p| p.kind == PickedKind::Face) {
+                // Toutes les faces et tous les points sélectionnés (R-1202, R-1203).
+                let faces: Vec<&Picked> = self
+                    .picks
+                    .iter()
+                    .filter(|p| p.kind == PickedKind::Face)
+                    .collect();
+                if let Some(f) = faces.first() {
                     params["face"] = json!(f.name);
                     params["target"] = json!(f.body);
+                    if faces.len() > 1 {
+                        params["faces"] = json!(
+                            faces[1..]
+                                .iter()
+                                .map(|p| p.name.clone())
+                                .collect::<Vec<_>>()
+                        );
+                        if faces.iter().any(|p| p.body != f.body) {
+                            params["target"] = Json::Null;
+                        }
+                    }
                 } else if let Some(body) = selected.and_then(|o| body_of_feature(doc, o.id)) {
                     params["target"] = json!(body);
+                }
+                let points: Vec<Json> = self
+                    .picks
+                    .iter()
+                    .filter_map(crate::dialogs::thread_point_of_pick)
+                    .collect();
+                if !points.is_empty() {
+                    params["points"] = json!(points);
                 }
             }
             "design.shell" | "design.hole" | "design.pattern" | "design.mirror"
@@ -4629,10 +4699,13 @@ impl Workbench for PonceletWorkbench {
             ));
         }
         let datums = datum_views(doc);
-        let thread_face = if op == "design.thread" {
-            self.measure_thread_face(params, doc)
+        let (thread_face, thread_faces) = if op == "design.thread" {
+            (
+                self.measure_thread_face(params, doc),
+                self.measure_thread_faces(params, doc),
+            )
         } else {
-            None
+            (None, Vec::new())
         };
         let mut active = self.active_field.as_ref().and_then(|a| a.1.clone());
         let mut pair = std::mem::take(&mut self.pair);
@@ -4643,6 +4716,7 @@ impl Workbench for PonceletWorkbench {
             picks: &self.picks,
             active: &mut active,
             thread_face,
+            thread_faces,
             pair: &mut pair,
             requests: &mut pending,
             dir: self.doc_dir.as_deref(),
