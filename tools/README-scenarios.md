@@ -59,7 +59,7 @@ capture), origine en haut à gauche de la fenêtre.
 | Option | Valeurs |
 |---|---|
 | `button` | `"left"` (défaut), `"right"`, `"middle"` (clics et glisser) |
-| `mods` | liste parmi `"ctrl"`, `"shift"`, `"alt"` ; tenus pendant toute l'étape (`click` avec `mods = ["shift"]` : Maj+clic ; `key = "Z"` avec `mods = ["ctrl"]` : Ctrl+Z) |
+| `mods` | liste parmi `"ctrl"`, `"shift"`, `"alt"` ; tenus pendant toute l'étape (`click` avec `mods = ["shift"]` : Maj+clic ; `key = "Z"` avec `mods = ["ctrl"]` : Ctrl+Z). Toujours au niveau de l'étape, jamais dans la table `drag` : `drag = { … }` puis `mods = ["shift"]` sur la même étape |
 | `nth` | rang de la correspondance pour `*_label` (0 par défaut) |
 | `role` | restreint `*_label` à un rôle AccessKit (`"Button"`, `"TextInput"`, `"CheckBox"`, `"ComboBox"`, `"Label"`…) |
 | `timeout` | délai maximal de `wait_idle`, en secondes |
@@ -152,8 +152,12 @@ champ), `checked=` (bouton enfoncé, case cochée, section dépliée), `DISABLED
 - Le pilote ne voit que ce qu'egui expose à l'accessibilité : un widget dessiné à la main
   sans information d'accessibilité n'a pas de nom (il n'apparaît pas dans le vidage). Les
   boutons, éléments de menu, sections repliables et boutons de la barre d'outils de
-  `gustave-widgets` en ont ; certains éléments (frise de l'historique, lignes de l'arbre)
-  ont le rôle `Unknown`.
+  `gustave-widgets` en ont. Les lignes de l'arbre ont le rôle `TreeItem` et le nom de
+  l'objet (`checked=true` : ligne sélectionnée) ; les points de la frise de l'historique
+  sont des boutons « Historique : <étape> » (`click_label = "Profil"` atteint l'arbre, pas
+  la frise). Le champ de l'éditeur de cote s'appelle « Valeur de la cote ».
+- Le vidage écrit `workbench.failing_edge: …` quand un congé ou un chanfrein est refusé :
+  c'est l'arête tracée en rouge dans la vue.
 - L'arbre d'accessibilité et l'état sont ceux de l'image précédente : après une action qui
   ouvre une fenêtre animée, laisser passer quelques images (`wait_frames`) avant de
   chercher ses widgets.

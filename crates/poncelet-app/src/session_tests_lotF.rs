@@ -549,3 +549,32 @@ fn a_revolution_axis_on_a_sketch_line_reads_in_words() {
     assert_eq!(t, "Ligne de l'esquisse");
     assert_eq!(rows[0].label, "Axe");
 }
+
+/// Pilote P-13 : `Num0`…`Num9` sont acceptées, comme l'annonce README-scenarios.md.
+#[test]
+fn scenario_numeric_keys_accept_their_documented_names() {
+    use crate::script::parse_key;
+    use egui::Key;
+    for (name, k) in [("Num0", Key::Num0), ("num7", Key::Num7), ("5", Key::Num5)] {
+        assert_eq!(parse_key(name), Ok(k), "{name}");
+    }
+    assert!(parse_key("Num12").is_err());
+}
+
+/// Pilote P-16 (en partie) : le vidage nomme l'arête en cause d'un congé refusé.
+#[test]
+fn the_dump_names_the_failing_edge() {
+    let (app, _) = refused_fillet_dialog();
+    let edge = app
+        .wb()
+        .failing_edge()
+        .map(String::from)
+        .expect("failing edge");
+    let state = app.wb().script_state();
+    assert!(
+        state
+            .iter()
+            .any(|l| *l == format!("workbench.failing_edge: {edge}")),
+        "{state:?}"
+    );
+}

@@ -1199,6 +1199,8 @@ impl SketchEditor {
                             .invalid(ed.error.is_some())
                             .create_parameter(Msg::SkDimParamBase.text())
                             .show(ui);
+                        // Nom accessible : le libellé, pas la valeur (pilote P-17).
+                        let _ = r.response.clone().accessible_name(Msg::SkDimValue.text());
                         if std::mem::take(&mut ed.focus) {
                             r.response.request_focus();
                             // Valeur préremplie sélectionnée : la frappe la remplace (R-112).

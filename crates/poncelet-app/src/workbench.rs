@@ -653,6 +653,11 @@ impl PonceletWorkbench {
         if self.move_mode {
             out.push("workbench.move_mode: true".into());
         }
+        // Arête en cause d'un congé ou d'un chanfrein refusé, tracée en rouge (R-1145,
+        // pilote P-16).
+        if let Some(e) = &self.failing_edge {
+            out.push(format!("workbench.failing_edge: {e}"));
+        }
         if self.mode == Mode::Sketch {
             out.extend(self.sketch.script_state());
         }

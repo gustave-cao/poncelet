@@ -212,7 +212,7 @@ fn parse_mods(names: Option<&[String]>) -> Result<Modifiers, String> {
     Ok(m)
 }
 
-fn parse_key(name: &str) -> Result<Key, String> {
+pub(crate) fn parse_key(name: &str) -> Result<Key, String> {
     let n = name.trim();
     let alias = match n.to_ascii_lowercase().as_str() {
         "esc" | "escape" | "echap" | "échap" => Some(Key::Escape),
@@ -225,6 +225,14 @@ fn parse_key(name: &str) -> Result<Key, String> {
     };
     if let Some(k) = alias {
         return Ok(k);
+    }
+    // Pavé numérique : `Num0`…`Num9` comme annoncé dans README-scenarios.md (P-13).
+    if let Some(d) = n
+        .strip_prefix("Num")
+        .or_else(|| n.strip_prefix("num"))
+        .filter(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()))
+    {
+        return Key::from_name(d).ok_or_else(|| format!("unknown key `{n}`"));
     }
     Key::from_name(n)
         .or_else(|| Key::from_name(&n.to_ascii_uppercase()))
