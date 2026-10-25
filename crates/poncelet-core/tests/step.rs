@@ -107,8 +107,8 @@ fn export_step_then_import_it_back() {
     plate(&mut s);
     let volume = num(&s, "Plate", "volume");
     for (file, format, schema, faceted) in [
-        ("p.step", None, "AUTOMOTIVE_DESIGN", false),
-        ("p.stp", Some("step-ap242"), "AP242_MANAGED", true),
+        ("Plate.step", None, "AUTOMOTIVE_DESIGN", false),
+        ("Plate.stp", Some("step-ap242"), "AP242_MANAGED", true),
     ] {
         let path = dir.path().join(file);
         let mut p = json!({"path": path, "faceted": faceted});
@@ -172,7 +172,7 @@ fn dry_runs_write_nothing_and_add_nothing() {
     assert!(r.result["bytes"].as_u64().expect("bytes") > 1000);
     assert!(!path.exists(), "a dry run must not write the file");
 
-    let src = dir.path().join("cyl.stp");
+    let src = dir.path().join("roller.stp");
     std::fs::write(&src, CYLINDER).expect("write fixture");
     let mut t = session();
     let before = t.doc.objects().count();
@@ -189,7 +189,7 @@ fn dry_runs_write_nothing_and_add_nothing() {
 #[test]
 fn imported_cylinder_is_a_body_that_features_can_cut() {
     let dir = tempfile::tempdir().expect("tmp");
-    let src = dir.path().join("cyl.stp");
+    let src = dir.path().join("roller.stp");
     std::fs::write(&src, CYLINDER).expect("write fixture");
     let mut s = session();
     let r = run(
@@ -274,7 +274,7 @@ fn import_errors_are_explicit() {
 #[test]
 fn imported_bodies_survive_save_and_load() {
     let dir = tempfile::tempdir().expect("tmp");
-    let src = dir.path().join("cyl.stp");
+    let src = dir.path().join("roller.stp");
     std::fs::write(&src, CYLINDER).expect("write fixture");
     let mut s = session();
     run(&mut s, "design.import", json!({"path": src}));

@@ -1103,6 +1103,22 @@ fn cascade_removal(
 
 /// Deletes in the given mode as one undo step.
 fn remove(s: &mut Session, rm: &Removal, mode: RemoveMode) -> Result<RemoveReport, OpError> {
+    // Recalcul différé pendant l'édition d'une esquisse (R-115) : la suppression (et son
+    // essai à blanc) recalcule quand même toute la suite, sinon une fonction aval cassée
+    // par la suppression n'est vue qu'à « Terminer l'esquisse » et l'impact annonce
+    // « 0 à réparer » (revue doc 19, lot H1, R-1503). Le report reprend ensuite.
+    let deferred = s.doc.deferred_root();
+    s.doc.defer_dependants(None);
+    let out = remove_undeferred(s, rm, mode);
+    s.doc.defer_dependants(deferred);
+    out
+}
+
+fn remove_undeferred(
+    s: &mut Session,
+    rm: &Removal,
+    mode: RemoveMode,
+) -> Result<RemoveReport, OpError> {
     let (rm, why) = match mode {
         RemoveMode::Rebuild => (rm.clone(), HashMap::new()),
         RemoveMode::Cascade => cascade_removal(s, rm)?,

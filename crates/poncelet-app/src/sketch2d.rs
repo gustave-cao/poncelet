@@ -11,8 +11,8 @@
 //!
 //! Exigences couvertes (doc 17) :
 //! - E-13 : chaque forme est créée dès qu'elle est complète (une étape d'annulation) ;
-//!   « Terminer l'esquisse » (bouton, Entrée, ou Échap quand rien n'est en cours) ramène à
-//!   la vue 3D ([`SketchEditor::take_finish_request`]) ;
+//!   « Terminer l'esquisse » (bouton, Ctrl+Entrée) ramène à la vue 3D ; Entrée et Échap
+//!   sans rien en cours ne quittent pas l'esquisse (revue doc 19, lot H1, R-1502) ;
 //! - E-11 : champs de saisie dynamique près du curseur (longueur et angle d'une ligne,
 //!   largeur et hauteur d'un rectangle, diamètre d'un cercle, rayon puis ouverture d'un
 //!   arc) ; Tab passe au champ suivant, Entrée valide, une valeur tapée verrouille la forme
@@ -280,8 +280,8 @@ pub struct SketchEditor {
     boxing: Option<Point2>,
     /// A dimension text is being dragged: the dimension and the cursor (world).
     dim_drag: Option<(DimHit, Option<Point2>)>,
-    /// "Finish sketch" was asked (Enter / Esc with nothing in progress).
-    finish: bool,
+    /// The "how to leave the sketch" toast was shown in this sketch session (R-1502).
+    finish_hinted: bool,
     /// Deletion of entities of a sketch used by features, confirmed by the impact
     /// dialog of the workbench (E-50).
     remove_request: Option<crate::remove_dialog::RemoveTarget>,
@@ -312,6 +312,9 @@ pub struct SketchEditor {
     hide_coincident: bool,
     /// The constraint menu of the selection is open (tool-bar « Contrainte », R-106).
     constrain_menu: bool,
+    /// Document revision when the constraint menu opened: any later change (a constraint
+    /// applied from the selection bar, an undo) closes it (revue doc 19, lot H1, ESQ3-14).
+    constrain_menu_rev: u64,
     /// « Contrainte » was asked from the tool bar (opens the menu, or explains).
     constrain_request: bool,
     /// Rows of the constraint menu for `(revision, sketch, entities)`: kind, label and why
@@ -764,10 +767,12 @@ impl SketchEditor {
         }
     }
 
-    /// `true` once after "finish sketch" was asked from the keyboard (Enter, or Esc with
-    /// nothing in progress): the workbench goes back to the 3D view.
-    pub fn take_finish_request(&mut self) -> bool {
-        std::mem::take(&mut self.finish)
+    /// Enter or Esc with nothing in progress (revue doc 19, lot H1, R-1502): the sketch
+    /// stays open; once per sketch session, a toast tells how to leave it.
+    fn finish_hint(&mut self, cx: &mut ViewportContext<'_>) {
+        if !std::mem::replace(&mut self.finish_hinted, true) {
+            cx.toasts.push(ToastKind::Info, Msg::SkFinishHint.text());
+        }
     }
 
     /// Deletion waiting for the impact dialog of the workbench (entities of a sketch that
@@ -840,7 +845,7 @@ impl SketchEditor {
         self.sel_dims.clear();
         self.boxing = None;
         self.dim_drag = None;
-        self.finish = false;
+        self.finish_hinted = false;
         self.current = None;
         self.was_dim_mode = false;
         self.last_pick = None;
@@ -1099,6 +1104,22 @@ impl SketchEditor {
         };
         let text = ed.text.trim().to_string();
         let unchanged = text == ed.initial.trim();
+        // Cote d'une seule entité (longueur, rayon, diamètre, longueur d'arc) : 0 la réduit
+        // à un point ; refusée comme une valeur négative (revue doc 19, lot H1, ESQ3-4).
+        // Une distance entre deux entités peut rester nulle.
+        if let EditTarget::New(p) = &ed.target
+            && p.entities.len() == 1
+            && !(driven || ed.reference)
+            && !text.is_empty()
+            && !unchanged
+            && let Err(msg) = eval_typed(cx.host.doc(), &text, ed.angular)
+        {
+            if let Some(ed) = &mut self.editor {
+                ed.error = Some(msg);
+                ed.focus = true;
+            }
+            return;
+        }
         let (op, params) = match &ed.target {
             EditTarget::New(p) => {
                 // Case « cote de référence » cochée : cote mesurée (revue doc 19, R-116).
@@ -1807,7 +1828,11 @@ impl SketchEditor {
         {
             let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or_default();
             self.dim_menu = Some((d, at));
-        // Échap en cascade : valeur en cours, forme en cours, outil, sélection, esquisse.
+        // Échap en cascade : valeur en cours, cote ou forme en cours, outil, sélection.
+        // Il ne quitte jamais l'esquisse (revue doc 19, lot H1, R-1502) : seul « Terminer
+        // l'esquisse » (bouton, Ctrl+Entrée) en sort, comme dans les modeleurs courants.
+        // L'outil part avant la sélection : celle faite avant l'outil (arbre, clic) reste
+        // pour Suppr ou une contrainte.
         } else if esc || r.secondary_clicked {
             if self.editor.take().is_some() {
                 self.sketcher.clear_preview();
@@ -1834,11 +1859,12 @@ impl SketchEditor {
             } else if esc && (!self.sel.is_empty() || !self.sel_dims.is_empty()) {
                 self.clear_selection(cx, &base);
             } else if esc {
-                self.finish = true;
+                self.finish_hint(cx);
             }
             self.scripted_cursor = None;
         }
-        // Entrée hors saisie : termine la polyligne en cours, sinon l'esquisse.
+        // Entrée hors saisie : termine la polyligne en cours ; sinon rien (R-1502 : une
+        // Entrée de trop après une cote ne quitte plus l'esquisse), avec un rappel.
         if enter && self.editor.is_none() {
             match self.sketcher.tool_state() {
                 Some(t) if !t.is_idle() => {
@@ -1847,7 +1873,7 @@ impl SketchEditor {
                     }
                 }
                 _ if self.sketcher.is_dragging() || !self.dim_tool.picks().is_empty() => {}
-                _ => self.finish = true,
+                _ => self.finish_hint(cx),
             }
         }
         if delete && self.editor.is_none() && self.sketcher.tool().is_none() && !dim_mode {
@@ -2079,6 +2105,7 @@ impl SketchEditor {
                 .is_some_and(|(_, ents, _)| !ents.is_empty());
             if has_entities {
                 self.constrain_menu = true;
+                self.constrain_menu_rev = cx.revision;
             } else {
                 cx.toasts.push(
                     ToastKind::Info,
@@ -2858,6 +2885,12 @@ impl SketchEditor {
         if !self.constrain_menu {
             return;
         }
+        // Menu resté ouvert après une contrainte posée par la barre de sélection : il
+        // masquait les clics suivants (ESQ3-14).
+        if cx.revision != self.constrain_menu_rev {
+            self.constrain_menu = false;
+            return;
+        }
         let sel = self
             .selection_in(scenes)
             .filter(|(_, ents, _)| !ents.is_empty());
@@ -3129,6 +3162,10 @@ mod tests {
     mod vague_b {
         include!("sketch2d_vagueB_tests.rs");
     }
+    // Tests de la revue doc 19, lot H1 (fichier propre au lot).
+    mod lot_h1 {
+        include!("sketch2d_lotH1_tests.rs");
+    }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {
         s.constraints()
@@ -3337,7 +3374,6 @@ mod tests {
         // The tool stays active, the fields are reset for the next rectangle.
         assert_eq!(h.tool, Some("rectangle"));
         assert!(h.wb.sketcher.typed().is_empty());
-        assert!(!h.wb.finish);
     }
 
     #[test]
@@ -3421,11 +3457,17 @@ mod tests {
             json!({"name": "Longueur", "value": "45 mm"}),
         );
         assert!((line_len(&h.sketch_named("S"), line) - 45.0).abs() < 1e-6);
-        // Esc leaves the tool, Esc again finishes the sketch.
+        // Esc leaves the tool; Esc again keeps the sketch open and says how to leave it
+        // (R-1502).
         h.key(Key::Escape);
         assert_eq!(h.tool, None);
         h.key(Key::Escape);
-        assert!(h.wb.take_finish_request());
+        assert!(
+            h.toasts
+                .items()
+                .iter()
+                .any(|t| t.text == Msg::SkFinishHint.text())
+        );
     }
 
     #[test]
@@ -3502,16 +3544,25 @@ mod tests {
     }
 
     #[test]
-    fn enter_with_nothing_in_progress_finishes_the_sketch() {
+    fn enter_with_nothing_in_progress_keeps_the_sketch_and_hints_once() {
         let mut h = Harness::new(Some("line"));
         h.frame(Vec::new());
         h.click(h.screen(0.0, 0.0), PointerButton::Primary);
         // A polyline in progress: Enter ends it, the sketch stays open.
         h.key(Key::Enter);
-        assert!(!h.wb.take_finish_request());
         assert!(h.wb.sketcher.tool_state().is_some_and(|t| t.is_idle()));
+        let hint = |h: &Harness| {
+            h.toasts
+                .items()
+                .iter()
+                .filter(|t| t.text == Msg::SkFinishHint.text())
+                .count()
+        };
+        assert_eq!(hint(&h), 0);
+        // Nothing in progress: Enter tells how to leave (once), it does not leave (R-1502).
         h.key(Key::Enter);
-        assert!(h.wb.take_finish_request());
+        h.key(Key::Enter);
+        assert_eq!(hint(&h), 1);
     }
 
     #[test]

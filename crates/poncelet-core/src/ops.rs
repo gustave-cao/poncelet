@@ -10,7 +10,9 @@ use crate::material::{
 };
 use crate::profile::{ProfileSummary, SketchPlane, diagnose};
 use gustave_api::{Created, OpError, Registry, Risk, Session, TypedOp};
-use gustave_document::{DocError, Document, EvalContext, Object, ObjectId, ObjectState, Value};
+use gustave_document::{
+    DocError, Document, EvalContext, Fault, Object, ObjectId, ObjectState, Value,
+};
 use gustave_math::Point2;
 use gustave_sketch::{CircularId, Constraint, PointId, Sketch};
 use gustave_units::{Dimension, Quantity};
@@ -1786,6 +1788,19 @@ pub fn register_design_ops(r: &mut Registry) {
             ),
         ],
         |s, p: ImportParams| {
+            // Dans un assemblage, un import serait une fonction hors composants, ignorée
+            // par les interférences : on insère le fichier comme composant (revue doc 19,
+            // lot H1, R-1506).
+            if !crate::assembly::occurrences(&s.doc).is_empty() {
+                return Err(OpError::Failed(
+                    Fault::new(
+                        crate::codes::IMPORT_IN_ASSEMBLY,
+                        "the document is an assembly: insert the file as a component with \
+                         design.occurrence.insert (STEP and mesh files are accepted)",
+                    )
+                    .with("path", p.path.as_str()),
+                ));
+            }
             let format = match &p.format {
                 Some(f) => f.trim().to_ascii_lowercase(),
                 None => std::path::Path::new(&p.path)
@@ -1800,49 +1815,98 @@ pub fn register_design_ops(r: &mut Registry) {
                 "3mf" => "3mf",
                 "glb" | "gltf" => "gltf",
                 _ => {
-                    return Err(fail(format!(
-                        "unknown import format `{format}` (expected .step/.stp, .stl, .obj, \
-                         .3mf, .glb or .gltf)"
-                    )));
+                    return Err(OpError::Failed(
+                        Fault::new(
+                            crate::codes::IMPORT_UNKNOWN_FORMAT,
+                            format!(
+                                "unknown import format `{format}` (expected .step/.stp, .stl, \
+                                 .obj, .3mf, .glb or .gltf)"
+                            ),
+                        )
+                        .with("path", p.path.as_str())
+                        .with("format", format.as_str()),
+                    ));
                 }
+            };
+            // Erreurs de lecture codées (ADR-0021 ; revue doc 19, lot H1, R-1505) :
+            // l'interface dit « fichier STL illisible » au lieu d'un message générique.
+            let unreadable = |reason: &str, detail: String| {
+                OpError::Failed(
+                    Fault::new(
+                        crate::codes::IMPORT_UNREADABLE,
+                        format!("{}: {detail}", p.path),
+                    )
+                    .with("path", p.path.as_str())
+                    .with("format", format)
+                    .with("reason", reason)
+                    .with("detail", detail),
+                )
             };
             check_material(&p.material)?;
             let tolerance = p.tolerance.unwrap_or(0.01);
             if !(tolerance.is_finite() && tolerance > 0.0) {
                 return Err(fail("`tolerance` must be a positive length in mm"));
             }
-            let bytes = std::fs::read(&p.path).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            let bytes = std::fs::read(&p.path).map_err(|e| {
+                let reason = if e.kind() == std::io::ErrorKind::NotFound {
+                    "missing"
+                } else {
+                    "read"
+                };
+                unreadable(reason, e.to_string())
+            })?;
             let read = if format == "step" {
                 if p.unit.is_some() {
                     return Err(fail("`unit` is only for STL and OBJ files (STEP carries its unit)"));
                 }
-                read_step_solids(&bytes, tolerance).map_err(|e| fail(format!("{}: {e}", p.path)))?
+                read_step_solids(&bytes, tolerance)
+                    .map_err(|e| unreadable("invalid", e.to_string()))?
             } else {
                 read_mesh_solids(&p.path, &bytes, format, p.unit.as_deref())
-                    .map_err(|e| fail(format!("{}: {e}", p.path)))?
+                    .map_err(|e| unreadable("invalid", e.to_string()))?
+            };
+            let no_solid = |reasons: Vec<String>| {
+                OpError::Failed(
+                    Fault::new(
+                        crate::codes::IMPORT_NO_SOLID,
+                        format!(
+                            "{}: no closed solid could be imported ({})",
+                            p.path,
+                            reasons.join("; ")
+                        ),
+                    )
+                    .with("path", p.path.as_str())
+                    .with("format", format)
+                    .with("skipped", reasons),
+                )
             };
             let mut skipped = read.skipped;
             let mut objects = Vec::new();
             let mut bodies_out = Vec::new();
             let mut taken: Vec<String> = Vec::new();
             if read.solids.is_empty() {
-                return Err(fail(format!(
-                    "{}: no closed solid could be imported ({})",
-                    p.path,
+                return Err(no_solid(
                     skipped
                         .iter()
                         .chain(read.issues.iter())
                         .take(5)
                         .cloned()
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                )));
+                        .collect(),
+                ));
             }
             let several = read.solids.len() + skipped.len() > 1;
+            // Un seul solide sans nom donné : nom du fichier, quel que soit le format
+            // (revue doc 19, lot H1, R-1501 : un STEP prenait le nom de son produit,
+            // « Extrusion12 ») ; plusieurs solides : noms de leurs produits.
+            let stem = std::path::Path::new(&p.path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
             for sol in read.solids {
                 let wanted = match (&p.name, several) {
                     (Some(n), false) => n.clone(),
                     (Some(n), true) => format!("{n}1"),
+                    (None, false) if !stem.trim().is_empty() => stem.clone(),
                     (None, _) => sol.name.clone(),
                 };
                 if let Some(n) = &p.name
@@ -1894,11 +1958,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 objects.push(o);
             }
             if objects.is_empty() {
-                return Err(fail(format!(
-                    "{}: no closed solid could be imported ({})",
-                    p.path,
-                    skipped.iter().take(5).cloned().collect::<Vec<_>>().join("; ")
-                )));
+                return Err(no_solid(skipped.iter().take(5).cloned().collect()));
             }
             let rep = ReadSummary {
                 schemas: read.schemas,

@@ -3561,7 +3561,9 @@ pub fn mate_pick_refusal(field: &str, ev: &PickEvent, params: &Json) -> Option<S
     }
 }
 
-/// Part files (`.gustave`, `.gustaveproj`) of a folder, sorted.
+/// Part files (`.gustave`, `.gustaveproj`) of a folder that can be inserted, sorted:
+/// readable Gustave documents that are not assemblies (revue doc 19, lot H1, R-1505:
+/// the list offered `asm.gustave` and a fake `.gustave`, refused afterwards).
 pub fn part_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
         .map(|it| {
@@ -3571,6 +3573,7 @@ pub fn part_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
                     p.extension()
                         .is_some_and(|e| e == "gustave" || e == "gustaveproj")
                 })
+                .filter(|p| is_insertable_part(p))
                 .collect()
         })
         .unwrap_or_default();
@@ -3578,8 +3581,49 @@ pub fn part_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-/// Extensions of the part files the insertion dialog offers.
-const PART_EXTENSIONS: &[&str] = &["gustave", "gustaveproj"];
+/// `true` for a readable Gustave document that is not an assembly. The answer is kept
+/// per file and modification time: the insertion dialog lists the folder at each frame.
+pub fn is_insertable_part(path: &std::path::Path) -> bool {
+    type Cache =
+        std::collections::HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, bool)>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(c) = cache.lock()
+        && let Some((t, ok)) = c.get(path)
+        && *t == modified
+    {
+        return *ok;
+    }
+    // Lecture d'en-tête d'abord (rapide), puis le document : un assemblage n'est pas une
+    // pièce insérable (sous-assemblages non pris en charge).
+    let ok = gustave_shell::host::is_document(path)
+        && poncelet_core::assembly::load_part_document(path)
+            .is_ok_and(|d| poncelet_core::assembly::occurrences(&d).is_empty());
+    if let Ok(mut c) = cache.lock() {
+        c.insert(path.to_path_buf(), (modified, ok));
+    }
+    ok
+}
+
+/// Extensions of the part files the insertion dialog offers: Gustave parts and the
+/// exchange files inserted as components (revue doc 19, lot H1, R-1506).
+const PART_EXTENSIONS: &[&str] = &[
+    "gustave",
+    "gustaveproj",
+    "step",
+    "stp",
+    "stl",
+    "obj",
+    "3mf",
+    "glb",
+    "gltf",
+];
+
+/// Files the insertion browser accepts: a Gustave document or an exchange file.
+fn insertable_file(path: &std::path::Path) -> bool {
+    gustave_shell::host::is_document(path) || poncelet_core::assembly::is_exchange_file(path)
+}
 
 fn insert_browse_id() -> egui::Id {
     egui::Id::unique("poncelet.insert.browse")
@@ -3635,7 +3679,7 @@ fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
                 PART_EXTENSIONS,
                 &label,
             )
-            .with_check(gustave_shell::host::is_document);
+            .with_check(insertable_file);
             ui.ctx().data_mut(|d| d.insert_temp(insert_browse_id(), fd));
         }
     });

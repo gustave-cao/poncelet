@@ -312,7 +312,7 @@ nommant la dépendance).
 | `design.material.set` | write | Matériau ou densité d'un corps |
 | `design.plate` | write | Paramètres + esquisse rectangulaire entièrement contrainte + 4 trous + extrusion, en un appel |
 | `design.export` | write | STL binaire/ASCII, OBJ, GLB, 3MF, STEP (`.step`/`.stp` AP214, `step-ap242`, option `faceted`) — un corps ou tous ; rien n'est écrit en aperçu à blanc |
-| `design.import` | write | STEP → un corps `design.import` par solide placé (unités converties, occurrences d'assemblage, surfaces courbes maillées à `tolerance`), entités non prises en charge et solides non fermés signalés ; STL / OBJ / 3MF / glTF (`.glb`, `.gltf`) → un corps par fichier STL, objet OBJ, élément 3MF ou instance glTF (unités 3MF / glTF converties, `unit` pour STL / OBJ, triangles coplanaires regroupés en faces planes, maillage non fermé refusé avec la raison) |
+| `design.import` | write | STEP → un corps `design.import` par solide placé (unités converties, occurrences d'assemblage, surfaces courbes maillées à `tolerance`), entités non prises en charge et solides non fermés signalés ; STL / OBJ / 3MF / glTF (`.glb`, `.gltf`) → un corps par fichier STL, objet OBJ, élément 3MF ou instance glTF (unités 3MF / glTF converties, `unit` pour STL / OBJ, triangles coplanaires regroupés en faces planes, maillage non fermé refusé avec la raison) ; refusé dans un assemblage (`import.in_assembly` : insérer le fichier comme composant) ; fichier illisible : `import.unknown_format`, `import.unreadable`, `import.no_solid` |
 | `design.fillet` | write | Congé de rayon constant sur des arêtes nommées ou toutes les arêtes de faces (chaînes tangentes, coins sphériques) ; refusé sans rien créer si le congé échoue |
 | `design.chamfer` | write | Chanfrein exact (distances égales, ou distance + angle depuis une face) ; refusé sans rien créer s'il échoue |
 | `design.edge.list` | read | Arêtes avec nom persistant, longueur, milieu, direction, convexité (filtre par face) |
@@ -323,7 +323,7 @@ nommant la dépendance).
 | `design.mass_properties` | read | Volume, aire, masse, centre de gravité, inerties, boîte englobante (surcharge de matériau/densité possible) |
 | `design.check` | read | Fermé / 2-variété / orienté par corps + objets en erreur + contrôles des filetages (fonctions actives) + problèmes de l'assemblage |
 | `design.visibility.set` | write | Masquer ou réafficher des corps, de la géométrie de construction, des esquisses ou des occurrences (`objects`, `hidden`) : propriété `hidden` enregistrée, une étape d'annulation, rien si l'état est déjà celui demandé |
-| `design.occurrence.insert` | write | Insérer une pièce `.gustave` / `.gustaveproj` (ou une nouvelle occurrence d'un composant) : `path` ou `component`, `name`, `fixed`, `placement`, `translate`, `rotate` |
+| `design.occurrence.insert` | write | Insérer une pièce `.gustave` / `.gustaveproj`, ou un fichier STEP / STL / OBJ / 3MF / glTF importé en mémoire comme pièce (revue doc 19, R-1506), ou une nouvelle occurrence d'un composant : `path` ou `component`, `name`, `fixed`, `placement`, `translate`, `rotate` |
 | `design.mate` | write | Créer une liaison (`mate`, `first` / `second` = `{occurrence, face}` ou `{occurrence, datum}`, `offset`, `flip`) et résoudre ; refusée sans rien créer si elle contredit les autres |
 | `design.mate.set` | write | Changer `offset` / `flip` d'une liaison et résoudre |
 | `design.occurrence.move` | write | Nouveau placement, translation ou rotation d'une occurrence, puis résolution des liaisons |
@@ -682,8 +682,10 @@ impact — `hide` exécute `design.visibility.set`, donc modifie le document).
   maillés par le fil de calcul depuis la copie figée) ; un clic sur une face donne
   l'occurrence et le nom persistant de la face. Un bandeau résume l'état de l'assemblage
   (contraint, ddl, problèmes, interférences).
-- **Insérer une pièce** (barre d'outils) : chemin de la pièce et liste des pièces du
-  dossier du document ; aperçu fantôme avant validation.
+- **Insérer une pièce** (barre d'outils) : chemin de la pièce (Gustave ou fichier
+  d'échange STEP, STL, OBJ, 3MF, glTF) et liste des pièces insérables du dossier du document
+  (ni assemblage ni fichier illisible) ; aperçu fantôme avant validation. « Importer » dans
+  un assemblage ouvre ce dialogue (R-1506).
 - **Liaison** : type, puis deux clics sur des faces d'occurrences dans la vue (le premier
   clic remplit la première entité, le second la seconde ; une référence de la pièce —
   axe de perçage, axe de filetage… — se choisit dans une liste), décalage et inversion ;
@@ -726,9 +728,10 @@ Ergonomie de l'esquisse (doc 17) :
 
 - **Création immédiate, « Terminer l'esquisse »** (E-13) : chaque forme est créée dès
   qu'elle est complète (une étape d'annulation). Le bouton « Terminer l'esquisse » de la
-  barre d'outils (mis en avant, `Ctrl+Entrée`), **Entrée** hors saisie, ou **Échap**
-  quand plus rien n'est en cours ramènent à la vue 3D. Échap agit en cascade : valeur en cours → forme en cours →
-  outil → sélection → esquisse.
+  barre d'outils (mis en avant, `Ctrl+Entrée`) ramène seul à la vue 3D : une **Entrée**
+  ou un **Échap** de trop ne quitte jamais l'esquisse (revue doc 19, lot H1, R-1502) ;
+  sans rien en cours, ils rappellent une fois « Terminer l'esquisse (Ctrl+Entrée) ».
+  Échap agit en cascade : valeur en cours → forme en cours → outil → sélection.
 - **Saisie dynamique** (E-11) : pendant un tracé, des champs suivent le curseur — longueur
   et angle (ligne), largeur et hauteur (rectangle), diamètre (cercle), rayon puis ouverture
   (arc). Taper un chiffre remplit le premier champ, Tab passe au suivant, Entrée valide. Une
@@ -845,7 +848,7 @@ GUSTAVE_SKIP_GUI_TESTS=1 cargo test          # sans les tests sous Xvfb
   pilotantes en une étape, double-clic sur une cote → géométrie déplacée en une étape,
   cote liée au paramètre `Longueur` qui suit sa modification, cote sur-contraignante
   proposée en cote de référence, sélection par fenêtre / capture, Maj+clic, Suppr
-  multiple en une étape, Entrée / Échap → « Terminer l'esquisse », sessions identiques
+  multiple en une étape, Entrée / Échap de trop restent dans l'esquisse, sessions identiques
   octet pour octet.
 - `poncelet-app/tests/screenshot.rs` : lance `poncelet --screenshot` sous `xvfb-run`
   (ignoré si absent), en wgpu puis en glow, et vérifie que le PNG existe, n'est pas uniforme

@@ -148,6 +148,32 @@ pub const REMOVE_AUTO_REPAIRED: &str = "remove.auto_repaired";
 /// (two `[x, y]` mm, sketch plane), `at` (its first end).
 pub const PROFILE_FREE_CURVE: &str = "profile.free_curve";
 
+// --- Revue doc 19, lot H1 (fichiers illisibles ou non pris en charge, R-1505).
+
+/// `design.import`: the format is not one of STEP, STL, OBJ, 3MF, glTF. Params:
+/// `path`, `format` (extension or `format` given).
+pub const IMPORT_UNKNOWN_FORMAT: &str = "import.unknown_format";
+/// `design.import`: the file cannot be read. Params: `path`, `format` (`step`, `stl`,
+/// `obj`, `3mf`, `gltf`), `reason` (`missing`: no such file; `read`: the system refuses
+/// to read it; `invalid`: its content is not valid for the format), `detail` (English
+/// reader message).
+pub const IMPORT_UNREADABLE: &str = "import.unreadable";
+/// `design.import`: the file was read but holds no closed solid. Params: `path`,
+/// `format`, `skipped` (English reasons, at most five).
+pub const IMPORT_NO_SOLID: &str = "import.no_solid";
+/// `design.import` in an assembly: the file must be inserted as a component
+/// (`design.occurrence.insert` accepts STEP and mesh files, R-1506). Params: `path`.
+pub const IMPORT_IN_ASSEMBLY: &str = "import.in_assembly";
+/// `design.occurrence.insert`: the file is not a readable Gustave document. Params:
+/// `path`, `detail` (English reader message).
+pub const PART_UNREADABLE: &str = "assembly.part_unreadable";
+/// `design.occurrence.insert`: the file is an assembly (sub-assemblies are not supported
+/// yet). Params: `path`.
+pub const SUBASSEMBLY: &str = "assembly.subassembly";
+/// `design.occurrence.insert`: the part has no valid body to insert. Params: `path`,
+/// `detail`.
+pub const PART_UNUSABLE: &str = "assembly.part_unusable";
+
 // --- Revue doc 19, lot E (perçage et filetage).
 
 /// A point given to `design.thread` cannot be drilled and tapped (R-1202). Params:
