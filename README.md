@@ -546,7 +546,7 @@ impact — `hide` exécute `design.visibility.set`, donc modifie le document).
   sections nommées, chaque outil avec son libellé sous l'icône et une infobulle qui
   donne son rôle et son raccourci (icônes seules si la fenêtre est trop étroite).
   *Pièce* : Esquisse (`S`) | Extrusion (`E`), Enlèvement, Révolution, Perçage (`H`),
-  Filetage | Congé (`F`), Chanfrein, Coque | Répétition, Miroir | Plan, Axe, Point 3D |
+  Filetage | Congé (`Maj+F`), Chanfrein, Coque | Répétition, Miroir | Plan, Axe, Point 3D |
   Insérer | Paramètres, Vérifier, Supprimer (`Suppr`). *Esquisse* : Sélection (`S`),
   Point, Ligne, Rectangle, Cercle, Arc | Contrainte | **Terminer l'esquisse**
   (`Ctrl+Entrée`, bouton mis en avant, retour à la pièce). *Assemblage* : Insérer |

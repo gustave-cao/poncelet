@@ -2318,3 +2318,7 @@ mod lot_f;
 mod lotE {
     include!("session_tests_lotE.rs");
 }
+
+// Revue doc 19, lot G (raccourci du Congé ; fichier propre au lot).
+#[path = "session_tests_lotG.rs"]
+mod lot_g;

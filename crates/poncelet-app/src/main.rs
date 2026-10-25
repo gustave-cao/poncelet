@@ -126,6 +126,25 @@ fn action_with(
     })
 }
 
+/// Tool-bar action opening an operation dialog, bound to a combination with modifiers.
+fn action_keys(
+    icon: Icon,
+    label: Msg,
+    hint: Msg,
+    op: &'static str,
+    keys: KeyboardShortcut,
+) -> ToolEntry {
+    let mut entry = action(icon, label, hint, op, None);
+    if let ToolEntry::Action(a) = &mut entry {
+        a.key = Some(keys);
+    }
+    entry
+}
+
+/// Shortcut of « Congé » (revue doc 19, R-1401): Shift+F, free in every context (F alone
+/// is « Tout voir », Ctrl+Shift+F the focus mode).
+pub const FILLET_KEYS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::SHIFT, Key::F);
+
 /// Tool-bar action delivered to the workbench (`ui.*` command).
 fn command(
     icon: Icon,
@@ -323,13 +342,14 @@ fn config(renderer: String) -> ShellConfig {
             ),
             action(Icon::Loft, Msg::ToolLoft, Msg::TipLoft, "design.loft", None),
             section(Msg::SectionDressUp, PART),
-            // Sans raccourci : F est « Tout voir » partout (revue doc 19, R-503).
-            action(
+            // Maj+F (revue doc 19, R-1401) : F seul est « Tout voir » partout (R-503) ; la
+            // lettre reste celle du congé (« fillet »), Maj la distingue sans conflit.
+            action_keys(
                 Icon::Fillet,
                 Msg::ToolFillet,
                 Msg::TipFillet,
                 "design.fillet",
-                None,
+                FILLET_KEYS,
             ),
             action(
                 Icon::Chamfer,

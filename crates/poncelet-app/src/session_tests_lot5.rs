@@ -115,7 +115,8 @@ fn f_fits_everywhere_and_the_help_is_grouped() {
     assert_eq!(redo.len(), 1, "one line per command: {general:?}");
     assert!(redo[0].1.contains(" / "), "both keys: {redo:?}");
     let all: Vec<&(String, String)> = groups.iter().flat_map(|(_, l)| l).collect();
-    assert!(!all.iter().any(|(l, _)| l == "Congé"), "Fillet has no key");
+    // Congé : Maj+F depuis le lot G (R-1401), jamais F seul.
+    assert!(all.iter().any(|(l, k)| l == "Congé" && k == "Maj+F"));
     let titles: Vec<&str> = groups.iter().map(|(t, _)| t.as_str()).collect();
     assert!(titles.contains(&"Esquisse"), "{titles:?}");
     assert!(titles.contains(&"Vue 3D"), "{titles:?}");

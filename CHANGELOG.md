@@ -6,6 +6,12 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot G
+
+- **Raccourci du Congé** (R-1401) : Maj+F ouvre le Congé dans une pièce (F seul reste
+  « Tout voir » partout) ; sans effet pendant une saisie, quand un dialogue est ouvert ou en
+  esquisse. Infobulle, aide des raccourcis et palette l'affichent.
+
 ### Revue doc 19, lot F (reliquat de la vague de contrôle)
 
 Changements de Poncelet, du socle `gustave-ui`, de `gustave-features` (gustave-core) et de
