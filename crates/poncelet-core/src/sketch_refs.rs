@@ -198,12 +198,12 @@ pub struct ReferencesResult {
     pub references: Vec<(u32, String)>,
 }
 
-/// Adds the missing references to the sketch object `id` (one transaction, none when
-/// nothing is missing).
-pub(crate) fn sync_references(
+/// The sketch object `id` with its missing references added: its object, the updated
+/// sketch and the entity ids added (empty: nothing is missing).
+fn with_references(
     s: &mut Session,
     id: gustave_document::ObjectId,
-) -> Result<ReferencesResult, OpError> {
+) -> Result<(Object, Sketch, Vec<u32>), OpError> {
     let o = s
         .doc
         .get(id)
@@ -238,6 +238,16 @@ pub(crate) fn sync_references(
         .map(|(e, _)| e.0)
         .filter(|e| !before.contains(e))
         .collect();
+    Ok((o, sketch, added))
+}
+
+/// Adds the missing references to the sketch object `id` (one transaction, none when
+/// nothing is missing).
+pub(crate) fn sync_references(
+    s: &mut Session,
+    id: gustave_document::ObjectId,
+) -> Result<ReferencesResult, OpError> {
+    let (o, sketch, added) = with_references(s, id)?;
     if !added.is_empty() {
         let json = serde_json::to_value(&sketch).map_err(fail)?;
         let origin = s.origin.clone();
@@ -255,6 +265,48 @@ pub(crate) fn sync_references(
             .map(|(e, k)| (e.0, k))
             .collect(),
     })
+}
+
+/// Adds the missing references to every sketch of a document just opened, **outside the
+/// history** (raw changes): an older file, saved before the references existed, opens
+/// unmodified and opening one of its sketches adds no « References » undo step (revue
+/// doc 19, lot F, R-1115). References are construction entities: the computed shapes do
+/// not change. Returns the number of sketches brought up to date. Install it with
+/// `gustave_shell::DocumentHost::with_open_migration`.
+pub fn migrate_on_open(s: &mut Session) -> usize {
+    recompute(s);
+    let sketches: Vec<gustave_document::ObjectId> = s
+        .doc
+        .objects()
+        .filter(|o| o.kind == crate::feature::SKETCH_KIND)
+        .map(|o| o.id)
+        .collect();
+    let mut migrated = 0;
+    for id in sketches {
+        let Ok((o, sketch, added)) = with_references(s, id) else {
+            continue;
+        };
+        if added.is_empty() {
+            continue;
+        }
+        let Ok(json) = serde_json::to_value(&sketch) else {
+            continue;
+        };
+        let change = gustave_document::Change::SetProperty {
+            id,
+            key: "sketch".into(),
+            old: o.props.get("sketch").cloned(),
+            new: Some(Value::Json(json)),
+        };
+        if s.doc.apply(&change).is_ok() {
+            s.doc.mark_dirty(id);
+            migrated += 1;
+        }
+    }
+    if migrated > 0 {
+        recompute(s);
+    }
+    migrated
 }
 
 pub(crate) fn register(r: &mut Registry) {

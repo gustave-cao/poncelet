@@ -32,6 +32,11 @@ pub fn new_host(doc: Document) -> DocumentHost {
         poncelet_core::registry(),
     )
     .with_views(crate::model::view_builder())
+    // Références des esquisses d'un fichier ancien ajoutées à l'ouverture, hors
+    // historique (revue doc 19, lot F, R-1115).
+    .with_open_migration(|s| {
+        poncelet_core::sketch_refs::migrate_on_open(s);
+    })
 }
 
 /// Builds the demo document.
