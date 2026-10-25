@@ -147,3 +147,11 @@ pub const REMOVE_AUTO_REPAIRED: &str = "remove.auto_repaired";
 /// before the regions it does not bound (R-1122). Params: `entity`, `kind`, `ends`
 /// (two `[x, y]` mm, sketch plane), `at` (its first end).
 pub const PROFILE_FREE_CURVE: &str = "profile.free_curve";
+
+// --- Revue doc 19, lot E (perçage et filetage).
+
+/// A point given to `design.thread` cannot be drilled and tapped (R-1202). Params:
+/// `point` (as given), `reason`: `unknown` (not a sketch point, vertex, construction
+/// point or coordinates), `no_face` (on no planar face of the body), `modeled` (a
+/// tapped hole carries a cosmetic thread only).
+pub const THREAD_POINT_REFUSED: &str = "thread.point_refused";

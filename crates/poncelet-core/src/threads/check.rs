@@ -528,7 +528,9 @@ pub struct Pairing {
     pub pressure_tight: bool,
     /// Stable code of the explanation (`npt_iso`, `iso_npt`, `npt_npt`, `r_rc`, `r_rp`,
     /// `r_g`, `g_g`, `g_iso7`, `custom`, `same_family`, `same_system`, `families`,
-    /// `sides`, `hand`, `starts`, `unknown_family`, `size`).
+    /// `sides`, `hand`, `starts`, `unknown_family`, `size`; filetage personnalisé, sur
+    /// les cotes, R-1206 : `angle`, `pitch`, `taper`, `gauge`, `clearance`,
+    /// `engagement`, `dimensions_ok`).
     pub code: &'static str,
     /// Values of the explanation (`external`, `internal`: families or designations).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -537,7 +539,7 @@ pub struct Pairing {
     pub message: String,
 }
 
-fn pair(
+pub(super) fn pair(
     verdict: PairingVerdict,
     pressure_tight: bool,
     code: &'static str,
@@ -670,6 +672,10 @@ pub fn pairing(a: &Thread, b: &Thread) -> Pairing {
     let (Some(fe), Some(fi)) = (Family::parse(&ext.family), Family::parse(&int.family)) else {
         return pair(Error, false, "unknown_family", "unknown thread family");
     };
+    // Filetage personnalisé (doc 19 R-1206, ADR-0023) : verdict sur les cotes.
+    if fe == Family::Custom || fi == Family::Custom {
+        return super::mating::pair_dimensions(ext, int);
+    }
     let fam = pair_families(fe, fi);
     if fam.verdict == Error {
         return fam;

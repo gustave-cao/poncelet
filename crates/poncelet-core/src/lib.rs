@@ -54,6 +54,7 @@ pub mod sketch_place;
 pub mod sketch_refs;
 pub mod sweep;
 pub mod thread_feature;
+pub mod thread_multi;
 mod thread_ops;
 pub mod threads;
 

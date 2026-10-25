@@ -13,11 +13,8 @@
 //! ([`crate::threads::suggest`], doc 19 R-1001).
 
 use crate::bodyops::HOLE_KIND;
-use crate::feature_ops::{
-    BodyOpCreated, add_checked, body_name, body_op_created, capture_face, selection_json,
-    target_tip,
-};
-use crate::ops::{expr_value, fail, new_name, recompute, shape};
+use crate::feature_ops::{BodyOpCreated, capture_face, target_tip};
+use crate::ops::{fail, recompute, shape};
 use crate::thread_feature::{THREAD_KIND, analyse_face, suggest_for_face};
 use crate::threads::check::{FaceMeasure, Severity};
 use crate::threads::invariants::row_violations;
@@ -34,110 +31,156 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize, JsonSchema)]
-struct ThreadParams {
+pub(crate) struct ThreadParams {
     /// Feature name (generated when omitted: `Thread1`…).
     #[serde(default)]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     /// Body (or one of its features) to thread; default: the latest body.
     #[serde(default)]
-    target: Option<String>,
+    pub(crate) target: Option<String>,
     /// Cylindrical or conical face (persistent name, see design.face.list): a shaft
-    /// (external thread) or a hole (internal thread).
-    face: String,
+    /// (external thread) or a hole (internal thread). Optional when `faces` or `points`
+    /// is given.
+    #[serde(default)]
+    pub(crate) face: Option<String>,
+    /// More faces threaded in the same step (one feature per face, one undo step): a
+    /// face name (same settings), or `{"face": …, "designation": …, "sizing": …}` to give
+    /// that face its own size (faces of different diameters).
+    #[serde(default)]
+    pub(crate) faces: Vec<crate::thread_multi::FaceItem>,
+    /// Points where a tapped hole is drilled and threaded in the same step (one
+    /// `design.hole` per face and sketch, cosmetic thread): sketch points
+    /// (`Sketch1/P3`, circle centres included), vertices of the body, construction
+    /// points (`Point1`) or `[x, y, z]` (mm).
+    #[serde(default)]
+    pub(crate) points: Vec<serde_json::Value>,
+    /// Planar face the holes of `points` start from (default: the face of the sketch,
+    /// or the planar face of the body that contains the point).
+    #[serde(default)]
+    pub(crate) points_face: Option<String>,
+    /// Drill depth of the holes of `points`: number (mm) or expression (default: the
+    /// thread length + 3 pitches).
+    #[serde(default)]
+    pub(crate) hole_depth: Option<serde_json::Value>,
+    /// Drill diameter of the holes of `points` (default: the tap drill of the size).
+    #[serde(default)]
+    pub(crate) hole_diameter: Option<serde_json::Value>,
+    /// Custom thread: smallest / largest major, pitch and minor diameters (mm); absent:
+    /// indicative zones. Used by the male / female pairing.
+    #[serde(default)]
+    pub(crate) major_min: Option<serde_json::Value>,
+    /// See `major_min`.
+    #[serde(default)]
+    pub(crate) major_max: Option<serde_json::Value>,
+    /// See `major_min`.
+    #[serde(default)]
+    pub(crate) pitch_min: Option<serde_json::Value>,
+    /// See `major_min`.
+    #[serde(default)]
+    pub(crate) pitch_max: Option<serde_json::Value>,
+    /// See `major_min`.
+    #[serde(default)]
+    pub(crate) minor_min: Option<serde_json::Value>,
+    /// See `major_min`.
+    #[serde(default)]
+    pub(crate) minor_max: Option<serde_json::Value>,
+    /// Custom thread: name given by the user (library entry), informative.
+    #[serde(default)]
+    pub(crate) custom_name: Option<String>,
     /// Designation as on drawings: `M10x1.25-6g`, `M8`, `1/4-20 UNC-2A`, `#10-32 UNF`,
     /// `G 1/2 A`, `R 1/2`, `Rc 3/4`, `Rp 1`, `1/2-14 NPT`, `PT 1/2`, `PF 1/4`… (or
     /// `standard` + `size`).
     #[serde(default)]
-    designation: Option<String>,
+    pub(crate) designation: Option<String>,
     /// Family instead of a designation: `metric-coarse`, `metric-fine`, `unc`, `unf`,
     /// `unef`, `g`, `r`, `rc`, `rp`, `npt` (aliases accepted), or `custom` for a thread
     /// described by `major_diameter`, `pitch` / `tpi`, `flank_angle`, `taper`, `depth`.
     #[serde(default)]
-    standard: Option<String>,
+    pub(crate) standard: Option<String>,
     /// Custom thread: nominal (major) diameter, number (mm) or expression; at the start
     /// of the thread for a tapered one.
     #[serde(default)]
-    major_diameter: Option<serde_json::Value>,
+    pub(crate) major_diameter: Option<serde_json::Value>,
     /// Custom thread: included flank angle, number (degrees) or expression (default
     /// 60°; 55° Whitworth, 30° trapezoidal, 29° Acme).
     #[serde(default)]
-    flank_angle: Option<serde_json::Value>,
+    pub(crate) flank_angle: Option<serde_json::Value>,
     /// Custom thread: taper on the diameter, `none` (default), `1:16`, a ratio
     /// (`0.0625`) or an angle expression (half-angle of the cone, `"1.79 deg"`).
     #[serde(default)]
-    taper: Option<serde_json::Value>,
+    pub(crate) taper: Option<serde_json::Value>,
     /// Custom thread: radial thread depth `(d − d1) / 2`, number (mm) or expression
     /// (default 5H/8 of the fundamental triangle, as ISO 68-1).
     #[serde(default)]
-    depth: Option<serde_json::Value>,
+    pub(crate) depth: Option<serde_json::Value>,
     /// Custom thread: standard row it was derived from (`M10x1.5`), informative.
     #[serde(default)]
-    base: Option<String>,
+    pub(crate) base: Option<String>,
     /// Bring the face to the size of the thread when it does not fit: a shaft too big
     /// is turned down to the major diameter, too small built up to it; a hole too small
     /// is bored to the tap drill, too big filled and drilled at it (parallel threads;
     /// cosmetic or modelled). Default false: a face that does not fit is refused.
     #[serde(default)]
-    sizing: bool,
+    pub(crate) sizing: bool,
     /// Size with `standard`: `M10`, `1/4`, `#10`, `1-1/2`…
     #[serde(default)]
-    size: Option<String>,
+    pub(crate) size: Option<String>,
     /// Pitch (mm) to pick a fine metric row: number or text such as `"1.25"`.
     #[serde(default)]
-    pitch: Option<serde_json::Value>,
+    pub(crate) pitch: Option<serde_json::Value>,
     /// Threads per inch to pick a Unified row (`20` for 1/4-20).
     #[serde(default)]
-    tpi: Option<f64>,
+    pub(crate) tpi: Option<f64>,
     /// Tolerance class: `6g` / `6H` (metric), `2A` / `3A` / `2B` / `3B` (Unified), `A` /
     /// `B` (G external); default: the usual one.
     #[serde(default)]
-    tolerance_class: Option<String>,
+    pub(crate) tolerance_class: Option<String>,
     /// `right` (default) or `left`.
     #[serde(default)]
-    hand: Option<String>,
+    pub(crate) hand: Option<String>,
     /// Number of starts (default 1).
     #[serde(default)]
-    starts: Option<u32>,
+    pub(crate) starts: Option<u32>,
     /// `auto` (default: from the face), `internal` or `external`.
     #[serde(default)]
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     /// `full` (default: whole face), `length` (with `length`), `up_to` (with
     /// `up_to_face`) or `taper_useful` (useful length of ISO 7 / NPT `L2`; `L1 + L3`
     /// for an internal NPT).
     #[serde(default)]
-    extent: Option<String>,
+    pub(crate) extent: Option<String>,
     /// Thread length: number (mm) or expression.
     #[serde(default)]
-    length: Option<serde_json::Value>,
+    pub(crate) length: Option<serde_json::Value>,
     /// Planar face where the thread stops (`extent` `up_to`).
     #[serde(default)]
-    up_to_face: Option<String>,
+    pub(crate) up_to_face: Option<String>,
     /// Distance from the free end of the face to the start of the thread.
     #[serde(default)]
-    start_offset: Option<serde_json::Value>,
+    pub(crate) start_offset: Option<serde_json::Value>,
     /// Length of the runout (incomplete thread) at the end of the thread.
     #[serde(default)]
-    runout: Option<serde_json::Value>,
+    pub(crate) runout: Option<serde_json::Value>,
     /// Entry chamfer (modelled threads starting at the end of the face).
     #[serde(default)]
-    chamfer: Option<serde_json::Value>,
+    pub(crate) chamfer: Option<serde_json::Value>,
     /// `cosmetic` (default: attribute only) or `modeled` (helical groove cut in the
     /// solid).
     #[serde(default)]
-    representation: Option<String>,
+    pub(crate) representation: Option<String>,
     /// Modelled profile: `basic` (default), `mean` (middle of the tolerance zone) or
     /// `print` (basic + `clearance`, for 3D printing).
     #[serde(default)]
-    profile: Option<String>,
+    pub(crate) profile: Option<String>,
     /// Radial clearance of the `print` profile (default 0.1 mm).
     #[serde(default)]
-    clearance: Option<serde_json::Value>,
+    pub(crate) clearance: Option<serde_json::Value>,
     /// Taper threads on a cylinder: cut the 1:16 cone first.
     #[serde(default)]
-    create_taper: bool,
+    pub(crate) create_taper: bool,
     /// Start from the other end of the face.
     #[serde(default)]
-    reverse: bool,
+    pub(crate) reverse: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -447,7 +490,7 @@ pub fn thread_sizes(family: Option<&str>) -> Result<Vec<SizesResult>, String> {
     Ok(list.into_iter().map(family_sizes).collect())
 }
 
-fn num_or_text(v: &serde_json::Value, what: &str) -> Result<Value, OpError> {
+pub(crate) fn num_or_text(v: &serde_json::Value, what: &str) -> Result<Value, OpError> {
     match v {
         serde_json::Value::Number(n) => {
             Ok(Value::Real(n.as_f64().ok_or_else(|| {
@@ -507,107 +550,12 @@ pub(crate) fn register(r: &mut Registry) {
                 "Custom Ø10 × 1.1, 55°",
                 json!({"face": "Extrude1/side", "standard": "custom", "major_diameter": 10, "pitch": 1.1, "flank_angle": 55, "base": "M10x1.5"}),
             ),
+            (
+                "Two shafts and two tapped points in one step",
+                json!({"faces": ["Revolve1/side", {"face": "Extrude2/side", "designation": "M8"}], "points": ["Sketch3/P1", "Sketch3/P2"], "designation": "M6"}),
+            ),
         ],
-        |s, p: ThreadParams| -> Result<BodyOpCreated, OpError> {
-            recompute(s);
-            let tip = target_tip(s, p.target.as_deref(), "thread")?;
-            let (_, sel) = capture_face(s, None, Some(tip), &p.face)?;
-            let built = shape(s, tip)?;
-            let ids = [sel.id.parse::<TopoId>().map_err(fail)?];
-            analyse_face(&built, &ids).map_err(fail)?;
-            let name = new_name(s, p.name.clone(), "Thread")?;
-            let mut o = Object::new(THREAD_KIND, name.clone())
-                .with("target", Value::Ref(tip))
-                .with("face", selection_json(&[sel])?);
-            if let Some(f) = &p.up_to_face {
-                let (_, up) = capture_face(s, None, Some(tip), f)?;
-                o = o.with("up_to_face", selection_json(&[up])?);
-            }
-            let custom = p
-                .standard
-                .as_deref()
-                .and_then(Family::parse)
-                .is_some_and(|f| f == Family::Custom);
-            for (k, v) in [
-                ("designation", &p.designation),
-                ("standard", &p.standard),
-                ("size", &p.size),
-                ("base", &p.base),
-                ("tolerance_class", &p.tolerance_class),
-                ("hand", &p.hand),
-                ("kind", &p.kind),
-                ("extent", &p.extent),
-                ("representation", &p.representation),
-                ("profile", &p.profile),
-            ] {
-                if let Some(v) = v {
-                    o = o.with(k, Value::Text(v.trim().to_string()));
-                }
-            }
-            if let Some(v) = &p.pitch {
-                o = o.with(
-                    "pitch",
-                    if custom {
-                        expr_value(v, "pitch", "mm")?
-                    } else {
-                        num_or_text(v, "pitch")?
-                    },
-                );
-            }
-            if let Some(v) = &p.major_diameter {
-                o = o.with("major_diameter", expr_value(v, "major_diameter", "mm")?);
-            }
-            if let Some(v) = &p.depth {
-                o = o.with("depth", expr_value(v, "depth", "mm")?);
-            }
-            if let Some(v) = &p.flank_angle {
-                o = o.with("flank_angle", expr_value(v, "flank_angle", "deg")?);
-            }
-            if let Some(v) = &p.taper {
-                o = o.with(
-                    "taper",
-                    match v {
-                        serde_json::Value::Number(n) => Value::Real(
-                            n.as_f64().ok_or_else(|| fail("`taper`: invalid number"))?,
-                        ),
-                        serde_json::Value::String(t)
-                            if crate::threads::custom::parse_taper(t).is_ok() =>
-                        {
-                            Value::Text(t.trim().to_string())
-                        }
-                        other => expr_value(other, "taper", "deg")?,
-                    },
-                );
-            }
-            if p.sizing {
-                o = o.with("sizing", Value::Bool(true));
-            }
-            if let Some(v) = p.tpi {
-                o = o.with("tpi", Value::Real(v));
-            }
-            if let Some(n) = p.starts {
-                o = o.with("starts", Value::Int(i64::from(n)));
-            }
-            for (k, v) in [
-                ("length", &p.length),
-                ("start_offset", &p.start_offset),
-                ("runout", &p.runout),
-                ("chamfer", &p.chamfer),
-                ("clearance", &p.clearance),
-            ] {
-                if let Some(v) = v {
-                    o = o.with(k, expr_value(v, k, "mm")?);
-                }
-            }
-            if p.create_taper {
-                o = o.with("create_taper", Value::Bool(true));
-            }
-            if p.reverse {
-                o = o.with("reverse", Value::Bool(true));
-            }
-            let id = add_checked(s, o, format!("Thread {}", body_name(s, tip)))?;
-            Ok(body_op_created(s, id, "thread"))
-        },
+        |s, p: ThreadParams| -> Result<BodyOpCreated, OpError> { crate::thread_multi::run(s, &p) },
     ));
 
     r.register(TypedOp::new(
