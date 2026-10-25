@@ -150,9 +150,12 @@ fn workflow(dir: &Path) -> Outcome {
         let r = run(&mut t, "design.import", json!({"path": path}));
         let name = r["bodies"][0]["name"].as_str().expect("body").to_string();
         let back = volume(&t, &name);
-        // STEP : perçages en cylindres exacts (R-605, ADR-0022), relus à 0,01 mm près ;
-        // le volume relu est celui de la géométrie exacte, pas du polygone affiché.
-        let tol = if file.ends_with(".step") { 1e-4 } else { 1e-6 };
+        // STEP : perçages et congés en cylindres exacts (R-605, R-1137, ADR-0022), relus à
+        // 0,01 mm près ; le volume relu est celui de la géométrie exacte, pas du polygone
+        // affiché. Depuis R-1137, davantage de faces restent exactes (cylindres voisins
+        // d'un perçage borgne, cônes) : l'écart avec le volume facetté atteint 1,2e-4,
+        // d'où la tolérance de 2e-4.
+        let tol = if file.ends_with(".step") { 2e-4 } else { 1e-6 };
         assert!((back - v).abs() < tol * v, "{file}: {back} vs {v}");
         let c = run(&mut t, "design.check", json!({}));
         assert_eq!(c["ok"], true, "{file}: {c}");
