@@ -452,33 +452,33 @@ fichiers `.gustave`.
 
 ## Lancer Poncelet
 
-![Poncelet, thème clair](../../docs/captures/poncelet-demo-light.png)
+![Poncelet, thème clair](docs/captures/poncelet-demo-light.png)
 
-![Tracé à la souris : segment validé (bleu, sous-contraint) et fantôme du suivant](../../docs/captures/poncelet-trace-fantome.png)
+![Tracé à la souris : segment validé (bleu, sous-contraint) et fantôme du suivant](docs/captures/poncelet-trace-fantome.png)
 
-![Géométrie de construction : plans décalé et incliné, axe, point, esquisse sur un plan](../../docs/captures/poncelet-3d-plans.png)
+![Géométrie de construction : plans décalé et incliné, axe, point, esquisse sur un plan](docs/captures/poncelet-3d-plans.png)
 
-![Assistant de perçage : lamage M6 sur quatre positions, aperçu fantôme](../../docs/captures/poncelet-percage.png)
+![Assistant de perçage : lamage M6 sur quatre positions, aperçu fantôme](docs/captures/poncelet-percage.png)
 
-![Dialogue de filetage : face Ø12 mesurée, désignations filtrées, aperçu d'un taraudage M14×2 modélisé](../../docs/captures/poncelet-filetage.png)
+![Dialogue de filetage : face Ø12 mesurée, désignations filtrées, aperçu d'un taraudage M14×2 modélisé](docs/captures/poncelet-filetage.png)
 
-![Onglet Paramètres : expression, unité, valeur évaluée et nombre d'utilisateurs](../../docs/captures/poncelet-parametres.png)
+![Onglet Paramètres : expression, unité, valeur évaluée et nombre d'utilisateurs](docs/captures/poncelet-parametres.png)
 
-![Esquisse sous-contrainte : diagnostic coloré et contraintes suggérées dans le panneau de propriétés](../../docs/captures/poncelet-esquisse-suggestions.png)
+![Esquisse sous-contrainte : diagnostic coloré et contraintes suggérées dans le panneau de propriétés](docs/captures/poncelet-esquisse-suggestions.png)
 
-![Matériau et propriétés physiques du corps de la fonction sélectionnée](../../docs/captures/poncelet-masse.png)
+![Matériau et propriétés physiques du corps de la fonction sélectionnée](docs/captures/poncelet-masse.png)
 
-![Barre d'outils contextuelle de la pièce 3D : sections nommées, libellés sous les icônes](../../docs/captures/poncelet-barre-3d.png)
+![Barre d'outils contextuelle de la pièce 3D : sections nommées, libellés sous les icônes](docs/captures/poncelet-barre-3d.png)
 
-![Dialogue structuré : sélections en tête (boîte active surlignée), paramètres, sections repliables, Annuler / Valider](../../docs/captures/poncelet-dialogue-structure.png)
+![Dialogue structuré : sélections en tête (boîte active surlignée), paramètres, sections repliables, Annuler / Valider](docs/captures/poncelet-dialogue-structure.png)
 
-![Table des paramètres : nom, expression, valeur, unité, commentaire, « utilisé par »](../../docs/captures/poncelet-table-parametres.png)
+![Table des paramètres : nom, expression, valeur, unité, commentaire, « utilisé par »](docs/captures/poncelet-table-parametres.png)
 
-![Nouvelle esquisse : la vue attend le support (plans de base proposés, faces planes cliquables)](../../docs/captures/poncelet-support-esquisse.png)
+![Nouvelle esquisse : la vue attend le support (plans de base proposés, faces planes cliquables)](docs/captures/poncelet-support-esquisse.png)
 
-![Suppression : impact sur les fonctions dépendantes, « Supprimer et reconstruire » par défaut](../../docs/captures/poncelet-suppression-impact.png)
+![Suppression : impact sur les fonctions dépendantes, « Supprimer et reconstruire » par défaut](docs/captures/poncelet-suppression-impact.png)
 
-![Perçage taraudé sur trois points d'esquisse cliqués dans la vue 3D, aperçu fantôme](../../docs/captures/poncelet-percage-points.png)
+![Perçage taraudé sur trois points d'esquisse cliqués dans la vue 3D, aperçu fantôme](docs/captures/poncelet-percage-points.png)
 
 ```sh
 cargo run -p poncelet-app -- --demo                      # document de démonstration en mémoire
@@ -672,7 +672,7 @@ impact — `hide` exécute `design.visibility.set`, donc modifie le document).
 
 ### Assemblages
 
-![Assemblage de démonstration : deux supports (plan sur plan + coaxiale, une rotation libre) et un axe trop gros, interférence en surbrillance](../../docs/captures/poncelet-assemblage.png)
+![Assemblage de démonstration : deux supports (plan sur plan + coaxiale, une rotation libre) et un axe trop gros, interférence en surbrillance](docs/captures/poncelet-assemblage.png)
 
 - **Arbre** : composants, occurrences et liaisons (icônes dédiées) ; l'infobulle d'une
   occurrence donne « fixée » ou ses degrés de liberté restants, celle d'une liaison son
@@ -795,7 +795,8 @@ Raccourcis et préférences : communs à toute la suite, voir le README de `gust
 
 ### Captures
 
-Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-demo-light.png`,
+Captures de référence (la collection complète est dans `docs/captures/` du dépôt méta ;
+les images affichées dans ce README sont copiées dans [`docs/captures/`](docs/captures/)) : `poncelet-demo-light.png`,
 `poncelet-demo-dark.png`, `poncelet-apercu-operation.png`, `poncelet-palette-dark.png`,
 `poncelet-trace-fantome.png` (`--show 'draw:line:80,40;80.3,62;55,62.2'`),
 `poncelet-trace-fantome-dark.png` (`--show 'draw:rectangle:-30,50;-5.2,64.6'`),
