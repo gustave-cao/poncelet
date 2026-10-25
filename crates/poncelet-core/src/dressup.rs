@@ -434,6 +434,97 @@ pub fn resolve_selections(
     Ok((out, statuses))
 }
 
+/// Largest angle between two edges meeting at a vertex for them to continue each other
+/// in a tangent chain (degrees). The tangents of faceted curves are extrapolated from
+/// their first two chords (exact for a regularly faceted arc), so the margin only
+/// absorbs irregular facets; real corners are far sharper.
+pub const TANGENT_CHAIN_ANGLE_DEG: f64 = 6.0;
+
+/// Unit tangent of an edge at one of its ends, pointing into the edge (`at_start`: its
+/// first point). Faceted curves: extrapolated from the first two chords.
+fn end_tangent(d: &EdgeDescriptor, at_start: bool) -> Option<Vec3> {
+    let n = d.points.len();
+    if n < 2 {
+        return None;
+    }
+    let p = |i: usize| {
+        if at_start {
+            d.points[i]
+        } else {
+            d.points[n - 1 - i]
+        }
+    };
+    let c1 = (p(1) - p(0)).normalized()?;
+    if n < 3 {
+        return Some(c1);
+    }
+    match (p(2) - p(1)).normalized() {
+        // Corde suivante tournée de θ : la tangente est à θ/2 en arrière de la première.
+        Some(c2) => (c1 * 1.5 - c2 * 0.5).normalized().or(Some(c1)),
+        None => Some(c1),
+    }
+}
+
+/// Extends `seeds` with every edge of `all` reached through tangent continuity at the
+/// vertices (G1 within [`TANGENT_CHAIN_ANGLE_DEG`]): seeds first, in order, then the
+/// added edges in breadth-first order, neighbours by name — deterministic (revue doc 19,
+/// lot H3, R-1603). Edges between tangent faces (no crease) are never added.
+///
+/// Conception (français) : c'est la « propagation tangente » des modeleurs : une arête
+/// choisie au bord d'un coin arrondi entraîne l'arc du congé puis l'arête droite
+/// suivante, et le chanfrein (ou le congé) fait le tour sans marche. Les arêtes lisses
+/// (`convex == None`, comme la couture entre un congé et une face plane) ne sont pas
+/// des arêtes vives : on ne les suit pas.
+pub fn tangent_chains(all: &[EdgeDescriptor], seeds: &[EdgeId]) -> Vec<EdgeId> {
+    let cos_max = TANGENT_CHAIN_ANGLE_DEG.to_radians().cos();
+    let mut out: Vec<EdgeId> = seeds.to_vec();
+    let mut queue: std::collections::VecDeque<EdgeId> = seeds.iter().cloned().collect();
+    while let Some(id) = queue.pop_front() {
+        let Some(e) = all.iter().find(|d| d.id == id) else {
+            continue;
+        };
+        if e.closed {
+            continue;
+        }
+        for (v, at_start) in [(&e.start, true), (&e.end, false)] {
+            let (Some(v), Some(te)) = (v.as_ref(), end_tangent(e, at_start)) else {
+                continue;
+            };
+            let mut next: Vec<&EdgeDescriptor> = all
+                .iter()
+                .filter(|d| !d.closed && d.convex.is_some() && !out.contains(&d.id))
+                .filter(|d| {
+                    [(&d.start, true), (&d.end, false)].iter().any(|(w, s)| {
+                        w.as_ref() == Some(v)
+                            && end_tangent(d, *s).is_some_and(|td| te.dot(td) <= -cos_max)
+                    })
+                })
+                .collect();
+            next.sort_by_key(|d| d.id.to_string());
+            for d in next {
+                if !out.contains(&d.id) {
+                    out.push(d.id.clone());
+                    queue.push_back(d.id.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Reads the `tangent` property of a fillet or chamfer: propagate the selection to the
+/// tangent edges (default `true`, R-1603).
+pub fn tangent_of(o: &Object) -> Result<bool, String> {
+    match o.props.get("tangent") {
+        None => Ok(true),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(other) => Err(format!(
+            "`tangent` must be true or false, got {}",
+            other.type_name()
+        )),
+    }
+}
+
 /// Reads the `edges` property.
 pub fn selections_of(o: &Object) -> Result<Vec<EdgeSelection>, String> {
     match o.props.get("edges") {
@@ -521,8 +612,11 @@ impl Engine {
         let selections = selections_of(o)?;
         let sizes = sizes(ctx, o)?;
         let base = self.target_shape(ctx, &target, depth)?;
-        let (edges, statuses) =
+        let (mut edges, statuses) =
             resolve_selections(&base, &selections).map_err(|e| e.fault(&o.name, None))?;
+        if tangent_of(o)? {
+            edges = tangent_chains(&shape_edges(&base).0, &edges);
+        }
         let mut h = StableHasher::new();
         h.str(&o.kind)
             .str(&o.id.to_string())

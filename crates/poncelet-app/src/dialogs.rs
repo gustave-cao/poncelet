@@ -1350,6 +1350,22 @@ fn failing_edge_row(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> bool {
     clicked
 }
 
+/// « Propagate to tangent edges » of a fillet or chamfer, checked by default (revue
+/// doc 19, lot H3, R-1603): the chosen edges take the edges continuing them tangentially.
+fn tangent_checkbox(ui: &mut Ui, params: &mut Json) -> bool {
+    let mut v = params
+        .get("tangent")
+        .and_then(Json::as_bool)
+        .unwrap_or(true);
+    let r = controls::checkbox(ui, &mut v, Msg::FieldTangentChain.text())
+        .on_hover_text(Msg::TipTangentChain.text());
+    if r.changed() {
+        set(params, "tangent", json!(v));
+        return true;
+    }
+    false
+}
+
 fn fillet_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.fillet";
@@ -1359,6 +1375,7 @@ fn fillet_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if !str_list(params, "faces").is_empty() || cx.active.as_deref() == Some("faces") {
         changed |= list_picker(ui, cx, Msg::FieldFaces, params, "faces");
     }
+    changed |= tangent_checkbox(ui, params);
     group_title(ui, Msg::GroupParameters.text());
     changed |= expr(ui, doc, op, "radius", Msg::FieldRadius, params);
     changed
@@ -1374,6 +1391,7 @@ fn chamfer_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if !str_list(params, "faces").is_empty() || cx.active.as_deref() == Some("faces") {
         changed |= list_picker(ui, cx, Msg::FieldFaces, params, "faces");
     }
+    changed |= tangent_checkbox(ui, params);
     group_title(ui, Msg::GroupParameters.text());
     let angled = params.get("angle").is_some_and(|v| !v.is_null());
     let kinds = [

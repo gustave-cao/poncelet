@@ -21,6 +21,7 @@
 //! `angle` (angle expression, default `360 deg`).
 
 use crate::cache::{BuiltShape, ShapeCache, StableHasher, key_from_text, key_to_text};
+use crate::codes;
 use crate::material::{DEFAULT_MATERIAL, material, unknown_material};
 use crate::placement::{Frame, WorldAxis};
 use crate::profile::{SketchCurves, diagnose_curves, sketch_curves, snapped_line};
@@ -619,9 +620,16 @@ fn interior_point(p: &Profile, tol: f64) -> Option<Point2> {
 
 /// `true` when the material of `mesh` lies behind the sketch plane (against its normal)
 /// under the profile and not in front of it: the natural direction of a cut.
+///
+/// Conception (français) : d'abord la matière collée au plan (esquisse sur une face,
+/// R-008) ; sinon, plan hors de la matière (plan de construction au-dessus de la pièce,
+/// revue doc 19, lot H3, R-1602), le côté que rencontre la matière sous le profil — le
+/// plus proche si les deux la rencontrent ; enfin, profil en face d'aucune matière, le
+/// côté où se trouve le corps. Ordre des profils et rayons fixes : choix déterministe.
 fn material_is_behind(mesh: &kernel_api::Mesh, frame: &Frame, sketch: &SketchInput) -> bool {
     let d = diagnose_curves(&sketch.curves, frame.transform());
     let eps = 1e-3;
+    let mut points = Vec::new();
     for p in &d.profiles {
         let Some(q) = interior_point(p, 1e-3) else {
             continue;
@@ -632,8 +640,52 @@ fn material_is_behind(mesh: &kernel_api::Mesh, frame: &Frame, sketch: &SketchInp
         if front != back {
             return back;
         }
+        if front {
+            // Plan dans la matière des deux côtés : sens normal, comme avant.
+            return false;
+        }
+        points.push(w);
     }
-    false
+    for w in points {
+        match (
+            first_hit(mesh, w, frame.normal),
+            first_hit(mesh, w, frame.normal * -1.0),
+        ) {
+            (None, Some(_)) => return true,
+            (Some(f), Some(b)) => return b < f,
+            (Some(_), None) => return false,
+            (None, None) => {}
+        }
+    }
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for v in &mesh.positions {
+        let s = (*v - frame.origin).dot(frame.normal);
+        lo = lo.min(s);
+        hi = hi.max(s);
+    }
+    hi <= 1e-9 && lo < -1e-9
+}
+
+/// [`codes::EXTENT_MISSES_BODY`]: in that direction, the extrusion up to the body
+/// (`through_all`, `up_to_next`) meets none of it (revue doc 19, lot H3, R-1602).
+fn misses_body(extent: &str, body: &str, reverse: bool) -> Fault {
+    let what = if extent == "through_all" {
+        "through all"
+    } else {
+        "up to next"
+    };
+    let other = if reverse { "normal" } else { "reverse" };
+    Fault::new(
+        codes::EXTENT_MISSES_BODY,
+        format!(
+            "{what}: the profile meets no material of body `{body}` in that direction (use \
+             direction `{other}`)"
+        ),
+    )
+    .with("extent", extent)
+    .with("body", body)
+    .with("direction", if reverse { "reverse" } else { "normal" })
 }
 
 /// Signed distance along the sketch normal from the sketch plane to a plane parallel
@@ -726,12 +778,7 @@ fn extrude_tool(
                 2.0 * (hi.max(-lo) + margin)
             } else {
                 if hi <= 1e-9 {
-                    return Err(format!(
-                        "through all: body `{}` lies entirely behind the sketch plane (use \
-                         direction `reverse`)",
-                        t.body
-                    )
-                    .into());
+                    return Err(misses_body("through_all", &t.body, reverse));
                 }
                 hi + margin
             };
@@ -773,13 +820,8 @@ fn extrude_tool(
                 for poly in p.polygons(engine.kernel.approximation_tolerance()) {
                     for q in &poly.points {
                         let w = p.to_world(*q);
-                        let hit = first_hit(mesh, w, dir).ok_or_else(|| {
-                            format!(
-                                "up to next: part of profile `{}` meets no face of body `{}` \
-                                 in that direction (use direction `reverse` or another extent)",
-                                sketch.name, t.body
-                            )
-                        })?;
+                        let hit = first_hit(mesh, w, dir)
+                            .ok_or_else(|| misses_body("up_to_next", &t.body, reverse))?;
                         far = far.max(hit);
                     }
                 }

@@ -155,3 +155,11 @@ pub const PROFILE_FREE_CURVE: &str = "profile.free_curve";
 /// point or coordinates), `no_face` (on no planar face of the body), `modeled` (a
 /// tapped hole carries a cosmetic thread only).
 pub const THREAD_POINT_REFUSED: &str = "thread.point_refused";
+
+// --- Revue doc 19, lot H3 (avant la 0.1 alpha : modélisation de pièce).
+
+/// An extrusion up to the body (`through_all`, `up_to_next`) meets none of it in its
+/// direction (sketch on a plane beside the part, direction away from it, R-1602).
+/// Params: `extent` (`through_all`, `up_to_next`), `body`, `direction` (`normal`,
+/// `reverse`: the direction that failed).
+pub const EXTENT_MISSES_BODY: &str = "extent.misses_body";
