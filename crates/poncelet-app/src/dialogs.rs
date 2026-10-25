@@ -1359,6 +1359,22 @@ fn failing_edge_row(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> bool {
     clicked
 }
 
+/// « Propagate to tangent edges » of a fillet or chamfer, checked by default (revue
+/// doc 19, lot H3, R-1603): the chosen edges take the edges continuing them tangentially.
+fn tangent_checkbox(ui: &mut Ui, params: &mut Json) -> bool {
+    let mut v = params
+        .get("tangent")
+        .and_then(Json::as_bool)
+        .unwrap_or(true);
+    let r = controls::checkbox(ui, &mut v, Msg::FieldTangentChain.text())
+        .on_hover_text(Msg::TipTangentChain.text());
+    if r.changed() {
+        set(params, "tangent", json!(v));
+        return true;
+    }
+    false
+}
+
 fn fillet_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.fillet";
@@ -1368,6 +1384,7 @@ fn fillet_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if !str_list(params, "faces").is_empty() || cx.active.as_deref() == Some("faces") {
         changed |= list_picker(ui, cx, Msg::FieldFaces, params, "faces");
     }
+    changed |= tangent_checkbox(ui, params);
     group_title(ui, Msg::GroupParameters.text());
     changed |= expr(ui, doc, op, "radius", Msg::FieldRadius, params);
     changed
@@ -1383,6 +1400,7 @@ fn chamfer_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if !str_list(params, "faces").is_empty() || cx.active.as_deref() == Some("faces") {
         changed |= list_picker(ui, cx, Msg::FieldFaces, params, "faces");
     }
+    changed |= tangent_checkbox(ui, params);
     group_title(ui, Msg::GroupParameters.text());
     let angled = params.get("angle").is_some_and(|v| !v.is_null());
     let kinds = [
@@ -3936,8 +3954,13 @@ fn files_with(dir: &std::path::Path, extensions: &[&str]) -> Vec<std::path::Path
     out
 }
 
-/// Path field with the files of the folder offered below it; « Fichier introuvable »
-/// when `must_exist` and nothing is there.
+/// Memory id of the file chooser of the import dialog (revue doc 19, lot H3, R-1609).
+fn import_browse_id() -> egui::Id {
+    egui::Id::unique("poncelet.import.browse")
+}
+
+/// Path field with « Browse… » (revue doc 19, lot H3, R-1609) and the files of the folder
+/// offered below it; « Fichier introuvable » when `must_exist` and nothing is there.
 #[allow(clippy::too_many_arguments)]
 fn path_field(
     ui: &mut Ui,
@@ -3945,15 +3968,58 @@ fn path_field(
     label: Msg,
     hint: &str,
     dir: Option<&std::path::Path>,
-    extensions: &[&str],
+    extensions: &'static [&'static str],
     must_exist: bool,
 ) -> bool {
     let mut changed = false;
     field_label(ui, label.text());
     let mut t = text_of(params, "path");
-    if controls::text_input(ui, &mut t, hint, f32::INFINITY).changed() {
-        set(params, "path", json!(t.trim()));
-        changed = true;
+    // « Parcourir… » comme l'export et l'insertion (R-1609) : sans lui, il fallait
+    // connaître et taper le chemin exact.
+    let last: Option<std::path::PathBuf> = ui
+        .ctx()
+        .data(|d| d.get_temp::<std::path::PathBuf>(import_browse_id().with("last")));
+    let folder = insert_folder(&t, last.as_deref(), dir);
+    ui.horizontal(|ui| {
+        let w = (ui.available_width() - 110.0).max(120.0);
+        if controls::text_input(ui, &mut t, hint, w).changed() {
+            set(params, "path", json!(t.trim()));
+            changed = true;
+        }
+        if Button::new(Msg::Browse.text()).show(ui).clicked() {
+            let start = folder
+                .clone()
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let filter = Msg::FileOfType.fmt(&[&extensions.join(", ")]);
+            let fd = gustave_shell::file_dialog::FileDialog::open(
+                Msg::ToolImportShort.text(),
+                start,
+                extensions,
+                &filter,
+            );
+            ui.ctx().data_mut(|d| d.insert_temp(import_browse_id(), fd));
+        }
+    });
+    if let Some(mut fd) = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<gustave_shell::file_dialog::FileDialog>(import_browse_id()))
+    {
+        use gustave_shell::file_dialog::{FileDialog, FileOutcome};
+        let outcome = fd.show(ui.ctx());
+        let browsed = fd.dir().to_path_buf();
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(import_browse_id().with("last"), browsed);
+            if matches!(outcome, FileOutcome::Pending) {
+                d.insert_temp(import_browse_id(), fd);
+            } else {
+                d.remove::<FileDialog>(import_browse_id());
+            }
+        });
+        if let FileOutcome::Chosen(p) = outcome {
+            t = p.display().to_string();
+            set(params, "path", json!(t));
+            changed = true;
+        }
     }
     let p = gustave_widgets::style::theme(ui.ctx()).palette;
     if must_exist && !t.trim().is_empty() && !std::path::Path::new(t.trim()).is_file() {

@@ -301,7 +301,13 @@ pub fn translate(
         }
         // Clé absente du préremplissage que le formulaire écrit à sa valeur vide ou par
         // défaut (`faces = []`, `symmetric = false`) : ce n'est pas une modification (R-311).
-        if !before.contains_key(key) && is_blank(new) {
+        // Exception : la propagation tangente vaut `true` en son absence (R-1603) ; `false`
+        // est un choix, `true` n'est pas un changement.
+        if key == "tangent" && !before.contains_key(key) {
+            if new == &Json::Bool(true) {
+                continue;
+            }
+        } else if !before.contains_key(key) && is_blank(new) {
             continue;
         }
         // Valeur par défaut que le dialogue écrit pour une propriété absente et que le

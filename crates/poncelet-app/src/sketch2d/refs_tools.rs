@@ -16,7 +16,7 @@ pub const TRIM_TOOL: &str = "trim";
 pub const EXTEND_TOOL: &str = "extend";
 
 /// Frame of a sketch (its support, else the XY plane).
-fn frame_of(doc: &Document, name: &str) -> Option<Frame> {
+pub(super) fn frame_of(doc: &Document, name: &str) -> Option<Frame> {
     let o = doc.by_name(name)?;
     Some(
         poncelet_core::sketch_frame(doc, o.id).unwrap_or_else(|| Frame::base(SketchPlane::XY, 0.0)),

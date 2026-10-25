@@ -33,6 +33,8 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "faces" => Msg::FieldFaces,
         "face" => Msg::FieldFace,
         "reference_face" => Msg::FieldReferenceFace,
+        // Revue doc 19, lot H3 (R-1603) : propagation tangente.
+        "tangent" => Msg::FieldTangentChain,
         "tolerance" => Msg::FieldTolerance,
         "thickness" => Msg::FieldThickness,
         "depth" => Msg::FieldDepth,

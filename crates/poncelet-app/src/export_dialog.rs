@@ -142,6 +142,21 @@ fn browse_id() -> egui::Id {
 /// Dedicated form of `design.export`.
 pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool {
     let mut changed = false;
+    // Dernier format choisi (revue doc 19, lot H3, R-1610) : un dialogue neuf (pas encore
+    // de `format`) le reprend au lieu de revenir à STEP à chaque ouverture.
+    let remembered = egui::Id::unique("poncelet.export.last_format");
+    if params.get("format").is_none()
+        && format_of(params) == "step"
+        && let Some(last) = ui.ctx().data_mut(|d| d.get_persisted::<String>(remembered))
+        && let Some((v, _, _)) = FORMATS.iter().find(|(v, _, _)| *v == last)
+    {
+        params["format"] = json!(v);
+        let path = params["path"].as_str().unwrap_or_default().to_string();
+        if !path.is_empty() {
+            params["path"] = json!(with_format_extension(&path, v));
+        }
+        changed = true;
+    }
     // Format : liste fermée ; changer de format change l'extension du fichier.
     let format = format_of(params);
     if params.get("format").and_then(Json::as_str) != Some(format) {
@@ -159,6 +174,8 @@ pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
                 params["format"] = json!(v);
                 let path = params["path"].as_str().unwrap_or_default().to_string();
                 params["path"] = json!(with_format_extension(&path, v));
+                ui.ctx()
+                    .data_mut(|d| d.insert_persisted(remembered, v.to_string()));
                 changed = true;
             }
         }

@@ -77,6 +77,11 @@ struct EdgeList {
     vertices: usize,
 }
 
+/// Default of `tangent`: chains of tangent edges are taken whole (R-1603).
+fn tangent_default() -> bool {
+    true
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct FilletOpParams {
     /// Feature name (generated when omitted: `Fillet1`, `Fillet2`…).
@@ -99,6 +104,10 @@ struct FilletOpParams {
     /// Maximum deviation of the facets from the exact round (mm; default 0.01).
     #[serde(default)]
     tolerance: Option<serde_json::Value>,
+    /// Also round the edges continuing the chosen ones tangentially (around a rounded
+    /// corner…); default `true`.
+    #[serde(default = "tangent_default")]
+    tangent: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -126,6 +135,10 @@ struct ChamferOpParams {
     /// face of each edge name).
     #[serde(default)]
     reference_face: Option<String>,
+    /// Also bevel the edges continuing the chosen ones tangentially (around a rounded
+    /// corner…); default `true`.
+    #[serde(default = "tangent_default")]
+    tangent: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -532,6 +545,9 @@ pub(crate) fn register(r: &mut Registry) {
             if let Some(t) = &p.tolerance {
                 o = o.with("tolerance", expr_value(t, "tolerance", "mm")?);
             }
+            if !p.tangent {
+                o = o.with("tangent", Value::Bool(false));
+            }
             add_dressup(s, o, format!("Fillet {body}"), "fillet")
         },
     ));
@@ -575,6 +591,9 @@ pub(crate) fn register(r: &mut Registry) {
             if let Some(f) = &p.reference_face {
                 let id: TopoId = f.trim().parse().map_err(fail)?;
                 o = o.with("reference_face", Value::Text(id.to_string()));
+            }
+            if !p.tangent {
+                o = o.with("tangent", Value::Bool(false));
             }
             add_dressup(s, o, format!("Chamfer {body}"), "chamfer")
         },
