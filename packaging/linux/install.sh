@@ -9,7 +9,8 @@
 #
 # Options :
 #   --prefix DIR    préfixe d'installation (défaut : ~/.local)
-#   --binary FILE   binaire à installer (défaut : $CARGO_TARGET_DIR/release/poncelet,
+#   --binary FILE   binaire à installer (défaut : ./poncelet dans une archive publiée,
+#                   sinon $CARGO_TARGET_DIR/release/poncelet,
 #                   sinon target/release/poncelet à la racine du dépôt)
 #   --uninstall     retire tout ce que ce script installe
 #   --dry-run       affiche les actions sans rien faire
@@ -24,7 +25,7 @@ ACTION=install
 DRY=0
 
 usage() {
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -78,7 +79,10 @@ if [ "$ACTION" = uninstall ]; then
 fi
 
 if [ -z "$BINARY" ]; then
-    if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -x "$CARGO_TARGET_DIR/release/poncelet" ]; then
+    if [ -x "$REPO/poncelet" ] && [ ! -d "$REPO/crates" ]; then
+        # Archive publiée (packaging/dist.sh) : le binaire est à la racine de l'archive.
+        BINARY="$REPO/poncelet"
+    elif [ -n "${CARGO_TARGET_DIR:-}" ] && [ -x "$CARGO_TARGET_DIR/release/poncelet" ]; then
         BINARY="$CARGO_TARGET_DIR/release/poncelet"
     else
         BINARY="$REPO/target/release/poncelet"

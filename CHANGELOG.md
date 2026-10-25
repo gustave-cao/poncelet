@@ -10,8 +10,9 @@ une version mineure peut rompre la compatibilité.
 ## [0.1.0-alpha.1] — 2026-10-25
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
-candidate interne 1.0.0-rc.1 (jamais publiée, voir plus bas) et toutes les corrections de
-la revue d'ergonomie qui l'a suivie (lots 1a à F ci-dessous).
+candidate interne 1.0.0-rc.1 (jamais publiée) et toutes les corrections de la revue
+d'ergonomie qui l'a suivie (lots 1a à F) : le détail est dans le journal, sous cette
+section et sous celle de la 1.0.0-rc.1.
 
 > **Avertissement — version alpha.** Poncelet est utilisable pour essayer et faire des
 > retours, pas pour un travail de production. Le format des fichiers `.gustave` peut encore
@@ -37,7 +38,7 @@ la revue d'ergonomie qui l'a suivie (lots 1a à F ci-dessous).
   ou retirer l'attribut de quarantaine (`xattr -dr com.apple.quarantine Poncelet.app`).
 - **Construire depuis les sources** : Rust ≥ 1.95, `cargo build --release -p
   poncelet-app` (voir « Installer / construire » dans le `README.md`).
-- **Limites connues** : celles de la 1.0.0-rc.1 (plus bas) restent valables, sauf les
+- **Limites connues** : celles de la 1.0.0-rc.1 (journal) restent valables, sauf les
   paquets : l'AppImage, l'archive Windows et l'application macOS sont désormais fournies.
   Pas encore de Flatpak, d'installateur Windows ni d'association des fichiers `.gustave`.
   Windows et macOS ne sont vérifiés que par la compilation en intégration continue ; les

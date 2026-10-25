@@ -1,0 +1,149 @@
+# Release of Poncelet: triggered by a `v*` tag (e.g. v0.1.0-alpha.1) whose version must
+# equal [workspace.package] version of Cargo.toml. Builds the binaries for Linux x86_64,
+# Windows x86_64 and macOS (aarch64 and x86_64), packages them with packaging/dist.sh,
+# writes SHA256SUMS.txt and publishes a GitHub release with notes taken from
+# CHANGELOG.md (tools/release-notes.sh). Versions with a pre-release part (`-alpha.1`,
+# `-rc.1`…) are marked as pre-releases. Binaries are NOT signed (notes say so).
+#
+# `workflow_dispatch` builds and packages without publishing (dry run): the packages
+# are kept as workflow artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          v=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          test -n "$v" || { echo "::error::no version in Cargo.toml"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $v"
+            exit 1
+          fi
+          case "$v" in *-*) pre=true ;; *) pre=false ;; esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+      # Fail early, before the long builds, when the notes are missing.
+      - run: tools/release-notes.sh "${{ steps.v.outputs.version }}" > /dev/null
+
+  build:
+    name: ${{ matrix.name }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported Ubuntu runner: the binary needs this glibc or newer.
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            kind: linux
+            arch: x86_64
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            kind: windows
+            arch: x86_64
+          - name: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            kind: macos
+            arch: aarch64
+          # Cross-compiled on the Apple Silicon runner (Xcode ships both SDK slices).
+          - name: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            kind: macos
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p poncelet-app -p poncelet-cli
+      - name: appimagetool
+        if: matrix.kind == 'linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+      - name: Package
+        shell: bash
+        run: |
+          extra=""
+          if [ "${{ matrix.kind }}" = linux ]; then extra="--appimage"; fi
+          packaging/dist.sh ${{ matrix.kind }} --arch ${{ matrix.arch }} \
+            --bin-dir target/${{ matrix.target }}/release --out dist $extra
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poncelet-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.AppImage
+          if-no-files-found: error
+
+  publish:
+    name: GitHub release
+    needs: [version, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Release notes
+        run: tools/release-notes.sh "${{ needs.version.outputs.version }}" > notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          title="Poncelet $v"
+          pre=""
+          if [ "${{ needs.version.outputs.prerelease }}" = true ]; then
+            pre="--prerelease"
+            case "$v" in
+              *-alpha*) title="$title (alpha)" ;;
+              *-beta*) title="$title (bêta)" ;;
+              *-rc*) title="$title (version candidate)" ;;
+            esac
+          fi
+          gh release create "$GITHUB_REF_NAME" $pre --verify-tag \
+            --title "$title" --notes-file notes.md dist/*
