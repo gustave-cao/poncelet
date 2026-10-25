@@ -6,6 +6,39 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, vague de contrôle, lot B
+
+Esquisse (R-1108 à R-1125). Changements de Poncelet, du socle `gustave-ui` et du cœur
+`gustave-core` (qui n'ont pas de journal propre).
+
+- **Outil Cote** : les axes X et Y se pointent comme des lignes infinies ; un clic sur un
+  axe n'est jamais pris pour le vide (R-1108). Le clic de pose pose la cote, même sur une
+  entité (R-1109). Nouvelle cote de longueur d'arc, contrainte `arc-length` du solveur
+  et type `ArcLength` (R-1121). Le fantôme de la cote à poser est dessiné comme une cote
+  pilotante, sans parenthèses (R-1125). Les 34 paires du tableau de la revue (35 tests)
+  (`ux-esquisse.md`) sont des tests automatisés, axes compris.
+- **Références** : origine et axes hors des compteurs, de l'arbre et de la numérotation ;
+  une esquisse sans géométrie est « Vide » (R-1110). La démo crée ses esquisses avec leurs
+  références : les ouvrir n'ajoute plus d'étape (R-1115, partiel : les anciens documents
+  la reçoivent encore).
+- **Ajuster** : les axes ne limitent plus la coupe ; ils arrêtent toujours un Prolonger
+  (R-1112).
+- **Tracé** : horizontale et verticale déduites à 3° près, alignement sur les points
+  survolés (R-1113) ; polygone : nombre de côtés en texte d'aide, le dernier retenu
+  (R-1116) ; deux Échap abandonnent la forme en cours de saisie (R-1117) ; cotes tapées
+  posées à 30 px de la forme quel que soit le zoom (R-1118, partiel).
+- **Cadrage** : une esquisse neuve montre 100 mm ; le premier solide est recadré sous la
+  barre de vue (R-1111).
+- **Menu Contrainte** : la raison réelle d'une contrainte grisée (déjà présente,
+  redondante, en conflit, écraserait la géométrie, sélection inadaptée) (R-1114).
+- **Affichage** : esquisses inactives opaques, contraste 3:1 (R-1119) ; égalités d'une
+  forme regroupées en un symbole « =n », symboles écartés des étiquettes de cote, bouton
+  « Coïncidences » pour masquer leurs symboles (R-1123) ; bulles, barres et menus gardés
+  dans le canevas, champs élargis pour une expression (R-1124, partiel).
+- **Propriétés** : section du symbole de contrainte sélectionné (R-1120).
+- **Profil** : un segment relié à rien est signalé comme tel, extrémités surlignées, avant
+  toute proposition de régions ; code `profile.free_curve` (R-1122).
+
 ### Revue doc 19, lot 9 (nouvelles fonctions)
 
 Changements de Poncelet, du socle `gustave-ui` et du noyau `kernel-mesh` (qui n'ont pas
