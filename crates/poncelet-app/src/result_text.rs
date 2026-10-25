@@ -92,8 +92,21 @@ fn check_text(r: &Value) -> String {
     for m in list(r, "missing_parts") {
         lines.push(Msg::CheckMissingPart.fmt(&[&str_of(m, "component"), &str_of(m, "path")]));
     }
+    // Appariement choisi dans le dialogue (revue doc 19, lot H2, R-1552) : le même verdict
+    // que la ligne en direct, compté dans le résultat.
+    let pairing = r.get("pairing").filter(|p| p.is_object());
+    let pairing_level = pairing.map_or("", |p| str_of(p, "verdict"));
+    if let Some(p) = pairing {
+        lines.push(Msg::CheckPairing.fmt(&[
+            &str_of(p, "external"),
+            &str_of(p, "internal"),
+            &crate::thread_texts::pairing_text_json(p),
+        ]));
+    }
     let ok = r.get("ok").and_then(Value::as_bool).unwrap_or(false);
-    let verdict = if ok {
+    let verdict = if ok && pairing_level == "warning" {
+        Msg::ChecksOneWarning.text().to_string()
+    } else if ok {
         Msg::ChecksClean.text().to_string()
     } else {
         let n = list(r, "errors").len()
@@ -111,7 +124,8 @@ fn check_text(r: &Value) -> String {
                 .count()
             + assembly
             + list(r, "interferences").len()
-            + list(r, "missing_parts").len();
+            + list(r, "missing_parts").len()
+            + usize::from(pairing_level == "error");
         problems_text(n.max(1))
     };
     std::iter::once(verdict)

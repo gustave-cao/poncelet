@@ -774,11 +774,17 @@ struct ImportResult {
     created: Vec<Created>,
 }
 
+/// Parameters of `design.check` (revue doc 19, lot H2, R-1552: the male / female pairing
+/// chosen in the dialog is part of the check).
 #[derive(Deserialize, JsonSchema)]
-struct BodyParam {
+struct CheckParams {
     /// Body name (default: every body).
     #[serde(default)]
     body: Option<String>,
+    /// Male / female pairing to check too: `[external, internal]` (feature names or
+    /// designations, as design.thread.check); a refused pairing makes `ok` false.
+    #[serde(default)]
+    pair: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -826,6 +832,21 @@ struct CheckResult {
     /// Components whose part file is missing; any makes `ok` false.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     missing_parts: Vec<crate::assembly::MissingPart>,
+    /// Verdict of the pairing asked with `pair` (an `error` verdict makes `ok` false).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pairing: Option<PairingCheck>,
+}
+
+/// Pairing checked by `design.check` (`pair`).
+#[derive(Serialize, JsonSchema)]
+struct PairingCheck {
+    /// External (male) side, as given.
+    external: String,
+    /// Internal (female) side, as given.
+    internal: String,
+    /// The verdict (see design.thread.check).
+    #[serde(flatten)]
+    verdict: crate::threads::Pairing,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1937,10 +1958,17 @@ pub fn register_design_ops(r: &mut Registry) {
          messages, and checks the recorded threads (see design.thread.check). In an \
          assembly, also checks the mates (conflicting, redundant, to repair), the \
          interferences between visible occurrences and the part files of the components. \
+         With `pair` ([external, internal]), the male / female pairing is checked too. \
          `ok` is false if anything is wrong.",
         Risk::Read,
-        vec![("Whole part", json!({}))],
-        |s, p: BodyParam| {
+        vec![
+            ("Whole part", json!({})),
+            (
+                "Part and a pairing",
+                json!({"pair": ["Thread2", "Thread1"]}),
+            ),
+        ],
+        |s, p: CheckParams| {
             recompute(s);
             let errors: Vec<(String, gustave_document::Fault)> = s
                 .doc
@@ -1999,13 +2027,31 @@ pub fn register_design_ops(r: &mut Registry) {
                 Vec::new()
             };
             let missing_parts = crate::assembly::missing_parts(&s.doc);
+            // Appariement choisi dans Vérifier : même verdict que design.thread.check
+            // (revue doc 19, lot H2, R-1552).
+            let pairing = match p.pair.as_slice() {
+                [] => None,
+                [ext, int] if !ext.trim().is_empty() && !int.trim().is_empty() => {
+                    Some(PairingCheck {
+                        external: ext.clone(),
+                        internal: int.clone(),
+                        verdict: crate::thread_ops::thread_pairing(&s.doc, ext.trim(), int.trim())
+                            .map_err(fail)?,
+                    })
+                }
+                _ => None,
+            };
+            let pairing_ok = pairing
+                .as_ref()
+                .is_none_or(|c| c.verdict.verdict != crate::threads::PairingVerdict::Error);
             Ok(CheckResult {
                 ok: errors.is_empty()
                     && out.iter().all(|b| b.valid)
                     && threads_ok
                     && assembly.is_empty()
                     && interferences.is_empty()
-                    && missing_parts.is_empty(),
+                    && missing_parts.is_empty()
+                    && pairing_ok,
                 bodies: out,
                 errors,
                 threads,
@@ -2013,6 +2059,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 occurrences,
                 interferences,
                 missing_parts,
+                pairing,
             })
         },
     ));

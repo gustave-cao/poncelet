@@ -353,6 +353,50 @@ fn taking_the_dimensions_with_the_default_clearance_gives_a_valid_pair() {
     assert_eq!(v.code, "dimensions_ok", "{v:?}");
 }
 
+// R-1552 (FIL-2) — Vérifier juge l'appariement choisi : jamais « Aucun problème détecté »
+// sous un verdict d'interférence.
+
+#[test]
+fn the_check_includes_the_pairing_chosen() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut h = female_and_shaft();
+    let side = side_of(h.doc(), "Shaft");
+    // Mâle personnalisé trop gros pour la femelle : interférence.
+    exec(
+        &mut h,
+        "design.thread",
+        json!({"face": side, "standard": "custom", "major_diameter": "12.05 mm",
+               "pitch": "1.1 mm", "flank_angle": "55 deg", "sizing": true}),
+    );
+    let mut app = App::new(h);
+    settle(&mut app);
+    open(&mut app, "design.check");
+    app.shell
+        .update_dialog(&json!({"pair": ["Thread2", "Thread1"]}), false);
+    settle(&mut app);
+    let p = draft(&app);
+    assert_eq!(p["pair"], json!(["Thread2", "Thread1"]), "{p}");
+    // Plus de bouton qui ouvre un second dialogue.
+    let texts = painted(&mut app);
+    assert!(
+        !texts.iter().any(|t| t.0 == Msg::PairCheck.text()),
+        "{texts:?}"
+    );
+    app.shell.apply_dialog();
+    settle(&mut app);
+    let d = app.shell.dialog().expect("dialog stays with its result");
+    let r = d.result().expect("result").clone();
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["pairing"]["code"], "clearance", "{r}");
+    let text = crate::result_text::result_text("design.check", &r).expect("text");
+    assert!(!text.starts_with(Msg::ChecksClean.text()), "{text}");
+    assert!(text.contains("Interférence sur le diamètre"), "{text}");
+    // Sans appariement choisi : la vérification ne le juge pas.
+    let mut h = female_and_shaft();
+    let r = exec(&mut h, "design.check", json!({}));
+    assert!(r.get("pairing").is_none(), "{r}");
+}
+
 #[allow(dead_code)]
 fn unused() {
     let _ = shaft as fn() -> DocumentHost;

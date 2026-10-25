@@ -3210,6 +3210,14 @@ fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let entries = thread_list(ui, doc);
     ui.add_space(4.0);
     controls::section_header(ui, Msg::ChecksPairing.text());
+    // Appariement donné par les paramètres (script, dialogue rouvert) : repris (R-1552).
+    if cx.pair.iter().all(String::is_empty) {
+        let given = str_list(params, "pair");
+        if let [a, b] = given.as_slice() {
+            cx.pair[0] = a.clone();
+            cx.pair[1] = b.clone();
+        }
+    }
     let ext = pair_options(&entries, "external");
     let int = pair_options(&entries, "internal");
     pair_combo(
@@ -3228,19 +3236,21 @@ fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     );
     let (a, b) = (cx.pair[0].trim().to_string(), cx.pair[1].trim().to_string());
     pairing_verdict(ui, doc, &a, &b);
-    if !a.is_empty()
-        && !b.is_empty()
-        && Button::new(Msg::PairCheck.text())
-            .ghost()
-            .height(24.0)
-            .show(ui)
-            .clicked()
+    // L'appariement fait partie de la vérification (revue doc 19, lot H2, R-1552) :
+    // « Exécuter » le juge avec le reste, plus de second dialogue.
+    let pair = if a.is_empty() || b.is_empty() {
+        None
+    } else {
+        Some(json!([a, b]))
+    };
+    if params.get("pair").filter(|v| !v.is_null()) != pair.as_ref()
+        && !(pair.is_none() && params.get("pair").is_some_and(|v| v == &json!([])))
     {
-        cx.requests.push(ShellRequest::Invoke {
-            op: "design.thread.check".into(),
-            params: json!({"pair": [a, b]}),
-            preview: true,
-        });
+        match pair {
+            Some(p) => set(params, "pair", p),
+            None => remove(params, "pair"),
+        }
+        changed = true;
     }
     changed
 }
