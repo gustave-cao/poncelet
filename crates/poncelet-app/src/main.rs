@@ -11,6 +11,12 @@
 //! poncelet --script SCENARIO.toml [--size 1600x1000] [PATH | --demo | --demo-assembly]
 //!                                       drive the interface (UX reviews, `script`)
 //! ```
+//!
+//! On Windows, release builds use the GUI subsystem: no console window opens behind the
+//! application. Their standard output is then discarded (`--screenshot` still writes the
+//! PNG; its path is just not printed); debug builds keep the console.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod args;
 mod constraint_list;
