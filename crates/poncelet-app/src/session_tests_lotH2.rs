@@ -197,8 +197,163 @@ fn every_hole_and_thread_property_has_a_french_label() {
     }
 }
 
+/// Texts painted during one frame, with their centre on screen.
+fn painted(app: &mut App) -> Vec<(String, egui::Pos2)> {
+    fn walk(shape: &egui::Shape, texts: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(t) => texts.push((
+                t.galley.text().to_string(),
+                t.pos + t.galley.rect.center().to_vec2(),
+            )),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
+            _ => {}
+        }
+    }
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 800.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let shell = &mut app.shell;
+    let mut out = app.ctx.run_ui(input, |ui| shell.frame_ui(ui));
+    out.textures_delta.clear();
+    app.shell.wait_idle();
+    let mut texts = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut texts);
+    }
+    texts
+}
+
+/// Scrolls the dialog form (over the right panel) by `dy` points, as the wheel does.
+fn scroll_form(app: &mut App, dy: f32) {
+    let at = egui::pos2(1100.0, 500.0);
+    app.frame(vec![egui::Event::PointerMoved(at)]);
+    app.frame(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    for _ in 0..30 {
+        app.frame(Vec::new());
+    }
+}
+
+/// `true` when a painted text contains `part` and lies inside the window.
+fn shows(texts: &[(String, egui::Pos2)], part: &str) -> bool {
+    texts
+        .iter()
+        .any(|t| t.0.contains(part) && t.1.y >= 0.0 && t.1.y <= 800.0)
+}
+
+/// Block 40 × 40 × 20 (`Block`) with a through hole Ø12 at its centre (`Hole1`), its
+/// wall threaded with a custom female thread Ø12 × 1,1 at 55° (`Thread1`), and the
+/// shaft Ø12 × 25 (`Shaft`) beside it.
+fn female_and_shaft() -> DocumentHost {
+    let mut h = crate::demo::new_host(Document::new("t"));
+    exec(&mut h, "sketch.create", json!({"name": "B"}));
+    exec(
+        &mut h,
+        "sketch.rectangle",
+        json!({"sketch": "B", "corner": [0, 0], "width": "40 mm", "height": "40 mm"}),
+    );
+    exec(
+        &mut h,
+        "design.extrude",
+        json!({"name": "Block", "profile": "B", "distance": "20 mm"}),
+    );
+    exec(
+        &mut h,
+        "design.hole",
+        json!({"face": "Block/end", "positions": [[20, 20]], "diameter": "12 mm",
+               "extent": "through_all"}),
+    );
+    exec(
+        &mut h,
+        "design.thread",
+        json!({"face": "Hole1/rev[1:4]", "standard": "custom", "major_diameter": "12 mm",
+               "pitch": "1.1 mm", "flank_angle": "55 deg"}),
+    );
+    exec(&mut h, "sketch.create", json!({"name": "S"}));
+    exec(
+        &mut h,
+        "sketch.add_circle",
+        json!({"sketch": "S", "center": [80, 20], "radius": 6}),
+    );
+    exec(
+        &mut h,
+        "design.extrude",
+        json!({"name": "Shaft", "profile": "S", "distance": "25 mm", "operation": "new"}),
+    );
+    h
+}
+
+// R-1553 (FIL-3) / R-1561 (FIL-13) — « Reprendre ses cotes » avec le jeu par défaut donne
+// un appariement valide, ne coche pas la mise aux cotes toute seule, et le verdict reste
+// en vue.
+
+#[test]
+fn taking_the_dimensions_with_the_default_clearance_gives_a_valid_pair() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let h = female_and_shaft();
+    let side = side_of(h.doc(), "Shaft");
+    let mut app = App::new(h);
+    settle(&mut app);
+    open(&mut app, "design.thread");
+    app.shell
+        .update_dialog(&json!({"face": side, "target": "Shaft"}), true);
+    settle(&mut app);
+    // Femelle choisie dans « Apparier avec… » (état du dialogue), jeu laissé vide.
+    app.ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::unique(("poncelet.thread-pair", "")),
+            ("Thread1".to_string(), String::new()),
+        )
+    });
+    settle(&mut app);
+    scroll_form(&mut app, 2000.0);
+    let texts = painted(&mut app);
+    assert!(shows(&texts, "(par défaut)"), "{texts:?}");
+    let at = texts
+        .iter()
+        .find(|t| t.0 == Msg::ThreadPairApply.text())
+        .expect("take its dimensions")
+        .1;
+    app.click(at);
+    settle(&mut app);
+    let p = draft(&app);
+    assert_eq!(p["standard"], "custom", "{p}");
+    // Mâle à 0,05 mm sous la femelle ; la case n'est pas cochée d'office.
+    assert_eq!(p["major_diameter"], "11.95 mm", "{p}");
+    assert_ne!(p["sizing"], true, "{p}");
+    let texts = painted(&mut app);
+    // Verdict valide, en vue ; le besoin de mise aux cotes dit à côté du bouton.
+    assert!(shows(&texts, "Cotes compatibles"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.0.contains("Interférence")), "{texts:?}");
+    assert!(shows(&texts, "ne porte pas ces cotes"), "{texts:?}");
+    let at = texts
+        .iter()
+        .find(|t| t.0 == Msg::PairApplySizing.text())
+        .expect("bring to size")
+        .1;
+    app.click(at);
+    settle(&mut app);
+    assert_eq!(draft(&app)["sizing"], true);
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.blocked().is_none(), "{:?}", d.blocked());
+    app.shell.apply_dialog();
+    settle(&mut app);
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    let v = poncelet_core::thread_pairing(app.shell.host().doc(), "Thread2", "Thread1")
+        .expect("pairing");
+    assert_eq!(v.code, "dimensions_ok", "{v:?}");
+}
+
 #[allow(dead_code)]
-fn unused(app: &App) -> Vec<String> {
-    let _ = (draft, settle, open as fn(&mut App, &str), shaft as fn() -> DocumentHost);
-    toast_texts(app)
+fn unused() {
+    let _ = shaft as fn() -> DocumentHost;
 }

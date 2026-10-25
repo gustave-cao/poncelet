@@ -259,6 +259,14 @@ fn french_pairing(code: &str, p: &Params) -> String {
             n(p, "internal_mm"),
             n(p, "gap_mm")
         ),
+        // Jeu nul : contact, pas interférence (revue doc 19, lot H2, R-1553).
+        "no_clearance" => format!(
+            "Ajustement sans jeu : mâle jusqu'à Ø {} mm, femelle dès Ø {} mm sur le diamètre \
+             {} (contact, aucune interférence). Prévoyez un jeu pour pouvoir visser.",
+            n(p, "external_mm"),
+            n(p, "internal_mm"),
+            diameter_name(s(p, "diameter"))
+        ),
         "dimensions_ok" if s(p, "diameter").is_empty() => {
             "Mêmes profil, pas, conicité et diamètre de jauge.".into()
         }
@@ -387,6 +395,7 @@ mod tests {
             "clearance",
             "engagement",
             "dimensions_ok",
+            "no_clearance",
         ] {
             let params = p(&[("external", "npt".into()), ("internal", "g".into())]);
             let t = french_pairing(code, &params);
