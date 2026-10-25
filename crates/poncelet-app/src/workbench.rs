@@ -1927,12 +1927,8 @@ impl PonceletWorkbench {
             rgba(vp.construction),
         ));
         // Filetages cosmétiques visibles (R-516) : anneaux au pas et diamètre de fond.
-        let shown_meshes: Vec<(String, std::sync::Arc<gustave_viewport::ViewMesh>)> = scene
-            .items
-            .iter()
-            .filter(|it| it.pickable && !it.key.starts_with("ghost:"))
-            .map(|it| (it.key.clone(), it.mesh.clone()))
-            .collect();
+        let replaced: Vec<String> = self.ghost.as_ref().map(|g| g.2.clone()).unwrap_or_default();
+        let shown_meshes = crate::model::thread_ring_meshes(&scene.items, &replaced);
         scene.lines.extend(crate::model::cosmetic_thread_lines(
             gauge_doc,
             &shown_meshes,

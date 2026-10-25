@@ -286,6 +286,20 @@ fn descends_from(name: &str, target: &poncelet_core::kernel_api::TopoId) -> bool
     }
 }
 
+/// Meshes on which the cosmetic rings are drawn: the shown bodies, and the ghosts of the
+/// dialog preview instead of the bodies they replace (a face brought to size exists in
+/// the ghost only; revue doc 19, lot H2, R-1562).
+pub fn thread_ring_meshes(
+    items: &[gustave_viewport::SceneItem],
+    replaced: &[String],
+) -> Vec<(String, Arc<ViewMesh>)> {
+    items
+        .iter()
+        .filter(|it| it.key.starts_with("ghost:") || (it.pickable && !replaced.contains(&it.key)))
+        .map(|it| (it.key.clone(), it.mesh.clone()))
+        .collect()
+}
+
 pub fn cosmetic_thread_lines(
     doc: &Document,
     bodies: &[(String, Arc<ViewMesh>)],

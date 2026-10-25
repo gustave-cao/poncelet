@@ -977,3 +977,41 @@ fn the_export_warns_that_cosmetic_threads_are_left_out() {
     let texts = painted(&mut app);
     assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
 }
+
+// R-1562 (FIL-16) — Aperçu d'un filetage mis aux cotes : les anneaux cosmétiques se
+// tracent sur le fantôme (la face mise aux cotes n'existe que dans l'aperçu).
+
+#[test]
+fn the_preview_of_a_sized_thread_shows_its_rings() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let h = shaft();
+    let side = side_of(h.doc(), "Shaft");
+    let mut app = App::new(h);
+    settle(&mut app);
+    open(&mut app, "design.thread");
+    // Arbre Ø 12 fileté M10 : la face est mise aux cotes (enlèvement).
+    app.shell.update_dialog(
+        &json!({"face": side, "target": "Shaft", "designation": "M10x1.5", "sizing": true}),
+        true,
+    );
+    settle(&mut app);
+    let d = app.shell.dialog().expect("dialog");
+    assert!(d.preview_error().is_none(), "{:?}", d.preview_error());
+    let preview = d.preview_document().expect("preview").clone();
+    let wb = app.wb();
+    assert!(!wb.ghosts().is_empty(), "no ghost");
+    let mut items: Vec<gustave_viewport::SceneItem> = wb
+        .bodies()
+        .iter()
+        .map(|b| gustave_viewport::SceneItem::solid(b.name.clone(), b.mesh.clone()))
+        .collect();
+    items.extend(
+        wb.ghosts().iter().map(|b| {
+            gustave_viewport::SceneItem::ghost(format!("ghost:{}", b.name), b.mesh.clone())
+        }),
+    );
+    let replaced: Vec<String> = wb.ghosts().iter().map(|b| b.name.clone()).collect();
+    let meshes = crate::model::thread_ring_meshes(&items, &replaced);
+    let rings = crate::model::cosmetic_thread_lines(&preview, &meshes, [0, 0, 0, 255]);
+    assert!(!rings.is_empty(), "no ring in the preview");
+}
