@@ -126,6 +126,9 @@ pub struct FeatureTree {
     pub ignore_delete: bool,
     /// The bar is dragged from a press on a neighbouring row, close to the bar (R-211).
     bar_from_row: bool,
+    /// The document is an assembly: its groups are shown even when empty (« Composants »
+    /// of a new assembly, reste de R-1132).
+    pub assembly: bool,
 }
 
 /// Distance to the bar's centre line (points) under which a press drags the bar rather
@@ -270,7 +273,7 @@ impl FeatureTree {
             .filter(|r| !is_assembly_kind(&r.kind))
             .cloned()
             .collect();
-        let has_asm = feat_rows.len() != all.len();
+        let has_asm = self.assembly || feat_rows.len() != all.len();
         let rows: &[FeatureRow] = if has_asm { &feat_rows } else { all };
         let bar = if has_asm { shown_bar_of(all, bar) } else { bar };
         self.taken = params
@@ -612,6 +615,19 @@ impl FeatureTree {
         let comps: Vec<&FeatureRow> = all.iter().filter(|r| r.kind == COMPONENT_KIND).collect();
         let occs: Vec<&FeatureRow> = all.iter().filter(|r| r.kind == OCCURRENCE_KIND).collect();
         let mates: Vec<&FeatureRow> = all.iter().filter(|r| r.kind == MATE_KIND).collect();
+        if self.assembly && comps.is_empty() && occs.is_empty() {
+            // Assemblage vide : le groupe reste, avec ce qu'il faut faire (R-1132).
+            group_header(ui, theme, Msg::TreeComponents.text());
+            let w = ui.available_width();
+            let (r, _) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::hover());
+            ui.painter().text(
+                pos2(r.left() + 18.0, r.center().y),
+                Align2::LEFT_CENTER,
+                Msg::TreeNoComponent.text(),
+                FontId::proportional(typography::SMALL),
+                theme.palette.text_muted.to_egui(),
+            );
+        }
         if !comps.is_empty() || !occs.is_empty() {
             group_header(ui, theme, Msg::TreeComponents.text());
             for c in &comps {

@@ -436,3 +436,116 @@ fn r1145_edge_faces_split_at_the_top_level_only() {
     assert_eq!(edge_faces("A & B"), vec!["A".to_string(), "B".to_string()]);
     assert!(edge_faces("Plaque/end").is_empty());
 }
+
+/// R-1127 (reste) : un profil à plusieurs régions dit de cliquer les régions, sans
+/// « n'est pas une région fermée valide » ni compte de problèmes.
+#[test]
+fn r1127_a_profile_with_several_regions_says_to_click_them() {
+    use gustave_api::ExecOptions;
+    let mut h = crate::demo::new_host(gustave_document::Document::new("t"));
+    for (op, p) in [
+        ("sketch.create", json!({"name": "S"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "S", "corner": [0, 0], "width": "100 mm", "height": "50 mm"}),
+        ),
+        (
+            "sketch.add_circle",
+            json!({"sketch": "S", "center": [100, 25], "radius": "20 mm"}),
+        ),
+    ] {
+        h.execute(op, p, ExecOptions::default()).expect(op);
+    }
+    let mut app = App::new(h);
+    open(&mut app, "design.extrude");
+    app.shell
+        .update_dialog(&json!({"profile": "S", "distance": "10 mm"}), true);
+    for _ in 0..4 {
+        app.frame(Vec::new());
+    }
+    // L'aperçu réussit avec la fonction en erreur : la phrase est sous « Erreurs après
+    // recalcul », en français, et dit quoi faire.
+    let shown = shown_with(&mut app, "gion");
+    assert!(
+        shown
+            .iter()
+            .any(|t| t.contains("délimite 3 régions") && t.contains("cliquez dans la vue")),
+        "{shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|t| t.contains("valid region") || t.contains("n'est pas une région fermée")),
+        "{shown:?}"
+    );
+    assert_eq!(app.wb().active_field(), Some("regions"));
+}
+
+/// R-1132 et R-1129 (restes) : un assemblage vide garde son groupe « Composants » (avec
+/// quoi faire) au lieu d'un arbre « Fonctions » vide ; l'infobulle de Vérifier dit ce
+/// qu'elle contrôle dans chaque mode.
+#[test]
+fn an_empty_assembly_shows_its_components_group_and_check_says_what_it_checks() {
+    use gustave_shell::{GuardedAction, Workbench};
+    let mut app = App::new(crate::demo::demo_host());
+    let part_hint = app.wb().action_hint("design.check");
+    assert_eq!(part_hint, None, "part: the configured hint");
+    app.shell.guard_unsaved(
+        &app.ctx.clone(),
+        GuardedAction::New(Some(crate::workbench::NEW_ASSEMBLY)),
+    );
+    if app.shell.unsaved_prompt().is_some() {
+        app.shell
+            .resolve_unsaved(&app.ctx.clone(), gustave_shell::UnsavedChoice::Discard);
+    }
+    for _ in 0..3 {
+        app.frame(Vec::new());
+    }
+    assert_eq!(app.wb().toolbar_context(), Some("assembly"));
+    let texts = painted_texts(&mut app);
+    assert!(texts.iter().any(|t| t == "COMPOSANTS"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "FONCTIONS"), "{texts:?}");
+    let hint = app.wb().action_hint("design.check").expect("assembly hint");
+    assert!(hint.contains("assemblage"), "{hint}");
+}
+
+/// R-1128 (reste) : le fichier d'un composant n'est dit qu'une fois, en entier, sous la
+/// grille ; plus de ligne de grille coupée en « Fichier de la … ».
+#[test]
+fn a_component_shows_its_part_file_once_and_whole() {
+    let dir = std::env::temp_dir().join(format!("poncelet-lot-f-asm-{}", std::process::id()));
+    let mut app = App::new(crate::demo::assembly_host(&dir).expect("demo assembly"));
+    app.frame(Vec::new());
+    app.shell.select_by_name("support");
+    app.frame(Vec::new());
+    app.frame(Vec::new());
+    let labels: Vec<String> = painted_texts(&mut app)
+        .into_iter()
+        .filter(|t| t.starts_with("Fichier de la"))
+        .collect();
+    assert_eq!(labels.len(), 1, "{labels:?}");
+    assert!(
+        shown_with(&mut app, "support.gustave").len() >= 1,
+        "the whole path is shown"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// R-1128 (reste) : l'axe d'une révolution pris sur une ligne de l'esquisse se lit
+/// « Ligne de l'esquisse », jamais « E15 » (l'identifiant reste en infobulle).
+#[test]
+fn a_revolution_axis_on_a_sketch_line_reads_in_words() {
+    use gustave_document::{Document, Object, Value};
+    use gustave_shell::ObjectPresenter;
+    use gustave_widgets::property_grid::PropValue;
+    let doc = Document::new("t");
+    let o = Object::new("design.revolve", "Revolution1").with("axis", Value::Int(15));
+    let rows = crate::present::PonceletPresenter
+        .property_rows(&doc, &o, "axis", &Value::Int(15))
+        .expect("rows");
+    let PropValue::Text(t) = &rows[0].value else {
+        panic!("{:?}", rows[0].value)
+    };
+    assert_eq!(t, "Ligne de l'esquisse");
+    assert_eq!(rows[0].label, "Axe");
+}

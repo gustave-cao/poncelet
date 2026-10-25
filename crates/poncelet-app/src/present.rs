@@ -185,6 +185,22 @@ impl ObjectPresenter for PonceletPresenter {
                 label,
                 PropValue::Text(Msg::SnapshotText.text().to_string()),
             )]),
+            // Fichier d'un composant : déjà en entier sous la grille (« Fichier de la
+            // pièce », chemin, « Ouvrir la pièce ») ; la ligne de grille le coupait en
+            // « Fichier de la … » (reste de R-1128).
+            ("path", Value::Text(_)) if object.kind == poncelet_core::assembly::COMPONENT_KIND => {
+                Some(Vec::new())
+            }
+            // Axe de révolution sur une ligne de l'esquisse : « Ligne de l'esquisse »,
+            // l'identifiant (E15) en infobulle seulement (reste de R-1128).
+            ("axis", Value::Int(i)) => Some(vec![
+                PropRow::read_only(
+                    key,
+                    label,
+                    PropValue::Text(Msg::AxisSketchLine.text().into()),
+                )
+                .with_tooltip(&format!("E{i}")),
+            ]),
             // Pose relative mémorisée d'une liaison : interne, non affichée.
             ("relative", Value::Json(_)) => Some(Vec::new()),
             ("mate", Value::Text(t)) => Some(vec![PropRow::read_only(

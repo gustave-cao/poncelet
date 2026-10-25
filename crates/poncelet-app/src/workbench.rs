@@ -3950,6 +3950,12 @@ impl Workbench for PonceletWorkbench {
         )
     }
 
+    fn action_hint(&self, id: &str) -> Option<String> {
+        // « Vérifier » contrôle l'assemblage en mode assemblage (reste de R-1129).
+        (id == "design.check" && self.toolbar_context() == Some("assembly"))
+            .then(|| Msg::TipCheckAssembly.text().to_string())
+    }
+
     fn toolbar_context(&self) -> Option<&'static str> {
         Some(match self.mode {
             Mode::Sketch => "sketch",
@@ -4108,6 +4114,7 @@ impl Workbench for PonceletWorkbench {
                 gap,
             )
         };
+        self.tree.assembly = self.is_assembly;
         let ev = self.tree.show(
             ui,
             cx.theme,
