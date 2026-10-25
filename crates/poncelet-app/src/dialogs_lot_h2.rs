@@ -1,0 +1,293 @@
+//! Hole and thread dialogs, doc 19 lot H (before the 0.1 alpha), part H2: custom tapped
+//! holes (editing a thread made at points), pitch or threads per inch, taper and limits
+//! fields shared by both dialogs, readable point names, precise reasons of a refused
+//! « Validate ».
+//!
+//! Conception (français) : un filetage posé sur des points est un perçage taraudé
+//! (`design.hole`, ADR-0023 §3). Le modifier rouvre donc le dialogue « Perçage », qui
+//! doit savoir lire et garder un taraudage personnalisé (revue doc 19, lot H2, R-1551) :
+//! en « Taraudé », la même bascule « Normalisé / Personnalisé » que le dialogue
+//! « Filetage », et les mêmes champs libres (diamètre nominal, pas ou filets par pouce,
+//! angle, conicité, profondeur de filet `profile_depth`, entrées, limites, nom). Les
+//! raisons d'un « Valider » grisé sont rédigées ici, en français, depuis les paramètres
+//! du dialogue : elles s'affichent à côté des champs, avant l'aperçu du cœur.
+
+use super::*;
+use poncelet_core::threads::ThreadSpec;
+
+/// Properties of a custom tapped hole (`standard = "custom"`), removed when the hole goes
+/// back to a standard size or leaves « Tapped ». `depth` is the drill depth of a hole:
+/// the radial thread depth is `profile_depth`.
+pub(crate) const HOLE_CUSTOM_KEYS: &[&str] = &[
+    "standard",
+    "base",
+    "major_diameter",
+    "pitch",
+    "tpi",
+    "flank_angle",
+    "taper",
+    "profile_depth",
+    "custom_name",
+    "major_min",
+    "major_max",
+    "pitch_min",
+    "pitch_max",
+    "minor_min",
+    "minor_max",
+];
+
+/// Readable name of a picked point, numbered as in the tree (« Point 2 de Trous », revue
+/// doc 19, lot H2, R-1558): the persistent name `Trous/P38` carries the entity id, not
+/// its rank in the sketch.
+pub(crate) fn point_text(doc: &Document, it: &Json) -> String {
+    if let Some(name) = it.as_str()
+        && let Some((sk, p)) = name.rsplit_once("/P")
+        && let Ok(id) = p.parse::<u32>()
+        && let Some(s) = gustave_sketch_tools::sketch_of(doc, sk)
+        && let Some(n) = gustave_shell::doc_view::entity_number(&s, id)
+    {
+        return Msg::SketchPointName.fmt(&[&n, &sk]);
+    }
+    item_text(it)
+}
+
+/// Threads per inch typed in a pitch field (`20 tpi`, `20 filets/pouce`, `20 fpp`).
+pub(crate) fn tpi_of(text: &str) -> Option<f64> {
+    let t = text.trim().to_lowercase();
+    let rest = [
+        "threads per inch",
+        "filets par pouce",
+        "filets/pouce",
+        "filet/pouce",
+        "tpi",
+        "fpp",
+    ]
+    .iter()
+    .find_map(|s| t.strip_suffix(s))?;
+    let n = gustave_units::parse_number(rest.trim())?;
+    (n.is_finite() && n > 0.0).then_some(n)
+}
+
+/// Pitch field of a custom thread (R-1204, R-1560): a pitch in mm, an expression, or
+/// threads per inch (`20 tpi`), which writes `tpi` instead of `pitch`.
+pub(crate) fn pitch_or_tpi(ui: &mut Ui, doc: &Document, op: &str, params: &mut Json) -> bool {
+    field_label(ui, Msg::FieldPitchOrTpi.text());
+    let tpi = params.get("tpi").and_then(Json::as_f64);
+    let src = match tpi {
+        Some(n) => format!("{} tpi", gustave_widgets::numfmt::number(n, 3)),
+        None => text_of(params, "pitch"),
+    };
+    let infos = param_infos(doc);
+    let eval = |p: &gustave_widgets::expr_field::ParsedInput| -> Result<String, String> {
+        use gustave_widgets::expr_field::ParsedInput;
+        let text = match p {
+            ParsedInput::Number(n) => format!("{n}"),
+            ParsedInput::Quantity(q) => q.to_string(),
+            ParsedInput::Expression(e) => e.clone(),
+            _ => return Err(String::new()),
+        };
+        if let Some(n) = tpi_of(&text) {
+            return Ok(Msg::PitchFromTpi.fmt(&[&gustave_widgets::numfmt::mm(25.4 / n, 4)]));
+        }
+        field_quantity(doc, &text, Some(gustave_units::Dimension::LENGTH)).map(|q| q.to_string())
+    };
+    let r = ValueField::new((op, "pitch"), &src)
+        .params(&infos)
+        .evaluator(&eval)
+        .live(true)
+        .strict(true)
+        .keep_invalid(true)
+        .show(ui);
+    let Some(t) = r.changed.or(r.committed) else {
+        return false;
+    };
+    match tpi_of(&t) {
+        Some(n) => {
+            if tpi == Some(n) && params.get("pitch").is_none_or(Json::is_null) {
+                return false;
+            }
+            remove(params, "pitch");
+            set(params, "tpi", json!(n));
+        }
+        None => {
+            let v = expr_json(&t);
+            if params.get("pitch") == Some(&v) && tpi.is_none() {
+                return false;
+            }
+            remove(params, "tpi");
+            set(params, "pitch", v);
+        }
+    }
+    true
+}
+
+/// Taper of a custom thread (R-1560): `1:16`, a ratio, an angle; empty or « aucune »:
+/// parallel. The hint is in the interface language.
+pub(crate) fn taper_field(ui: &mut Ui, params: &mut Json) -> bool {
+    field_label(ui, Msg::FieldTaper.text());
+    let mut taper = text_of(params, "taper");
+    if !controls::text_input(ui, &mut taper, Msg::TaperHint.text(), f32::INFINITY).changed() {
+        return false;
+    }
+    let t = taper.trim();
+    if t.is_empty() || matches!(t.to_lowercase().as_str(), "aucune" | "aucun" | "none") {
+        remove(params, "taper");
+    } else {
+        set(params, "taper", json!(t));
+    }
+    true
+}
+
+/// « Diameter limits (optional) » of a custom thread (R-1204), shared by the thread and
+/// hole dialogs.
+pub(crate) fn limits_fold(ui: &mut Ui, doc: &Document, op: &str, params: &mut Json) -> bool {
+    let any_limit = poncelet_core::threads::custom::LIMIT_KEYS
+        .iter()
+        .any(|k| !text_of(params, k).trim().is_empty());
+    form_layout::fold(
+        ui,
+        ("thread-limits", op),
+        Msg::SectionThreadLimits.text(),
+        any_limit,
+        |ui| {
+            controls::muted(ui, Msg::ThreadLimitsHint.text());
+            let mut c = false;
+            for (k, label) in [
+                ("major_min", Msg::FieldMajorMin),
+                ("major_max", Msg::FieldMajorMax),
+                ("pitch_min", Msg::FieldPitchDiaMin),
+                ("pitch_max", Msg::FieldPitchDiaMax),
+                ("minor_min", Msg::FieldMinorMin),
+                ("minor_max", Msg::FieldMinorMax),
+            ] {
+                c |= expr(ui, doc, op, k, label, params);
+            }
+            c
+        },
+    )
+    .unwrap_or(false)
+}
+
+/// The single name field of a custom thread (R-1560): the name shown next to its
+/// neutral designation, and the name it is saved under in the library.
+pub(crate) fn name_field_custom(ui: &mut Ui, params: &mut Json) -> bool {
+    field_label(ui, Msg::FieldCustomName.text());
+    let mut name = text_of(params, "custom_name");
+    if !controls::text_input(ui, &mut name, Msg::FieldCustomName.text(), f32::INFINITY).changed() {
+        return false;
+    }
+    if name.trim().is_empty() {
+        remove(params, "custom_name");
+    } else {
+        set(params, "custom_name", json!(name));
+    }
+    true
+}
+
+/// Thread row of custom properties; `depth_key` holds the radial thread depth (`depth`
+/// on a thread, `profile_depth` on a hole).
+pub(crate) fn custom_spec_of(doc: &Document, params: &Json, depth_key: &str) -> Option<ThreadSpec> {
+    use poncelet_core::threads::{CustomInput, custom::parse_taper, custom_spec};
+    let len = |k: &str| base_value(doc, params, k).map(|v| v.0);
+    let angle = base_value(doc, params, "flank_angle")
+        .map(|(x, is_angle)| if is_angle { x.to_degrees() } else { x });
+    let taper = match params.get("taper") {
+        Some(Json::String(t)) => parse_taper(t).ok().flatten(),
+        Some(Json::Number(n)) => n.as_f64().filter(|r| *r != 0.0),
+        _ => None,
+    };
+    custom_spec(&CustomInput {
+        major_mm: len("major_diameter")?,
+        pitch_mm: if params.get("tpi").is_some_and(|v| !v.is_null()) {
+            None
+        } else {
+            len("pitch")
+        },
+        tpi: len("tpi"),
+        flank_angle_deg: angle,
+        taper_ratio: taper,
+        depth_mm: len(depth_key),
+        base: None,
+        limits: {
+            let l = poncelet_core::threads::CustomLimits::from_values(
+                poncelet_core::threads::custom::LIMIT_KEYS.map(len),
+            );
+            (!l.is_empty()).then_some(l)
+        },
+        name: Some(text_of(params, "custom_name")).filter(|n| !n.trim().is_empty()),
+    })
+    .ok()
+}
+
+/// Thread row of a tapped hole: its designation (`size`) or its custom properties.
+pub(crate) fn hole_thread_spec(doc: &Document, params: &Json) -> Option<ThreadSpec> {
+    if is_custom_thread(params) {
+        return custom_spec_of(doc, params, "profile_depth");
+    }
+    poncelet_core::threads::internal_designation(&text_of(params, "size"))
+        .ok()
+        .map(|(d, _)| d.spec.clone())
+}
+
+/// « Standard / Custom » switch of a tapped hole (R-1551).
+pub(crate) fn tapped_mode_switch(ui: &mut Ui, params: &mut Json) -> bool {
+    let custom = is_custom_thread(params);
+    field_label(ui, Msg::FieldThreadMode.text());
+    let mut pick = None;
+    ui.horizontal_wrapped(|ui| {
+        if controls::choice(ui, !custom, Msg::ThreadModeStandard.text())
+            .on_hover_text(Msg::ThreadModeStandardTip.text())
+            .clicked()
+            && custom
+        {
+            pick = Some(false);
+        }
+        if controls::choice(ui, custom, family_label(Family::Custom))
+            .on_hover_text(Msg::ThreadModeCustomTip.text())
+            .clicked()
+            && !custom
+        {
+            pick = Some(true);
+        }
+    });
+    match pick {
+        Some(true) => {
+            switch_to_custom(params, "size", Some(true), None);
+            true
+        }
+        Some(false) => {
+            let base = text_of(params, "base");
+            for k in HOLE_CUSTOM_KEYS {
+                remove(params, k);
+            }
+            if !base.is_empty() {
+                set(params, "size", json!(base));
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+/// Custom thread fields of a tapped hole (R-1551): the properties a thread made at
+/// points writes on its holes.
+pub(crate) fn hole_custom_fields(ui: &mut Ui, doc: &Document, params: &mut Json) -> bool {
+    let op = "design.hole";
+    let mut c = expr(
+        ui,
+        doc,
+        op,
+        "major_diameter",
+        Msg::FieldMajorDiameter,
+        params,
+    );
+    c |= pitch_or_tpi(ui, doc, op, params);
+    c |= expr(ui, doc, op, "flank_angle", Msg::FieldFlankAngle, params);
+    c |= taper_field(ui, params);
+    c |= expr(ui, doc, op, "profile_depth", Msg::FieldProfileDepth, params);
+    c |= starts_field(ui, params);
+    c |= limits_fold(ui, doc, op, params);
+    c |= name_field_custom(ui, params);
+    controls::muted(ui, Msg::ThreadCustomNote.text());
+    c
+}

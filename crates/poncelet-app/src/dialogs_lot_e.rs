@@ -254,7 +254,10 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
-    let texts: Vec<String> = points.iter().map(item_text).collect();
+    let texts: Vec<String> = points
+        .iter()
+        .map(|it| super::lot_h2::point_text(cx.doc, it))
+        .collect();
     let tips: Vec<String> = points
         .iter()
         .map(|it| it.as_str().map_or_else(|| item_text(it), String::from))
@@ -361,31 +364,7 @@ pub(crate) fn custom_extras(ui: &mut Ui, doc: &Document, params: &mut Json) -> b
     }
     let op = "design.thread";
     let mut changed = starts_field(ui, params);
-    let any_limit = poncelet_core::threads::custom::LIMIT_KEYS
-        .iter()
-        .any(|k| !text_of(params, k).trim().is_empty());
-    changed |= form_layout::fold(
-        ui,
-        ("thread-limits", op),
-        Msg::SectionThreadLimits.text(),
-        any_limit,
-        |ui| {
-            controls::muted(ui, Msg::ThreadLimitsHint.text());
-            let mut c = false;
-            for (k, label) in [
-                ("major_min", Msg::FieldMajorMin),
-                ("major_max", Msg::FieldMajorMax),
-                ("pitch_min", Msg::FieldPitchDiaMin),
-                ("pitch_max", Msg::FieldPitchDiaMax),
-                ("minor_min", Msg::FieldMinorMin),
-                ("minor_max", Msg::FieldMinorMax),
-            ] {
-                c |= expr(ui, doc, op, k, label, params);
-            }
-            c
-        },
-    )
-    .unwrap_or(false);
+    changed |= super::lot_h2::limits_fold(ui, doc, op, params);
     field_label(ui, Msg::FieldCustomName.text());
     let mut name = text_of(params, "custom_name");
     if controls::text_input(ui, &mut name, Msg::FieldCustomName.text(), f32::INFINITY).changed() {

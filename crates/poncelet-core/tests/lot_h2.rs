@@ -42,7 +42,11 @@ fn block(s: &mut Session) {
         "sketch.rectangle",
         json!({"sketch": "B", "corner": [0, 0], "width": "40 mm", "height": "40 mm"}),
     );
-    run(s, "design.extrude", json!({"profile": "B", "distance": "20 mm"}));
+    run(
+        s,
+        "design.extrude",
+        json!({"profile": "B", "distance": "20 mm"}),
+    );
 }
 
 fn side(spec: &poncelet_core::threads::ThreadSpec, internal: bool) -> Thread {
@@ -97,8 +101,16 @@ fn zero_gap_is_a_contact_not_an_interference() {
     for c in [0.01, 0.05, 0.1] {
         let m = mating_thread(&female, c).expect("male");
         let v = pairing(&from_mating(&m), &female);
-        assert_eq!((v.verdict, v.code), (PairingVerdict::Ok, "dimensions_ok"), "{v:?}");
-        let gap: f64 = v.params["gap_mm"].as_str().expect("gap").parse().expect("num");
+        assert_eq!(
+            (v.verdict, v.code),
+            (PairingVerdict::Ok, "dimensions_ok"),
+            "{v:?}"
+        );
+        let gap: f64 = v.params["gap_mm"]
+            .as_str()
+            .expect("gap")
+            .parse()
+            .expect("num");
         assert!(gap >= c - 1e-9, "{c}: {v:?}");
     }
     // Une vraie interpénétration reste une interférence.

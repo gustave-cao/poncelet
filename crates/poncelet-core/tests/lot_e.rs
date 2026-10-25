@@ -357,7 +357,11 @@ fn custom_pairing_is_judged_on_the_dimensions() {
     // Mâle au même diamètre de base : jeu nul, contact sans interférence ; un
     // avertissement « sans jeu » depuis le lot H2 (R-1553), plus un « bon » sans réserve.
     let v = pairing(&side(&custom(10.0, 1.5, None), false), &female);
-    assert_eq!((v.verdict, v.code), (PairingVerdict::Warning, "no_clearance"), "{v:?}");
+    assert_eq!(
+        (v.verdict, v.code),
+        (PairingVerdict::Warning, "no_clearance"),
+        "{v:?}"
+    );
     // Mâle trop gros : interférence, diamètre fautif et écart.
     let big = side(&custom(10.2, 1.5, None), false);
     let v = pairing(&big, &female);
@@ -480,7 +484,11 @@ fn a_mating_thread_has_exactly_the_clearance_asked() {
     assert!(!m.internal);
     let v = pairing(&from_mating(&m), &female);
     // Jeu nul : contact « sans jeu », pas une interférence (lot H2, R-1553).
-    assert_eq!((v.verdict, v.code), (PairingVerdict::Warning, "no_clearance"), "{v:?}");
+    assert_eq!(
+        (v.verdict, v.code),
+        (PairingVerdict::Warning, "no_clearance"),
+        "{v:?}"
+    );
     assert_eq!(v.params["gap_mm"], json!("0"), "{v:?}");
     // Une vis de table, jeu nul : la désignation de la même ligne.
     let m10 = side(find_size("M10").expect("M10"), false);

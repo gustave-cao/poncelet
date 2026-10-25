@@ -154,7 +154,13 @@ pub fn sizing_for(spec: &ThreadSpec, internal: bool, d: f64, tol: f64) -> Option
 
 /// Candidate of `spec` for a face of diameter `d`; `nominal` compares a hole with the
 /// nominal diameter instead of the tap drill.
-fn candidate(spec: &ThreadSpec, internal: bool, d: f64, tol: f64, nominal: bool) -> ThreadSuggestion {
+fn candidate(
+    spec: &ThreadSpec,
+    internal: bool,
+    d: f64,
+    tol: f64,
+    nominal: bool,
+) -> ThreadSuggestion {
     let (reference, kind) = match spec.taper {
         Some(t) if internal => (
             t.gauge_major_mm - spec.major_to_minor(),
@@ -252,9 +258,8 @@ pub fn suggest(
         rank(&mut nominal);
         if let Some(n) = nominal.into_iter().next() {
             best.retain(|c| c.designation != n.designation);
-            let key = |c: &ThreadSuggestion| {
-                (!c.fits, (c.deviation_mm.abs() * 1000.0).round() as i64)
-            };
+            let key =
+                |c: &ThreadSuggestion| (!c.fits, (c.deviation_mm.abs() * 1000.0).round() as i64);
             let at = usize::from(best.first().is_some_and(|b| key(b) <= key(&n)));
             best.insert(at.min(best.len()), n);
         }
@@ -343,9 +348,7 @@ mod tests {
         assert_eq!(unique.len(), names.len(), "{names:?}");
         // L'écart de chaque ligne se mesure sur la référence qu'elle nomme.
         for c in &list {
-            assert!(
-                (c.deviation_mm - (c.face_diameter_mm - c.reference_diameter_mm)).abs() < 1e-9
-            );
+            assert!((c.deviation_mm - (c.face_diameter_mm - c.reference_diameter_mm)).abs() < 1e-9);
         }
         // Un arbre n'a qu'une convention.
         assert!(

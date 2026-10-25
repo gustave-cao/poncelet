@@ -54,6 +54,8 @@ use std::sync::OnceLock;
 // personnalisé, bibliothèque et appariement (fichier propre au lot).
 #[path = "dialogs_lot_e.rs"]
 mod lot_e;
+#[path = "dialogs_lot_h2.rs"]
+mod lot_h2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -378,6 +380,8 @@ pub(crate) fn expected_dimension(key: &str) -> Option<gustave_units::Dimension> 
         "diameter" | "cbore_diameter" | "cbore_depth" | "csink_diameter" | "hole_depth"
         | "hole_diameter" | "major_diameter" | "major_min" | "major_max" | "pitch_min"
         | "pitch_max" | "minor_min" | "minor_max" => Some(Dimension::LENGTH),
+        // Revue doc 19, lot H2 (R-1551) : profondeur de filet d'un taraudage personnalisé.
+        "profile_depth" => Some(Dimension::LENGTH),
         _ => None,
     }
 }
@@ -812,7 +816,10 @@ fn list_box(
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
-    let texts: Vec<String> = items.iter().map(item_text).collect();
+    let texts: Vec<String> = items
+        .iter()
+        .map(|it| lot_h2::point_text(cx.doc, it))
+        .collect();
     let tips: Vec<String> = items
         .iter()
         .map(|it| it.as_str().map_or_else(|| item_text(it), String::from))
@@ -1852,8 +1859,15 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             set(params, "size", json!(row));
             changed = true;
         }
-        // Taraudé : toutes les familles qui existent en intérieur.
-        changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
+        // Taraudé : normalisé (toutes les familles qui existent en intérieur) ou
+        // personnalisé, comme un filetage posé sur des points (revue doc 19, lot H2,
+        // R-1551).
+        changed |= lot_h2::tapped_mode_switch(ui, params);
+        if is_custom_thread(params) {
+            changed |= lot_h2::hole_custom_fields(ui, doc, params);
+        } else {
+            changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
+        }
         let family = family_of_designation(&text_of(params, "size"));
         if family.is_some_and(Family::tapered) {
             let practices = [
@@ -1876,18 +1890,24 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         // Ø de perçage libre (R-1201) ; vide : celui de la désignation, affiché.
         changed |= expr(ui, doc, op, "diameter", Msg::FieldDrillDiameter, params);
         if text_of(params, "diameter").trim().is_empty()
-            && let Ok((d, _)) =
-                poncelet_core::threads::internal_designation(&text_of(params, "size"))
+            && let Some(spec) = lot_h2::hole_thread_spec(doc, params)
         {
             controls::muted(
                 ui,
                 Msg::HoleFromTapDrill.fmt(&[
-                    &gustave_widgets::numfmt::mm(d.spec.tap_drill_mm, 2),
-                    &d.spec.row_name(),
+                    &gustave_widgets::numfmt::mm(spec.tap_drill_mm, 2),
+                    &spec.row_name(),
                 ]),
             );
         }
     } else {
+        // Sortie de Taraudé : plus de taraudage personnalisé (R-1551).
+        if is_custom_thread(params) {
+            for k in lot_h2::HOLE_CUSTOM_KEYS {
+                remove(params, k);
+            }
+            changed = true;
+        }
         let current = text_of(params, "size");
         if !current.is_empty() && !HOLE_SIZES.contains(&current.as_str()) {
             // Retour d'un taraudage : la vis de même diamètre nominal (M6x1 → M6), sinon
@@ -2500,37 +2520,8 @@ pub fn dialog_spec(
     params: &Json,
     internal: bool,
 ) -> Option<poncelet_core::threads::ThreadSpec> {
-    use poncelet_core::threads::{CustomInput, custom::parse_taper, custom_spec};
     if is_custom_thread(params) {
-        let len = |k: &str| base_value(doc, params, k).map(|v| v.0);
-        let angle = base_value(doc, params, "flank_angle")
-            .map(|(x, is_angle)| if is_angle { x.to_degrees() } else { x });
-        let taper = match params.get("taper") {
-            Some(Json::String(t)) => parse_taper(t).ok().flatten(),
-            Some(Json::Number(n)) => n.as_f64().filter(|r| *r != 0.0),
-            _ => None,
-        };
-        return custom_spec(&CustomInput {
-            major_mm: len("major_diameter")?,
-            pitch_mm: if params.get("tpi").is_some_and(|v| !v.is_null()) {
-                None
-            } else {
-                len("pitch")
-            },
-            tpi: len("tpi"),
-            flank_angle_deg: angle,
-            taper_ratio: taper,
-            depth_mm: len("depth"),
-            base: None,
-            limits: {
-                let l = poncelet_core::threads::CustomLimits::from_values(
-                    poncelet_core::threads::custom::LIMIT_KEYS.map(len),
-                );
-                (!l.is_empty()).then_some(l)
-            },
-            name: Some(text_of(params, "custom_name")).filter(|n| !n.trim().is_empty()),
-        })
-        .ok();
+        return lot_h2::custom_spec_of(doc, params, "depth");
     }
     let text = text_of(params, "designation");
     if text.trim().is_empty() {

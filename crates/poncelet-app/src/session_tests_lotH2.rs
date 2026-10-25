@@ -333,7 +333,10 @@ fn taking_the_dimensions_with_the_default_clearance_gives_a_valid_pair() {
     let texts = painted(&mut app);
     // Verdict valide, en vue ; le besoin de mise aux cotes dit à côté du bouton.
     assert!(shows(&texts, "Cotes compatibles"), "{texts:?}");
-    assert!(!texts.iter().any(|t| t.0.contains("Interférence")), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.0.contains("Interférence")),
+        "{texts:?}"
+    );
     assert!(shows(&texts, "ne porte pas ces cotes"), "{texts:?}");
     let at = texts
         .iter()
@@ -436,11 +439,11 @@ fn a_hole_offers_the_tap_drill_size_first_and_names_the_conventions() {
     assert_eq!(p["designation"], "M14x2", "{p}");
     assert_ne!(p["sizing"], true, "{p}");
     let list = poncelet_core::threads::suggest::suggest(12.0, true, 0.0, None, 0.01);
-    let labels: Vec<String> = list
-        .iter()
-        .map(crate::dialogs::suggestion_label)
-        .collect();
-    assert!(labels[0].starts_with("M14x2 — avant-trou Ø 12"), "{labels:?}");
+    let labels: Vec<String> = list.iter().map(crate::dialogs::suggestion_label).collect();
+    assert!(
+        labels[0].starts_with("M14x2 — avant-trou Ø 12"),
+        "{labels:?}"
+    );
     assert!(
         labels[1].starts_with("M12x1.75 — trou au nominal Ø 12"),
         "{labels:?}"
@@ -458,7 +461,178 @@ fn a_hole_offers_the_tap_drill_size_first_and_names_the_conventions() {
     );
 }
 
-#[allow(dead_code)]
-fn unused() {
-    let _ = shaft as fn() -> DocumentHost;
+// R-1551 (FIL-1) — Modifier un filetage posé sur des points : le perçage taraudé se
+// rouvre tel quel (normalisé ou personnalisé, sur ses points), sans erreur, Valider
+// possible, et une modification s'applique en une étape.
+
+fn open_edit(app: &mut App, object: &str) {
+    app.shell
+        .request(gustave_shell::ShellRequest::Edit(object.into()));
+    for _ in 0..4 {
+        app.frame(Vec::new());
+    }
+    let d = app.shell.dialog().expect("edit dialog");
+    assert_eq!(d.edited(), Some(object));
+}
+
+/// Names of the holes of the document.
+fn holes(doc: &Document) -> Vec<String> {
+    doc.objects()
+        .filter(|o| o.kind == "design.hole")
+        .map(|o| o.name.clone())
+        .collect()
+}
+
+/// Opens « Modify » on the tapped hole made by a thread at points and checks that
+/// nothing is changed nor refused.
+fn reopens_unchanged(h: DocumentHost) -> App {
+    let hole = holes(h.doc()).into_iter().next().expect("hole");
+    let mut app = App::new(h);
+    settle(&mut app);
+    open_edit(&mut app, &hole);
+    settle(&mut app);
+    let d = app.shell.dialog().expect("dialog");
+    let p = d.draft_params();
+    assert_eq!(p["hole_type"], "tapped", "{p}");
+    // Les points choisis, pas « tous les points de l'esquisse ».
+    let points = p["points"].as_array().expect("points");
+    assert_eq!(points.len(), 2, "{p}");
+    assert!(
+        points
+            .iter()
+            .all(|x| x.as_str().is_some_and(|t| t.starts_with("Trous/P")))
+    );
+    assert!(p.get("sketch").is_none_or(|v| v.is_null()), "{p}");
+    assert!(d.is_noop_edit(app.shell.host().doc()), "{p}");
+    assert_eq!(d.blocked(), None, "{p}");
+    assert!(d.preview_error().is_none(), "{:?} {p}", d.preview_error());
+    app
+}
+
+#[test]
+fn editing_a_custom_thread_at_points_keeps_it() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut h = plate_with_points();
+    exec(
+        &mut h,
+        "design.thread",
+        json!({"points": ["Trous/P0", "Trous/P1"], "target": "Plate", "standard": "custom",
+               "major_diameter": "10 mm", "pitch": "1.1 mm", "flank_angle": "55 deg",
+               "custom_name": "Spécial 10", "base": "M10x1.5"}),
+    );
+    let mut app = reopens_unchanged(h);
+    let p = draft(&app);
+    assert_eq!(p["standard"], "custom", "{p}");
+    assert!(p.get("size").is_none_or(|v| v.is_null()), "{p}");
+    // Le pas modifié s'applique aux deux trous, en une étape.
+    let hole = app
+        .shell
+        .dialog()
+        .and_then(|d| d.edited())
+        .expect("edited")
+        .to_string();
+    let mut q = p.clone();
+    q["pitch"] = json!("1.25 mm");
+    app.shell.update_dialog(&q, true);
+    settle(&mut app);
+    let undo = app.shell.host().doc().undo_labels().len();
+    app.shell.apply_dialog();
+    settle(&mut app);
+    assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
+    let doc = app.shell.host().doc();
+    let o = doc.by_name(&hole).expect("hole");
+    assert!(
+        matches!(doc.state(o.id), ObjectState::Ok),
+        "{:?}",
+        doc.state(o.id)
+    );
+    assert_eq!(o.props.get("standard"), Some(&Value::Text("custom".into())));
+    let pitch = format!("{:?}", o.props.get("pitch"));
+    assert!(pitch.contains("1.25"), "{pitch}");
+    assert!(matches!(o.props.get("sketch_points"), Some(Value::List(l)) if l.len() == 2));
+    assert_eq!(app.shell.host().doc().undo_labels().len(), undo + 1);
+}
+
+#[test]
+fn editing_a_standard_thread_at_points_keeps_it() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut h = plate_with_points();
+    exec(
+        &mut h,
+        "design.thread",
+        json!({"points": ["Trous/P0", "Trous/P1"], "target": "Plate",
+               "designation": "M8x1.25"}),
+    );
+    let app = reopens_unchanged(h);
+    let p = draft(&app);
+    assert_eq!(p["size"], "M8x1.25", "{p}");
+    assert!(p.get("standard").is_none_or(|v| v.is_null()), "{p}");
+}
+
+// R-1558 (FIL-10) — Les points choisis portent le numéro de l'arbre (« Point 1 de
+// Trous »), pas l'identifiant interne ; le refus d'un point ne renvoie à aucun champ
+// absent.
+
+#[test]
+fn picked_points_are_numbered_as_in_the_tree() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut h = plate_host();
+    exec(
+        &mut h,
+        "design.sketch.create",
+        json!({"name": "Trous", "face": "Plate/end", "body": "Plate"}),
+    );
+    // Une ligne tracée puis effacée : ses identifiants ne reviennent pas, les points
+    // suivants sont pourtant « Point 1 » et « Point 2 » dans l'arbre.
+    exec(
+        &mut h,
+        "sketch.draw",
+        json!({"sketch": "Trous", "shape": {"line": {"start": [5, 5], "end": [15, 5]}}}),
+    );
+    exec(
+        &mut h,
+        "sketch.delete",
+        json!({"sketch": "Trous", "entities": [0, 1, 2], "constraints": []}),
+    );
+    for at in [[20.0, 20.0], [40.0, 20.0]] {
+        exec(
+            &mut h,
+            "sketch.draw",
+            json!({"sketch": "Trous", "shape": {"point": {"at": at}}}),
+        );
+    }
+    let sk = gustave_sketch_tools::sketch_of(h.doc(), "Trous").expect("sketch");
+    let points: Vec<(u32, usize)> = sk
+        .entities()
+        .filter(|(_, e)| !e.is_external())
+        .filter(|(_, e)| matches!(e.kind, gustave_sketch::EntityKind::Point { .. }))
+        .filter_map(|(id, _)| gustave_shell::doc_view::entity_number(&sk, id.0).map(|n| (id.0, n)))
+        .collect();
+    let last: Vec<(u32, usize)> = points[points.len() - 2..].to_vec();
+    // Le numéro de l'arbre n'est pas l'identifiant + 1 (sinon le test ne prouve rien).
+    assert!(
+        last.iter().any(|(id, n)| *id as usize + 1 != *n),
+        "{points:?}"
+    );
+    let mut app = App::new(h);
+    settle(&mut app);
+    open(&mut app, "design.thread");
+    let names: Vec<String> = last.iter().map(|(i, _)| format!("Trous/P{i}")).collect();
+    app.shell
+        .update_dialog(&json!({"points": names, "target": "Plate"}), true);
+    settle(&mut app);
+    let texts = painted(&mut app);
+    for (_, n) in &last {
+        let want = Msg::SketchPointName.fmt(&[n, &"Trous"]);
+        assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
+    }
+    // Message du refus : ni identifiant interne, ni « face de départ ».
+    let f = gustave_document::Fault::new("thread.point_refused", "x")
+        .with("point", "Trous/P7")
+        .with("reason", "no_face");
+    let text = gustave_widgets::messages::fault_text(&f.code, &f.params, &f.message);
+    assert!(
+        !text.contains("P7") && !text.contains("face de départ"),
+        "{text}"
+    );
 }
