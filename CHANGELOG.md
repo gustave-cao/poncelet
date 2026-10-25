@@ -7,6 +7,28 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Revue doc 19, lot H3 (modélisation de pièce, R-1601 à R-1613)
+
+- **Échap dans un champ** (R-1601) : quitte le champ au lieu de fermer le dialogue ; un
+  second Échap sur un dialogue modifié demande « Abandonner les modifications ? ».
+- **Enlèvement depuis un plan au-dessus de la pièce** (R-1602) : le sens « Automatique »
+  part vers la matière ; dans un sens qui ne la rencontre pas, l'erreur le dit (code
+  `extent.misses_body`) et propose l'autre sens.
+- **Propagation aux arêtes tangentes** (R-1603) : Congé et Chanfrein suivent les arêtes
+  tangentes (option cochée par défaut) ; un chanfrein du bord fait le tour des congés.
+- **Export STEP** (R-1604) : les congés décalés par une coque et les chanfreins de congés
+  restent des cylindres et des cônes exacts (pièce de la revue : plus aucune surface
+  facettée).
+- **Esquisse sur un plan** (R-1605) : la pièce est dessinée en arrière-plan (arêtes
+  grisées) et ses coins accrochent le curseur, sans contrainte.
+- **Dialogues** : « À compléter » dit une seule fois après un premier choix (R-1606) ;
+  arête en cause d'un chanfrein nommée lisiblement (R-1607) ; noms des listes de sélection
+  à la ligne au lieu d'être coupés (R-1608) ; Importer a son « Parcourir… » (R-1609) ;
+  Exporter montre ses 7 formats et retient le dernier choisi (R-1610).
+- **Vue 3D** : pendant un aperçu, les arêtes vues à travers le corps estompé se prennent
+  (R-1611) ; une face sélectionnée désigne la fonction qui l'a créée (R-1612).
+- **Notifications** : plus de cadre vide rogné au-dessus d'un toast (R-1613).
+
 ## [0.1.0-alpha.1] — 2026-10-25
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version

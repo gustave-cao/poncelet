@@ -1126,7 +1126,7 @@ impl PonceletWorkbench {
     fn select_pick(&self, cx: &mut ViewportContext<'_>, p: &Picked) {
         let doc = cx.host.doc();
         let feature = match p.kind {
-            PickedKind::Face | PickedKind::Edge => feature_of_element(doc, &p.name)
+            PickedKind::Face | PickedKind::Edge => creator_of_element(doc, &p.name)
                 .and_then(|f| doc.by_name(&f))
                 .map(|o| o.id),
             _ => None,
@@ -2926,6 +2926,30 @@ pub fn feature_of_element(doc: &Document, name: &str) -> Option<String> {
     owner.filter(|f| doc.by_name(f).is_some()).map(String::from)
 }
 
+/// Feature that **created** a face or an edge (revue doc 19, lot H3, R-1612): the
+/// faces an operation keeps from its input are named under it (`Extrusion2/in0(…)` for a
+/// side of the box an extruded cut went through) — the generator of the name is the
+/// feature that made them (`Extrusion1`), not the last one that touched them. An edge
+/// belongs to a feature when both its faces do.
+pub fn creator_of_element(doc: &Document, name: &str) -> Option<String> {
+    let mut faces = edge_faces(name);
+    if faces.is_empty() {
+        faces.push(name.split(" #").next().unwrap_or(name).trim().to_string());
+    }
+    let mut owner: Option<String> = None;
+    for face in &faces {
+        let f = match poncelet_core::parse_topo_id(face) {
+            Ok(id) => id.root().feature.clone(),
+            Err(_) => face.split('/').next()?.to_string(),
+        };
+        match &owner {
+            Some(o) if *o != f => return None,
+            _ => owner = Some(f),
+        }
+    }
+    owner.filter(|f| doc.by_name(f).is_some())
+}
+
 /// Names of faces and edges held by the parameters of a dialog (strings with a `/`,
 /// alone or in lists), for their persistent highlight (revue doc 19, R-1103).
 /// The two faces an edge named `A & B` (optionally ` #n`) lies between.
@@ -3215,7 +3239,7 @@ impl PonceletWorkbench {
             let found: Vec<String> = match p.kind {
                 PickedKind::Plane | PickedKind::Axis | PickedKind::Point => vec![p.name.clone()],
                 PickedKind::Face | PickedKind::Edge => {
-                    feature_of_element(doc, &p.name).into_iter().collect()
+                    creator_of_element(doc, &p.name).into_iter().collect()
                 }
                 // Un corps entier (filtre « Corps », R-206) : toutes ses fonctions ; une
                 // occurrence d'assemblage : l'occurrence.

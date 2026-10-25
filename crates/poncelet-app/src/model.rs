@@ -475,7 +475,13 @@ pub fn readable_element(name: &str) -> String {
     };
     if name.contains(" & ") {
         let base = name.split(" #").next().unwrap_or(name);
-        let parts: Vec<_> = base.split(" & ").map(|n| face(n, true)).collect();
+        // Coupure au premier niveau seulement (revue doc 19, lot H3, R-1607) : la face
+        // d'un congé nomme les deux faces qu'il raccorde entre crochets (« Congé1/fillet[A
+        // & B] & Extrusion1/end ») ; couper aussi dedans affichait le nom interne brut.
+        let parts: Vec<_> = crate::workbench::edge_faces(base)
+            .iter()
+            .map(|n| face(n, true))
+            .collect();
         if parts.len() == 2
             && let (Some((fa, ra)), Some((fb, rb))) = (&parts[0], &parts[1])
         {
