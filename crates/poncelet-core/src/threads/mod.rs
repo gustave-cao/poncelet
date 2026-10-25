@@ -24,6 +24,7 @@ pub mod geometry;
 pub mod invariants;
 pub(crate) mod iso_metric;
 mod mating;
+pub use mating::{MatingThread, mating_thread};
 pub(crate) mod npt;
 pub(crate) mod pipe;
 pub mod suggest;

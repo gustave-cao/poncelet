@@ -234,6 +234,19 @@ fn faces_and_points_together_and_refusals() {
     assert_eq!(r["details"]["features"], json!(["Thread1", "Hole2"]), "{r}");
     run(&mut s, "core.history.undo", json!({}));
     assert_eq!(s.doc.len(), n0);
+    // Noms donnés par l'interface : le préfixe du premier nom, celui des perçages.
+    let r = run(
+        &mut s,
+        "design.thread",
+        json!({"name": "Filetage1", "face": "Hole1/rev[1:4]", "points": [[8, 8, 20]],
+               "designation": "M10", "hole_prefix": "Perçage"}),
+    );
+    assert_eq!(
+        r["details"]["features"],
+        json!(["Filetage1", "Perçage1"]),
+        "{r}"
+    );
+    run(&mut s, "core.history.undo", json!({}));
     let e = fails(
         &mut s,
         "design.thread",
@@ -417,4 +430,62 @@ fn old_documents_read_the_same() {
     assert_eq!(t.length_mm, Some(9.0));
     let j = serde_json::to_value(t).expect("json");
     assert!(j.get("custom").is_none());
+}
+
+/// Thread built from the dimensions of [`poncelet_core::threads::mating_thread`].
+fn from_mating(m: &poncelet_core::threads::MatingThread) -> Thread {
+    let spec = custom_spec(&CustomInput {
+        major_mm: m.major_mm,
+        pitch_mm: m.pitch_mm,
+        tpi: m.tpi,
+        flank_angle_deg: Some(m.flank_angle_deg),
+        depth_mm: m.depth_mm,
+        limits: Some(m.limits),
+        ..CustomInput::default()
+    })
+    .expect("mating spec");
+    side(&spec, m.internal)
+}
+
+#[test]
+fn a_mating_thread_has_exactly_the_clearance_asked() {
+    use poncelet_core::threads::mating_thread;
+    // Mâle personnalisé Ø12 × 1,25 à 55°, diamètre moyen borné.
+    let male_spec = custom_spec(&CustomInput {
+        major_mm: 12.0,
+        pitch_mm: Some(1.25),
+        flank_angle_deg: Some(55.0),
+        limits: Some(CustomLimits {
+            pitch_min: Some(11.1),
+            pitch_max: Some(11.18),
+            ..CustomLimits::default()
+        }),
+        ..CustomInput::default()
+    })
+    .expect("male");
+    let male = side(&male_spec, false);
+    let f = mating_thread(&male, 0.05).expect("female");
+    assert!(f.internal && f.designation.is_none());
+    assert_eq!((f.pitch_mm, f.flank_angle_deg), (Some(1.25), 55.0));
+    assert_eq!(f.limits.pitch_min, Some(11.23));
+    let v = pairing(&male, &from_mating(&f));
+    assert_eq!(
+        (v.verdict, v.code),
+        (PairingVerdict::Ok, "dimensions_ok"),
+        "{v:?}"
+    );
+    assert_eq!(v.params["gap_mm"], json!("0.05"), "{v:?}");
+    // Dans l'autre sens : un mâle pour cette femelle, jeu nul.
+    let female = from_mating(&f);
+    let m = mating_thread(&female, 0.0).expect("male again");
+    assert!(!m.internal);
+    let v = pairing(&from_mating(&m), &female);
+    assert_eq!(v.verdict, PairingVerdict::Ok, "{v:?}");
+    assert_eq!(v.params["gap_mm"], json!("0"), "{v:?}");
+    // Une vis de table, jeu nul : la désignation de la même ligne.
+    let m10 = side(find_size("M10").expect("M10"), false);
+    let t = mating_thread(&m10, 0.0).expect("tap");
+    assert_eq!(t.designation.as_deref(), Some("M10x1.5"));
+    // Jeu négatif refusé.
+    assert!(mating_thread(&m10, -0.1).is_err());
 }

@@ -95,7 +95,8 @@ pub use thread_feature::{
     suggest_for_face,
 };
 pub use thread_ops::{
-    SizeRow, SizesResult, ThreadCheckEntry, thread_checks, thread_pairing, thread_sizes,
+    SizeRow, SizesResult, ThreadCheckEntry, thread_checks, thread_mating, thread_of,
+    thread_pairing, thread_sizes,
 };
 
 /// Re-export of the kernel interface used in the public API.

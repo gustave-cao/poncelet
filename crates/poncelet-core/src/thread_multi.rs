@@ -136,8 +136,17 @@ pub(crate) fn run(s: &mut Session, p: &ThreadParams) -> Result<BodyOpCreated, Op
     let out = (|| -> Result<BodyOpCreated, OpError> {
         let mut made: Vec<BodyOpCreated> = Vec::new();
         for (i, (face, designation, sizing)) in faces.iter().enumerate() {
-            // Le nom donné vaut pour la première fonction seulement.
-            let name = if i == 0 { p.name.clone() } else { None };
+            // Le nom donné vaut pour la première fonction ; les suivantes reprennent son
+            // préfixe (`Filetage1`, `Filetage2` dans l'interface française).
+            let name = if i == 0 {
+                p.name.clone()
+            } else {
+                Some(new_name(
+                    s,
+                    None,
+                    &name_prefix(p.name.as_deref(), "Thread"),
+                )?)
+            };
             made.push(thread_one(
                 s,
                 p,
@@ -171,6 +180,14 @@ pub(crate) fn run(s: &mut Session, p: &ThreadParams) -> Result<BodyOpCreated, Op
             Err(e)
         }
     }
+}
+
+/// Name prefix of `name` (`Filetage1` → `Filetage`), else `default`.
+fn name_prefix(name: Option<&str>, default: &str) -> String {
+    name.map(|n| n.trim_end_matches(|c: char| c.is_ascii_digit()))
+        .filter(|n| !n.is_empty())
+        .unwrap_or(default)
+        .to_string()
 }
 
 fn point_text(v: &serde_json::Value) -> String {
@@ -340,6 +357,9 @@ fn thread_one(
     let id = add_checked(s, o, format!("Thread {}", body_name(s, tip)))?;
     Ok(body_op_created(s, id, "thread"))
 }
+
+/// Points drilled together: (face, sketch, indices in `points`).
+type PointGroup = (String, Option<(String, ObjectId)>, Vec<usize>);
 
 /// A point of `points`, resolved.
 struct PointAt {
@@ -514,7 +534,7 @@ fn holes_at_points(
         Some(f) => Some(capture_face(s, None, Some(tip), f)?.1.id),
         None => None,
     };
-    let mut groups: Vec<(String, Option<(String, ObjectId)>, Vec<usize>)> = Vec::new();
+    let mut groups: Vec<PointGroup> = Vec::new();
     for (i, pt) in pts.iter().enumerate() {
         let face = match &forced {
             Some(f) => f.clone(),
@@ -562,7 +582,8 @@ fn holes_at_points(
         let (c, n) = planar_faces(&built, std::slice::from_ref(&fid)).map_err(fail)?;
         let stored = sel.dir.map(|a| Vec3::new(a[0], a[1], a[2]));
         let frame = Frame::following(c, n, stored).ok_or_else(|| fail("face without normal"))?;
-        let hname = new_name(s, if gi == 0 { name.clone() } else { None }, "Hole")?;
+        let prefix = p.hole_prefix.as_deref().unwrap_or("Hole");
+        let hname = new_name(s, if gi == 0 { name.clone() } else { None }, prefix)?;
         let mut o = Object::new(HOLE_KIND, hname)
             .with("target", Value::Ref(tip))
             .with("face", selection_json(&[sel])?)

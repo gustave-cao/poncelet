@@ -259,3 +259,108 @@ pub(crate) fn pair_dimensions(ext: &Thread, int: &Thread) -> Pairing {
         ],
     )
 }
+
+/// Dimensions of a thread made to mate another one ([`mating_thread`]): the custom
+/// properties of the opposite side (lengths in mm, angle in degrees).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatingThread {
+    /// The mating thread is internal (the other one is external).
+    pub internal: bool,
+    /// Standard designation of the same row, when the clearance is zero and the other
+    /// thread is a standard one (nothing else to write).
+    pub designation: Option<String>,
+    /// Nominal (major) diameter.
+    pub major_mm: f64,
+    /// Pitch (`None` when given in threads per inch).
+    pub pitch_mm: Option<f64>,
+    /// Threads per inch.
+    pub tpi: Option<f64>,
+    /// Included flank angle.
+    pub flank_angle_deg: f64,
+    /// Radial thread depth of a custom profile.
+    pub depth_mm: Option<f64>,
+    /// Taper on the diameter (`1:16`), for a tapered thread.
+    pub taper: Option<String>,
+    /// Number of starts.
+    pub starts: u32,
+    /// Left-hand thread.
+    pub left_hand: bool,
+    /// Limits of the diameters (empty for a tapered thread, judged at its gauge plane).
+    pub limits: super::CustomLimits,
+}
+
+/// Opposite thread of `other` with a radial clearance `clearance_mm` on every diameter
+/// (doc 19 R-1206, ADR-0023): same profile, pitch, starts, hand and taper; each range of
+/// the other side (limits of its attribute, else its basic profile) is moved by the
+/// clearance — female minimum = male maximum + clearance, male maximum = female minimum
+/// − clearance — keeping its width, so that the pairing finds exactly that clearance.
+/// The minor diameter of a female thread is not taken below its basic value (nor that of
+/// a male thread above it), which keeps the radial engagement.
+pub fn mating_thread(other: &Thread, clearance_mm: f64) -> Result<MatingThread, String> {
+    if !(clearance_mm.is_finite() && clearance_mm >= 0.0) {
+        return Err(format!(
+            "the clearance must be zero or positive (got {clearance_mm})"
+        ));
+    }
+    let spec = other
+        .spec()
+        .ok_or_else(|| format!("`{}` has no known profile", other.designation))?;
+    let internal = !other.is_internal();
+    let angle = angle_of(other).unwrap_or(60.0);
+    let custom = other.custom.as_ref();
+    let taper = spec.taper.map(|t| super::custom::taper_text(t.ratio));
+    let designation = (custom.is_none() && clearance_mm == 0.0).then(|| spec.row_name());
+    let sign = if internal { 1.0 } else { -1.0 };
+    let round = |x: f64| super::family::round_to(x, 4);
+    let mut limits = super::CustomLimits::default();
+    let major = if taper.is_some() {
+        spec.major_mm
+    } else {
+        let d = side_diameters(other).ok_or_else(|| "no diameters".to_string())?;
+        // Plage déplacée : bord en regard + jeu, largeur conservée.
+        let moved = |r: Range| -> (f64, f64) {
+            let w = (r.max - r.min).max(0.0);
+            if internal {
+                let lo = r.max + clearance_mm;
+                (round(lo), round(lo + w))
+            } else {
+                let hi = r.min - clearance_mm;
+                (round(hi - w), round(hi))
+            }
+        };
+        let (a, b) = moved(d.major);
+        limits.major_min = Some(a);
+        limits.major_max = Some(b);
+        let (a, b) = moved(d.pitch);
+        limits.pitch_min = Some(a);
+        limits.pitch_max = Some(b);
+        // Mineur : pas en deçà du profil de base de ce côté (engagement radial).
+        let mut own = spec.clone();
+        own.major_mm = spec.major_mm + sign * clearance_mm;
+        let own_minor = own.minor_diameter_mm();
+        let (a, b) = moved(d.minor);
+        let (a, b) = if internal && a < own_minor {
+            (round(own_minor), round(own_minor + (b - a)))
+        } else if !internal && b > own_minor {
+            (round(own_minor - (b - a)), round(own_minor))
+        } else {
+            (a, b)
+        };
+        limits.minor_min = Some(a);
+        limits.minor_max = Some(b);
+        round(spec.major_mm + sign * clearance_mm)
+    };
+    Ok(MatingThread {
+        internal,
+        designation,
+        major_mm: major,
+        pitch_mm: spec.tpi.is_none().then_some(spec.pitch_mm),
+        tpi: spec.tpi,
+        flank_angle_deg: angle,
+        depth_mm: custom.map(|c| c.depth_mm),
+        taper,
+        starts: other.starts.max(1),
+        left_hand: matches!(other.hand, super::Hand::Left),
+        limits,
+    })
+}

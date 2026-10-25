@@ -87,6 +87,10 @@ pub(crate) struct ThreadParams {
     /// Custom thread: name given by the user (library entry), informative.
     #[serde(default)]
     pub(crate) custom_name: Option<String>,
+    /// Name prefix of the tapped holes made at `points` (default `Hole`; the interface
+    /// gives its own, `Perçage` in French).
+    #[serde(default)]
+    pub(crate) hole_prefix: Option<String>,
     /// Designation as on drawings: `M10x1.25-6g`, `M8`, `1/4-20 UNC-2A`, `#10-32 UNF`,
     /// `G 1/2 A`, `R 1/2`, `Rc 3/4`, `Rp 1`, `1/2-14 NPT`, `PT 1/2`, `PF 1/4`… (or
     /// `standard` + `size`).
@@ -478,6 +482,23 @@ pub fn thread_pairing(doc: &Document, external: &str, internal: &str) -> Result<
         &pair_thread(doc, external, false)?,
         &pair_thread(doc, internal, true)?,
     ))
+}
+
+/// Thread of a pairing side: the first recorded thread of the feature `text`, or the
+/// thread of a designation (internal side when `internal`).
+pub fn thread_of(doc: &Document, text: &str, internal: bool) -> Result<Thread, String> {
+    pair_thread(doc, text, internal)
+}
+
+/// Dimensions of a thread mating `other` (feature name or designation, first recorded
+/// thread) with the radial clearance `clearance_mm` (doc 19 R-1206): the « Pair with… »
+/// of the thread dialog. See [`crate::threads::mating_thread`].
+pub fn thread_mating(
+    doc: &Document,
+    other: &str,
+    clearance_mm: f64,
+) -> Result<crate::threads::MatingThread, String> {
+    crate::threads::mating_thread(&pair_thread(doc, other, false)?, clearance_mm)
 }
 
 /// Rows of a thread family (or of all families): the data of `design.thread.sizes`,
