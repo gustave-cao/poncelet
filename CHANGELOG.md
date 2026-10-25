@@ -6,6 +6,33 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot H1
+
+Changements de Poncelet et du socle `gustave-ui` (qui n'a pas de journal propre).
+
+- **Esquisse** (R-1502) : une Entrée ou un Échap de trop ne quittent plus l'esquisse ; seul
+  « Terminer l'esquisse » (Ctrl+Entrée) y ramène, un rappel s'affiche une fois.
+- **Noms par défaut** (R-1501) : une esquisse créée depuis la vue s'appelle « Esquisse1 » ;
+  un fichier d'un seul solide importé prend le nom du fichier.
+- **Suppression en esquisse** (R-1503) : la boîte d'impact annonce les fonctions réellement à
+  réparer pendant l'édition d'une esquisse utilisée.
+- **Interférences** (R-1504) : les pièces en interférence restent ombrées et translucides
+  (nouveau style `ItemStyle::Translucent` de `gustave-viewport`), lisibles dans tous les
+  thèmes.
+- **Fichiers illisibles** (R-1505) : codes stables `import.unknown_format`,
+  `import.unreadable`, `import.no_solid`, `assembly.part_unreadable`,
+  `assembly.subassembly`, `assembly.part_unusable` et leurs phrases ; « Pièces du dossier »
+  ne liste que les pièces insérables.
+- **Import en assemblage** (R-1506) : « Importer » ouvre « Insérer une pièce », qui accepte
+  STEP, STL, OBJ, 3MF et glTF comme composants ; `design.import` sur un assemblage est
+  refusé (`import.in_assembly`).
+- **Mineurs** (R-1507) : sélecteur de fichiers (clic sur un dossier : sélection, double-clic :
+  entrée ; Entrée et Échap ne traversent plus ; nom du fichier seul dans les erreurs), « Suppr »
+  dans les menus repliés du ruban, plus d'erreur rouge après la première face d'une liaison,
+  recadrage après insertion ou import, F2 sélectionne le nom, volumes groupés par milliers,
+  bouton œil nommé « Masquer <objet> », longueur à 0 refusée, menu Contrainte refermé quand
+  l'esquisse change.
+
 ### Revue doc 19, lot G
 
 - **Raccourci du Congé** (R-1401) : Maj+F ouvre le Congé dans une pièce (F seul reste
