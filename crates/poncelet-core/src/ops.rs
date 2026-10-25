@@ -543,6 +543,27 @@ struct ExportResult {
     /// the file approximates them (revue doc 19 R-605).
     #[serde(skip_serializing_if = "Option::is_none")]
     faceted_curved: Option<usize>,
+    /// Cosmetic threads (thread features and tapped holes) that the file does not carry:
+    /// neither mesh formats nor STEP write them (revue doc 19, lot H2, R-1563).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cosmetic_threads: Option<usize>,
+}
+
+/// Cosmetic threads of the document (thread features not modelled, tapped holes) in a
+/// valid state: an export leaves them out (R-1563).
+pub fn cosmetic_threads(doc: &gustave_document::Document) -> usize {
+    let text = |o: &gustave_document::Object, k: &str| match o.props.get(k) {
+        Some(Value::Text(t)) => t.trim().to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    doc.objects()
+        .filter(|o| doc.state(o.id) == ObjectState::Ok)
+        .filter(|o| match o.kind.as_str() {
+            "design.thread" => !text(o, "representation").starts_with("model"),
+            "design.hole" => text(o, "hole_type") == "tapped",
+            _ => false,
+        })
+        .count()
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1775,6 +1796,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 cylindrical_faces: brep_faces.map(|s| s.cylindrical_faces),
                 conical_faces: brep_faces.map(|s| s.conical_faces),
                 faceted_curved: brep_faces.map(|s| s.faceted_curved),
+                cosmetic_threads: Some(cosmetic_threads(&s.doc)).filter(|n| *n > 0),
             })
         },
     ));

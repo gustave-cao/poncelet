@@ -105,6 +105,15 @@ pub fn export_toasts(result: &Json) -> Vec<gustave_shell::ResultToast> {
         done = format!("{done} · {}", Msg::ExportCones.fmt(&[&cones]));
     }
     let mut out = vec![(ToastKind::Success, done, Some(path.display().to_string()))];
+    // Filetages cosmétiques absents du fichier (revue doc 19, lot H2, R-1563).
+    let cosmetic = result["cosmetic_threads"].as_u64().unwrap_or(0);
+    if cosmetic > 0 {
+        out.push((
+            ToastKind::Warning,
+            Msg::ExportCosmeticThreads.fmt(&[&cosmetic]),
+            None,
+        ));
+    }
     let faceted = result["faceted_curved"].as_u64().unwrap_or(0);
     if faceted > 0 {
         out.push((
@@ -236,6 +245,11 @@ pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
     });
     // Ce que le format garde exact (R-605).
     let warning = theme(ui.ctx()).palette.warning;
+    // Filetages cosmétiques : aucun format ne les porte (R-1563).
+    let cosmetic = poncelet_core::cosmetic_threads(doc);
+    if cosmetic > 0 {
+        controls::colored(ui, Msg::ExportCosmeticThreads.fmt(&[&cosmetic]), warning);
+    }
     if format.starts_with("step") {
         let mut faceted = params["faceted"].as_bool().unwrap_or(false);
         if controls::checkbox(ui, &mut faceted, Msg::ExportFaceted.text()).changed() {

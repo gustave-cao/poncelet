@@ -78,6 +78,7 @@ pub use feature::{
 };
 pub use import::{IMPORT_KIND, ImportFeature, mesh_from_json, mesh_to_json};
 pub use material::{DEFAULT_MATERIAL, MATERIALS, Material, base_to_g_cm3, g_cm3_to_base, material};
+pub use ops::cosmetic_threads;
 pub use ops::register_design_ops;
 pub use placement::{AXIS_KIND, Frame, PLANE_KIND, POINT_KIND, is_datum_kind, sketch_frame};
 pub use profile::{

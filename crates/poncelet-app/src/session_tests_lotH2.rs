@@ -943,3 +943,37 @@ fn a_hole_deeper_than_the_plate_is_said_to_break_through() {
         "{texts:?}"
     );
 }
+
+// R-1563 (FIL-17) — Export : un filetage cosmétique absent du fichier est annoncé, dans
+// le dialogue et dans le toast du résultat.
+
+#[test]
+fn the_export_warns_that_cosmetic_threads_are_left_out() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut h = shaft();
+    let side = side_of(h.doc(), "Shaft");
+    exec(
+        &mut h,
+        "design.thread",
+        json!({"face": side, "designation": "M12x1.75"}),
+    );
+    let dir = std::env::temp_dir().join(format!("poncelet-lot-h2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("arbre.step");
+    let r = exec(
+        &mut h,
+        "design.export",
+        json!({"path": path.display().to_string()}),
+    );
+    assert_eq!(r["cosmetic_threads"], 1, "{r}");
+    let toasts = crate::export_dialog::export_toasts(&r);
+    let want = Msg::ExportCosmeticThreads.fmt(&[&1]);
+    assert!(toasts.iter().any(|t| t.1 == want), "{toasts:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    // Dialogue d'export : la même ligne.
+    let mut app = App::new(h);
+    settle(&mut app);
+    open(&mut app, "design.export");
+    let texts = painted(&mut app);
+    assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
+}
