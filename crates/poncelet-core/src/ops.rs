@@ -37,6 +37,15 @@ pub(crate) fn fail<E: std::fmt::Display + 'static>(e: E) -> OpError {
     }
 }
 
+/// A required value left empty or absent (`object.missing_property`, parameter `key`):
+/// the interface names the field to fill in (revue doc 19, lot F, R-1301).
+pub(crate) fn missing_value(key: &str, message: impl Into<String>) -> OpError {
+    OpError::Failed(
+        gustave_document::Fault::new(gustave_document::codes::OBJECT_MISSING_PROPERTY, message)
+            .with("key", key),
+    )
+}
+
 /// Converts a caller value into a document value: numbers get `unit`; strings are
 /// expressions (a leading `=` is optional), e.g. `"12 mm"`, `"thickness * 2"`.
 pub(crate) fn expr_value(v: &serde_json::Value, what: &str, unit: &str) -> Result<Value, OpError> {
@@ -50,7 +59,7 @@ pub(crate) fn expr_value(v: &serde_json::Value, what: &str, unit: &str) -> Resul
         serde_json::Value::String(s) => {
             let e = s.trim().strip_prefix('=').unwrap_or(s.trim()).trim();
             if e.is_empty() {
-                return Err(fail(format!("`{what}` is empty")));
+                return Err(missing_value(what, format!("`{what}` is empty")));
             }
             Ok(Value::Expr(e.to_string()))
         }

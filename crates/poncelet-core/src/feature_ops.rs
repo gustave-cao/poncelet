@@ -311,9 +311,14 @@ pub(crate) fn extent_props(
         });
     match ext.as_str() {
         "blind" => {
-            let d = distance
-                .as_ref()
-                .ok_or_else(|| fail("missing `distance` (or choose another `extent`)"))?;
+            // Distance absente : valeur manquante désignée (code et clé), pas un échec
+            // générique (revue doc 19, lot F, R-1301).
+            let d = distance.as_ref().ok_or_else(|| {
+                crate::ops::missing_value(
+                    "distance",
+                    "missing `distance` (or choose another `extent`)",
+                )
+            })?;
             o = o.with("distance", expr_value(d, "distance", "mm")?);
         }
         "through_all" | "up_to_next" => {

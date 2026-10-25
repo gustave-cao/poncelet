@@ -50,7 +50,7 @@ use gustave_shell::{
 use gustave_viewport::widget::{VIEW_KEYS, ViewKey, view_key_text};
 use gustave_viewport::{
     BoxSelection, CubeLabels, Element, Highlight, ItemStyle, Navigation, Pick, PickFilter, PickHit,
-    Projection, Scene, SceneItem, StandardView, Vec3, ViewFrame, ViewStyle, Viewport3d,
+    Projection, Scene, SceneItem, SceneLine, StandardView, Vec3, ViewFrame, ViewStyle, Viewport3d,
     pick_in_rect,
 };
 use gustave_widgets::controls::{self, Button};
@@ -368,6 +368,13 @@ pub struct PonceletWorkbench {
     editing: Option<String>,
     /// Highlight of the 3D view at the last frame (revue doc 19, R-1103).
     last_highlight: Highlight,
+    /// Edge on which the kernel refused the fillet or chamfer of the open dialog
+    /// (persistent name, `edge` parameter of the preview error; revue doc 19, lot F,
+    /// R-1145): drawn in red, offered for removal in the dialog.
+    failing_edge: Option<String>,
+    /// Face of the dialog's `faces` list bounded by the failing edge, with all its edges:
+    /// « Remove this edge » replaces the face by its other edges (R-1145).
+    failing_face: Option<(String, Vec<String>)>,
     /// Confirmation of a deletion with its impact (E-50).
     remove: Option<RemoveDialog>,
     /// The 3D view waits for the click choosing a sketch support (E-10).
@@ -796,6 +803,12 @@ impl PonceletWorkbench {
     /// Hover and selection highlighted in the 3D view at the last frame (R-1103).
     pub fn last_highlight(&self) -> &Highlight {
         &self.last_highlight
+    }
+
+    /// Edge on which the fillet or chamfer of the open dialog fails, drawn in red
+    /// (revue doc 19, lot F, R-1145).
+    pub fn failing_edge(&self) -> Option<&str> {
+        self.failing_edge.as_deref()
     }
 
     /// Last measure of the thread dialog's face (diameter, inside / outside, taper).
@@ -1968,6 +1981,60 @@ impl PonceletWorkbench {
                 }
             }
         }
+        // Arête en cause d'un congé ou d'un chanfrein refusé (R-1145) : tracée en rouge
+        // par-dessus le solide, et retirée du surlignage de sélection.
+        self.failing_edge = cx.dialog.and_then(failing_edge_of).map(String::from);
+        self.failing_face = None;
+        if let Some(name) = &self.failing_edge {
+            let faces: Vec<String> = self
+                .dialog_draft
+                .as_ref()
+                .and_then(|(_, p)| p.get("faces"))
+                .and_then(Json::as_array)
+                .map(|l| {
+                    l.iter()
+                        .filter_map(Json::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.failing_face = edge_faces(name)
+                .into_iter()
+                .find(|f| faces.iter().any(|g| g == f))
+                .map(|face| {
+                    let edges = scene
+                        .items
+                        .iter()
+                        .filter(|it| it.pickable && it.mesh.edge_index(name).is_some())
+                        .flat_map(|it| it.mesh.edges.iter())
+                        .filter(|e| edge_faces(&e.name).contains(&face))
+                        .map(|e| e.name.clone())
+                        .collect();
+                    (face, edges)
+                });
+            let red = rgba(cx.theme.palette.danger);
+            for (item, it) in scene.items.iter().enumerate() {
+                let Some(e) = it.mesh.edge_index(name).filter(|_| it.pickable) else {
+                    continue;
+                };
+                hl.selected.retain(|p| {
+                    *p != Pick {
+                        item,
+                        element: Element::Edge(e),
+                    }
+                });
+                let points = it.mesh.edges[e as usize]
+                    .points
+                    .iter()
+                    .map(|p| Vec3::from_f32(*p))
+                    .collect();
+                scene.lines.push(SceneLine {
+                    points,
+                    color: red,
+                    on_top: true,
+                });
+            }
+        }
         if self.picks.is_empty()
             && let Some(id) = selected_obj
             && let Some(body) = body_of_feature(cx.host.doc(), id)
@@ -2811,6 +2878,45 @@ pub fn feature_of_element(doc: &Document, name: &str) -> Option<String> {
 
 /// Names of faces and edges held by the parameters of a dialog (strings with a `/`,
 /// alone or in lists), for their persistent highlight (revue doc 19, R-1103).
+/// The two faces an edge named `A & B` (optionally ` #n`) lies between.
+/// Only the top-level ` & ` counts: face names may themselves hold brackets with ` & `
+/// (`Conge1/fillet[A & B] & Plaque/end`).
+pub(crate) fn edge_faces(edge: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    let bytes = edge.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => depth += 1,
+            b']' => depth -= 1,
+            b' ' if depth == 0 && edge[i..].starts_with(" & ") => {
+                parts.push(edge[start..i].trim().to_string());
+                start = i + 3;
+                i += 3;
+                continue;
+            }
+            b' ' if depth == 0 && edge[i..].starts_with(" #") => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    parts.push(edge[start..i].trim().to_string());
+    parts
+}
+
+/// Failing edge of the fillet or chamfer of the open dialog: `edge` parameter of its
+/// preview error (revue doc 19, lot F, R-1145).
+fn failing_edge_of<'a>(d: gustave_shell::DialogState<'a>) -> Option<&'a str> {
+    if !matches!(d.op, "design.fillet" | "design.chamfer") {
+        return None;
+    }
+    d.preview_fault?.params.get("edge").and_then(Json::as_str)
+}
+
 fn dialog_element_names(params: &Json) -> Vec<&str> {
     let mut out = Vec::new();
     let Some(m) = params.as_object() else {
@@ -4648,6 +4754,11 @@ impl Workbench for PonceletWorkbench {
             dir: self.doc_dir.as_deref(),
             editing: self.editing.as_deref(),
             assembly: self.assembly.as_deref(),
+            failing_edge: self.failing_edge.as_deref(),
+            failing_face: self
+                .failing_face
+                .as_ref()
+                .map(|(f, e)| (f.as_str(), e.as_slice())),
         };
         let r = crate::dialogs::form(ui, op, params, &mut cx);
         self.pair = pair;

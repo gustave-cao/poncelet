@@ -133,6 +133,11 @@ pub struct FormCx<'a> {
     pub editing: Option<&'a str>,
     /// Assembly state and interferences of the document, when it is an assembly.
     pub assembly: Option<&'a crate::model::AssemblyView>,
+    /// Edge on which the kernel refused the fillet or chamfer being previewed
+    /// (revue doc 19, lot F, R-1145).
+    pub failing_edge: Option<&'a str>,
+    /// Face of `faces` bounded by the failing edge, with all its edges (R-1145).
+    pub failing_face: Option<(&'a str, &'a [String])>,
 }
 
 /// Field that receives the 3D clicks when the dialog of `op` opens.
@@ -1289,11 +1294,54 @@ fn loft_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
 }
 
 /// Fillet: edges (and faces for all their edges), radius; tolerance in « Options ».
+/// Failing edge of a refused fillet or chamfer (R-1145): named in red under the list,
+/// with « Remove this edge », which takes it out of `edges`. Returns `true` on removal.
+fn failing_edge_row(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> bool {
+    let Some(edge) = cx.failing_edge else {
+        return false;
+    };
+    let mut edges = str_list(params, "edges");
+    // L'arête vient d'une face de la liste (« une face pour toutes ses arêtes ») : la
+    // retirer remplace la face par ses autres arêtes.
+    let from_face = cx
+        .failing_face
+        .filter(|(f, _)| str_list(params, "faces").iter().any(|g| g == f));
+    if !edges.iter().any(|e| e == edge) && from_face.is_none() {
+        return false;
+    }
+    let p = gustave_widgets::style::theme(ui.ctx()).palette;
+    controls::colored(
+        ui,
+        Msg::FailingEdge.fmt(&[&readable_element(edge)]),
+        p.danger,
+    );
+    let clicked = Button::new(Msg::RemoveFailingEdge.text())
+        .show(ui)
+        .on_hover_text(Msg::RemoveFailingEdgeHint.text())
+        .clicked();
+    if clicked {
+        if let Some((face, face_edges)) = from_face {
+            let mut faces = str_list(params, "faces");
+            faces.retain(|f| f != face);
+            set(params, "faces", json!(faces));
+            for e in face_edges {
+                if !edges.contains(e) {
+                    edges.push(e.clone());
+                }
+            }
+        }
+        edges.retain(|e| e != edge);
+        set(params, "edges", json!(edges));
+    }
+    clicked
+}
+
 fn fillet_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.fillet";
     group_title(ui, Msg::GroupSelections.text());
     let mut changed = list_picker(ui, cx, Msg::FieldEdges, params, "edges");
+    changed |= failing_edge_row(ui, cx, params);
     if !str_list(params, "faces").is_empty() || cx.active.as_deref() == Some("faces") {
         changed |= list_picker(ui, cx, Msg::FieldFaces, params, "faces");
     }
@@ -1308,6 +1356,7 @@ fn chamfer_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let op = "design.chamfer";
     group_title(ui, Msg::GroupSelections.text());
     let mut changed = list_picker(ui, cx, Msg::FieldEdges, params, "edges");
+    changed |= failing_edge_row(ui, cx, params);
     if !str_list(params, "faces").is_empty() || cx.active.as_deref() == Some("faces") {
         changed |= list_picker(ui, cx, Msg::FieldFaces, params, "faces");
     }

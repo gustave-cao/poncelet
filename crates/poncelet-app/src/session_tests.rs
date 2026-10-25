@@ -2308,3 +2308,6 @@ mod vague_d {
 mod vague_b {
     include!("session_tests_vagueB.rs");
 }
+// Revue doc 19, lot F (reliquat de la vague de contrôle ; fichier propre au lot).
+#[path = "session_tests_lotF.rs"]
+mod lot_f;
