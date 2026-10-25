@@ -6,6 +6,34 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot H2
+
+Perçage et filetage avant la 0.1 alpha (R-1551 à R-1563, rapport FIL du testeur).
+
+- **Modifier un filetage posé sur des points** (R-1551) : le perçage taraudé se rouvre tel
+  quel, normalisé ou personnalisé (`design.hole` accepte les propriétés du taraudage
+  personnalisé), sur ses points.
+- **Vérifier juge l'appariement choisi** (R-1552) : `design.check` accepte `pair`, rend
+  `pairing` ; plus de « aucun problème » sous une interférence.
+- **Jeu par défaut 0,05 mm, « sans jeu » distinct de l'interférence** (R-1553) : code
+  d'appariement `no_clearance` ; la mise aux cotes n'est plus cochée d'office.
+- **Raisons précises** (R-1554) : cotes manquantes du perçage et désignation d'un filetage
+  sur points en `object.missing_property` ; codes `hole.recess_too_small`,
+  `hole.recess_too_deep` ; raisons du Valider grisé à côté des champs ; face de congé dite
+  non filetable, nommée en clair.
+- **Propriétés en français** (R-1555), **deux conventions nommées** pour la proposition
+  d'un trou : avant-trou et nominal (R-1556).
+- **Ø de perçage qui suit la désignation** en Taraudé, ou signalé avec « Utiliser »
+  (R-1557) ; **points numérotés comme l'arbre** (R-1558) ; **perçage débouchant** signalé
+  (sortie `breaks_through`, R-1559).
+- **Filetage personnalisé** (R-1560) : « 20 tpi » dans le pas (`ValueField::literal` de
+  gustave-widgets), conicité en français, un seul nom, état oublié après Annuler,
+  propositions masquées.
+- **Verdict d'appariement en vue** (R-1561), **anneaux dans l'aperçu mis aux cotes**
+  (R-1562), **export : filetages cosmétiques annoncés** (`cosmetic_threads`, R-1563).
+- gustave-ui (sans CHANGELOG) : textes du lot dans le bloc « lot H2 » de `i18n.rs` et de
+  `messages.rs`, `ValueField::literal`.
+
 ### Revue doc 19, lot G
 
 - **Raccourci du Congé** (R-1401) : Maj+F ouvre le Congé dans une pièce (F seul reste
