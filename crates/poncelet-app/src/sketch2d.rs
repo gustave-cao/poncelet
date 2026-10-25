@@ -74,6 +74,10 @@ const PLACE_MIN_TRAVEL_PX: f32 = 6.0;
 /// doc 19, vague de contrôle, R-1118).
 const TYPED_DIM_GAP_PX: f64 = 30.0;
 
+/// Margins (pixels, horizontal and vertical) kept between a typed dimension and the edge
+/// of the canvas: room for its label (revue doc 19, lot F, R-1118).
+const TYPED_DIM_MARGIN_PX: (f32, f32) = (60.0, 30.0);
+
 /// Room kept free on the right of the canvas for the notifications (at most 360 px wide,
 /// plus their margin).
 const TOAST_COLUMN_PX: f32 = 384.0;
@@ -1733,6 +1737,18 @@ impl SketchEditor {
         // (vague de contrôle, R-1118).
         self.sketcher
             .set_dimension_gap(Some(TYPED_DIM_GAP_PX / self.view.transform.scale));
+        // … du côté du curseur, et jamais coupées par le bord du canevas : la zone visible,
+        // moins la place d'une étiquette, borne leur position (revue doc 19, lot F, R-1118).
+        let inner = frame
+            .rect
+            .shrink2(egui::vec2(TYPED_DIM_MARGIN_PX.0, TYPED_DIM_MARGIN_PX.1));
+        let corner = |p: egui::Pos2| self.view.transform.to_world(ScreenPt::new(p.x, p.y));
+        let (a, b) = (corner(inner.left_top()), corner(inner.right_bottom()));
+        self.sketcher.set_dimension_frame(
+            r.cursor_world.map(|(x, y)| [x, y]),
+            (inner.width() > 0.0 && inner.height() > 0.0)
+                .then(|| [a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)]),
+        );
         let typing = ui.ctx().text_edit_focused();
         // Échap de l'image où un dialogue se ferme : pour le dialogue seulement (R-114).
         let dialog_closing = self.dialog_last || cx.dialog.is_some();
