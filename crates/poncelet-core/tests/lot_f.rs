@@ -149,3 +149,53 @@ fn opening_an_older_document_adds_the_sketch_references_outside_the_history() {
     // Une seconde migration ne change rien.
     assert_eq!(poncelet_core::sketch_refs::migrate_on_open(&mut opened), 0);
 }
+
+/// R-1137 (reste) : un perçage qui débouche dans la paroi d'une poche garde un cylindre
+/// exact quand sa pointe reste sous le fond de la poche (la paroi ne coupe que le
+/// cylindre). Pointe coupée par la paroi : bord hyperbolique, la pointe et le cylindre
+/// restent en facettes (comptés).
+#[test]
+fn a_hole_opening_into_a_pocket_wall_keeps_its_cylinder() {
+    let mut s = session();
+    run(&mut s, "sketch.create", json!({"name": "Base"}));
+    run(
+        &mut s,
+        "sketch.rectangle",
+        json!({"sketch": "Base", "corner": [0, 0], "width": "60 mm", "height": "40 mm"}),
+    );
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Base", "distance": "20 mm"}),
+    );
+    // Poche ouverte x < 30, 8 mm de profondeur : paroi x = 30.
+    run(&mut s, "sketch.create", json!({"name": "Pocket"}));
+    run(
+        &mut s,
+        "sketch.rectangle",
+        json!({"sketch": "Pocket", "corner": [-5, -5], "width": "35 mm", "height": "50 mm"}),
+    );
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "Pocket", "distance": "8 mm", "plane_offset": "20 mm",
+               "direction": "reverse", "operation": "cut", "target": "Extrude1"}),
+    );
+    // Taraudage M6 borgne de 15 mm dont l'axe est à 1,3 mm de la paroi : la paroi coupe
+    // le cylindre jusqu'au fond de la poche ; la pointe est 7 mm plus bas.
+    run(
+        &mut s,
+        "design.hole",
+        json!({"face": "Extrude1/end", "target": "Extrude2", "positions": [[31.3, 20]],
+               "hole_type": "tapped", "size": "M6", "depth": "15 mm"}),
+    );
+    let dir = tempfile::tempdir().expect("tmp");
+    let r = run(
+        &mut s,
+        "design.export",
+        json!({ "path": dir.path().join("p.step") }),
+    );
+    assert_eq!(r["cylindrical_faces"], 1, "{r}");
+    assert_eq!(r["conical_faces"], 1, "{r}");
+    assert_eq!(r["faceted_curved"], 0, "{r}");
+}
