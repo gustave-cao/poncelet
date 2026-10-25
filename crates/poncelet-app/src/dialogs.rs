@@ -55,7 +55,7 @@ use std::sync::OnceLock;
 #[path = "dialogs_lot_e.rs"]
 mod lot_e;
 #[path = "dialogs_lot_h2.rs"]
-mod lot_h2;
+pub(crate) mod lot_h2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -1827,6 +1827,7 @@ pub const HOLE_SIZES: &[&str] = &[
 fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.hole";
+    lot_h2::reset_on_open(ui, cx.editing);
     // Sélections : la face ; puis les paramètres (type, cotes) ; la liste des positions
     // vient en dernier, elle grandit à chaque clic (R-502).
     group_title(ui, Msg::GroupSelections.text());
@@ -2698,6 +2699,8 @@ fn thread_dimensions(
     if !custom && spec.is_none() {
         return false;
     }
+    // Pas en mm ou filets par pouce (« 20 tpi »), conicité en français (revue doc 19,
+    // lot H2, R-1560).
     form_layout::fold(
         ui,
         ("thread-dims", op),
@@ -2736,23 +2739,9 @@ fn thread_dimensions(
                 Msg::FieldMajorDiameter,
                 &mut dims,
             );
-            if dims.get("tpi").is_some_and(|v| !v.is_null()) {
-                c |= expr(ui, doc, op, "tpi", Msg::FieldTpi, &mut dims);
-            } else {
-                c |= expr(ui, doc, op, "pitch", Msg::FieldPitch, &mut dims);
-            }
+            c |= lot_h2::pitch_or_tpi(ui, doc, op, &mut dims);
             c |= expr(ui, doc, op, "flank_angle", Msg::FieldFlankAngle, &mut dims);
-            field_label(ui, Msg::FieldTaper.text());
-            let mut taper = text_of(&dims, "taper");
-            if controls::text_input(ui, &mut taper, "none / 1:16", f32::INFINITY).changed() {
-                let t = taper.trim();
-                if t.is_empty() {
-                    remove(&mut dims, "taper");
-                } else {
-                    set(&mut dims, "taper", json!(t));
-                }
-                c = true;
-            }
+            c |= lot_h2::taper_field(ui, &mut dims);
             c |= expr(ui, doc, op, "depth", Msg::FieldProfileDepth, &mut dims);
             if text_of(&dims, "depth").trim().is_empty()
                 && let Some(s) = spec
@@ -2894,6 +2883,7 @@ fn sizing_option(
 fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.thread";
+    lot_h2::reset_on_open(ui, cx.editing);
     let mut changed = lot_e::selection(ui, params, cx);
     // Un filetage personnalisé n'a pas de classe de tolérance normalisée : une classe
     // restée de la taille précédente (écrite par sa liste) serait refusée par le cœur.
@@ -2940,7 +2930,10 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         .map(|f| f.internal)
         .or_else(|| lot_e::points_only(params).then_some(true));
     changed |= lot_e::mode_switch(ui, params, kind, face.as_ref());
-    changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
+    // Tailles normalisées proposées : sans objet en personnalisé (R-1560).
+    if !is_custom_thread(params) {
+        changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
+    }
     changed |= family_and_size_with(
         ui,
         params,

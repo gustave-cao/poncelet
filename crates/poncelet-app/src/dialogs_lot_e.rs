@@ -382,16 +382,9 @@ pub(crate) fn custom_extras(ui: &mut Ui, doc: &Document, params: &mut Json) -> b
     let op = "design.thread";
     let mut changed = starts_field(ui, params);
     changed |= super::lot_h2::limits_fold(ui, doc, op, params);
-    field_label(ui, Msg::FieldCustomName.text());
-    let mut name = text_of(params, "custom_name");
-    if controls::text_input(ui, &mut name, Msg::FieldCustomName.text(), f32::INFINITY).changed() {
-        if name.trim().is_empty() {
-            remove(params, "custom_name");
-        } else {
-            set(params, "custom_name", json!(name));
-        }
-        changed = true;
-    }
+    // Un seul nom (revue doc 19, lot H2, R-1560) : celui du filetage, sous lequel
+    // « Enregistrer ce filetage » le range dans la bibliothèque.
+    changed |= super::lot_h2::name_field_custom(ui, params);
     changed |= saved_threads(ui, doc, params);
     changed
 }
@@ -419,52 +412,34 @@ fn saved_threads(ui: &mut Ui, doc: &Document, params: &mut Json) -> bool {
         t.apply(params);
         changed = true;
     }
-    // Enregistrement : un nom (celui du filetage par défaut), puis « Enregistrer ».
-    // Invite propre au dialogue : une autre face (un autre dialogue) repart sans elle.
-    let id = egui::Id::unique(("poncelet.thread-save", text_of(params, "face")));
-    let mut state: Option<(String, String)> = ui.ctx().data(|d| d.get_temp(id));
-    match &mut state {
-        None => {
-            if Button::new(Msg::ThreadSave.text())
-                .ghost()
-                .height(22.0)
-                .show(ui)
-                .clicked()
-            {
-                state = Some((current.clone(), String::new()));
-            }
-        }
-        Some((name, note)) => {
-            field_label(ui, Msg::ThreadSaveName.text());
-            controls::text_input(ui, name, Msg::ThreadSaveName.text(), f32::INFINITY);
-            if Button::new(Msg::ThreadSaveConfirm.text())
-                .height(22.0)
-                .show(ui)
-                .clicked()
-            {
-                *note = match saved_of(doc, params, name.trim()) {
-                    None if name.trim().is_empty() => Msg::ThreadSaveNeedsName.text().to_string(),
-                    None => Msg::ThreadSaveFailed.fmt(&[&Msg::FieldMajorDiameter.text()]),
-                    Some(t) => match thread_library::save(t) {
-                        Ok(()) => {
-                            set(params, "custom_name", json!(name.trim()));
-                            changed = true;
-                            Msg::ThreadSaved.fmt(&[&name.trim()])
-                        }
-                        Err(e) => Msg::ThreadSaveFailed.fmt(&[&e]),
-                    },
-                };
-            }
-            if !note.is_empty() {
-                controls::muted(ui, note.as_str());
-            }
-        }
+    // Enregistrement sous le nom du filetage (champ unique, R-1560) ; la note du
+    // résultat est oubliée à la réouverture du dialogue (`lot_h2::reset_on_open`).
+    let id = egui::Id::unique(super::lot_h2::THREAD_SAVE_ID);
+    let mut note: Option<String> = ui.ctx().data(|d| d.get_temp(id));
+    if Button::new(Msg::ThreadSave.text())
+        .ghost()
+        .height(22.0)
+        .show(ui)
+        .clicked()
+    {
+        let name = current.trim();
+        note = Some(match saved_of(doc, params, name) {
+            None if name.is_empty() => Msg::ThreadSaveNeedsName.text().to_string(),
+            None => Msg::ThreadSaveFailed.fmt(&[&Msg::FieldMajorDiameter.text()]),
+            Some(t) => match thread_library::save(t) {
+                Ok(()) => Msg::ThreadSaved.fmt(&[&name]),
+                Err(e) => Msg::ThreadSaveFailed.fmt(&[&e]),
+            },
+        });
     }
-    ui.ctx().data_mut(|d| match state {
-        Some(s) => {
-            d.insert_temp(id, s);
+    if let Some(n) = &note {
+        controls::muted(ui, n.as_str());
+    }
+    ui.ctx().data_mut(|d| match note {
+        Some(n) => {
+            d.insert_temp(id, n);
         }
-        None => d.remove::<(String, String)>(id),
+        None => d.remove::<String>(id),
     });
     changed
 }

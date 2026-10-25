@@ -821,3 +821,95 @@ fn a_fillet_face_is_refused_with_its_reason() {
     let texts = painted(&mut app);
     assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
 }
+
+// R-1560 (FIL-12) — Filetage personnalisé : « 20 tpi » accepté dans le pas, conicité en
+// français, un seul champ de nom, pas de tailles proposées, état oublié après Annuler.
+
+#[test]
+fn a_custom_thread_takes_threads_per_inch_and_one_name() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let h = shaft();
+    let side = side_of(h.doc(), "Shaft");
+    let mut app = App::new(h);
+    settle(&mut app);
+    open(&mut app, "design.thread");
+    app.shell.update_dialog(
+        &json!({"face": side, "target": "Shaft", "standard": "custom",
+                "major_diameter": "12 mm", "pitch": "1.5 mm", "flank_angle": "60 deg"}),
+        true,
+    );
+    settle(&mut app);
+    let texts = painted(&mut app);
+    // Textes français, un seul nom, pas de « Filetages proposés ».
+    assert!(shows(&texts, Msg::FieldPitchOrTpi.text()), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.0.contains("none / 1:16")),
+        "{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t.0 == Msg::ThreadSaveName.text()),
+        "{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t.0 == Msg::FieldThreadSuggest.text()),
+        "{texts:?}"
+    );
+    // « 20 tpi » dans le pas.
+    let at = texts
+        .iter()
+        .find(|t| t.0 == "1.5 mm" || t.0 == "1,5 mm" || t.0 == "1,5\u{a0}mm")
+        .unwrap_or_else(|| panic!("pitch field: {texts:?}"))
+        .1;
+    app.click(at);
+    app.frame(vec![super::key(egui::Key::A, egui::Modifiers::COMMAND)]);
+    app.frame(vec![egui::Event::Text("20 tpi".into())]);
+    app.frame(vec![super::key(egui::Key::Tab, egui::Modifiers::NONE)]);
+    settle(&mut app);
+    let p = draft(&app);
+    assert_eq!(p["tpi"].as_f64(), Some(20.0), "{p}");
+    assert!(p.get("pitch").is_none_or(|v| v.is_null()), "{p}");
+    // Enregistrer sans nom : la note ; après Annuler et réouverture, plus de note.
+    scroll_form(&mut app, 500.0);
+    scroll_form(&mut app, 500.0);
+    let texts = painted(&mut app);
+    let save = texts
+        .iter()
+        .find(|t| t.0 == Msg::ThreadSave.text() && t.1.y > 0.0 && t.1.y < 800.0)
+        .unwrap_or_else(|| panic!("save: {texts:?}"))
+        .1;
+    app.click(save);
+    settle(&mut app);
+    let texts = painted(&mut app);
+    assert!(shows(&texts, Msg::ThreadSaveNeedsName.text()), "{texts:?}");
+    for _ in 0..3 {
+        if app.shell.dialog().is_some() {
+            app.frame(vec![super::key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        }
+    }
+    settle(&mut app);
+    assert!(app.shell.dialog().is_none());
+    open(&mut app, "design.thread");
+    app.shell.update_dialog(
+        &json!({"face": side, "target": "Shaft", "standard": "custom",
+                "major_diameter": "12 mm", "pitch": "1.5 mm"}),
+        true,
+    );
+    settle(&mut app);
+    scroll_form(&mut app, 500.0);
+    scroll_form(&mut app, 500.0);
+    let texts = painted(&mut app);
+    assert!(
+        texts.iter().any(|t| t.0 == Msg::ThreadSave.text()),
+        "{texts:?}"
+    );
+    assert!(!shows(&texts, Msg::ThreadSaveNeedsName.text()), "{texts:?}");
+}
+
+#[test]
+fn threads_per_inch_are_read_from_the_pitch_text() {
+    use crate::dialogs::lot_h2::tpi_of;
+    assert_eq!(tpi_of("20 tpi"), Some(20.0));
+    assert_eq!(tpi_of("11,5 filets/pouce"), Some(11.5));
+    assert_eq!(tpi_of("1.5 mm"), None);
+    assert_eq!(tpi_of("0 tpi"), None);
+}

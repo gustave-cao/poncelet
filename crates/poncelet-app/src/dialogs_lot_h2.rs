@@ -91,7 +91,9 @@ pub(crate) fn pitch_or_tpi(ui: &mut Ui, doc: &Document, op: &str, params: &mut J
         }
         field_quantity(doc, &text, Some(gustave_units::Dimension::LENGTH)).map(|q| q.to_string())
     };
+    let is_tpi = |t: &str| tpi_of(t).is_some();
     let r = ValueField::new((op, "pitch"), &src)
+        .literal(&is_tpi)
         .params(&infos)
         .evaluator(&eval)
         .live(true)
@@ -417,4 +419,31 @@ pub(crate) fn face_refusal(e: &str) -> String {
 /// « Fillet face of Fillet1: a portion of cylinder… Remove it from the list. »
 pub(crate) fn face_refused_line(face: &str, e: &str) -> String {
     Msg::ThreadFaceRefused.fmt(&[&readable_element(face), &face_refusal(e)])
+}
+
+/// Dialog state: frame of the last drawing of the thread or hole dialog.
+const DIALOG_FRAME_ID: &str = "poncelet.thread-dialog-frame";
+/// Dialog state: note of « Save this thread » (R-1205), per dialog.
+pub(crate) const THREAD_SAVE_ID: &str = "poncelet.thread-save";
+
+/// States of the thread and hole dialogs kept between frames (egui memory), forgotten
+/// when the dialog is opened again (revue doc 19, lot H2, R-1560: after « Cancel », the
+/// save message and the chosen pairing do not come back).
+pub(crate) fn reset_on_open(ui: &Ui, editing: Option<&str>) {
+    let ctx = ui.ctx();
+    let now = ctx.cumulative_frame_nr();
+    let id = egui::Id::unique(DIALOG_FRAME_ID);
+    let last: Option<u64> = ctx.data(|d| d.get_temp(id));
+    ctx.data_mut(|d| d.insert_temp(id, now));
+    if last.is_some_and(|l| l + 1 >= now) {
+        return;
+    }
+    ctx.data_mut(|d| {
+        d.remove::<String>(egui::Id::unique(THREAD_SAVE_ID));
+        d.remove::<(String, f64)>(egui::Id::unique(HOLE_LAST_SIZE_ID));
+        d.remove::<(String, String)>(egui::Id::unique((
+            "poncelet.thread-pair",
+            editing.unwrap_or(""),
+        )));
+    });
 }
