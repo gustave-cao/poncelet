@@ -913,3 +913,33 @@ fn threads_per_inch_are_read_from_the_pitch_text() {
     assert_eq!(tpi_of("1.5 mm"), None);
     assert_eq!(tpi_of("0 tpi"), None);
 }
+
+// R-1559 (FIL-11) — Filetage sur points : une profondeur de perçage qui dépasse
+// l'épaisseur de la pièce est dite « débouchant ».
+
+#[test]
+fn a_hole_deeper_than_the_plate_is_said_to_break_through() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut app = App::new(plate_with_points());
+    settle(&mut app);
+    open(&mut app, "design.thread");
+    let base = json!({"points": ["Trous/P0", "Trous/P1"], "target": "Plate",
+                      "designation": "M6x1"});
+    app.shell.update_dialog(&base, true);
+    settle(&mut app);
+    scroll_form(&mut app, 600.0);
+    let texts = painted(&mut app);
+    // M6 : perçage de 12 mm environ sur une plaque de 8 mm.
+    let want = Msg::HolesBreakThrough.fmt(&[&2]);
+    assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
+    let mut p = base;
+    p["hole_depth"] = json!("5 mm");
+    p["length"] = json!("4 mm");
+    app.shell.update_dialog(&p, true);
+    settle(&mut app);
+    let texts = painted(&mut app);
+    assert!(
+        !texts.iter().any(|t| t.0.starts_with("Débouchant")),
+        "{texts:?}"
+    );
+}

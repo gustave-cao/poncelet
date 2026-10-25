@@ -383,6 +383,41 @@ fn len_prop(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<Op
     Ok(v)
 }
 
+/// Distance from `origin` (on the surface of the solid) along `dir` to the nearest point
+/// where the ray leaves the matter (a triangle facing `dir`), if any.
+fn exit_distance(mesh: &kernel_api::Mesh, origin: Point3, dir: Vec3) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for (i, tri) in mesh.triangles.iter().enumerate() {
+        let n = mesh.normals[i];
+        if n.x * dir.x + n.y * dir.y + n.z * dir.z <= 1e-9 {
+            continue;
+        }
+        let [a, b, c] = tri.map(|k| mesh.positions[k as usize]);
+        let e1 = b - a;
+        let e2 = c - a;
+        let p = dir.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let s = origin - a;
+        let u = s.dot(p) / det;
+        if !(-1e-9..=1.0 + 1e-9).contains(&u) {
+            continue;
+        }
+        let q = s.cross(e1);
+        let v = dir.dot(q) / det;
+        if v < -1e-9 || u + v > 1.0 + 1e-9 {
+            continue;
+        }
+        let t = e2.dot(q) / det;
+        if t > 1e-6 && best.is_none_or(|b| t < b) {
+            best = Some(t);
+        }
+    }
+    best
+}
+
 /// Missing value of a hole (code `object.missing_property`, param `key`): the dialog
 /// says which field to fill (revue doc 19, lot H2, R-1554).
 fn missing(key: &str, message: impl Into<String>) -> Fault {
@@ -887,6 +922,30 @@ impl Engine {
                     .collect();
             }
             extra.push(("holes".into(), Value::Int(positions.len() as i64)));
+            // Trou borgne plus profond que la matière sous lui : il débouche (revue doc 19,
+            // lot H2, R-1559). Le dialogue le dit au lieu d'annoncer une profondeur.
+            let blind = matches!(
+                text_prop(o, "extent")?.as_deref(),
+                None | Some("") | Some("blind")
+            );
+            if blind
+                && let Some(drill) = spec
+                    .section
+                    .iter()
+                    .find(|(_, tag)| *tag == 4)
+                    .map(|(p, _)| -p.y)
+            {
+                let down = Vec3::new(-frame.normal.x, -frame.normal.y, -frame.normal.z);
+                let through = positions
+                    .iter()
+                    .map(|p| frame.origin + frame.x * p.x + frame.y * p.y)
+                    .filter(|c| {
+                        exit_distance(base.solid.mesh(), *c, down)
+                            .is_some_and(|t| drill >= t - 1e-6)
+                    })
+                    .count();
+                extra.push(("breaks_through".into(), Value::Int(through as i64)));
+            }
             // Repère du trou : origine au centre du premier trou sur la face, axes x / y
             // de la face, normale sortante (le perçage descend selon −normale) ; un axe
             // par trou, orienté vers la matière.

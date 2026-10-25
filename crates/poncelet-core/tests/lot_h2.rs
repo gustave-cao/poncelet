@@ -200,3 +200,27 @@ fn a_refused_hole_says_why() {
     assert_eq!(f.code, "object.missing_property", "{f:?}");
     assert_eq!(f.params["key"], "designation");
 }
+
+// R-1559 (FIL-11) — Un perçage borgne plus profond que la matière sous lui le dit
+// (sortie `breaks_through`, nombre de trous qui débouchent).
+
+#[test]
+fn a_blind_hole_reports_when_it_breaks_through() {
+    for (depth, through) in [("10 mm", 0), ("25 mm", 2)] {
+        let mut s = session();
+        block(&mut s);
+        run(
+            &mut s,
+            "design.hole",
+            json!({"face": "Extrude1/end", "positions": [[10, 10], [30, 30]],
+                   "diameter": "5 mm", "depth": depth}),
+        );
+        let o = s.doc.by_name("Hole1").expect("hole");
+        let out = s.doc.outputs(o.id).expect("outputs");
+        assert_eq!(
+            out.get("breaks_through"),
+            Some(&gustave_document::Value::Int(through)),
+            "{depth}"
+        );
+    }
+}

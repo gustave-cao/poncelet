@@ -150,6 +150,8 @@ pub struct FormCx<'a> {
     pub failing_edge: Option<&'a str>,
     /// Face of `faces` bounded by the failing edge, with all its edges (R-1145).
     pub failing_face: Option<(&'a str, &'a [String])>,
+    /// Holes of the preview that break through the part (revue doc 19, lot H2, R-1559).
+    pub through_holes: usize,
 }
 
 /// Field that receives the 3D clicks when the dialog of `op` opens.
@@ -1977,6 +1979,9 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if kind == "tapped" {
         changed |= expr(ui, doc, op, "thread_depth", Msg::FieldThreadDepth, params);
     }
+    if blind {
+        lot_h2::through_note(ui, cx.through_holes);
+    }
     changed |= hole_positions(ui, params, cx);
     // Cote manquante : la raison, sous la liste, une fois la face choisie (l'absence de
     // face est déjà dite au pied du dialogue).
@@ -2951,6 +2956,7 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed |= sizing_option(ui, params, spec.as_ref(), face.as_ref());
     changed |= lot_e::per_face_sizes(ui, params, cx, face.as_ref());
     changed |= lot_e::points_section(ui, doc, params, spec.as_ref());
+    lot_h2::through_note(ui, cx.through_holes);
     let family = family_of_designation(&text_of(params, "designation"));
     if let Some(f) = family {
         let classes: Vec<&str> = f

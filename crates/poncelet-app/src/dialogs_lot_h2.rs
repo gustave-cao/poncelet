@@ -421,6 +421,35 @@ pub(crate) fn face_refused_line(face: &str, e: &str) -> String {
     Msg::ThreadFaceRefused.fmt(&[&readable_element(face), &face_refusal(e)])
 }
 
+/// Number of holes created or edited by the dialog that break through the part
+/// (output `breaks_through` of the holes of the preview, R-1559).
+pub(crate) fn through_holes(
+    preview: Option<&Document>,
+    editing: Option<&str>,
+    doc: &Document,
+) -> usize {
+    let Some(p) = preview else {
+        return 0;
+    };
+    p.objects()
+        .filter(|o| o.kind == "design.hole")
+        .filter(|o| doc.by_name(&o.name).is_none() || editing == Some(o.name.as_str()))
+        .filter_map(|o| match p.outputs(o.id)?.get("breaks_through") {
+            Some(gustave_document::Value::Int(n)) => usize::try_from(*n).ok(),
+            _ => None,
+        })
+        .sum()
+}
+
+/// « The hole breaks through the part » under the depth (R-1559).
+pub(crate) fn through_note(ui: &mut Ui, holes: usize) {
+    if holes == 0 {
+        return;
+    }
+    let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+    controls::colored(ui, Msg::HolesBreakThrough.fmt(&[&holes]), warn);
+}
+
 /// Dialog state: frame of the last drawing of the thread or hole dialog.
 const DIALOG_FRAME_ID: &str = "poncelet.thread-dialog-frame";
 /// Dialog state: note of « Save this thread » (R-1205), per dialog.

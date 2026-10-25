@@ -377,6 +377,9 @@ pub struct PonceletWorkbench {
     /// Face of the dialog's `faces` list bounded by the failing edge, with all its edges:
     /// « Remove this edge » replaces the face by its other edges (R-1145).
     failing_face: Option<(String, Vec<String>)>,
+    /// Holes of the dialog preview that break through the part (revue doc 19, lot H2,
+    /// R-1559).
+    through_holes: usize,
     /// Confirmation of a deletion with its impact (E-50).
     remove: Option<RemoveDialog>,
     /// The 3D view waits for the click choosing a sketch support (E-10).
@@ -2035,6 +2038,9 @@ impl PonceletWorkbench {
         // par-dessus le solide, et retirée du surlignage de sélection.
         self.failing_edge = cx.dialog.and_then(failing_edge_of).map(String::from);
         self.failing_face = None;
+        self.through_holes = cx.dialog.map_or(0, |d| {
+            crate::dialogs::lot_h2::through_holes(d.preview, d.editing, cx.host.doc())
+        });
         if let Some(name) = &self.failing_edge {
             let faces: Vec<String> = self
                 .dialog_draft
@@ -4841,6 +4847,7 @@ impl Workbench for PonceletWorkbench {
             editing: self.editing.as_deref(),
             assembly: self.assembly.as_deref(),
             failing_edge: self.failing_edge.as_deref(),
+            through_holes: self.through_holes,
             failing_face: self
                 .failing_face
                 .as_ref()
