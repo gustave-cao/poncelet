@@ -68,11 +68,16 @@ fn taper_text(r: f64) -> String {
     }
 }
 
+/// Gap on a diameter below which two sides are in contact rather than interfering
+/// (mm): half a micrometre, far below any manufacturing meaning, above the rounding of
+/// the limits to the ten-thousandth (revue doc 19, lot H2, R-1553).
+pub const CONTACT_MM: f64 = 5e-4;
+
 /// Verdict of a pairing in which one side at least is a custom thread (see the module
 /// documentation). Params: `external`, `internal` (designations) and, per code,
 /// `external_deg` / `internal_deg` (`angle`), `external_mm` / `internal_mm` / `gap_mm`
-/// (`pitch`, `clearance`, `engagement`), `diameter` (`major`, `pitch`, `minor`),
-/// `engagement_mm` (`dimensions_ok`).
+/// (`pitch`, `clearance`, `engagement`, `no_clearance`), `diameter` (`major`, `pitch`,
+/// `minor`), `engagement_mm` (`dimensions_ok`, `no_clearance`).
 pub(crate) fn pair_dimensions(ext: &Thread, int: &Thread) -> Pairing {
     use PairingVerdict::{Error, Ok};
     let named = |mut p: Pairing| {
@@ -191,7 +196,7 @@ pub(crate) fn pair_dimensions(ext: &Thread, int: &Thread) -> Pairing {
             worst = *g;
         }
     }
-    if worst.1 < -1e-9 {
+    if worst.1 < -CONTACT_MM {
         let (which, gap, e_max, i_min) = worst;
         let p = named(pair(
             Error,
@@ -235,6 +240,35 @@ pub(crate) fn pair_dimensions(ext: &Thread, int: &Thread) -> Pairing {
                 ("external_mm", mm(e.major.min)),
                 ("internal_mm", mm(i.minor.max)),
                 ("gap_mm", mm(engagement)),
+            ],
+        );
+    }
+    // Jeu nul (au micromètre près) sur le diamètre moyen, celui des flancs qui portent :
+    // contact sans interpénétration. Ce n'est pas une interférence, mais un ajustement
+    // sans jeu de fonctionnement (revue doc 19, lot H2, R-1553). Un jeu nul sur le majeur
+    // ou le mineur seul (sommet contre fond, cas des limites de base d'une vis de table)
+    // ne gêne pas le vissage.
+    if gaps[1].1 <= CONTACT_MM {
+        let (which, _, e_max, i_min) = gaps[1];
+        let p = named(pair(
+            PairingVerdict::Warning,
+            false,
+            "no_clearance",
+            format!(
+                "no clearance on the {which} diameter: external up to Ø{} mm, internal from \
+                 Ø{} mm (contact, no interference)",
+                mm(e_max),
+                mm(i_min)
+            ),
+        ));
+        return with(
+            p,
+            &[
+                ("diameter", which.to_string()),
+                ("external_mm", mm(e_max)),
+                ("internal_mm", mm(i_min)),
+                ("gap_mm", "0".to_string()),
+                ("engagement_mm", mm(0.5 * engagement)),
             ],
         );
     }
@@ -312,6 +346,17 @@ pub fn mating_thread(other: &Thread, clearance_mm: f64) -> Result<MatingThread, 
     let designation = (custom.is_none() && clearance_mm == 0.0).then(|| spec.row_name());
     let sign = if internal { 1.0 } else { -1.0 };
     let round = |x: f64| super::family::round_to(x, 4);
+    // Bord en regard arrondi vers l'extérieur du jeu (plafond pour une femelle, plancher
+    // pour un mâle) : l'arrondi au dix-millième ne mange jamais le jeu demandé (R-1553).
+    let toward = |x: f64| {
+        let t = x * 1e4;
+        let r = if internal {
+            (t - 1e-6).ceil()
+        } else {
+            (t + 1e-6).floor()
+        };
+        r / 1e4 + 0.0
+    };
     let mut limits = super::CustomLimits::default();
     let major = if taper.is_some() {
         spec.major_mm
@@ -321,11 +366,11 @@ pub fn mating_thread(other: &Thread, clearance_mm: f64) -> Result<MatingThread, 
         let moved = |r: Range| -> (f64, f64) {
             let w = (r.max - r.min).max(0.0);
             if internal {
-                let lo = r.max + clearance_mm;
-                (round(lo), round(lo + w))
+                let lo = toward(r.max + clearance_mm);
+                (lo, round(lo + w))
             } else {
-                let hi = r.min - clearance_mm;
-                (round(hi - w), round(hi))
+                let hi = toward(r.min - clearance_mm);
+                (round(hi - w), hi)
             }
         };
         let (a, b) = moved(d.major);
@@ -340,9 +385,9 @@ pub fn mating_thread(other: &Thread, clearance_mm: f64) -> Result<MatingThread, 
         let own_minor = own.minor_diameter_mm();
         let (a, b) = moved(d.minor);
         let (a, b) = if internal && a < own_minor {
-            (round(own_minor), round(own_minor + (b - a)))
+            (toward(own_minor), round(own_minor + (b - a)))
         } else if !internal && b > own_minor {
-            (round(own_minor - (b - a)), round(own_minor))
+            (round(own_minor - (b - a)), toward(own_minor))
         } else {
             (a, b)
         };

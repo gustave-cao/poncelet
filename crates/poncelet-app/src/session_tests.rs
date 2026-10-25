@@ -2327,3 +2327,7 @@ mod lot_g;
 // lot).
 #[path = "session_tests_lotH1.rs"]
 mod lot_h1;
+// Revue doc 19, lot H (avant la 0.1 alpha), sous-partie H2 : perçage et filetage
+// (fichier propre au lot).
+#[path = "session_tests_lotH2.rs"]
+mod lot_h2;

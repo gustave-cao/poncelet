@@ -626,7 +626,12 @@ fn holes_at_points(
                 .designation
                 .clone()
                 .or_else(|| p.size.clone())
-                .ok_or_else(|| fail("give the `designation` of the tapped holes (e.g. `M6`)"))?;
+                .ok_or_else(|| {
+                    crate::ops::missing_value(
+                        "designation",
+                        "give the `designation` of the tapped holes (e.g. `M6`)",
+                    )
+                })?;
             o = o.with("size", Value::Text(size.trim().to_string()));
             if let Some(n) = p.starts {
                 o = o.with("starts", Value::Int(i64::from(n)));
@@ -686,7 +691,12 @@ fn point_size(s: &Session, p: &ThreadParams) -> Result<(f64, f64), OpError> {
         .designation
         .clone()
         .or_else(|| p.size.clone())
-        .ok_or_else(|| fail("give the `designation` of the tapped holes (e.g. `M6`)"))?;
+        .ok_or_else(|| {
+            crate::ops::missing_value(
+                "designation",
+                "give the `designation` of the tapped holes (e.g. `M6`)",
+            )
+        })?;
     let (d, _) = crate::threads::internal_designation(&text).map_err(fail)?;
     Ok((d.spec.major_mm, d.spec.pitch_mm))
 }

@@ -716,6 +716,55 @@ struct HoleParams {
     /// Countersink angle (default 90 deg).
     #[serde(default)]
     csink_angle: Option<serde_json::Value>,
+    /// Tapped holes: `custom` for a custom thread described by the properties below
+    /// instead of `size` (same properties as design.thread; revue doc 19, lot H2, R-1551).
+    #[serde(default)]
+    standard: Option<String>,
+    /// Custom thread: starting size, informative (`M10x1.5`).
+    #[serde(default)]
+    base: Option<String>,
+    /// Custom thread: nominal (major) diameter.
+    #[serde(default)]
+    major_diameter: Option<serde_json::Value>,
+    /// Custom thread: pitch (mm).
+    #[serde(default)]
+    pitch: Option<serde_json::Value>,
+    /// Custom thread: threads per inch, instead of `pitch`.
+    #[serde(default)]
+    tpi: Option<f64>,
+    /// Custom thread: included flank angle (default 60 deg).
+    #[serde(default)]
+    flank_angle: Option<serde_json::Value>,
+    /// Custom thread: taper on the diameter (`none`, `1:16`…).
+    #[serde(default)]
+    taper: Option<serde_json::Value>,
+    /// Custom thread: radial thread depth (default 5H/8).
+    #[serde(default)]
+    profile_depth: Option<serde_json::Value>,
+    /// Tapped holes: number of starts (1 to 16).
+    #[serde(default)]
+    starts: Option<u32>,
+    /// Custom thread: major diameter, minimum (limits `major_min` … `minor_max`).
+    #[serde(default)]
+    major_min: Option<serde_json::Value>,
+    /// Custom thread: major diameter, maximum.
+    #[serde(default)]
+    major_max: Option<serde_json::Value>,
+    /// Custom thread: pitch diameter, minimum.
+    #[serde(default)]
+    pitch_min: Option<serde_json::Value>,
+    /// Custom thread: pitch diameter, maximum.
+    #[serde(default)]
+    pitch_max: Option<serde_json::Value>,
+    /// Custom thread: minor diameter, minimum.
+    #[serde(default)]
+    minor_min: Option<serde_json::Value>,
+    /// Custom thread: minor diameter, maximum.
+    #[serde(default)]
+    minor_max: Option<serde_json::Value>,
+    /// Custom thread: name shown next to its neutral designation.
+    #[serde(default)]
+    custom_name: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1162,10 +1211,48 @@ pub(crate) fn register(r: &mut Registry) {
                     ));
                 }
             }
-            for (k, v) in [("hole_type", &p.hole_type), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice)] {
-                if let Some(v) = v {
+            for (k, v) in [("hole_type", &p.hole_type), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice), ("standard", &p.standard), ("base", &p.base), ("custom_name", &p.custom_name)] {
+                if let Some(v) = v.as_ref().filter(|v| !v.trim().is_empty()) {
                     o = o.with(k, Value::Text(v.trim().to_string()));
                 }
+            }
+            // Taraudage personnalisé (revue doc 19, lot H2, R-1551) : mêmes propriétés que
+            // le perçage taraudé créé par design.thread aux points.
+            for (k, v, unit) in [
+                ("major_diameter", &p.major_diameter, "mm"),
+                ("flank_angle", &p.flank_angle, "deg"),
+                ("profile_depth", &p.profile_depth, "mm"),
+                ("major_min", &p.major_min, "mm"),
+                ("major_max", &p.major_max, "mm"),
+                ("pitch_min", &p.pitch_min, "mm"),
+                ("pitch_max", &p.pitch_max, "mm"),
+                ("minor_min", &p.minor_min, "mm"),
+                ("minor_max", &p.minor_max, "mm"),
+            ] {
+                if let Some(v) = v {
+                    o = o.with(k, expr_value(v, k, unit)?);
+                }
+            }
+            if let Some(v) = &p.pitch {
+                o = o.with("pitch", expr_value(v, "pitch", "mm")?);
+            }
+            if let Some(v) = p.tpi {
+                o = o.with("tpi", Value::Real(v));
+            }
+            if let Some(v) = &p.taper {
+                o = o.with(
+                    "taper",
+                    match v {
+                        serde_json::Value::String(t) => Value::Text(t.trim().to_string()),
+                        serde_json::Value::Number(n) => Value::Real(
+                            n.as_f64().ok_or_else(|| fail("`taper`: invalid number"))?,
+                        ),
+                        _ => return Err(fail("`taper`: give `none`, `1:16` or a ratio")),
+                    },
+                );
+            }
+            if let Some(n) = p.starts {
+                o = o.with("starts", Value::Int(i64::from(n)));
             }
             for (k, v, unit) in [
                 ("diameter", &p.diameter, "mm"),

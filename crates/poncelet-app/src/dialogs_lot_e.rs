@@ -193,11 +193,21 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
             .and_then(|(_, r)| r.as_ref().ok())
             .copied()
     };
+    // Face non filetable (congé, face plane) : dite sur sa ligne et sous la liste
+    // (revue doc 19, lot H2, R-1554). La première face est dite par le formulaire.
+    let refused: Vec<(String, String)> = cx
+        .thread_faces
+        .iter()
+        .filter_map(|(f, r)| r.as_ref().err().map(|e| (f.clone(), e.clone())))
+        .collect();
     let texts: Vec<String> = faces
         .iter()
         .enumerate()
         .map(|(i, f)| {
             let designation = own.get(i).cloned().flatten().unwrap_or(general.clone());
+            if refused.iter().any(|(r, _)| r == f) {
+                return Msg::ThreadFaceRowRefused.fmt(&[&readable_element(f)]);
+            }
             match measure(f) {
                 Some(m) if faces.len() > 1 => Msg::ThreadFaceRow.fmt(&[
                     &readable_element(f),
@@ -220,6 +230,13 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
     );
     if r.activated {
         *cx.active = Some(if faces.is_empty() { "face" } else { "faces" }.to_string());
+    }
+    for (f, e) in &refused {
+        controls::colored(
+            ui,
+            super::lot_h2::face_refused_line(f, e),
+            gustave_widgets::style::theme(ui.ctx()).palette.warning,
+        );
     }
     if let Some(i) = r.removed {
         remove_face(params, &faces[i]);
@@ -254,7 +271,10 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
-    let texts: Vec<String> = points.iter().map(item_text).collect();
+    let texts: Vec<String> = points
+        .iter()
+        .map(|it| super::lot_h2::point_text(cx.doc, it))
+        .collect();
     let tips: Vec<String> = points
         .iter()
         .map(|it| it.as_str().map_or_else(|| item_text(it), String::from))
@@ -361,41 +381,10 @@ pub(crate) fn custom_extras(ui: &mut Ui, doc: &Document, params: &mut Json) -> b
     }
     let op = "design.thread";
     let mut changed = starts_field(ui, params);
-    let any_limit = poncelet_core::threads::custom::LIMIT_KEYS
-        .iter()
-        .any(|k| !text_of(params, k).trim().is_empty());
-    changed |= form_layout::fold(
-        ui,
-        ("thread-limits", op),
-        Msg::SectionThreadLimits.text(),
-        any_limit,
-        |ui| {
-            controls::muted(ui, Msg::ThreadLimitsHint.text());
-            let mut c = false;
-            for (k, label) in [
-                ("major_min", Msg::FieldMajorMin),
-                ("major_max", Msg::FieldMajorMax),
-                ("pitch_min", Msg::FieldPitchDiaMin),
-                ("pitch_max", Msg::FieldPitchDiaMax),
-                ("minor_min", Msg::FieldMinorMin),
-                ("minor_max", Msg::FieldMinorMax),
-            ] {
-                c |= expr(ui, doc, op, k, label, params);
-            }
-            c
-        },
-    )
-    .unwrap_or(false);
-    field_label(ui, Msg::FieldCustomName.text());
-    let mut name = text_of(params, "custom_name");
-    if controls::text_input(ui, &mut name, Msg::FieldCustomName.text(), f32::INFINITY).changed() {
-        if name.trim().is_empty() {
-            remove(params, "custom_name");
-        } else {
-            set(params, "custom_name", json!(name));
-        }
-        changed = true;
-    }
+    changed |= super::lot_h2::limits_fold(ui, doc, op, params);
+    // Un seul nom (revue doc 19, lot H2, R-1560) : celui du filetage, sous lequel
+    // « Enregistrer ce filetage » le range dans la bibliothèque.
+    changed |= super::lot_h2::name_field_custom(ui, params);
     changed |= saved_threads(ui, doc, params);
     changed
 }
@@ -423,52 +412,34 @@ fn saved_threads(ui: &mut Ui, doc: &Document, params: &mut Json) -> bool {
         t.apply(params);
         changed = true;
     }
-    // Enregistrement : un nom (celui du filetage par défaut), puis « Enregistrer ».
-    // Invite propre au dialogue : une autre face (un autre dialogue) repart sans elle.
-    let id = egui::Id::unique(("poncelet.thread-save", text_of(params, "face")));
-    let mut state: Option<(String, String)> = ui.ctx().data(|d| d.get_temp(id));
-    match &mut state {
-        None => {
-            if Button::new(Msg::ThreadSave.text())
-                .ghost()
-                .height(22.0)
-                .show(ui)
-                .clicked()
-            {
-                state = Some((current.clone(), String::new()));
-            }
-        }
-        Some((name, note)) => {
-            field_label(ui, Msg::ThreadSaveName.text());
-            controls::text_input(ui, name, Msg::ThreadSaveName.text(), f32::INFINITY);
-            if Button::new(Msg::ThreadSaveConfirm.text())
-                .height(22.0)
-                .show(ui)
-                .clicked()
-            {
-                *note = match saved_of(doc, params, name.trim()) {
-                    None if name.trim().is_empty() => Msg::ThreadSaveNeedsName.text().to_string(),
-                    None => Msg::ThreadSaveFailed.fmt(&[&Msg::FieldMajorDiameter.text()]),
-                    Some(t) => match thread_library::save(t) {
-                        Ok(()) => {
-                            set(params, "custom_name", json!(name.trim()));
-                            changed = true;
-                            Msg::ThreadSaved.fmt(&[&name.trim()])
-                        }
-                        Err(e) => Msg::ThreadSaveFailed.fmt(&[&e]),
-                    },
-                };
-            }
-            if !note.is_empty() {
-                controls::muted(ui, note.as_str());
-            }
-        }
+    // Enregistrement sous le nom du filetage (champ unique, R-1560) ; la note du
+    // résultat est oubliée à la réouverture du dialogue (`lot_h2::reset_on_open`).
+    let id = egui::Id::unique(super::lot_h2::THREAD_SAVE_ID);
+    let mut note: Option<String> = ui.ctx().data(|d| d.get_temp(id));
+    if Button::new(Msg::ThreadSave.text())
+        .ghost()
+        .height(22.0)
+        .show(ui)
+        .clicked()
+    {
+        let name = current.trim();
+        note = Some(match saved_of(doc, params, name) {
+            None if name.is_empty() => Msg::ThreadSaveNeedsName.text().to_string(),
+            None => Msg::ThreadSaveFailed.fmt(&[&Msg::FieldMajorDiameter.text()]),
+            Some(t) => match thread_library::save(t) {
+                Ok(()) => Msg::ThreadSaved.fmt(&[&name]),
+                Err(e) => Msg::ThreadSaveFailed.fmt(&[&e]),
+            },
+        });
     }
-    ui.ctx().data_mut(|d| match state {
-        Some(s) => {
-            d.insert_temp(id, s);
+    if let Some(n) = &note {
+        controls::muted(ui, n.as_str());
+    }
+    ui.ctx().data_mut(|d| match note {
+        Some(n) => {
+            d.insert_temp(id, n);
         }
-        None => d.remove::<(String, String)>(id),
+        None => d.remove::<String>(id),
     });
     changed
 }
@@ -660,6 +631,12 @@ struct PairState {
     clearance: String,
 }
 
+/// Default diametral clearance of « Pair with… » (mm), ADR-0023 §6 (revue doc 19, lot
+/// H2, R-1553): a few hundredths of a millimetre, the order of magnitude of the
+/// fundamental deviation that separates a standard bolt from its nut, so that taking the
+/// dimensions of the other thread gives a pair that screws together.
+pub(crate) const DEFAULT_PAIR_CLEARANCE_MM: f64 = 0.05;
+
 /// « Pair with… » (R-1206): a thread of the part of the opposite kind, a clearance on
 /// the diameter, a button that takes its dimensions (same profile, pitch, starts, hand,
 /// diameters moved by the clearance), and the verdict of the pairing, live.
@@ -716,7 +693,9 @@ pub(crate) fn pairing_section(
                 }
             });
             field_label(ui, Msg::FieldPairClearance.text());
-            controls::text_input(ui, &mut st.clearance, "0 mm", f32::INFINITY);
+            let hint = Msg::PairClearanceDefault
+                .fmt(&[&gustave_widgets::numfmt::mm(DEFAULT_PAIR_CLEARANCE_MM, 2)]);
+            controls::text_input(ui, &mut st.clearance, &hint, f32::INFINITY);
             if st.other.is_empty() {
                 return;
             }
@@ -736,22 +715,29 @@ pub(crate) fn pairing_section(
                 && let Ok(m) = poncelet_core::thread_mating(doc, &st.other, c)
             {
                 apply_mating(params, &m);
-                // Mise aux cotes selon le besoin : une face qui ne porte pas les
-                // nouvelles cotes est mise aux cotes (comme une taille proposée).
-                if let (Some(f), Some(s)) = (face, dialog_spec(doc, params, internal)) {
-                    let need = poncelet_core::threads::suggest::sizing_for(
-                        &s,
-                        f.internal,
-                        f.diameter_mm,
-                        poncelet_core::face_tolerance(f.diameter_mm),
-                    )
-                    .is_some();
-                    set(params, "sizing", json!(need));
-                }
+                // La case « Mettre la face aux cotes » ne se coche pas toute seule
+                // (revue doc 19, lot H2, R-1553) : le besoin est dit ci-dessous, à côté
+                // du bouton, et l'utilisateur choisit.
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::unique(PAIR_SCROLL_ID), 3u8));
                 changed = true;
             }
-            if let Some(s) = spec {
-                pair_verdict(ui, doc, params, s, internal, &st.other);
+            changed |= pair_sizing_note(ui, doc, params, internal, face);
+            if let Some(s) = dialog_spec(doc, params, internal).as_ref().or(spec) {
+                let r = pair_verdict(ui, doc, params, s, internal, &st.other);
+                // Le verdict attendu reste en vue après « Reprendre ses cotes » : les
+                // sections dépliées au-dessus le poussaient hors du panneau (R-1561).
+                // Quelques images de suite : les sections se déplient à l'image suivante.
+                let id = egui::Id::unique(PAIR_SCROLL_ID);
+                let left = ui.ctx().data_mut(|d| d.remove_temp::<u8>(id)).unwrap_or(0);
+                if let (Some(r), true) = (r, left > 0) {
+                    r.scroll_to_me_animation(
+                        Some(egui::Align::Center),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                    ui.ctx().data_mut(|d| d.insert_temp(id, left - 1));
+                    ui.ctx().request_repaint();
+                }
             }
         },
     );
@@ -760,10 +746,56 @@ pub(crate) fn pairing_section(
     changed
 }
 
-/// Clearance typed (empty: zero), in mm; `None` when it is not a length ≥ 0.
-fn clearance_mm(doc: &Document, text: &str) -> Option<f64> {
+/// Temporary flag: scroll the pairing verdict into view at the next frame (R-1561).
+const PAIR_SCROLL_ID: &str = "poncelet.thread-pair-scroll";
+
+/// Face that does not carry the dimensions taken from the other thread: says so next to
+/// « Take its dimensions », with a button that ticks « Bring the face to size »
+/// (R-1553); nothing is ticked without the user.
+fn pair_sizing_note(
+    ui: &mut Ui,
+    doc: &Document,
+    params: &mut Json,
+    internal: bool,
+    face: Option<&ThreadFace>,
+) -> bool {
+    let (Some(f), Some(s)) = (face, dialog_spec(doc, params, internal)) else {
+        return false;
+    };
+    if params.get("sizing").and_then(Json::as_bool) == Some(true) {
+        return false;
+    }
+    let Some(z) = poncelet_core::threads::suggest::sizing_for(
+        &s,
+        f.internal,
+        f.diameter_mm,
+        poncelet_core::face_tolerance(f.diameter_mm),
+    ) else {
+        return false;
+    };
+    let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+    controls::colored(
+        ui,
+        Msg::PairNeedsSizing.fmt(&[&shown_mm(z.from_diameter_mm), &shown_mm(z.to_diameter_mm)]),
+        warn,
+    );
+    if Button::new(Msg::PairApplySizing.text())
+        .ghost()
+        .height(22.0)
+        .show(ui)
+        .clicked()
+    {
+        set(params, "sizing", json!(true));
+        return true;
+    }
+    false
+}
+
+/// Clearance typed (empty: the default clearance), in mm; `None` when it is not a
+/// length ≥ 0.
+pub(crate) fn clearance_mm(doc: &Document, text: &str) -> Option<f64> {
     if text.trim().is_empty() {
-        return Some(0.0);
+        return Some(DEFAULT_PAIR_CLEARANCE_MM);
     }
     field_quantity(doc, text, Some(gustave_units::Dimension::LENGTH))
         .ok()
@@ -833,7 +865,8 @@ pub(crate) fn apply_mating(params: &mut Json, m: &MatingThread) {
     }
 }
 
-/// Verdict of the thread of the dialog with `other`, in the interface language.
+/// Verdict of the thread of the dialog with `other`, in the interface language (the
+/// label, to keep it in view).
 fn pair_verdict(
     ui: &mut Ui,
     doc: &Document,
@@ -841,9 +874,9 @@ fn pair_verdict(
     spec: &ThreadSpec,
     internal: bool,
     other: &str,
-) {
+) -> Option<egui::Response> {
     let Ok(theirs) = poncelet_core::thread_of(doc, other, !internal) else {
-        return;
+        return None;
     };
     let class = text_of(params, "tolerance_class");
     let class = if class.is_empty() && spec.custom.is_none() {
@@ -863,7 +896,7 @@ fn pair_verdict(
         ThreadKind::External
     };
     let Ok(ours) = Thread::from_spec(spec, kind, &class, hand, starts) else {
-        return;
+        return None;
     };
     let v = if internal {
         poncelet_core::threads::pairing(&theirs, &ours)
@@ -876,9 +909,9 @@ fn pair_verdict(
         PairingVerdict::Warning => p.warning,
         PairingVerdict::Error => p.danger,
     };
-    controls::colored(
+    Some(controls::colored(
         ui,
         Msg::ThreadPairVerdict.fmt(&[&other, &crate::thread_texts::pairing_text(&v)]),
         color,
-    );
+    ))
 }

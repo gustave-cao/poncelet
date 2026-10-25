@@ -286,6 +286,20 @@ fn descends_from(name: &str, target: &poncelet_core::kernel_api::TopoId) -> bool
     }
 }
 
+/// Meshes on which the cosmetic rings are drawn: the shown bodies, and the ghosts of the
+/// dialog preview instead of the bodies they replace (a face brought to size exists in
+/// the ghost only; revue doc 19, lot H2, R-1562).
+pub fn thread_ring_meshes(
+    items: &[gustave_viewport::SceneItem],
+    replaced: &[String],
+) -> Vec<(String, Arc<ViewMesh>)> {
+    items
+        .iter()
+        .filter(|it| it.key.starts_with("ghost:") || (it.pickable && !replaced.contains(&it.key)))
+        .map(|it| (it.key.clone(), it.mesh.clone()))
+        .collect()
+}
+
 pub fn cosmetic_thread_lines(
     doc: &Document,
     bodies: &[(String, Arc<ViewMesh>)],
@@ -462,6 +476,21 @@ fn face_parts(id: &poncelet_core::kernel_api::TopoId, short: bool) -> (String, S
     (id.feature.clone(), role)
 }
 
+/// `true` when ` & ` joins two faces at the top level of `name` (an edge), not inside the
+/// brackets of a face role.
+fn top_level_and(name: &str) -> bool {
+    let mut depth = 0i32;
+    for (i, c) in name.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth -= 1,
+            ' ' if depth == 0 && name[i..].starts_with(" & ") => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Readable name of a face, an edge (`A & B`), a sketch point (`Sketch/P3`) or a
 /// construction object, in the interface language: « Face d'extrémité de Plaque »,
 /// « Arête extrémité / latérale 3 (Plaque) », « Point 3 de Esquisse2 ». Unknown names
@@ -473,7 +502,9 @@ pub fn readable_element(name: &str) -> String {
             .ok()
             .map(|id| face_parts(&id, short))
     };
-    if name.contains(" & ") {
+    // Une face de congé nomme ses deux faces entre crochets (`Congé1/fillet[A & B]`) :
+    // c'est une face, pas une arête (revue doc 19, lot H2, R-1554).
+    if top_level_and(name) {
         let base = name.split(" #").next().unwrap_or(name);
         let parts: Vec<_> = base.split(" & ").map(|n| face(n, true)).collect();
         if parts.len() == 2

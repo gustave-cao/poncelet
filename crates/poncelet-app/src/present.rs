@@ -98,6 +98,22 @@ pub fn field_label(key: &str) -> Option<Msg> {
         // Revue doc 19, vague de contrôle, lot C (R-1128) : entités d'une liaison.
         "entity1" => Msg::FieldFirstEntity,
         "entity2" => Msg::FieldSecondEntity,
+        // Revue doc 19, lot H2 (R-1555) : propriétés du perçage et du filetage.
+        "cbore_diameter" => Msg::FieldCboreDiameter,
+        "cbore_depth" => Msg::FieldCboreDepth,
+        "csink_diameter" => Msg::FieldCsinkDiameter,
+        "csink_angle" => Msg::FieldCsinkAngle,
+        "major_diameter" => Msg::FieldMajorDiameter,
+        "tpi" => Msg::FieldTpi,
+        "profile_depth" => Msg::FieldProfileDepth,
+        "custom_name" => Msg::PropThreadName,
+        "kind" => Msg::PropThreadKind,
+        "major_min" => Msg::FieldMajorMin,
+        "major_max" => Msg::FieldMajorMax,
+        "pitch_min" => Msg::FieldPitchDiaMin,
+        "pitch_max" => Msg::FieldPitchDiaMax,
+        "minor_min" => Msg::FieldMinorMin,
+        "minor_max" => Msg::FieldMinorMax,
         _ => return None,
     })
 }
@@ -131,6 +147,12 @@ impl ObjectPresenter for PonceletPresenter {
             ("design.mirror", "plane") => Msg::FieldMirrorPlane.text(),
             // Filetage : « base » est la désignation de départ, pas un plan (R-1128).
             ("design.thread", "base") => Msg::FieldDesignation.text(),
+            // Filetage et perçage taraudé (revue doc 19, lot H2, R-1555) : « profile » est
+            // le profil du filet, pas une esquisse ; « depth » d'un filetage est la
+            // profondeur radiale du filet ; « base » d'un perçage, la taille de départ.
+            ("design.thread", "profile") => Msg::FieldThreadProfileProp.text(),
+            ("design.thread", "depth") => Msg::FieldProfileDepth.text(),
+            ("design.hole", "base") => Msg::PropBaseDesignation.text(),
             _ => field_label(key).map_or(key, |m| m.text()),
         };
         match (key, value) {

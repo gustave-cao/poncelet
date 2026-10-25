@@ -54,6 +54,8 @@ use std::sync::OnceLock;
 // personnalisé, bibliothèque et appariement (fichier propre au lot).
 #[path = "dialogs_lot_e.rs"]
 mod lot_e;
+#[path = "dialogs_lot_h2.rs"]
+pub(crate) mod lot_h2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -148,6 +150,8 @@ pub struct FormCx<'a> {
     pub failing_edge: Option<&'a str>,
     /// Face of `faces` bounded by the failing edge, with all its edges (R-1145).
     pub failing_face: Option<(&'a str, &'a [String])>,
+    /// Holes of the preview that break through the part (revue doc 19, lot H2, R-1559).
+    pub through_holes: usize,
 }
 
 /// Field that receives the 3D clicks when the dialog of `op` opens.
@@ -378,6 +382,8 @@ pub(crate) fn expected_dimension(key: &str) -> Option<gustave_units::Dimension> 
         "diameter" | "cbore_diameter" | "cbore_depth" | "csink_diameter" | "hole_depth"
         | "hole_diameter" | "major_diameter" | "major_min" | "major_max" | "pitch_min"
         | "pitch_max" | "minor_min" | "minor_max" => Some(Dimension::LENGTH),
+        // Revue doc 19, lot H2 (R-1551) : profondeur de filet d'un taraudage personnalisé.
+        "profile_depth" => Some(Dimension::LENGTH),
         _ => None,
     }
 }
@@ -812,7 +818,10 @@ fn list_box(
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
-    let texts: Vec<String> = items.iter().map(item_text).collect();
+    let texts: Vec<String> = items
+        .iter()
+        .map(|it| lot_h2::point_text(cx.doc, it))
+        .collect();
     let tips: Vec<String> = items
         .iter()
         .map(|it| it.as_str().map_or_else(|| item_text(it), String::from))
@@ -1820,6 +1829,7 @@ pub const HOLE_SIZES: &[&str] = &[
 fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.hole";
+    lot_h2::reset_on_open(ui, cx.editing);
     // Sélections : la face ; puis les paramètres (type, cotes) ; la liste des positions
     // vient en dernier, elle grandit à chaque clic (R-502).
     group_title(ui, Msg::GroupSelections.text());
@@ -1852,8 +1862,16 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             set(params, "size", json!(row));
             changed = true;
         }
-        // Taraudé : toutes les familles qui existent en intérieur.
-        changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
+        // Taraudé : normalisé (toutes les familles qui existent en intérieur) ou
+        // personnalisé, comme un filetage posé sur des points (revue doc 19, lot H2,
+        // R-1551).
+        changed |= lot_h2::tapped_mode_switch(ui, params);
+        if is_custom_thread(params) {
+            changed |= lot_h2::hole_custom_fields(ui, doc, params);
+        } else {
+            changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
+        }
+        changed |= lot_h2::follow_tap_drill(ui, doc, params);
         let family = family_of_designation(&text_of(params, "size"));
         if family.is_some_and(Family::tapered) {
             let practices = [
@@ -1876,18 +1894,25 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         // Ø de perçage libre (R-1201) ; vide : celui de la désignation, affiché.
         changed |= expr(ui, doc, op, "diameter", Msg::FieldDrillDiameter, params);
         if text_of(params, "diameter").trim().is_empty()
-            && let Ok((d, _)) =
-                poncelet_core::threads::internal_designation(&text_of(params, "size"))
+            && let Some(spec) = lot_h2::hole_thread_spec(doc, params)
         {
             controls::muted(
                 ui,
                 Msg::HoleFromTapDrill.fmt(&[
-                    &gustave_widgets::numfmt::mm(d.spec.tap_drill_mm, 2),
-                    &d.spec.row_name(),
+                    &gustave_widgets::numfmt::mm(spec.tap_drill_mm, 2),
+                    &spec.row_name(),
                 ]),
             );
         }
+        changed |= lot_h2::tap_drill_note(ui, doc, params);
     } else {
+        // Sortie de Taraudé : plus de taraudage personnalisé (R-1551).
+        if is_custom_thread(params) {
+            for k in lot_h2::HOLE_CUSTOM_KEYS {
+                remove(params, k);
+            }
+            changed = true;
+        }
         let current = text_of(params, "size");
         if !current.is_empty() && !HOLE_SIZES.contains(&current.as_str()) {
             // Retour d'un taraudage : la vis de même diamètre nominal (M6x1 → M6), sinon
@@ -1954,6 +1979,9 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if kind == "tapped" {
         changed |= expr(ui, doc, op, "thread_depth", Msg::FieldThreadDepth, params);
     }
+    if blind {
+        lot_h2::through_note(ui, cx.through_holes);
+    }
     changed |= hole_positions(ui, params, cx);
     // Cote manquante : la raison, sous la liste, une fois la face choisie (l'absence de
     // face est déjà dite au pied du dialogue).
@@ -1961,6 +1989,10 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
         if kind != "tapped" && hole_missing_diameter(params) {
             controls::colored(ui, Msg::HoleNeedsDiameter.text(), warn);
+        }
+        // Raison précise d'un Valider grisé (revue doc 19, lot H2, R-1554).
+        for r in lot_h2::hole_reasons(doc, params, &kind) {
+            controls::colored(ui, r, warn);
         }
         if blind && text_of(params, "depth").trim().is_empty() {
             controls::colored(ui, Msg::HoleNeedsDepth.text(), warn);
@@ -2500,37 +2532,8 @@ pub fn dialog_spec(
     params: &Json,
     internal: bool,
 ) -> Option<poncelet_core::threads::ThreadSpec> {
-    use poncelet_core::threads::{CustomInput, custom::parse_taper, custom_spec};
     if is_custom_thread(params) {
-        let len = |k: &str| base_value(doc, params, k).map(|v| v.0);
-        let angle = base_value(doc, params, "flank_angle")
-            .map(|(x, is_angle)| if is_angle { x.to_degrees() } else { x });
-        let taper = match params.get("taper") {
-            Some(Json::String(t)) => parse_taper(t).ok().flatten(),
-            Some(Json::Number(n)) => n.as_f64().filter(|r| *r != 0.0),
-            _ => None,
-        };
-        return custom_spec(&CustomInput {
-            major_mm: len("major_diameter")?,
-            pitch_mm: if params.get("tpi").is_some_and(|v| !v.is_null()) {
-                None
-            } else {
-                len("pitch")
-            },
-            tpi: len("tpi"),
-            flank_angle_deg: angle,
-            taper_ratio: taper,
-            depth_mm: len("depth"),
-            base: None,
-            limits: {
-                let l = poncelet_core::threads::CustomLimits::from_values(
-                    poncelet_core::threads::custom::LIMIT_KEYS.map(len),
-                );
-                (!l.is_empty()).then_some(l)
-            },
-            name: Some(text_of(params, "custom_name")).filter(|n| !n.trim().is_empty()),
-        })
-        .ok();
+        return lot_h2::custom_spec_of(doc, params, "depth");
     }
     let text = text_of(params, "designation");
     if text.trim().is_empty() {
@@ -2554,15 +2557,26 @@ fn set_designation(params: &mut Json, row: &str, sizing: bool) {
     set(params, "sizing", json!(sizing));
 }
 
-/// Label of a suggestion in the list.
-fn suggestion_label(c: &poncelet_core::threads::suggest::ThreadSuggestion) -> String {
+/// Label of a suggestion in the list: the size, the diameter it is compared with (for a
+/// hole, its convention: tap drill or nominal, revue doc 19, lot H2, R-1556) and the
+/// deviation.
+pub(crate) fn suggestion_label(c: &poncelet_core::threads::suggest::ThreadSuggestion) -> String {
+    use poncelet_core::threads::suggest::SuggestReference as R;
     let dev = signed_mm(c.deviation_mm);
+    let d = gustave_widgets::numfmt::mm(c.reference_diameter_mm, 3);
+    let reference = match c.reference {
+        R::TapDrill => Msg::SuggestRefTapDrill,
+        R::Nominal => Msg::SuggestRefNominal,
+        R::Major => Msg::SuggestRefMajor,
+        R::Gauge => Msg::SuggestRefGauge,
+    }
+    .fmt(&[&d]);
     if c.fits {
-        Msg::ThreadSuggestFits.fmt(&[&c.designation, &dev])
+        Msg::ThreadSuggestFits.fmt(&[&c.designation, &dev, &reference])
     } else if c.sizing.is_some() {
-        Msg::ThreadSuggestSizing.fmt(&[&c.designation, &dev])
+        Msg::ThreadSuggestSizing.fmt(&[&c.designation, &dev, &reference])
     } else {
-        Msg::ThreadSuggestOff.fmt(&[&c.designation, &dev])
+        Msg::ThreadSuggestOff.fmt(&[&c.designation, &dev, &reference])
     }
 }
 
@@ -2690,6 +2704,8 @@ fn thread_dimensions(
     if !custom && spec.is_none() {
         return false;
     }
+    // Pas en mm ou filets par pouce (« 20 tpi »), conicité en français (revue doc 19,
+    // lot H2, R-1560).
     form_layout::fold(
         ui,
         ("thread-dims", op),
@@ -2728,23 +2744,9 @@ fn thread_dimensions(
                 Msg::FieldMajorDiameter,
                 &mut dims,
             );
-            if dims.get("tpi").is_some_and(|v| !v.is_null()) {
-                c |= expr(ui, doc, op, "tpi", Msg::FieldTpi, &mut dims);
-            } else {
-                c |= expr(ui, doc, op, "pitch", Msg::FieldPitch, &mut dims);
-            }
+            c |= lot_h2::pitch_or_tpi(ui, doc, op, &mut dims);
             c |= expr(ui, doc, op, "flank_angle", Msg::FieldFlankAngle, &mut dims);
-            field_label(ui, Msg::FieldTaper.text());
-            let mut taper = text_of(&dims, "taper");
-            if controls::text_input(ui, &mut taper, "none / 1:16", f32::INFINITY).changed() {
-                let t = taper.trim();
-                if t.is_empty() {
-                    remove(&mut dims, "taper");
-                } else {
-                    set(&mut dims, "taper", json!(t));
-                }
-                c = true;
-            }
+            c |= lot_h2::taper_field(ui, &mut dims);
             c |= expr(ui, doc, op, "depth", Msg::FieldProfileDepth, &mut dims);
             if text_of(&dims, "depth").trim().is_empty()
                 && let Some(s) = spec
@@ -2886,6 +2888,7 @@ fn sizing_option(
 fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.thread";
+    lot_h2::reset_on_open(ui, cx.editing);
     let mut changed = lot_e::selection(ui, params, cx);
     // Un filetage personnalisé n'a pas de classe de tolérance normalisée : une classe
     // restée de la taille précédente (écrite par sa liste) serait refusée par le cœur.
@@ -2915,9 +2918,12 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             Some(*f)
         }
         Some(Err(e)) => {
+            // Raison en clair, face nommée (revue doc 19, lot H2, R-1554).
+            let name =
+                single_listed_name(params, "face").unwrap_or_else(|| text_of(params, "face"));
             controls::colored(
                 ui,
-                Msg::ThreadFaceNotRound.fmt(&[e]),
+                lot_h2::face_refused_line(&name, e),
                 gustave_widgets::style::theme(ui.ctx()).palette.warning,
             );
             None
@@ -2929,7 +2935,10 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         .map(|f| f.internal)
         .or_else(|| lot_e::points_only(params).then_some(true));
     changed |= lot_e::mode_switch(ui, params, kind, face.as_ref());
-    changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
+    // Tailles normalisées proposées : sans objet en personnalisé (R-1560).
+    if !is_custom_thread(params) {
+        changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
+    }
     changed |= family_and_size_with(
         ui,
         params,
@@ -2947,6 +2956,7 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed |= sizing_option(ui, params, spec.as_ref(), face.as_ref());
     changed |= lot_e::per_face_sizes(ui, params, cx, face.as_ref());
     changed |= lot_e::points_section(ui, doc, params, spec.as_ref());
+    lot_h2::through_note(ui, cx.through_holes);
     let family = family_of_designation(&text_of(params, "designation"));
     if let Some(f) = family {
         let classes: Vec<&str> = f
@@ -3210,6 +3220,14 @@ fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let entries = thread_list(ui, doc);
     ui.add_space(4.0);
     controls::section_header(ui, Msg::ChecksPairing.text());
+    // Appariement donné par les paramètres (script, dialogue rouvert) : repris (R-1552).
+    if cx.pair.iter().all(String::is_empty) {
+        let given = str_list(params, "pair");
+        if let [a, b] = given.as_slice() {
+            cx.pair[0] = a.clone();
+            cx.pair[1] = b.clone();
+        }
+    }
     let ext = pair_options(&entries, "external");
     let int = pair_options(&entries, "internal");
     pair_combo(
@@ -3228,19 +3246,21 @@ fn check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     );
     let (a, b) = (cx.pair[0].trim().to_string(), cx.pair[1].trim().to_string());
     pairing_verdict(ui, doc, &a, &b);
-    if !a.is_empty()
-        && !b.is_empty()
-        && Button::new(Msg::PairCheck.text())
-            .ghost()
-            .height(24.0)
-            .show(ui)
-            .clicked()
+    // L'appariement fait partie de la vérification (revue doc 19, lot H2, R-1552) :
+    // « Exécuter » le juge avec le reste, plus de second dialogue.
+    let pair = if a.is_empty() || b.is_empty() {
+        None
+    } else {
+        Some(json!([a, b]))
+    };
+    if params.get("pair").filter(|v| !v.is_null()) != pair.as_ref()
+        && !(pair.is_none() && params.get("pair").is_some_and(|v| v == &json!([])))
     {
-        cx.requests.push(ShellRequest::Invoke {
-            op: "design.thread.check".into(),
-            params: json!({"pair": [a, b]}),
-            preview: true,
-        });
+        match pair {
+            Some(p) => set(params, "pair", p),
+            None => remove(params, "pair"),
+        }
+        changed = true;
     }
     changed
 }

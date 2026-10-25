@@ -183,6 +183,19 @@ pub fn pairing_text(v: &Pairing) -> String {
     french_pairing(v.code, &v.params)
 }
 
+/// [`pairing_text`] of a pairing serialised in a result (`code`, `params`, `message`;
+/// `pairing` of `design.check`, revue doc 19, lot H2, R-1552).
+pub fn pairing_text_json(j: &Value) -> String {
+    if lang() == Lang::En {
+        return j["message"].as_str().unwrap_or_default().to_string();
+    }
+    let params: Params = j["params"]
+        .as_object()
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    french_pairing(j["code"].as_str().unwrap_or_default(), &params)
+}
+
 fn french_pairing(code: &str, p: &Params) -> String {
     match code {
         "npt_iso" | "iso_npt" => "NPT (60°) et filetages gaz ISO (profil Whitworth 55°) ne \
@@ -258,6 +271,14 @@ fn french_pairing(code: &str, p: &Params) -> String {
             n(p, "external_mm"),
             n(p, "internal_mm"),
             n(p, "gap_mm")
+        ),
+        // Jeu nul : contact, pas interférence (revue doc 19, lot H2, R-1553).
+        "no_clearance" => format!(
+            "Ajustement sans jeu : mâle jusqu'à Ø {} mm, femelle dès Ø {} mm sur le diamètre \
+             {} (contact, aucune interférence). Prévoyez un jeu pour pouvoir visser.",
+            n(p, "external_mm"),
+            n(p, "internal_mm"),
+            diameter_name(s(p, "diameter"))
         ),
         "dimensions_ok" if s(p, "diameter").is_empty() => {
             "Mêmes profil, pas, conicité et diamètre de jauge.".into()
@@ -387,6 +408,7 @@ mod tests {
             "clearance",
             "engagement",
             "dimensions_ok",
+            "no_clearance",
         ] {
             let params = p(&[("external", "npt".into()), ("internal", "g".into())]);
             let t = french_pairing(code, &params);

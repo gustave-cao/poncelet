@@ -530,7 +530,8 @@ pub struct Pairing {
     /// `r_g`, `g_g`, `g_iso7`, `custom`, `same_family`, `same_system`, `families`,
     /// `sides`, `hand`, `starts`, `unknown_family`, `size`; filetage personnalisé, sur
     /// les cotes, R-1206 : `angle`, `pitch`, `taper`, `gauge`, `clearance`,
-    /// `engagement`, `dimensions_ok`).
+    /// `engagement`, `dimensions_ok` ; jeu nul, contact sans interférence, lot H2,
+    /// R-1553 : `no_clearance`).
     pub code: &'static str,
     /// Values of the explanation (`external`, `internal`: families or designations).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -49,6 +49,17 @@ const EXPR_KEYS: &[(&str, &str)] = &[
     ("x", "mm"),
     ("y", "mm"),
     ("z", "mm"),
+    // Revue doc 19, lot H2 (R-1551) : taraudage personnalisé d'un perçage.
+    ("major_diameter", "mm"),
+    ("pitch", "mm"),
+    ("flank_angle", "deg"),
+    ("profile_depth", "mm"),
+    ("major_min", "mm"),
+    ("major_max", "mm"),
+    ("pitch_min", "mm"),
+    ("pitch_max", "mm"),
+    ("minor_min", "mm"),
+    ("minor_max", "mm"),
 ];
 
 /// Properties holding persistent selections, and the kind of their elements for
@@ -179,12 +190,74 @@ pub fn edit_dialog(doc: &Document, object: &str) -> Option<EditDialog> {
     let original = prefill_of(doc, o);
     let name = o.name.clone();
     let base = original.clone();
+    let hole = o.kind == "design.hole";
     Some(EditDialog {
         op: dialog_op(&o.kind).to_string(),
         object: name.clone(),
-        params: original,
-        translate: Arc::new(move |params, doc| translate(doc, &name, &base, params)),
+        params: if hole {
+            hole_points_shown(original)
+        } else {
+            original
+        },
+        translate: Arc::new(move |params, doc| {
+            if hole {
+                translate(doc, &name, &base, &hole_points_stored(params))
+            } else {
+                translate(doc, &name, &base, params)
+            }
+        }),
     })
+}
+
+/// Hole made at chosen sketch points (`sketch` + `sketch_points = [3, 7]`, as a thread
+/// at points writes it): the dialog shows them as the list of points it creates them
+/// from (`points = ["Trous/P3", "Trous/P7"]`, revue doc 19, lot H2, R-1551), not as « all
+/// the points of the sketch ».
+fn hole_points_shown(mut params: Json) -> Json {
+    let Some(m) = params.as_object_mut() else {
+        return params;
+    };
+    let ids: Option<Vec<i64>> = m
+        .get("sketch_points")
+        .and_then(Json::as_array)
+        .and_then(|l| l.iter().map(Json::as_i64).collect());
+    if let (Some(ids), Some(sketch)) = (ids, m.get("sketch").and_then(Json::as_str)) {
+        let points: Vec<Json> = ids
+            .iter()
+            .map(|i| json!(format!("{sketch}/P{i}")))
+            .collect();
+        m.remove("sketch");
+        m.remove("sketch_points");
+        m.insert("points".into(), Json::Array(points));
+    }
+    params
+}
+
+/// Inverse of [`hole_points_shown`]: the list of points of the dialog becomes the stored
+/// `sketch` and `sketch_points`.
+fn hole_points_stored(params: &Json) -> Json {
+    let mut out = params.clone();
+    let Some(m) = out.as_object_mut() else {
+        return out;
+    };
+    let refs: Vec<(String, i64)> = m
+        .get("points")
+        .and_then(Json::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(Json::as_str)
+                .filter_map(|t| t.rsplit_once("/P"))
+                .filter_map(|(s, p)| Some((s.to_string(), p.parse().ok()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    m.remove("points");
+    if let Some((sketch, _)) = refs.first() {
+        let ids: Vec<Json> = refs.iter().map(|(_, i)| json!(i)).collect();
+        m.insert("sketch".into(), json!(sketch));
+        m.insert("sketch_points".into(), Json::Array(ids));
+    }
+    out
 }
 
 /// Expression value for `core.property.set` (`=expr`).
