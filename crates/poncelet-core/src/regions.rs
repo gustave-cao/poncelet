@@ -818,6 +818,42 @@ fn on_curve(c: &Curve2, p: Point2) -> bool {
     }
 }
 
+/// Curves whose two ends are reported open (on no other curve) and that no other curve
+/// splits: `(entity, kind, [start, end])`, sorted by entity.
+fn free_curves(arr: &Arrangement, issues: &[Fault]) -> Vec<(u64, String, [[f64; 2]; 2])> {
+    let mut open: std::collections::BTreeMap<u64, (String, Vec<[f64; 2]>)> =
+        std::collections::BTreeMap::new();
+    for f in issues.iter().filter(|f| f.is(codes::PROFILE_OPEN)) {
+        let entity = f.params.get("entity").and_then(serde_json::Value::as_u64);
+        let at = f
+            .params
+            .get("at")
+            .and_then(|v| Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]));
+        let kind = f
+            .params
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("curve");
+        if let (Some(e), Some(at)) = (entity, at) {
+            let slot = open
+                .entry(e)
+                .or_insert_with(|| (kind.to_string(), Vec::new()));
+            slot.1.push(at);
+        }
+    }
+    open.into_iter()
+        .filter(|(e, (_, ends))| {
+            ends.len() == 2
+                && arr
+                    .pieces
+                    .iter()
+                    .filter(|p| u64::from(p.entity) == *e)
+                    .all(|p| p.index.is_none())
+        })
+        .map(|(e, (kind, ends))| (e, kind, [ends[0], ends[1]]))
+        .collect()
+}
+
 /// Rewrites the issues of a sketch whose curves bound closed regions (see
 /// [`crate::profile::diagnose_curves`]): open ends lying on another curve and branching
 /// points are dropped, as are the « not closed » curves that bound a region, and one
@@ -868,6 +904,39 @@ pub fn refine_issues(sc: &SketchCurves, issues: &mut Vec<Fault>) {
         }
         true
     });
+    // Courbes reliées à rien (vague de contrôle, R-1122) : ses deux bouts sont ouverts et
+    // elle ne coupe aucune autre courbe. Signalée en tête, et les régions ne sont
+    // proposées que si quelque chose se croise vraiment.
+    let free = free_curves(&arr, issues);
+    if !free.is_empty() {
+        let mut tail: Vec<Fault> = Vec::new();
+        for f in issues.drain(..) {
+            let entity = f.params.get("entity").and_then(serde_json::Value::as_u64);
+            if f.is(codes::PROFILE_OPEN) && entity.is_some_and(|e| free.iter().any(|x| x.0 == e)) {
+                continue;
+            }
+            tail.push(f);
+        }
+        for (entity, kind, ends) in &free {
+            issues.push(
+                Fault::new(
+                    codes::PROFILE_FREE_CURVE,
+                    format!(
+                        "{kind} E{entity} is connected to no contour: delete it or make it \
+                         construction geometry"
+                    ),
+                )
+                .with("entity", *entity)
+                .with("kind", kind.as_str())
+                .with("at", ends[0].to_vec())
+                .with("ends", ends.iter().map(|e| e.to_vec()).collect::<Vec<_>>()),
+            );
+        }
+        issues.extend(tail);
+        if issues.iter().all(|f| f.is(codes::PROFILE_FREE_CURVE)) {
+            return;
+        }
+    }
     let count = names.len();
     issues.push(
         Fault::new(

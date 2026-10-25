@@ -85,6 +85,10 @@ pub const NEW_ASSEMBLY: &str = "ui.new.assembly";
 
 /// Workspace key of the 3D projection (R-606).
 const PROJECTION_KEY: &str = "poncelet.projection";
+
+/// Height kept free at the top of the 3D view for the view bar when framing (revue
+/// doc 19, vague de contrôle, R-1111).
+const VIEW_BAR_INSET: f32 = 80.0;
 /// Tool-bar command (X) toggling construction geometry for the sketch tools (revue doc
 /// 19, R-109).
 pub const CONSTRUCTION: &str = "ui.sketch.construction";
@@ -288,6 +292,10 @@ pub struct PonceletWorkbench {
     /// Operation of the dialog open at the previous frame (R-501: opening an extrusion
     /// or a revolution in a view along an axis turns the view to isometric).
     dialog_seen: Option<String>,
+    /// An extrusion or a revolution closed at this revision: once its bodies are shown,
+    /// the view is framed again if they leave it (revue doc 19, vague de contrôle,
+    /// R-1111).
+    refit_after: Option<u64>,
     sketch: SketchEditor,
     view: Viewport3d,
     meshes: MeshCache,
@@ -721,6 +729,45 @@ impl PonceletWorkbench {
     /// Ghost bodies shown at the last frame (dry run of the open dialog).
     pub fn ghosts(&self) -> &[BodyView] {
         self.ghost.as_ref().map(|g| g.1.as_slice()).unwrap_or(&[])
+    }
+
+    /// After an extrusion or a revolution (revue doc 19, vague de contrôle, R-1111): once
+    /// the new bodies are computed, frames the view again when one of them leaves it or
+    /// passes under the view bar (the iso framing of the sketch exit was made for the
+    /// flat sketch).
+    fn refit_if_bodies_leave_the_view(&mut self, host: &gustave_shell::DocumentHost) {
+        let Some(rev) = self.refit_after else {
+            return;
+        };
+        if host.is_busy() || self.view.in_transition() || host.revision() <= rev {
+            return;
+        }
+        let now = host.revision();
+        if self.bodies.as_ref().is_some_and(|(r, _)| *r == now) {
+            self.refit_after = None;
+            let Some(rect) = self.view.last_rect() else {
+                return;
+            };
+            // Barre de vue en haut, marges ailleurs.
+            let inner = egui::Rect::from_min_max(
+                rect.min + egui::vec2(8.0, VIEW_BAR_INSET),
+                rect.max - egui::vec2(8.0, 8.0),
+            );
+            let outside = self.bodies().iter().any(|b| {
+                let bb = b.mesh.bounds();
+                (0..8).any(|i| {
+                    let p = gustave_viewport::math::Vec3::new(
+                        if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                        if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                        if i & 4 == 0 { bb.min.z } else { bb.max.z },
+                    );
+                    self.view.screen_pos(p).is_none_or(|s| !inner.contains(s))
+                })
+            });
+            if outside {
+                self.view.request_fit();
+            }
+        }
     }
 
     /// Bodies of the current document: the meshes computed by the host's worker, or (host
@@ -1970,6 +2017,8 @@ impl PonceletWorkbench {
         } else {
             self.regions.hover = None;
         }
+        // Barre de vue en haut : le cadrage se fait dessous (R-1111).
+        self.view.fit_top_inset = VIEW_BAR_INSET;
         let out = self.view.show(ui, &scene, &style, &hl);
         self.last_highlight = hl;
         let rect = out.rect;
@@ -3685,6 +3734,13 @@ impl Workbench for PonceletWorkbench {
         {
             self.view.set_view(StandardView::Iso);
         }
+        // Révision tant que le dialogue est ouvert : le recadrage attend une révision
+        // plus récente (validation), qu'elle arrive avant ou après la fermeture.
+        if matches!(op.as_deref(), Some("design.extrude" | "design.revolve")) {
+            self.refit_after = Some(cx.host.revision());
+        } else if op.is_some() {
+            self.refit_after = None;
+        }
         self.dialog_seen = op;
         self.assembly = part_views(cx.host.views()).and_then(|v| v.assembly.clone());
         self.is_assembly = self.assembly.is_some()
@@ -3698,6 +3754,7 @@ impl Workbench for PonceletWorkbench {
         };
         self.refresh_bodies(cx.host);
         self.refresh_hidden(cx.host);
+        self.refit_if_bodies_leave_the_view(cx.host);
         // Choosing a sketching tool enters the 2D sketch editor — of the targeted sketch,
         // else of a new one (support choice, R-013).
         if self.support_choice.is_none() {
@@ -4123,6 +4180,22 @@ impl Workbench for PonceletWorkbench {
             // Contraintes en trop et contraintes de l'entité sélectionnée (revue doc 19,
             // R-104, R-105).
             crate::constraint_list::faulty_section(ui, doc, o, requests);
+            // Symbole de contrainte sélectionné dans le canevas (vague de contrôle,
+            // R-1120) : sa section, retirable.
+            if self.mode == Mode::Sketch
+                && let Some((sketch, entities, dims)) = self.sketch.selection()
+                && sketch == o.name
+                && entities.is_empty()
+                && let [c] = dims[..]
+                && gustave_sketch_tools::sketch_of(doc, &o.name)
+                    .and_then(|s| {
+                        s.constraint(gustave_sketch::ConstraintId(c))
+                            .map(|c| c.value().is_none())
+                    })
+                    .unwrap_or(false)
+            {
+                crate::constraint_list::constraint_section(ui, doc, o, c, requests);
+            }
             if let Some(entity) = selection.entity {
                 crate::constraint_list::entity_section(ui, doc, o, entity, requests);
             }

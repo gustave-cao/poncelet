@@ -2304,3 +2304,7 @@ mod vague_c;
 mod vague_d {
     include!("session_tests_vagueD.rs");
 }
+// Revue doc 19, vague de contrôle, lot B (esquisse ; fichier propre au lot).
+mod vague_b {
+    include!("session_tests_vagueB.rs");
+}

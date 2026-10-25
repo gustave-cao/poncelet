@@ -2055,6 +2055,10 @@ pub fn register_design_ops(r: &mut Registry) {
             let ok = issues.is_empty() && !d.profiles.is_empty();
             let advice = if ok {
                 "the sketch can be extruded or revolved".to_string()
+            } else if d.has_issue(crate::codes::PROFILE_FREE_CURVE) {
+                "delete the curves connected to no contour, or make them construction \
+                 geometry"
+                    .to_string()
             } else if d.has_issue(crate::codes::PROFILE_REGIONS_AVAILABLE) {
                 "the curves bound several regions: choose the ones to extrude or revolve \
                  (property `regions`, names from design.profile.regions)"

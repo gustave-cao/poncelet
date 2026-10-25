@@ -45,8 +45,8 @@ use gustave_sketch_tools::ops::{DimensionKind, infer_dimension};
 use gustave_sketch_tools::{
     ConstrainKind, ConstrainParams, DeleteParams, DimTool, DimensionParams, FinishedPreview, Ghost,
     InputField, OpClient, PointRole, PreviewRequest, SetDrivenParams, SketchContext, Sketcher,
-    SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue, constraints_for, dim_source,
-    sketch_of,
+    SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue, constraint_candidates,
+    constraints_for, dim_source, sketch_of,
 };
 use gustave_units::Dimension;
 use gustave_widgets::expr_field::ParsedInput;
@@ -69,6 +69,42 @@ pub const CONSTRAIN_COMMAND: &str = "ui.sketch.constrain";
 /// dimension: a click right where an entity was picked never places the dimension of the
 /// first entity (revue doc 19, R-101).
 const PLACE_MIN_TRAVEL_PX: f32 = 6.0;
+
+/// Gap (pixels) between a drawn shape and the dimensions typed while drawing it (revue
+/// doc 19, vague de contrôle, R-1118).
+const TYPED_DIM_GAP_PX: f64 = 30.0;
+
+/// Room kept free on the right of the canvas for the notifications (at most 360 px wide,
+/// plus their margin).
+const TOAST_COLUMN_PX: f32 = 384.0;
+
+/// Maximal width of the bars centred at the bottom of the canvas (selection, kind of
+/// dimension): clear of the notification column when the canvas is wide enough (revue
+/// doc 19, vague de contrôle, R-1124: a toast covered the end of the kind bar).
+fn bottom_bar_width(rect: egui::Rect) -> f32 {
+    let clear = rect.width() - 2.0 * TOAST_COLUMN_PX;
+    if clear >= 360.0 {
+        clear
+    } else {
+        rect.width() - 40.0
+    }
+}
+
+/// Width of a dynamic input field: 112 px for a number, at least 120 px and as wide as
+/// the text for an expression or a parameter name (revue doc 19, vague de contrôle,
+/// R-1124: « hauteur/4 » was cut).
+fn dyn_field_width(text: &str) -> f32 {
+    let t = text.trim();
+    let number = t
+        .trim_start_matches(['-', '+'])
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == ',' || c == '.' || c == ' ');
+    if number {
+        112.0
+    } else {
+        (t.chars().count() as f32 * 7.5 + 48.0).clamp(120.0, 240.0)
+    }
+}
 
 /// [`OpClient`] over the shell's document host (origin `gui`, audit, undo).
 pub struct HostClient<'a>(pub &'a mut DocumentHost);
@@ -268,6 +304,8 @@ pub struct SketchEditor {
     dim_menu: Option<(DimHit, egui::Pos2)>,
     /// Constraint symbols hidden (revue doc 19, R-104).
     hide_glyphs: bool,
+    /// Coincidence symbols hidden (vague de contrôle, R-1123).
+    hide_coincident: bool,
     /// The constraint menu of the selection is open (tool-bar « Contrainte », R-106).
     constrain_menu: bool,
     /// « Contrainte » was asked from the tool bar (opens the menu, or explains).
@@ -298,6 +336,25 @@ fn status_label(s: ConstraintStatus) -> String {
         ConstraintStatus::Over => Msg::OverConstrained.text().into(),
         ConstraintStatus::Error => Msg::StateError.text().into(),
     }
+}
+
+/// Text and colour of the status chip of a sketch: « Vide » in grey while it holds only
+/// its references (origin, axes, projected edges; revue doc 19, vague de contrôle,
+/// R-1110), else its constraint state.
+fn status_chip(
+    s: &SketchScene,
+    theme: &gustave_design_tokens::Theme,
+) -> (String, gustave_design_tokens::Rgba) {
+    if s.prims.iter().all(|p| s.is_reference(p.entity)) {
+        return (
+            format!("{} · {}", s.name, Msg::SketchEmpty.text()),
+            theme.palette.text_muted,
+        );
+    }
+    (
+        format!("{} · {}", s.name, status_label(s.status)),
+        status_color(&theme.viewport, s.status),
+    )
 }
 
 fn tool_hint(tool: Option<ToolKind>, dragging: bool) -> Msg {
@@ -387,29 +444,75 @@ fn over_set(r: &gustave_sketch::SolveReport) -> usize {
 /// conflicting, no curve collapses (a horizontal line made vertical becomes a point).
 /// The floating bar offers only those constraints.
 fn constraint_applies(s: &gustave_sketch::Sketch, kind: ConstrainKind, entities: &[u32]) -> bool {
-    let Ok(list) = constraints_for(s, kind, entities) else {
-        return false;
-    };
-    if list.is_empty() {
-        return false;
+    constraint_verdict(s, kind, entities) == ConstrainVerdict::Applies
+}
+
+/// Outcome of the dry run of a constraint kind on a selection (revue doc 19, vague de
+/// contrôle, R-1114: the menu gives the real reason a kind is unavailable).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConstrainVerdict {
+    /// Applies cleanly.
+    Applies,
+    /// The selection does not fit the kind.
+    WrongSelection,
+    /// Every constraint it would add is already there.
+    Present,
+    /// It would make existing constraints redundant.
+    Redundant,
+    /// It contradicts existing constraints (no solution).
+    Conflicting,
+    /// It would collapse a curve to a point.
+    Collapses,
+}
+
+/// Dry run of `kind` on `entities`: the selection is checked first, then duplicates,
+/// then the solve.
+fn constraint_verdict(
+    s: &gustave_sketch::Sketch,
+    kind: ConstrainKind,
+    entities: &[u32],
+) -> ConstrainVerdict {
+    match constraint_candidates(s, kind, entities) {
+        Ok(list) if !list.is_empty() => {}
+        _ => return ConstrainVerdict::WrongSelection,
     }
+    let Ok(list) = constraints_for(s, kind, entities) else {
+        return ConstrainVerdict::Present;
+    };
     let mut before = s.clone();
     let before_report = before.solve();
     let mut after = before.clone();
     for c in list {
-        if after.add_constraint(c).is_err() {
-            return false;
+        // La sélection convient : un refus du croquis (horizontale rendue verticale…)
+        // vient des contraintes déjà là.
+        match after.add_constraint(c) {
+            Ok(_) => {}
+            Err(gustave_sketch::SketchError::Degenerate(_)) => {
+                return ConstrainVerdict::Collapses;
+            }
+            Err(_) => return ConstrainVerdict::Conflicting,
         }
     }
     let report = after.solve();
-    if !report.converged || over_set(&report) > over_set(&before_report) {
-        return false;
+    let conflicting = |r: &gustave_sketch::SolveReport| match &r.status {
+        gustave_sketch::SketchStatus::OverConstrained { conflicting, .. } => conflicting.len(),
+        _ => 0,
+    };
+    if !report.converged || conflicting(&report) > conflicting(&before_report) {
+        return ConstrainVerdict::Conflicting;
+    }
+    if over_set(&report) > over_set(&before_report) {
+        return ConstrainVerdict::Redundant;
     }
     let sizes = curve_sizes(&before);
     let collapsed = curve_sizes(&after)
         .iter()
         .any(|(id, size)| *size <= 1e-6 && sizes.iter().any(|(i, prev)| i == id && *prev > 1e-6));
-    !collapsed
+    if collapsed {
+        ConstrainVerdict::Collapses
+    } else {
+        ConstrainVerdict::Applies
+    }
 }
 
 fn pos(p: ScreenPt) -> egui::Pos2 {
@@ -506,7 +609,8 @@ fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
             let a1 = (at.y - first.y).atan2(at.x - first.x);
             (a1 - a0).rem_euclid(std::f64::consts::TAU)
         }
-        InputField::Sides => return None,
+        // Côtés : la valeur par défaut ou la dernière tapée, en texte d'aide (R-1116).
+        InputField::Sides => f64::from(t.sides()),
         InputField::SlotWidth => {
             let d = p.get(1)?.at - first;
             let v = at - first;
@@ -694,14 +798,12 @@ impl SketchEditor {
             .iter()
             .filter_map(|h| {
                 let j = moved(h.sketch)?;
-                new[j]
-                    .prims
-                    .iter()
-                    .any(|p| p.entity == h.entity)
-                    .then_some(Hit {
-                        sketch: j,
-                        entity: h.entity,
-                    })
+                (new[j].prims.iter().any(|p| p.entity == h.entity)
+                    || new[j].axes.iter().any(|a| a.entity == h.entity))
+                .then_some(Hit {
+                    sketch: j,
+                    entity: h.entity,
+                })
             })
             .collect();
         self.sel_dims = self
@@ -1294,6 +1396,8 @@ impl SketchEditor {
         let focus = self.dyn_input.focus.take();
         egui::Area::new(egui::Id::unique("sk-dyn-area"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(pivot)
             .fixed_pos(anchor)
             .interactable(true)
@@ -1315,7 +1419,7 @@ impl SketchEditor {
                                 .params(&infos)
                                 .evaluator(&eval)
                                 .hint(&live)
-                                .width(112.0)
+                                .width(dyn_field_width(&self.dyn_input.texts[i]))
                                 .hide_value()
                                 .lock_focus(true)
                                 .empty_completions(false)
@@ -1610,6 +1714,7 @@ impl SketchEditor {
         // Références de l'esquisse éditée (R-102) ; seule elle est utilisable (R-103).
         self.sync_references(cx, sketch.as_deref());
         refs_tools::decorate(cx.host.doc(), &mut base, sketch.as_deref());
+        self.filter_glyphs(&mut base);
         // Entrer dans l'outil Cote reprend la sélection comme premiers choix.
         if dim_mode && !self.was_dim_mode {
             self.take_selection_as_picks(cx, &base);
@@ -1624,6 +1729,10 @@ impl SketchEditor {
             sketch,
             snap: self.snap_for(ui, &opts),
         };
+        // Cotes tapées pendant le tracé : à 30 px de la forme quel que soit le zoom
+        // (vague de contrôle, R-1118).
+        self.sketcher
+            .set_dimension_gap(Some(TYPED_DIM_GAP_PX / self.view.transform.scale));
         let typing = ui.ctx().text_edit_focused();
         // Échap de l'image où un dialogue se ferme : pour le dialogue seulement (R-114).
         let dialog_closing = self.dialog_last || cx.dialog.is_some();
@@ -1642,12 +1751,13 @@ impl SketchEditor {
         let delete = delete || std::mem::take(&mut self.delete_requested);
         let mut esc = esc && !dialog_closing;
         // Échap dans un champ de saisie dynamique : le vider (il garde le focus), sans
-        // abandonner la forme ; dans un champ vide, seul le focus part (R-114).
-        if let Some(i) = self.dyn_input.focus_last.take().filter(|_| esc) {
-            if self.dyn_input.texts.get(i).is_some_and(|t| !t.is_empty()) {
-                self.dyn_input.texts[i].clear();
-                self.dyn_input.focus = Some(i);
-            }
+        // abandonner la forme (R-114) ; dans un champ vide, Échap abandonne la forme
+        // (vague de contrôle, R-1117 : il en fallait un troisième).
+        if let Some(i) = self.dyn_input.focus_last.take().filter(|_| esc)
+            && self.dyn_input.texts.get(i).is_some_and(|t| !t.is_empty())
+        {
+            self.dyn_input.texts[i].clear();
+            self.dyn_input.focus = Some(i);
             esc = false;
         }
         if !typing {
@@ -1856,6 +1966,7 @@ impl SketchEditor {
             _ => self.cache.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
         };
         refs_tools::decorate(cx.host.doc(), &mut scenes, self.current.as_deref());
+        self.filter_glyphs(&mut scenes);
         // Texte de cote en cours de déplacement : suit le curseur.
         if let Some((d, Some(at))) = self.dim_drag
             && let Some(a) = scenes
@@ -1898,7 +2009,7 @@ impl SketchEditor {
                 0 => Msg::SkHintDim0,
                 1 if !ready => Msg::SkHintDimPoint,
                 1 => Msg::SkHintDimOne,
-                _ => Msg::SkHintDimTwo,
+                _ => Msg::SkHintDimTwoPlace,
             }
         } else if tool_active || hovering_point || !self.sel.is_empty() {
             tool_hint(self.sketcher.tool(), self.sketcher.is_dragging())
@@ -1906,13 +2017,7 @@ impl SketchEditor {
             Msg::ViewportHint
         };
         let overlay = ViewOverlay {
-            chip: chip_scene.map(|i| {
-                let s = &scenes[i];
-                (
-                    format!("{} · {}", s.name, status_label(s.status)),
-                    status_color(&cx.theme.viewport, s.status),
-                )
-            }),
+            chip: chip_scene.map(|i| status_chip(&scenes[i], cx.theme)),
             // Mode construction rappelé devant la consigne de l'outil (R-109).
             hint: Some(if tool_active && self.sketcher.construction() {
                 format!("{} · {}", Msg::SkConstructionMode.text(), hint.text())
@@ -1990,7 +2095,7 @@ impl SketchEditor {
         if editor_open {
             return;
         }
-        let model = |name: &str| sketch_of(cx.host.doc(), name);
+        let model = |doc: &Document, name: &str| sketch_of(doc, name);
         // Le curseur a quitté l'endroit du dernier choix : un clic sur place ne pose
         // jamais la cote de la première entité (revue doc 19, R-101).
         let moved = match (self.last_pick, cursor) {
@@ -2001,12 +2106,22 @@ impl SketchEditor {
             }
             _ => true,
         };
+        // Deux entités choisies et fantôme affiché : le clic suivant pose la cote, même
+        // sur une entité ou une cote (comme SolidWorks) ; Échap seul recommence
+        // (revue doc 19, vague de contrôle, R-1109).
+        let complete = self.dim_tool.picks().len() == 2 && self.dim_preview.is_some();
         if let Some(click) = r.clicked {
             match (click, r.clicked_dim) {
+                (_, _) if complete && !moved => {}
+                (Some(_), _) | (None, Some(_)) if complete => {
+                    if self.place_dimension(cx, cursor) {
+                        return;
+                    }
+                }
                 // Les entités priment sur les cotes ; une cote ne s'édite qu'au double-clic.
                 (Some(hit), _) => {
                     if let Some(scene) = base.get(hit.sketch)
-                        && let Some(s) = model(&scene.name)
+                        && let Some(s) = model(cx.host.doc(), &scene.name)
                     {
                         self.dim_tool.pick(&scene.name, &s, hit.entity);
                         self.last_pick = cursor;
@@ -2017,39 +2132,14 @@ impl SketchEditor {
                 (None, Some(_)) => {}
                 (None, None) if self.dim_preview.is_none() || !moved => {}
                 (None, None) => {
-                    let s = self.dim_tool.sketch().and_then(model);
-                    if let (Some(s), Some(c)) = (s, cursor)
-                        && let Some(p) = self.dim_tool.request(&s, c, None, false)
-                    {
-                        let measured = infer_dimension(&s, &p.entities, p.kind)
-                            .ok()
-                            .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
-                        let (text, angular) = match measured {
-                            // Même texte que le canevas (R-1126) ; validé sans changement,
-                            // la cote prend la mesure exacte.
-                            Some((v, a)) => (gustave_canvas2d::scene::value_text(v, a), a),
-                            None => (String::new(), false),
-                        };
-                        self.editor = Some(DimEditor {
-                            sketch: p.sketch.clone(),
-                            target: EditTarget::New(p),
-                            at: c,
-                            initial: text.clone(),
-                            text,
-                            angular,
-                            over: false,
-                            error: None,
-                            focus: true,
-                            create: None,
-                            reference: false,
-                        });
+                    if self.place_dimension(cx, cursor) {
                         return;
                     }
                 }
             }
         }
         // Fantôme : la cote (de référence, pour ne jamais échouer) suit le curseur.
-        let s = self.dim_tool.sketch().and_then(model);
+        let s = self.dim_tool.sketch().and_then(|n| model(cx.host.doc(), n));
         match (s, cursor) {
             (Some(s), Some(c)) => match self.dim_tool.request(&s, c, None, true) {
                 Some(p) => {
@@ -2078,6 +2168,44 @@ impl SketchEditor {
         }
     }
 
+    /// Places the dimension of the picks at `cursor`: opens the value editor with the
+    /// current measure. Returns `true` when the editor opened.
+    fn place_dimension(&mut self, cx: &mut ViewportContext<'_>, cursor: Option<Point2>) -> bool {
+        let s = self
+            .dim_tool
+            .sketch()
+            .and_then(|n| sketch_of(cx.host.doc(), n));
+        let (Some(s), Some(c)) = (s, cursor) else {
+            return false;
+        };
+        let Some(p) = self.dim_tool.request(&s, c, None, false) else {
+            return false;
+        };
+        let measured = infer_dimension(&s, &p.entities, p.kind)
+            .ok()
+            .and_then(|k| s.measure(&k).map(|v| (v, k.is_angular())));
+        let (text, angular) = match measured {
+            // Même texte que le canevas (R-1126) ; validé sans changement, la cote prend
+            // la mesure exacte.
+            Some((v, a)) => (gustave_canvas2d::scene::value_text(v, a), a),
+            None => (String::new(), false),
+        };
+        self.editor = Some(DimEditor {
+            sketch: p.sketch.clone(),
+            target: EditTarget::New(p),
+            at: c,
+            initial: text.clone(),
+            text,
+            angular,
+            over: false,
+            error: None,
+            focus: true,
+            create: None,
+            reference: false,
+        });
+        true
+    }
+
     /// Selection mode: (multiple) selection, box selection, dragging points and dimension
     /// texts.
     fn selection_mode(
@@ -2103,6 +2231,15 @@ impl SketchEditor {
                 }
                 (None, Some(d), _) => self.dim_drag = Some((d, None)),
                 (None, None, None) => self.boxing = Some(p2(start)),
+                // Référence (axe, arête projetée) : jamais glissée ; la sélection par
+                // fenêtre part de là (R-1108 : les axes traversent toute la vue).
+                (None, None, Some(hit))
+                    if base
+                        .get(hit.sketch)
+                        .is_some_and(|s| s.is_reference(hit.entity)) =>
+                {
+                    self.boxing = Some(p2(start));
+                }
                 // Ligne, cercle ou arc saisi hors de ses points : glissé entier (R-108).
                 (None, None, Some(hit)) => {
                     if let Some(scene) = base.get(hit.sketch) {
@@ -2288,12 +2425,15 @@ impl SketchEditor {
                     at: h.at,
                     kind: SnapMarkerKind::OnCurve,
                 }),
-                SnapKind::Free => None,
+                SnapKind::Free | SnapKind::Aligned { .. } => None,
             };
             if h.inference.is_some()
                 && let Some(anchor) = self.sketcher.tool_state().and_then(|t| t.anchor())
             {
                 tools.guide = Some((anchor, h.at));
+            } else if let SnapKind::Aligned { from, .. } = h.kind {
+                // Alignement sur un point survolé (R-1113) : pointillé depuis ce point.
+                tools.guide = Some((from, h.at));
             }
             if let Some(e) = self.sketcher.error() {
                 tools.message = Some((h.at, gustave_shell::doc_view::fault_text(e)));
@@ -2356,12 +2496,14 @@ impl SketchEditor {
         let mut action: Option<Action> = None;
         egui::Area::new(egui::Id::unique("sk-selection-bar"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 44.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(rect.width() - 40.0);
+                        ui.set_max_width(bottom_bar_width(rect));
                         ui.label(
                             egui::RichText::new(
                                 Msg::SkSelection.fmt(&[&(ents.len() + dims.len())]),
@@ -2431,6 +2573,7 @@ fn kind_label(k: DimensionKind) -> Msg {
         DimensionKind::Diameter => Msg::SkDimKindDiameter,
         DimensionKind::MinDistance => Msg::SkDimKindMin,
         DimensionKind::MaxDistance => Msg::SkDimKindMax,
+        DimensionKind::ArcLength => Msg::SkDimKindArcLength,
     }
 }
 
@@ -2456,14 +2599,18 @@ fn constrain_rows(
     CONSTRAIN_KINDS
         .iter()
         .map(|(k, label)| {
-            let reason = if constraint_applies(s, *k, entities) {
-                None
-            // Sélection du bon type mais rien à ajouter (déjà présente), ou contrainte
-            // redondante / contradictoire.
-            } else if constraints_for(s, *k, entities).is_ok() {
-                Some(Msg::SkConstrainAlready.text().to_string())
-            } else {
-                Some(Msg::SkConstrainExpects.fmt(&[&expected_selection(*k).text()]))
+            // La sélection est testée avant l'essai à blanc (R-1114).
+            let reason = match constraint_verdict(s, *k, entities) {
+                ConstrainVerdict::Applies => None,
+                ConstrainVerdict::WrongSelection => {
+                    Some(Msg::SkConstrainExpects.fmt(&[&expected_selection(*k).text()]))
+                }
+                ConstrainVerdict::Present => Some(Msg::SkConstrainPresent.text().to_string()),
+                ConstrainVerdict::Redundant => Some(Msg::SkConstrainRedundant.text().to_string()),
+                ConstrainVerdict::Conflicting => {
+                    Some(Msg::SkConstrainConflicting.text().to_string())
+                }
+                ConstrainVerdict::Collapses => Some(Msg::SkConstrainCollapses.text().to_string()),
             };
             (*k, *label, reason)
         })
@@ -2499,12 +2646,14 @@ impl SketchEditor {
         let mut chosen: Option<Option<DimensionKind>> = None;
         egui::Area::new(egui::Id::unique("sk-dim-kind-bar"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 44.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(rect.width() - 40.0);
+                        ui.set_max_width(bottom_bar_width(rect));
                         ui.label(egui::RichText::new(Msg::SkDimKindLabel.text()).weak());
                         if Button::new(Msg::SkDimKindAuto.text())
                             .selected(current.is_none())
@@ -2551,7 +2700,29 @@ impl SketchEditor {
                 {
                     self.hide_glyphs = !self.hide_glyphs;
                 }
+                // Coïncidences masquables (vague de contrôle, R-1123) : les plus nombreuses
+                // sur une forme composée.
+                if !self.hide_glyphs
+                    && Button::new(Msg::SkShowCoincidences.text())
+                        .selected(!self.hide_coincident)
+                        .tooltip(Msg::SkShowCoincidencesHint.text())
+                        .height(22.0)
+                        .show(ui)
+                        .clicked()
+                {
+                    self.hide_coincident = !self.hide_coincident;
+                }
             });
+    }
+
+    /// Removes the coincidence symbols when they are hidden (R-1123).
+    fn filter_glyphs(&self, scenes: &mut [SketchScene]) {
+        if self.hide_coincident {
+            for s in scenes {
+                s.glyphs
+                    .retain(|g| g.symbol != gustave_canvas2d::ConstraintSymbol::Coincident);
+            }
+        }
     }
 
     /// Context menu of a dimension or a constraint symbol (right click): edit, switch
@@ -2581,6 +2752,8 @@ impl SketchEditor {
         let mut choice = None;
         let area = egui::Area::new(egui::Id::unique("sk-dim-menu"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(ui.max_rect())
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -2690,6 +2863,8 @@ impl SketchEditor {
         let (mut apply, mut close) = (None, false);
         egui::Area::new(egui::Id::unique("sk-constrain-menu"))
             .order(egui::Order::Foreground)
+            // Gardée dans le canevas (vague de contrôle, R-1124).
+            .constrain_to(rect)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 90.0))
             .show(ui.ctx(), |ui| {
@@ -2931,6 +3106,10 @@ mod tests {
     // Tests de la vague de contrôle, lot A (éditeur de cote ; fichier propre au lot).
     mod vague_a {
         include!("sketch2d_vagueA_tests.rs");
+    }
+    // Tests de la revue doc 19, vague de contrôle, lot B (fichier propre au lot).
+    mod vague_b {
+        include!("sketch2d_vagueB_tests.rs");
     }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {
