@@ -456,15 +456,21 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
     let ty = hole_type(o)?;
     let size = text_prop(o, "size")?;
     let fit = text_prop(o, "fit")?.map_or(Ok(Fit::Normal), |f| f.parse::<Fit>())?;
-    let table = |what: &str| -> Result<&'static crate::hole_std::ScrewHoles, String> {
-        let s = size
-            .as_deref()
-            .ok_or_else(|| format!("a {what} hole needs a `size` (e.g. `M6`)"))?;
+    // Ni diamètre ni taille de vis : la valeur manquante est le diamètre (revue doc 19,
+    // lot H2, R-1554).
+    let table = |what: &str| -> Result<&'static crate::hole_std::ScrewHoles, Fault> {
+        let s = size.as_deref().ok_or_else(|| {
+            missing(
+                "diameter",
+                format!("a {what} hole needs a `diameter` or a `size` (e.g. `M6`)"),
+            )
+        })?;
         screw_holes(s).ok_or_else(|| {
             format!(
                 "unknown ISO metric size `{s}` (available: {})",
                 size_names()
             )
+            .into()
         })
     };
     let mut thread = None;
@@ -479,9 +485,12 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
                 let s = spec.row_name();
                 (spec, s, Hand::Right, String::new(), 1)
             } else {
-                let s = size
-                    .clone()
-                    .ok_or("a tapped hole needs a `size` (e.g. `M6`, `1/4-20 UNC`, `Rc 1/2`)")?;
+                let s = size.clone().ok_or_else(|| {
+                    missing(
+                        "size",
+                        "a tapped hole needs a `size` (e.g. `M6`, `1/4-20 UNC`, `Rc 1/2`)",
+                    )
+                })?;
                 // R (extérieur) : le taraudage est Rp par défaut (EN 10226-1), Rc si
                 // demandé.
                 let (d, _) = crate::threads::internal_designation(&s)

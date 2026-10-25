@@ -1015,3 +1015,37 @@ fn the_preview_of_a_sized_thread_shows_its_rings() {
     let rings = crate::model::cosmetic_thread_lines(&preview, &meshes, [0, 0, 0, 255]);
     assert!(!rings.is_empty(), "no ring in the preview");
 }
+
+// R-1554 (FIL-4) — Modifier un perçage taraudé en lamé : la raison reste précise
+// (valeur manquante), jamais l'erreur générique, aussi en modification.
+
+#[test]
+fn an_edited_hole_says_why_too() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut h = plate_with_points();
+    exec(
+        &mut h,
+        "design.thread",
+        json!({"points": ["Trous/P0", "Trous/P1"], "target": "Plate",
+               "standard": "custom", "major_diameter": "10 mm", "pitch": "1.1 mm"}),
+    );
+    let hole = holes(h.doc()).into_iter().next().expect("hole");
+    let mut app = App::new(h);
+    settle(&mut app);
+    open_edit(&mut app, &hole);
+    settle(&mut app);
+    let mut p = draft(&app);
+    p["hole_type"] = json!("counterbore");
+    app.shell.update_dialog(&p, true);
+    settle(&mut app);
+    let d = app.shell.dialog().expect("dialog");
+    let mut key = std::collections::BTreeMap::new();
+    key.insert("key".to_string(), json!("diameter"));
+    let worded = gustave_widgets::messages::fault_text("object.missing_property", &key, "");
+    let shown = d.blocked().unwrap_or_default();
+    assert!(
+        shown.ends_with(&worded),
+        "{shown} | {worded} | {}",
+        d.draft_params()
+    );
+}

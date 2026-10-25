@@ -187,6 +187,14 @@ fn a_refused_hole_says_why() {
     let f = hole_fault(json!({"face": "Extrude1/end", "positions": [[20, 20]],
                               "diameter": "6.6 mm"}));
     assert_eq!(f.params["key"], "depth", "{f:?}");
+    // Ni diamètre ni taille ; taraudé sans désignation.
+    let f = hole_fault(json!({"face": "Extrude1/end", "positions": [[20, 20]],
+                              "hole_type": "counterbore", "depth": "10 mm",
+                              "cbore_diameter": "11 mm", "cbore_depth": "3 mm"}));
+    assert_eq!(f.params["key"], "diameter", "{f:?}");
+    let f = hole_fault(json!({"face": "Extrude1/end", "positions": [[20, 20]],
+                              "hole_type": "tapped", "depth": "10 mm"}));
+    assert_eq!(f.params["key"], "size", "{f:?}");
     // Filetage sur points sans désignation.
     let mut s = session();
     block(&mut s);
