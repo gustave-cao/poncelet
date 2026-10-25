@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Info.plist de Poncelet.app ; packaging/dist.sh remplace @VERSION@ (p. ex.
+     0.1.0-alpha.1) et @SHORT_VERSION@ (0.1.0 : Apple n'accepte que des chiffres et des points). -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Poncelet</string>
+  <key>CFBundleDisplayName</key>
+  <string>Poncelet</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.gustave.poncelet</string>
+  <key>CFBundleExecutable</key>
+  <string>poncelet</string>
+  <key>CFBundleIconFile</key>
+  <string>poncelet</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@SHORT_VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@SHORT_VERSION@</string>
+  <key>CFBundleGetInfoString</key>
+  <string>Poncelet @VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>fr</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>fr</string>
+    <string>en</string>
+  </array>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.graphics-design</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>Gustave contributors — Apache-2.0</string>
+</dict>
+</plist>

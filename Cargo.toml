@@ -3,11 +3,11 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.0-rc.1"
+version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.95" # poncelet-app : egui/eframe 0.37 (via gustave-ui) ; zip 9 exigeait déjà 1.88
 license = "Apache-2.0"
-repository = "https://github.com/gustave-cad/poncelet"
+repository = "https://github.com/gustave-cao/poncelet"
 authors = ["Gustave contributors"]
 
 [workspace.dependencies]
@@ -24,7 +24,7 @@ gustave-cli = { path = "../gustave-core/crates/gustave-cli", version = "0.1" }
 kernel-api = { path = "../gustave-kernel/crates/kernel-api", version = "0.1" }
 kernel-mesh = { path = "../gustave-kernel/crates/kernel-mesh", version = "0.1" }
 kernel-step = { path = "../gustave-kernel/crates/kernel-step", version = "0.1" }
-poncelet-core = { path = "crates/poncelet-core", version = "1.0.0-rc.1" }
+poncelet-core = { path = "crates/poncelet-core", version = "0.1.0-alpha.1" }
 # Crates d'interface partagées de gustave-ui (sens autorisé application → gustave-ui,
 # doc 09 §4 ; chemin + version, deviennent des dépendances Git à la séparation, voir
 # scripts/split-repos.sh).

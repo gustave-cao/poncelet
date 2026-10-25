@@ -11,9 +11,12 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
 - Licence : Apache-2.0
 - Spécification : `docs/04-APPLICATIONS.md` (Poncelet), `docs/01-ARCHITECTURE.md` §2–§4,
   `docs/12-IA.md`, `docs/13-FONCTIONNALITES-DIFFERENCIANTES.md` §1.2 du dépôt méta.
-- Version : **1.0.0-rc.1**, première version candidate de la V1 (liste « MVP » de
-  Poncelet dans `docs/04-APPLICATIONS.md`) ; nouveautés et limites connues dans
-  [`CHANGELOG.md`](CHANGELOG.md).
+- Version : **0.1.0-alpha.1**, première publication publique, en **alpha** : pour
+  essayer et faire des retours, pas pour la production (format de fichier encore
+  susceptible de changer, tables de filetage et de perçage à relire contre les normes).
+  Nouveautés et limites connues dans [`CHANGELOG.md`](CHANGELOG.md) ; binaires Linux,
+  Windows et macOS (non signés) dans les
+  [versions publiées](https://github.com/gustave-cao/poncelet/releases).
 - Statut : pièces paramétriques (esquisses contraintes avec diagnostic des degrés de
   liberté et suggestions de contraintes, extrusion, révolution, booléens, congés et
   chanfreins, coque, perçages ISO, filetages normalisés, répétitions, géométrie de
@@ -409,16 +412,24 @@ poncelet-cli --json run design.interference -d assemblage.gustaveproj
 
 ## Installer / construire
 
-Poncelet se construit depuis les sources avec Rust ≥ 1.95 (`rust-toolchain.toml`). Tant
-que le dépôt méta incube les dépôts, les dépendances `gustave-*` sont des chemins vers
-les dossiers voisins (`../gustave-core`, `../gustave-kernel`, `../gustave-ui`) : cloner le
-dépôt méta entier.
+**Binaires** (version alpha, non signés) : page
+[Releases](https://github.com/gustave-cao/poncelet/releases) — archive Linux x86_64
+(`.tar.gz`, avec `packaging/linux/install.sh`) et AppImage, archive Windows x86_64
+(`.zip`, lancer `poncelet.exe`), application macOS Apple Silicon ou Intel (`.zip`
+contenant `Poncelet.app` ; premier lancement par clic droit, « Ouvrir », l'application
+n'étant pas signée). Vérifier les fichiers avec `SHA256SUMS.txt`
+(`sha256sum -c SHA256SUMS.txt --ignore-missing`).
 
-**Linux** (première plateforme publiée) — dépendances système : `libxkbcommon-x11-0`,
-`libxcb-xkb1`, `libGL` et, pour le rendu wgpu, `libegl1` / Vulkan ou Mesa.
+**Depuis les sources**, avec Rust ≥ 1.95 (`rust-toolchain.toml`). Dans le dépôt publié,
+les crates partagées `gustave-*` sont des dépendances Git étiquetées vers les dépôts
+`gustave-cao/gustave-core`, `gustave-kernel` et `gustave-ui`, que Cargo récupère seul. Dans
+l'incubateur (dépôt méta), ce sont des chemins vers les dossiers voisins
+(`../gustave-core`, `../gustave-kernel`, `../gustave-ui`).
+
+**Linux** — dépendances système : `libxkbcommon-x11-0`, `libxcb-xkb1`, `libGL` et, pour le
+rendu wgpu, `libegl1` / Vulkan ou Mesa.
 
 ```sh
-cd repos/poncelet
 cargo build --release -p poncelet-app -p poncelet-cli   # LTO complète : plusieurs minutes
 packaging/linux/install.sh                              # binaires, menu, icônes dans ~/.local
 poncelet                                                # ou depuis le menu des applications
@@ -433,38 +444,41 @@ dans `~/.local/share/metainfo`. Options : `--prefix DIR`, `--binary FICHIER` (d�
 `$CARGO_TARGET_DIR/release/poncelet`, sinon `target/release/poncelet`), `--dry-run`. Les
 fichiers installés sont dans [`packaging/linux/`](packaging/linux/).
 
-Autres systèmes : `cargo run --release -p poncelet-app` fonctionne là où eframe
-fonctionne (Windows, macOS), sans paquet ni entrée de menu pour l'instant.
+Windows et macOS : `cargo build --release -p poncelet-app` (binaire `poncelet.exe` ou
+`poncelet`) ; la CI les compile à chaque modification, les paquets sont produits par
+`.github/workflows/release.yml` (archive `.zip`, application `.app` construite à partir de
+[`packaging/macos/`](packaging/macos/)). Pas encore d'installateur ni d'association des
+fichiers `.gustave`.
 
 ## Lancer Poncelet
 
-![Poncelet, thème clair](../../docs/captures/poncelet-demo-light.png)
+![Poncelet, thème clair](docs/captures/poncelet-demo-light.png)
 
-![Tracé à la souris : segment validé (bleu, sous-contraint) et fantôme du suivant](../../docs/captures/poncelet-trace-fantome.png)
+![Tracé à la souris : segment validé (bleu, sous-contraint) et fantôme du suivant](docs/captures/poncelet-trace-fantome.png)
 
-![Géométrie de construction : plans décalé et incliné, axe, point, esquisse sur un plan](../../docs/captures/poncelet-3d-plans.png)
+![Géométrie de construction : plans décalé et incliné, axe, point, esquisse sur un plan](docs/captures/poncelet-3d-plans.png)
 
-![Assistant de perçage : lamage M6 sur quatre positions, aperçu fantôme](../../docs/captures/poncelet-percage.png)
+![Assistant de perçage : lamage M6 sur quatre positions, aperçu fantôme](docs/captures/poncelet-percage.png)
 
-![Dialogue de filetage : face Ø12 mesurée, désignations filtrées, aperçu d'un taraudage M14×2 modélisé](../../docs/captures/poncelet-filetage.png)
+![Dialogue de filetage : face Ø12 mesurée, désignations filtrées, aperçu d'un taraudage M14×2 modélisé](docs/captures/poncelet-filetage.png)
 
-![Onglet Paramètres : expression, unité, valeur évaluée et nombre d'utilisateurs](../../docs/captures/poncelet-parametres.png)
+![Onglet Paramètres : expression, unité, valeur évaluée et nombre d'utilisateurs](docs/captures/poncelet-parametres.png)
 
-![Esquisse sous-contrainte : diagnostic coloré et contraintes suggérées dans le panneau de propriétés](../../docs/captures/poncelet-esquisse-suggestions.png)
+![Esquisse sous-contrainte : diagnostic coloré et contraintes suggérées dans le panneau de propriétés](docs/captures/poncelet-esquisse-suggestions.png)
 
-![Matériau et propriétés physiques du corps de la fonction sélectionnée](../../docs/captures/poncelet-masse.png)
+![Matériau et propriétés physiques du corps de la fonction sélectionnée](docs/captures/poncelet-masse.png)
 
-![Barre d'outils contextuelle de la pièce 3D : sections nommées, libellés sous les icônes](../../docs/captures/poncelet-barre-3d.png)
+![Barre d'outils contextuelle de la pièce 3D : sections nommées, libellés sous les icônes](docs/captures/poncelet-barre-3d.png)
 
-![Dialogue structuré : sélections en tête (boîte active surlignée), paramètres, sections repliables, Annuler / Valider](../../docs/captures/poncelet-dialogue-structure.png)
+![Dialogue structuré : sélections en tête (boîte active surlignée), paramètres, sections repliables, Annuler / Valider](docs/captures/poncelet-dialogue-structure.png)
 
-![Table des paramètres : nom, expression, valeur, unité, commentaire, « utilisé par »](../../docs/captures/poncelet-table-parametres.png)
+![Table des paramètres : nom, expression, valeur, unité, commentaire, « utilisé par »](docs/captures/poncelet-table-parametres.png)
 
-![Nouvelle esquisse : la vue attend le support (plans de base proposés, faces planes cliquables)](../../docs/captures/poncelet-support-esquisse.png)
+![Nouvelle esquisse : la vue attend le support (plans de base proposés, faces planes cliquables)](docs/captures/poncelet-support-esquisse.png)
 
-![Suppression : impact sur les fonctions dépendantes, « Supprimer et reconstruire » par défaut](../../docs/captures/poncelet-suppression-impact.png)
+![Suppression : impact sur les fonctions dépendantes, « Supprimer et reconstruire » par défaut](docs/captures/poncelet-suppression-impact.png)
 
-![Perçage taraudé sur trois points d'esquisse cliqués dans la vue 3D, aperçu fantôme](../../docs/captures/poncelet-percage-points.png)
+![Perçage taraudé sur trois points d'esquisse cliqués dans la vue 3D, aperçu fantôme](docs/captures/poncelet-percage-points.png)
 
 ```sh
 cargo run -p poncelet-app -- --demo                      # document de démonstration en mémoire
@@ -658,7 +672,7 @@ impact — `hide` exécute `design.visibility.set`, donc modifie le document).
 
 ### Assemblages
 
-![Assemblage de démonstration : deux supports (plan sur plan + coaxiale, une rotation libre) et un axe trop gros, interférence en surbrillance](../../docs/captures/poncelet-assemblage.png)
+![Assemblage de démonstration : deux supports (plan sur plan + coaxiale, une rotation libre) et un axe trop gros, interférence en surbrillance](docs/captures/poncelet-assemblage.png)
 
 - **Arbre** : composants, occurrences et liaisons (icônes dédiées) ; l'infobulle d'une
   occurrence donne « fixée » ou ses degrés de liberté restants, celle d'une liaison son
@@ -781,7 +795,8 @@ Raccourcis et préférences : communs à toute la suite, voir le README de `gust
 
 ### Captures
 
-Captures de référence (dossier `docs/captures/` du dépôt méta) : `poncelet-demo-light.png`,
+Captures de référence (la collection complète est dans `docs/captures/` du dépôt méta ;
+les images affichées dans ce README sont copiées dans [`docs/captures/`](docs/captures/)) : `poncelet-demo-light.png`,
 `poncelet-demo-dark.png`, `poncelet-apercu-operation.png`, `poncelet-palette-dark.png`,
 `poncelet-trace-fantome.png` (`--show 'draw:line:80,40;80.3,62;55,62.2'`),
 `poncelet-trace-fantome-dark.png` (`--show 'draw:rectangle:-30,50;-5.2,64.6'`),

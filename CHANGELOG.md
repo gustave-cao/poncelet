@@ -2,9 +2,49 @@
 
 Toutes les modifications notables de Poncelet sont consignées ici. Le format suit
 [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le projet adopte le
-[versionnage sémantique](https://semver.org/lang/fr/) à partir de la version 1.0.0.
+[versionnage sémantique](https://semver.org/lang/fr/). Tant que la version majeure est 0,
+une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
+
+## [0.1.0-alpha.1] — 2026-10-25
+
+Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
+candidate interne 1.0.0-rc.1 (jamais publiée) et toutes les corrections de la revue
+d'ergonomie qui l'a suivie (lots 1a à F) : le détail est dans le journal, sous cette
+section et sous celle de la 1.0.0-rc.1.
+
+> **Avertissement — version alpha.** Poncelet est utilisable pour essayer et faire des
+> retours, pas pour un travail de production. Le format des fichiers `.gustave` peut encore
+> changer (les migrations sont prévues mais non garanties entre deux alphas), les tables de
+> filetage et de perçage attendent une relecture humaine contre les normes, et le noyau
+> géométrique est polyédrique (surfaces courbes facettées). Gardez une copie de vos
+> fichiers.
+
+### Notes de version
+
+- **Numérotation.** La version candidate 1.0.0-rc.1 n'a jamais quitté le dépôt de
+  développement. La première publication repart de **0.1.0-alpha.1** : la V1 annoncée par
+  la feuille de route n'est pas encore atteinte. Les crates partagées dont Poncelet dépend
+  (`gustave-core`, `gustave-kernel`, `gustave-ui`) sont en version 0.1.0 et sont prises
+  par dépendances Git, à l'étiquette `v0.1.0-alpha.1` de leurs dépôts.
+- **Plateformes.** Binaires pour Linux x86_64 (archive `.tar.gz` avec le script
+  d'installation utilisateur, et AppImage), Windows x86_64 (archive `.zip`) et macOS
+  (Apple Silicon et Intel, application `.app` dans une archive `.zip`). Sommes SHA-256 dans
+  `SHA256SUMS.txt`.
+- **Binaires non signés.** Ni l'exécutable Windows ni l'application macOS ne sont signés :
+  Windows SmartScreen affiche un avertissement (« Informations complémentaires », puis
+  « Exécuter quand même ») ; sous macOS, ouvrir l'application par clic droit, « Ouvrir »,
+  ou retirer l'attribut de quarantaine (`xattr -dr com.apple.quarantine Poncelet.app`).
+- **Construire depuis les sources** : Rust ≥ 1.95, `cargo build --release -p
+  poncelet-app` (voir « Installer / construire » dans le `README.md`).
+- **Limites connues** : celles de la 1.0.0-rc.1 (journal) restent valables, sauf les
+  paquets : l'AppImage, l'archive Windows et l'application macOS sont désormais fournies.
+  Pas encore de Flatpak, d'installateur Windows ni d'association des fichiers `.gustave`.
+  Windows et macOS ne sont vérifiés que par la compilation en intégration continue ; les
+  tests d'interface tournent sous Linux.
+
+<!-- fin des notes de version -->
 
 ### Revue doc 19, lot G
 
@@ -656,6 +696,9 @@ Changements de Poncelet et du socle `gustave-ui` (qui n'a pas de journal propre)
 
 ## [1.0.0-rc.1] — 2026-10-23
 
+> Version candidate **interne**, jamais publiée ni étiquetée dans un dépôt public ;
+> son contenu fait partie de la 0.1.0-alpha.1.
+
 Première version candidate de **Poncelet V1** : pièces paramétriques et assemblages
 simples, conformément à la liste « MVP » de Poncelet (`docs/04-APPLICATIONS.md` du dépôt
 méta). Les notes de version, avec les limites connues, figurent sous la liste des ajouts.
@@ -714,7 +757,8 @@ méta). Les notes de version, avec les limites connues, figurent sous la liste d
 
 ### Modifié
 
-- Versions des crates `poncelet-core`, `poncelet-cli` et `poncelet-app` : 1.0.0-rc.1.
+- Versions des crates `poncelet-core`, `poncelet-cli` et `poncelet-app` : 1.0.0-rc.1
+  (renumérotées 0.1.0-alpha.1 pour la première publication).
 - Outil « Importer » de la barre d'outils : STEP et maillages.
 
 ## Notes de version V1 (1.0.0-rc.1)
@@ -761,5 +805,5 @@ publiée ; les autres systèmes se construisent depuis les sources sans paquet d
   d'un même modèle diffèrent octet par octet, alors que la géométrie recalculée et les
   exports sont identiques (hors horodatage de l'en-tête STEP).
 
-[Non publié]: https://github.com/gustave-cad/poncelet/compare/v1.0.0-rc.1...HEAD
-[1.0.0-rc.1]: https://github.com/gustave-cad/poncelet/releases/tag/v1.0.0-rc.1
+[Non publié]: https://github.com/gustave-cao/poncelet/compare/v0.1.0-alpha.1...HEAD
+[0.1.0-alpha.1]: https://github.com/gustave-cao/poncelet/releases/tag/v0.1.0-alpha.1
