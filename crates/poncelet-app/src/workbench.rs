@@ -3936,6 +3936,15 @@ impl Workbench for PonceletWorkbench {
         self.was_sketch = self.mode == Mode::Sketch;
         match self.mode {
             Mode::Sketch => {
+                // La pièce en arrière-plan de l'esquisse (revue doc 19, lot H3, R-1605).
+                let part = self
+                    .bodies()
+                    .iter()
+                    .filter(|b| !self.hidden.2.contains(&b.name))
+                    .map(|b| b.mesh.clone())
+                    .collect();
+                let revision = self.bodies.as_ref().map_or(0, |b| b.0);
+                self.sketch.set_part(revision, part);
                 self.sketch.show(ui, cx);
                 // « Terminer l'esquisse » (E-13) : bouton de la barre contextuelle
                 // (Ctrl+Entrée), ou Entrée / Échap sans rien en cours dans l'esquisse.

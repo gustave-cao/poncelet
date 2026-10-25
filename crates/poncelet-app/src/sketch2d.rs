@@ -59,6 +59,7 @@ use serde_json::json;
 pub const DIMENSION_TOOL: &str = "dimension";
 
 mod refs_tools;
+mod underlay;
 pub use refs_tools::{EXTEND_TOOL, TRIM_TOOL};
 
 /// Tool-bar command « Contrainte » (revue doc 19, R-106): applies the constraint bar to
@@ -294,6 +295,8 @@ pub struct SketchEditor {
     bar_kinds: Option<((u64, String, Vec<u32>), Vec<(ConstrainKind, Msg)>)>,
     /// Revue doc 19, lot 1b : références à mettre à jour à l'entrée dans l'esquisse.
     refs_pending: bool,
+    /// La pièce en arrière-plan de l'esquisse (revue doc 19, lot H3, R-1605).
+    underlay: underlay::Underlay,
     /// Accrochage à la grille (désactivé par défaut : grille affichée ≠ accrochée).
     grid_snap: bool,
     /// Un dialogue d'opération était ouvert à l'image précédente (son Échap ne compte pas
@@ -1720,6 +1723,7 @@ impl SketchEditor {
         // Références de l'esquisse éditée (R-102) ; seule elle est utilisable (R-103).
         self.sync_references(cx, sketch.as_deref());
         refs_tools::decorate(cx.host.doc(), &mut base, sketch.as_deref());
+        self.append_underlay(cx.host.doc(), &mut base, sketch.as_deref());
         self.filter_glyphs(&mut base);
         // Entrer dans l'outil Cote reprend la sélection comme premiers choix.
         if dim_mode && !self.was_dim_mode {
@@ -1984,6 +1988,8 @@ impl SketchEditor {
             _ => self.cache.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
         };
         refs_tools::decorate(cx.host.doc(), &mut scenes, self.current.as_deref());
+        let current = self.current.clone();
+        self.append_underlay(cx.host.doc(), &mut scenes, current.as_deref());
         self.filter_glyphs(&mut scenes);
         // Texte de cote en cours de déplacement : suit le curseur.
         if let Some((d, Some(at))) = self.dim_drag
@@ -2442,6 +2448,11 @@ impl SketchEditor {
                 SnapKind::OnCurve { .. } => Some(SnapMarker {
                     at: h.at,
                     kind: SnapMarkerKind::OnCurve,
+                }),
+                // Coin de la pièce en arrière-plan (R-1605) : position seule.
+                SnapKind::Guide => Some(SnapMarker {
+                    at: h.at,
+                    kind: SnapMarkerKind::Point,
                 }),
                 SnapKind::Free | SnapKind::Aligned { .. } => None,
             };
@@ -3128,6 +3139,10 @@ mod tests {
     // Tests de la revue doc 19, vague de contrôle, lot B (fichier propre au lot).
     mod vague_b {
         include!("sketch2d_vagueB_tests.rs");
+    }
+    // Tests de la revue doc 19, lot H3 (fichier propre au lot).
+    mod lot_h3 {
+        include!("sketch2d_lotH3_tests.rs");
     }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {
