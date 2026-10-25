@@ -462,6 +462,21 @@ fn face_parts(id: &poncelet_core::kernel_api::TopoId, short: bool) -> (String, S
     (id.feature.clone(), role)
 }
 
+/// `true` when ` & ` joins two faces at the top level of `name` (an edge), not inside the
+/// brackets of a face role.
+fn top_level_and(name: &str) -> bool {
+    let mut depth = 0i32;
+    for (i, c) in name.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth -= 1,
+            ' ' if depth == 0 && name[i..].starts_with(" & ") => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Readable name of a face, an edge (`A & B`), a sketch point (`Sketch/P3`) or a
 /// construction object, in the interface language: « Face d'extrémité de Plaque »,
 /// « Arête extrémité / latérale 3 (Plaque) », « Point 3 de Esquisse2 ». Unknown names
@@ -473,7 +488,9 @@ pub fn readable_element(name: &str) -> String {
             .ok()
             .map(|id| face_parts(&id, short))
     };
-    if name.contains(" & ") {
+    // Une face de congé nomme ses deux faces entre crochets (`Congé1/fillet[A & B]`) :
+    // c'est une face, pas une arête (revue doc 19, lot H2, R-1554).
+    if top_level_and(name) {
         let base = name.split(" #").next().unwrap_or(name);
         let parts: Vec<_> = base.split(" & ").map(|n| face(n, true)).collect();
         if parts.len() == 2

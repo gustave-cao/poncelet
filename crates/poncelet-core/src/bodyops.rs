@@ -383,6 +383,39 @@ fn len_prop(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<Op
     Ok(v)
 }
 
+/// Missing value of a hole (code `object.missing_property`, param `key`): the dialog
+/// says which field to fill (revue doc 19, lot H2, R-1554).
+fn missing(key: &str, message: impl Into<String>) -> Fault {
+    Fault::new(gustave_document::codes::OBJECT_MISSING_PROPERTY, message).with("key", key)
+}
+
+/// Rounded millimetres of a fault parameter.
+fn mm_param(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Counterbore or countersink not wider than the hole (code `hole.recess_too_small`).
+fn recess_too_small(recess: &str, recess_mm: f64, hole_mm: f64) -> Fault {
+    Fault::new(
+        crate::codes::HOLE_RECESS_TOO_SMALL,
+        format!("the {recess} (Ø{recess_mm} mm) must be wider than the hole (Ø{hole_mm} mm)"),
+    )
+    .with("recess", recess)
+    .with("recess_mm", mm_param(recess_mm))
+    .with("hole_mm", mm_param(hole_mm))
+}
+
+/// Counterbore or countersink as deep as the hole (code `hole.recess_too_deep`).
+fn recess_too_deep(recess: &str, depth_mm: f64, hole_depth_mm: f64) -> Fault {
+    Fault::new(
+        crate::codes::HOLE_RECESS_TOO_DEEP,
+        format!("the {recess} is deeper than the hole"),
+    )
+    .with("recess", recess)
+    .with("recess_depth_mm", mm_param(depth_mm))
+    .with("hole_depth_mm", mm_param(hole_depth_mm))
+}
+
 /// Hole section and thread from the properties; `through` = length of a through hole.
 fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<HoleSpec, Fault> {
     let ty = hole_type(o)?;
@@ -491,8 +524,12 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
     let r = 0.5 * diameter;
     let length = match through {
         Some(l) => l,
-        None => len_prop(ctx, o, "depth", "10 mm")?
-            .ok_or("missing `depth` (e.g. `10 mm`) or use extent `through_all`")?,
+        None => len_prop(ctx, o, "depth", "10 mm")?.ok_or_else(|| {
+            missing(
+                "depth",
+                "missing `depth` (e.g. `10 mm`) or use extent `through_all`",
+            )
+        })?,
     };
     let point = quantity_prop(ctx, o, "drill_point", Dimension::ANGLE, "118 deg", false)?
         .unwrap_or(118f64.to_radians());
@@ -506,18 +543,17 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             let t = size.as_deref().and_then(screw_holes);
             let cd = len_prop(ctx, o, "cbore_diameter", "11 mm")?
                 .or(t.map(|t| t.cbore_diameter))
-                .ok_or("give `cbore_diameter` (no standard size)")?;
+                .ok_or_else(|| {
+                    missing("cbore_diameter", "give `cbore_diameter` (no standard size)")
+                })?;
             let ch = len_prop(ctx, o, "cbore_depth", "6 mm")?
                 .or(t.map(|t| t.cbore_depth))
-                .ok_or("give `cbore_depth` (no standard size)")?;
+                .ok_or_else(|| missing("cbore_depth", "give `cbore_depth` (no standard size)"))?;
             if cd <= diameter {
-                return Err(format!(
-                    "the counterbore (Ø{cd} mm) must be wider than the hole (Ø{diameter} mm)"
-                )
-                .into());
+                return Err(recess_too_small("counterbore", cd, diameter));
             }
             if ch >= length {
-                return Err("the counterbore is deeper than the hole".into());
+                return Err(recess_too_deep("counterbore", ch, length));
             }
             sec.push((Point2::new(0.5 * cd, margin), 1));
             sec.push((Point2::new(0.5 * cd, -ch), 2));
@@ -529,9 +565,12 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             let cd = len_prop(ctx, o, "csink_diameter", "12.4 mm")?
                 .or(t.and_then(|t| t.csink_diameter))
                 .ok_or_else(|| {
-                    format!(
-                        "no standard countersink for `{}`: give `csink_diameter`",
-                        size.clone().unwrap_or_default()
+                    missing(
+                        "csink_diameter",
+                        format!(
+                            "no standard countersink for `{}`: give `csink_diameter`",
+                            size.clone().unwrap_or_default()
+                        ),
                     )
                 })?;
             let ang = quantity_prop(ctx, o, "csink_angle", Dimension::ANGLE, "90 deg", false)?
@@ -540,15 +579,12 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
                 return Err("`csink_angle` must be between 0 and 180 deg".into());
             }
             if cd <= diameter {
-                return Err(format!(
-                    "the countersink (Ø{cd} mm) must be wider than the hole (Ø{diameter} mm)"
-                )
-                .into());
+                return Err(recess_too_small("countersink", cd, diameter));
             }
             let tan = (0.5 * ang).tan();
             let h = (0.5 * cd - r) / tan;
             if h >= length {
-                return Err("the countersink is deeper than the hole".into());
+                return Err(recess_too_deep("countersink", h, length));
             }
             sec.push((Point2::new(0.5 * cd + margin * tan, margin), 1));
             sec.push((Point2::new(r, -h), 2));

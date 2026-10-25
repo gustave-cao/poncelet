@@ -193,11 +193,21 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
             .and_then(|(_, r)| r.as_ref().ok())
             .copied()
     };
+    // Face non filetable (congé, face plane) : dite sur sa ligne et sous la liste
+    // (revue doc 19, lot H2, R-1554). La première face est dite par le formulaire.
+    let refused: Vec<(String, String)> = cx
+        .thread_faces
+        .iter()
+        .filter_map(|(f, r)| r.as_ref().err().map(|e| (f.clone(), e.clone())))
+        .collect();
     let texts: Vec<String> = faces
         .iter()
         .enumerate()
         .map(|(i, f)| {
             let designation = own.get(i).cloned().flatten().unwrap_or(general.clone());
+            if refused.iter().any(|(r, _)| r == f) {
+                return Msg::ThreadFaceRowRefused.fmt(&[&readable_element(f)]);
+            }
             match measure(f) {
                 Some(m) if faces.len() > 1 => Msg::ThreadFaceRow.fmt(&[
                     &readable_element(f),
@@ -220,6 +230,13 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
     );
     if r.activated {
         *cx.active = Some(if faces.is_empty() { "face" } else { "faces" }.to_string());
+    }
+    for (f, e) in &refused {
+        controls::colored(
+            ui,
+            super::lot_h2::face_refused_line(f, e),
+            gustave_widgets::style::theme(ui.ctx()).palette.warning,
+        );
     }
     if let Some(i) = r.removed {
         remove_face(params, &faces[i]);

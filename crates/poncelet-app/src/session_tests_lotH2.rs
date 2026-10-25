@@ -636,3 +636,188 @@ fn picked_points_are_numbered_as_in_the_tree() {
         "{text}"
     );
 }
+
+// R-1554 (FIL-4) — Perçage : la raison précise d'un Valider grisé (lamage, fraisure,
+// taraudage sans désignation), dans le dialogue et dans l'erreur du pied, jamais
+// l'erreur générique.
+
+/// Opens the hole dialog on the plate with `params` and returns the painted texts.
+fn hole_dialog(params: serde_json::Value) -> (App, Vec<(String, egui::Pos2)>) {
+    let mut app = App::new(plate_host());
+    settle(&mut app);
+    open(&mut app, "design.hole");
+    app.shell.update_dialog(&params, true);
+    settle(&mut app);
+    scroll_form(&mut app, 2000.0);
+    let texts = painted(&mut app);
+    (app, texts)
+}
+
+/// Code of the fault of the dialog preview.
+fn preview_code(app: &App) -> Option<String> {
+    app.shell
+        .dialog()
+        .and_then(|d| d.preview_fault())
+        .map(|f| f.code.clone())
+}
+
+#[test]
+fn a_greyed_hole_says_why() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let base = json!({"face": "Plate/end", "positions": [[15, 15]], "diameter": "6.6 mm",
+                      "depth": "6 mm"});
+    let with = |extra: serde_json::Value| {
+        let mut p = base.clone();
+        for (k, v) in extra.as_object().expect("object") {
+            p[k] = v.clone();
+        }
+        p
+    };
+    // Lamé sans Ø de lamage.
+    let (app, texts) = hole_dialog(with(json!({"hole_type": "counterbore"})));
+    let want = Msg::HoleNeedsValue.fmt(&[&Msg::FieldCboreDiameter.text()]);
+    assert!(shows(&texts, &want), "{want}: {texts:?}");
+    assert_eq!(
+        preview_code(&app).as_deref(),
+        Some("object.missing_property")
+    );
+    // Lamage Ø 5 sur un trou de 6,6.
+    let (app, texts) = hole_dialog(with(
+        json!({"hole_type": "counterbore", "cbore_diameter": "5 mm", "cbore_depth": "3 mm"}),
+    ));
+    assert!(
+        texts.iter().any(|t| t.0.starts_with("Le lamage (Ø 5")),
+        "{texts:?}"
+    );
+    assert_eq!(preview_code(&app).as_deref(), Some("hole.recess_too_small"));
+    // Le pied du dialogue dit la raison rédigée depuis le code, pas l'erreur générique.
+    let d = app.shell.dialog().expect("dialog");
+    let f = d.preview_fault().expect("fault");
+    let worded = gustave_widgets::messages::fault_text(&f.code, &f.params, &f.message);
+    assert!(worded.starts_with("Le lamage (Ø\u{a0}5"), "{worded}");
+    assert_eq!(d.preview_error(), Some(worded.as_str()));
+    // Fraisé sans Ø de fraisure.
+    let (_, texts) = hole_dialog(with(json!({"hole_type": "countersink"})));
+    let want = Msg::HoleNeedsValue.fmt(&[&Msg::FieldCsinkDiameter.text()]);
+    assert!(shows(&texts, &want), "{want}: {texts:?}");
+    // Taraudé sans désignation.
+    let (_, texts) = hole_dialog(json!({"face": "Plate/end", "positions": [[15, 15]],
+                                        "hole_type": "tapped", "depth": "6 mm"}));
+    assert!(shows(&texts, Msg::HoleNeedsDesignation.text()), "{texts:?}");
+}
+
+// R-1557 (FIL-7) — Taraudé : le Ø de perçage resté à l'avant-trou de l'ancienne
+// désignation suit la nouvelle ; un Ø saisi différent est signalé, avec « Utiliser ».
+
+#[test]
+fn the_drill_diameter_follows_the_thread_size() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let base = json!({"face": "Plate/end", "positions": [[15, 15]], "hole_type": "tapped",
+                      "depth": "6 mm"});
+    let mut p = base.clone();
+    p["size"] = json!("M6x1");
+    p["diameter"] = json!("5 mm");
+    let (mut app, _) = hole_dialog(p.clone());
+    p["size"] = json!("M8x1.25");
+    app.shell.update_dialog(&p, true);
+    settle(&mut app);
+    let d = draft(&app);
+    assert!(d.get("diameter").is_none_or(|v| v.is_null()), "{d}");
+    // Ø 6,6 saisi : gardé, signalé, « Utiliser Ø 6,8 » le remplace.
+    let mut p = base;
+    p["size"] = json!("M8x1.25");
+    p["diameter"] = json!("6.6 mm");
+    let (mut app, texts) = hole_dialog(p);
+    assert_eq!(draft(&app)["diameter"], "6.6 mm");
+    assert!(
+        texts.iter().any(|t| t.0.starts_with("Ø de perçage 6,6")),
+        "{texts:?}"
+    );
+    let use_it = Msg::HoleUseTapDrill.fmt(&[&gustave_widgets::numfmt::mm(6.8, 2)]);
+    let at = texts.iter().find(|t| t.0 == use_it).expect("use").1;
+    app.click(at);
+    settle(&mut app);
+    let d = draft(&app);
+    assert!(d.get("diameter").is_none_or(|v| v.is_null()), "{d}");
+}
+
+// R-1554 (FIL-4) — Filetage : une face de congé (quart de cylindre) est dite non
+// filetable, nommée en clair, avec la raison ; jamais son nom brut.
+
+#[test]
+fn a_fillet_face_is_refused_with_its_reason() {
+    gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+    let mut h = shaft();
+    let side = side_of(h.doc(), "Shaft");
+    // Bloc à côté, une arête verticale arrondie.
+    exec(&mut h, "sketch.create", json!({"name": "B"}));
+    exec(
+        &mut h,
+        "sketch.rectangle",
+        json!({"sketch": "B", "corner": [20, 0], "width": "30 mm", "height": "20 mm"}),
+    );
+    exec(
+        &mut h,
+        "design.extrude",
+        json!({"name": "Bloc", "profile": "B", "distance": "10 mm", "operation": "new"}),
+    );
+    let edges = exec(&mut h, "design.edge.list", json!({"body": "Bloc"}));
+    let edge = edges["edges"]
+        .as_array()
+        .and_then(|l| {
+            l.iter().find(|e| {
+                e["direction"]
+                    .as_array()
+                    .is_some_and(|d| d[2].as_f64().is_some_and(|z| z.abs() > 0.99))
+            })
+        })
+        .and_then(|e| e["id"].as_str())
+        .expect("vertical edge")
+        .to_string();
+    exec(
+        &mut h,
+        "design.fillet",
+        json!({"edges": [edge], "radius": "4 mm"}),
+    );
+    let fillet = h
+        .doc()
+        .objects()
+        .find(|o| o.kind == "design.fillet")
+        .map(|o| o.name.clone())
+        .expect("fillet");
+    let face = match h
+        .doc()
+        .outputs(h.doc().by_name(&fillet).expect("f").id)
+        .and_then(|o| o.get("topo_ids"))
+    {
+        Some(Value::List(l)) => l
+            .iter()
+            .find_map(|v| match v {
+                Value::Text(t) if t.contains("fillet") => Some(t.clone()),
+                _ => None,
+            })
+            .expect("fillet face"),
+        other => panic!("{other:?}"),
+    };
+    let mut app = App::new(h);
+    settle(&mut app);
+    open(&mut app, "design.thread");
+    // Première face : l'arbre ; seconde : le congé.
+    app.shell.update_dialog(
+        &json!({"face": side, "faces": [{"face": face}], "designation": "M12x1.75"}),
+        true,
+    );
+    settle(&mut app);
+    let texts = painted(&mut app);
+    let readable = crate::model::readable_element(&face);
+    assert!(!readable.contains('['), "{readable}");
+    let want = Msg::ThreadFaceRefused.fmt(&[&readable, &Msg::ThreadFacePartial.text()]);
+    assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
+    assert!(!texts.iter().any(|t| t.0.contains("fillet[")), "{texts:?}");
+    // Seule, la face de congé : même raison, dans le formulaire.
+    app.shell
+        .update_dialog(&json!({"face": face, "designation": "M12x1.75"}), true);
+    settle(&mut app);
+    let texts = painted(&mut app);
+    assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
+}

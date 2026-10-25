@@ -291,3 +291,130 @@ pub(crate) fn hole_custom_fields(ui: &mut Ui, doc: &Document, params: &mut Json)
     controls::muted(ui, Msg::ThreadCustomNote.text());
     c
 }
+
+/// Dialog state: size and tap drill of the tapped hole at the previous frame.
+pub(crate) const HOLE_LAST_SIZE_ID: &str = "poncelet.hole-last-size";
+
+/// Drill diameter of a tapped hole that still holds the tap drill of the previous size:
+/// it follows the new size (empty field = tap drill of the size, R-1201); another
+/// typed value stays and [`tap_drill_note`] warns (revue doc 19, lot H2, R-1557).
+pub(crate) fn follow_tap_drill(ui: &Ui, doc: &Document, params: &mut Json) -> bool {
+    let id = egui::Id::unique(HOLE_LAST_SIZE_ID);
+    let now = hole_thread_spec(doc, params).map(|s| (s.row_name(), s.tap_drill_mm));
+    let before: Option<(String, f64)> = ui.ctx().data(|d| d.get_temp(id));
+    ui.ctx().data_mut(|d| match &now {
+        Some(n) => {
+            d.insert_temp(id, n.clone());
+        }
+        None => d.remove::<(String, f64)>(id),
+    });
+    let (Some((old_row, old_tap)), Some((new_row, _))) = (before, now) else {
+        return false;
+    };
+    if old_row == new_row {
+        return false;
+    }
+    match base_value(doc, params, "diameter") {
+        Some((d, _)) if (d - old_tap).abs() < 1e-6 => {
+            remove(params, "diameter");
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Typed drill diameter that is not the tap drill of the size: says so, with a button
+/// that takes the tap drill (R-1557).
+pub(crate) fn tap_drill_note(ui: &mut Ui, doc: &Document, params: &mut Json) -> bool {
+    let (Some(spec), Some((d, _))) = (
+        hole_thread_spec(doc, params),
+        base_value(doc, params, "diameter"),
+    ) else {
+        return false;
+    };
+    if (d - spec.tap_drill_mm).abs() < 0.005 {
+        return false;
+    }
+    let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+    let tap = gustave_widgets::numfmt::mm(spec.tap_drill_mm, 2);
+    controls::colored(
+        ui,
+        Msg::HoleDrillDiffers.fmt(&[&gustave_widgets::numfmt::mm(d, 2), &spec.row_name(), &tap]),
+        warn,
+    );
+    if Button::new(&Msg::HoleUseTapDrill.fmt(&[&tap]))
+        .ghost()
+        .height(22.0)
+        .show(ui)
+        .clicked()
+    {
+        remove(params, "diameter");
+        return true;
+    }
+    false
+}
+
+/// Reasons why « Validate » stays greyed in the hole dialog, worded from the dialog's
+/// own values, next to the fields (revue doc 19, lot H2, R-1554): missing or too small
+/// counterbore or countersink, tapped hole without a size.
+pub(crate) fn hole_reasons(doc: &Document, params: &Json, kind: &str) -> Vec<String> {
+    let empty = |k: &str| text_of(params, k).trim().is_empty();
+    let len = |k: &str| base_value(doc, params, k).map(|v| v.0);
+    let screw = poncelet_core::hole_std::screw_holes(&text_of(params, "size"));
+    let mm = |v: f64| gustave_widgets::numfmt::mm(v, 2);
+    let mut out = Vec::new();
+    match kind {
+        "counterbore" => {
+            if empty("cbore_diameter") && screw.is_none() {
+                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldCboreDiameter.text()]));
+            }
+            if empty("cbore_depth") && screw.is_none() {
+                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldCboreDepth.text()]));
+            }
+            if let (Some(c), Some(d)) = (len("cbore_diameter"), len("diameter"))
+                && c <= d
+            {
+                out.push(Msg::HoleCboreTooSmall.fmt(&[&mm(c), &mm(d)]));
+            }
+        }
+        "countersink" => {
+            if empty("csink_diameter") && screw.and_then(|s| s.csink_diameter).is_none() {
+                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldCsinkDiameter.text()]));
+            }
+            if let (Some(c), Some(d)) = (len("csink_diameter"), len("diameter"))
+                && c <= d
+            {
+                out.push(Msg::HoleCsinkTooSmall.fmt(&[&mm(c), &mm(d)]));
+            }
+        }
+        "tapped" if is_custom_thread(params) => {
+            if empty("major_diameter") {
+                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldMajorDiameter.text()]));
+            }
+            if empty("pitch") && empty("tpi") {
+                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldPitch.text()]));
+            }
+        }
+        "tapped" if empty("size") => out.push(Msg::HoleNeedsDesignation.text().to_string()),
+        _ => {}
+    }
+    out
+}
+
+/// Reason, in the interface language, why a face cannot be threaded, from the English
+/// text of `poncelet_core::analyse_face` (revue doc 19, lot H2, R-1554): a fillet is a
+/// portion of cylinder, not a whole revolution.
+pub(crate) fn face_refusal(e: &str) -> String {
+    if e.contains("is planar") {
+        Msg::ThreadFacePlanar.text().to_string()
+    } else if e.contains("not a full") || e.contains("no axis") {
+        Msg::ThreadFacePartial.text().to_string()
+    } else {
+        Msg::ThreadFaceNotRevolved.text().to_string()
+    }
+}
+
+/// « Fillet face of Fillet1: a portion of cylinder… Remove it from the list. »
+pub(crate) fn face_refused_line(face: &str, e: &str) -> String {
+    Msg::ThreadFaceRefused.fmt(&[&readable_element(face), &face_refusal(e)])
+}

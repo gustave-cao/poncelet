@@ -127,8 +127,76 @@ fn zero_gap_is_a_contact_not_an_interference() {
     assert_eq!(pairing(&big, &female).code, "clearance");
 }
 
-#[allow(dead_code)]
-fn unused(s: &mut Session) -> Fault {
-    block(s);
-    fails(s, "design.thread", json!({}))
+// R-1554 (FIL-4) — Raison précise : valeur manquante (avec sa clé), lamage ou fraisure
+// trop étroits, désignation manquante d'un filetage sur points.
+
+/// Fault of a hole on the block: the operation's error, or the state of the feature.
+fn hole_fault(p: J) -> Fault {
+    let mut s = session();
+    block(&mut s);
+    match exec(&mut s, "design.hole", p) {
+        Err(e) => e.fault(),
+        Ok(r) => {
+            let o = s.doc.by_name("Hole1").expect("hole");
+            match s.doc.state(o.id) {
+                gustave_document::ObjectState::Error(f) => f.clone(),
+                other => panic!("{other:?} {:?}", r.errors),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_refused_hole_says_why() {
+    let base = json!({"face": "Extrude1/end", "positions": [[20, 20]], "diameter": "6.6 mm",
+                      "depth": "10 mm"});
+    let with = |extra: J| {
+        let mut p = base.clone();
+        for (k, v) in extra.as_object().expect("object") {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let f = hole_fault(with(
+        json!({"hole_type": "counterbore", "cbore_depth": "3 mm"}),
+    ));
+    assert_eq!(f.code, "object.missing_property", "{f:?}");
+    assert_eq!(f.params["key"], "cbore_diameter");
+    let f = hole_fault(with(
+        json!({"hole_type": "counterbore", "cbore_diameter": "11 mm"}),
+    ));
+    assert_eq!(f.params["key"], "cbore_depth", "{f:?}");
+    let f = hole_fault(with(
+        json!({"hole_type": "counterbore", "cbore_diameter": "5 mm", "cbore_depth": "3 mm"}),
+    ));
+    assert_eq!(f.code, "hole.recess_too_small", "{f:?}");
+    assert_eq!(f.params["recess"], "counterbore");
+    assert_eq!(f.params["recess_mm"], 5.0);
+    assert_eq!(f.params["hole_mm"], 6.6);
+    let f = hole_fault(with(json!({"hole_type": "countersink"})));
+    assert_eq!(f.params["key"], "csink_diameter", "{f:?}");
+    let f = hole_fault(with(
+        json!({"hole_type": "countersink", "csink_diameter": "6 mm"}),
+    ));
+    assert_eq!(f.code, "hole.recess_too_small", "{f:?}");
+    assert_eq!(f.params["recess"], "countersink");
+    let f = hole_fault(with(
+        json!({"hole_type": "counterbore", "cbore_diameter": "11 mm", "cbore_depth": "12 mm"}),
+    ));
+    assert_eq!(f.code, "hole.recess_too_deep", "{f:?}");
+    let f = hole_fault(json!({"face": "Extrude1/end", "positions": [[20, 20]],
+                              "diameter": "6.6 mm"}));
+    assert_eq!(f.params["key"], "depth", "{f:?}");
+    // Filetage sur points sans désignation.
+    let mut s = session();
+    block(&mut s);
+    run(&mut s, "sketch.create", json!({"name": "P", "plane": "XY"}));
+    run(
+        &mut s,
+        "sketch.draw",
+        json!({"sketch": "P", "shape": {"point": {"at": [10, 10]}}}),
+    );
+    let f = fails(&mut s, "design.thread", json!({"points": ["P/P0"]}));
+    assert_eq!(f.code, "object.missing_property", "{f:?}");
+    assert_eq!(f.params["key"], "designation");
 }

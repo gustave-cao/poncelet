@@ -38,6 +38,12 @@ pub const KERNEL_BODIES_TOUCHING: &str = "kernel.bodies_touching";
 /// A hole placed from a sketch finds no point by its rule. Params: `sketch`, `rule`
 /// (`isolated`, `centers`, `isolated_and_centers`, `all`, `ids`) (revue R-804).
 pub const HOLE_NO_POINTS: &str = "hole.no_points";
+/// The counterbore or countersink is not wider than the hole. Params: `recess`
+/// (`counterbore`, `countersink`), `recess_mm`, `hole_mm` (revue doc 19, lot H2, R-1554).
+pub const HOLE_RECESS_TOO_SMALL: &str = "hole.recess_too_small";
+/// The counterbore or countersink is as deep as the hole or deeper. Params: `recess`,
+/// `recess_depth_mm`, `hole_depth_mm` (revue doc 19, lot H2, R-1554).
+pub const HOLE_RECESS_TOO_DEEP: &str = "hole.recess_too_deep";
 
 /// The profile sketch is over-constrained. Params: `profile`.
 pub const PROFILE_OVER_CONSTRAINED: &str = "profile.over_constrained";

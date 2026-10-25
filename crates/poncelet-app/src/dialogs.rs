@@ -1868,6 +1868,7 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         } else {
             changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
         }
+        changed |= lot_h2::follow_tap_drill(ui, doc, params);
         let family = family_of_designation(&text_of(params, "size"));
         if family.is_some_and(Family::tapered) {
             let practices = [
@@ -1900,6 +1901,7 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
                 ]),
             );
         }
+        changed |= lot_h2::tap_drill_note(ui, doc, params);
     } else {
         // Sortie de Taraudé : plus de taraudage personnalisé (R-1551).
         if is_custom_thread(params) {
@@ -1981,6 +1983,10 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
         if kind != "tapped" && hole_missing_diameter(params) {
             controls::colored(ui, Msg::HoleNeedsDiameter.text(), warn);
+        }
+        // Raison précise d'un Valider grisé (revue doc 19, lot H2, R-1554).
+        for r in lot_h2::hole_reasons(doc, params, &kind) {
+            controls::colored(ui, r, warn);
         }
         if blind && text_of(params, "depth").trim().is_empty() {
             controls::colored(ui, Msg::HoleNeedsDepth.text(), warn);
@@ -2917,9 +2923,12 @@ fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             Some(*f)
         }
         Some(Err(e)) => {
+            // Raison en clair, face nommée (revue doc 19, lot H2, R-1554).
+            let name =
+                single_listed_name(params, "face").unwrap_or_else(|| text_of(params, "face"));
             controls::colored(
                 ui,
-                Msg::ThreadFaceNotRound.fmt(&[e]),
+                lot_h2::face_refused_line(&name, e),
                 gustave_widgets::style::theme(ui.ctx()).palette.warning,
             );
             None
