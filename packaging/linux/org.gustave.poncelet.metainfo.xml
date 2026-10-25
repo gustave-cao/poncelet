@@ -46,9 +46,9 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.0.0~rc.1" date="2026-10-23" type="development">
+    <release version="0.1.0~alpha.1" date="2026-10-25" type="development">
       <description>
-        <p>First release candidate of Poncelet V1: parts, simple assemblies, threads, STEP and mesh exchange.</p>
+        <p>First public release of Poncelet, alpha quality: parts, simple assemblies, threads, STEP and mesh exchange. Binaries for Linux, Windows and macOS.</p>
       </description>
     </release>
   </releases>
