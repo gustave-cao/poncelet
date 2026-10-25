@@ -2322,3 +2322,8 @@ mod lotE {
 // Revue doc 19, lot G (raccourci du Congé ; fichier propre au lot).
 #[path = "session_tests_lotG.rs"]
 mod lot_g;
+
+// Revue doc 19, lot H (avant la 0.1 alpha), sous-partie H2 : perçage et filetage
+// (fichier propre au lot).
+#[path = "session_tests_lotH2.rs"]
+mod lot_h2;
