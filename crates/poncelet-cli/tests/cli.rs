@@ -23,6 +23,16 @@ fn json(args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn version_is_the_poncelet_version() {
+    let out = poncelet(&["--version"]);
+    assert_eq!(
+        out.trim(),
+        format!("poncelet {}", env!("CARGO_PKG_VERSION")),
+        "--version must print Poncelet's version, not gustave-cli's"
+    );
+}
+
+#[test]
 fn build_a_plate_and_export_3mf_from_the_command_line() {
     let dir = tempfile::tempdir().expect("tmp");
     let doc = dir.path().join("plate.gustaveproj");
