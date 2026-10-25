@@ -165,12 +165,57 @@ fn is_project(path: &Path) -> bool {
     path.is_dir() || path.extension().is_some_and(|e| e == "gustaveproj")
 }
 
-/// Loads a part document (`.gustave` file or `.gustaveproj` folder).
+/// Extensions of the exchange files (STEP, meshes) that can be inserted as components:
+/// the file is imported into a part document in memory (revue doc 19, lot H1, R-1506).
+pub const EXCHANGE_EXTENSIONS: &[&str] = &["step", "stp", "stl", "obj", "3mf", "glb", "gltf"];
+
+/// `true` for an exchange file ([`EXCHANGE_EXTENSIONS`]).
+pub fn is_exchange_file(path: &Path) -> bool {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| EXCHANGE_EXTENSIONS.contains(&e.as_str()))
+}
+
+/// Loads a part document (`.gustave` file or `.gustaveproj` folder, or an exchange file
+/// imported in memory).
 pub fn load_part_document(path: &Path) -> Result<Document, String> {
+    load_part_document_coded(path).map_err(|f| f.message)
+}
+
+/// [`load_part_document`] with a coded fault: `assembly.part_unreadable` for a Gustave
+/// file, the fault of `design.import` (`import.*`) for an exchange file.
+fn load_part_document_coded(path: &Path) -> Result<Document, Fault> {
+    let shown = path.display().to_string();
+    let unreadable = |e: String| {
+        let message = format!("{shown}: {e}");
+        Fault::new(crate::codes::PART_UNREADABLE, message)
+            .with("path", shown.as_str())
+            .with("detail", e)
+    };
+    if is_exchange_file(path) {
+        // Import dans une pièce en mémoire : un STEP ou un STL inséré dans un assemblage
+        // devient un composant comme une pièce Gustave (R-1506). Le nom de la pièce est
+        // celui du fichier ; rien n'est écrit.
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut s = crate::session(Document::new(&stem), "assembly");
+        return match crate::registry().execute(
+            &mut s,
+            "design.import",
+            serde_json::json!({"path": shown}),
+            gustave_api::ExecOptions::default(),
+        ) {
+            Ok(_) => Ok(s.doc),
+            Err(gustave_api::OpError::Failed(f)) => Err(f),
+            Err(e) => Err(unreadable(e.to_string())),
+        };
+    }
     if is_project(path) {
-        gustave_vcs::read_project(path).map_err(|e| format!("{}: {e}", path.display()))
+        gustave_vcs::read_project(path).map_err(|e| unreadable(e.to_string()))
     } else {
-        gustave_storage::load(path).map_err(|e| format!("{}: {e}", path.display()))
+        gustave_storage::load(path).map_err(|e| unreadable(e.to_string()))
     }
 }
 
@@ -323,6 +368,29 @@ pub fn snapshot_document(mut doc: Document) -> Result<serde_json::Value, String>
 /// Builds the frozen copy of the part file at `path` (see [`snapshot_document`]).
 pub fn snapshot_part(path: &Path) -> Result<serde_json::Value, String> {
     snapshot_document(load_part_document(path)?)
+}
+
+/// [`snapshot_part`] with a coded fault (ADR-0021; revue doc 19, lot H1, R-1505):
+/// `assembly.part_unreadable` (not a readable Gustave document), `assembly.subassembly`
+/// (the file is an assembly), `assembly.part_unusable` (no valid body).
+pub fn snapshot_part_coded(path: &Path) -> Result<serde_json::Value, Fault> {
+    let shown = path.display().to_string();
+    let doc = load_part_document_coded(path)?;
+    if doc.objects().any(|o| o.kind == OCCURRENCE_KIND) {
+        return Err(Fault::new(
+            crate::codes::SUBASSEMBLY,
+            format!(
+                "{shown}: the file is itself an assembly: sub-assemblies are not supported \
+                 yet (insert its parts one by one)"
+            ),
+        )
+        .with("path", shown.as_str()));
+    }
+    snapshot_document(doc).map_err(|e| {
+        Fault::new(crate::codes::PART_UNUSABLE, format!("{shown}: {e}"))
+            .with("path", shown.as_str())
+            .with("detail", e)
+    })
 }
 
 /// Hash of a snapshot (the `snapshot_key` output).

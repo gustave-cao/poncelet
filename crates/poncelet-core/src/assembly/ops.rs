@@ -510,7 +510,8 @@ pub(crate) fn register(r: &mut Registry) {
                                 ));
                             }
                             let snapshot =
-                                snapshot_part(std::path::Path::new(path)).map_err(fail)?;
+                                super::component::snapshot_part_coded(std::path::Path::new(path))
+                                    .map_err(OpError::Failed)?;
                             let base = name_from_stem(path);
                             let name = if s.doc.by_name(&base).is_none() {
                                 base
