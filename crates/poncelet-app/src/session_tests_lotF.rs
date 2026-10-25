@@ -212,7 +212,7 @@ fn widget_rect(app: &mut App, label: &str) -> Option<Rect> {
     let update = out.platform_output.accesskit_update?;
     update.nodes.iter().find_map(|(_, n)| {
         let b = n.bounds()?;
-        (n.label().as_deref() == Some(label)).then(|| {
+        (n.label() == Some(label)).then(|| {
             Rect::from_min_max(
                 pos2(b.x0 as f32, b.y0 as f32),
                 pos2(b.x1 as f32, b.y1 as f32),
@@ -525,7 +525,7 @@ fn a_component_shows_its_part_file_once_and_whole() {
         .collect();
     assert_eq!(labels.len(), 1, "{labels:?}");
     assert!(
-        shown_with(&mut app, "support.gustave").len() >= 1,
+        !shown_with(&mut app, "support.gustave").is_empty(),
         "the whole path is shown"
     );
     let _ = std::fs::remove_dir_all(&dir);
