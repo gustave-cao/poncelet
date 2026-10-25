@@ -6,6 +6,35 @@ Toutes les modifications notables de Poncelet sont consignées ici. Le format su
 
 ## [Non publié]
 
+### Revue doc 19, lot F (reliquat de la vague de contrôle)
+
+Changements de Poncelet, du socle `gustave-ui`, de `gustave-features` (gustave-core) et de
+`kernel-step` (gustave-kernel), qui n'ont pas de journal propre.
+
+- **Valeur manquante nommée** (R-1301) : Extrusion ou Enlèvement validés sans distance
+  disent « À compléter : Distance » (code `object.missing_property`, clé `distance`), en
+  gris, au lieu de « Opération impossible ».
+- **Chanfrein** (R-1302) : un champ obligatoire vide n'est plus signalé deux fois.
+- **Congé ou chanfrein refusé** (R-1145) : l'arête en cause est tracée en rouge et le
+  dialogue propose « Retirer cette arête » ; une arête venue d'une face choisie remplace la
+  face par ses autres arêtes. L'aperçu d'`OpDialog` garde le `Fault` (`preview_fault`).
+- **Références d'esquisse** (R-1115) : un document ancien reçoit ses références à
+  l'ouverture, hors historique (`DocumentHost::with_open_migration`) ; plus d'étape
+  « Références » ni de document modifié à la première édition d'une esquisse.
+- **Cotes tapées** (R-1118) : du côté du curseur, et de l'autre côté quand celui-ci sort de
+  la vue (`DrawParams::dimension_toward`, `dimension_within`).
+- **Notifications** (R-1124) : la pile reste dans la vue (largeur et hauteur bornées).
+- **Accessibilité et pilote** (R-1304, P-7, P-12, P-13, P-16, P-17) : lignes de l'arbre
+  `TreeItem` au nom de l'objet, points de la frise « Historique : … », champ « Valeur de la
+  cote », touches `Num0`…`Num9`, `workbench.failing_edge` dans le vidage.
+- **Textes** (restes de R-1127 à R-1132) : profil à plusieurs régions (« cliquez dans la
+  vue celles à utiliser »), erreurs après recalcul de l'aperçu en français, axe de
+  révolution « Ligne de l'esquisse », plus de « Fichier de la … » coupé, infobulle de
+  Vérifier en assemblage, groupe « Composants » d'un assemblage vide.
+- **Export STEP** (R-1137) : un trou qui débouche dans une paroi parallèle à son axe reste
+  un `CYLINDRICAL_SURFACE` exact. Une pointe de foret coupée par la paroi (bord
+  hyperbolique) reste en facettes, comptées.
+
 ### Revue doc 19, vague de contrôle, lot A (régressions et bloquants)
 
 Changements de Poncelet et du socle `gustave-ui` (qui n'a pas de journal propre).
