@@ -1,0 +1,91 @@
+# CI of the poncelet repository (extracted from the Gustave meta repository by
+# scripts/split-repos.sh; the same file lives in repos/poncelet/ of the incubator).
+# gustave-core, gustave-kernel and gustave-ui crates are tagged Git dependencies
+# (https://github.com/gustave-cao/<repository>).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  rust:
+    name: fmt, clippy, test (Linux, Xvfb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Toolchain from rust-toolchain.toml (stable + rustfmt + clippy).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # The screenshot tests of poncelet-app run `poncelet --screenshot` under a private
+      # Xvfb server (crates/poncelet-app/tests/screenshot.rs).
+      - name: System libraries for the GUI (winit/EGL) and virtual X server
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libegl1 libegl-mesa0 xvfb
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Builds the binaries and compiles (without running) the tests: the GUI tests need
+      # Xvfb and only run on Linux.
+      - run: cargo build --workspace --all-targets --locked
+
+  msrv:
+    name: MSRV (rust-version of Cargo.toml)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read rust-version
+        id: msrv
+        run: |
+          v=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml | head -n1)
+          test -n "$v" || { echo "no rust-version in Cargo.toml"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
+      # `+<version>` overrides rust-toolchain.toml.
+      - run: cargo +${{ steps.msrv.outputs.version }} check --workspace --all-targets --locked
+
+  deny:
+    name: licences, advisories, bans, sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses advisories bans sources
+
+  packaging:
+    name: packaging scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y appstream desktop-file-utils
+      - run: appstreamcli validate --no-net packaging/linux/org.gustave.poncelet.metainfo.xml
+      - run: desktop-file-validate packaging/linux/org.gustave.poncelet.desktop
+      - name: Release notes of the current version are in CHANGELOG.md
+        run: |
+          v=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          tools/release-notes.sh "$v" > /dev/null
