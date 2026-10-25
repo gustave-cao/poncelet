@@ -30,8 +30,8 @@
     </p>
   </description>
   <launchable type="desktop-id">org.gustave.poncelet.desktop</launchable>
-  <url type="homepage">https://github.com/gustave-cad/poncelet</url>
-  <url type="bugtracker">https://github.com/gustave-cad/poncelet/issues</url>
+  <url type="homepage">https://github.com/gustave-cao/poncelet</url>
+  <url type="bugtracker">https://github.com/gustave-cao/poncelet/issues</url>
   <categories>
     <category>Graphics</category>
     <category>Engineering</category>

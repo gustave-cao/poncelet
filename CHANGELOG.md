@@ -755,5 +755,5 @@ publiée ; les autres systèmes se construisent depuis les sources sans paquet d
   d'un même modèle diffèrent octet par octet, alors que la géométrie recalculée et les
   exports sont identiques (hors horodatage de l'en-tête STEP).
 
-[Non publié]: https://github.com/gustave-cad/poncelet/compare/v1.0.0-rc.1...HEAD
-[1.0.0-rc.1]: https://github.com/gustave-cad/poncelet/releases/tag/v1.0.0-rc.1
+[Non publié]: https://github.com/gustave-cao/poncelet/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/gustave-cao/poncelet/releases/tag/v1.0.0-rc.1
