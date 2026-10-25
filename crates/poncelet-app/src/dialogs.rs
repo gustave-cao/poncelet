@@ -1754,24 +1754,11 @@ pub const HOLE_SIZES: &[&str] = &[
     "M24",
 ];
 
-/// Default depth of a blind hole: twice the nominal diameter of its size (`M6`,
-/// `M6x1-6H` → `12 mm`); `None` when the size gives no diameter.
-pub(crate) fn default_hole_depth(size: &str) -> Option<String> {
-    let digits: String = size
-        .trim()
-        .strip_prefix('M')?
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
-        .collect();
-    let d: f64 = digits.parse().ok().filter(|d: &f64| *d > 0.0)?;
-    Some(format!("{} mm", 2.0 * d))
-}
-
 fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.hole";
-    // Sélections : la face ; puis les paramètres (type, taille, profondeur) ; la liste des
-    // positions vient en dernier, elle grandit à chaque clic (R-502).
+    // Sélections : la face ; puis les paramètres (type, cotes) ; la liste des positions
+    // vient en dernier, elle grandit à chaque clic (R-502).
     group_title(ui, Msg::GroupSelections.text());
     let mut changed = element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
     group_title(ui, Msg::GroupParameters.text());
@@ -1792,15 +1779,15 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     );
     let kind = text_of(params, "hole_type");
     if kind == "tapped" {
-        // Passage en Taraudé (R-006) : la taille de vis choisie (ou celle affichée par
-        // défaut) devient la désignation correspondante, au lieu d'une liste vide.
+        // Passage en Taraudé (R-006) : une taille de vis choisie avant (document
+        // existant) devient la désignation correspondante. Sans taille, la désignation
+        // reste vide (revue doc 19, R-1201 : aucune valeur préremplie).
         let current = text_of(params, "size");
-        if current.is_empty() || HOLE_SIZES.contains(&current.as_str()) {
-            let nominal = if current.is_empty() { "M6" } else { &current };
-            if let Some(row) = row_of_designation(nominal) {
-                set(params, "size", json!(row));
-                changed = true;
-            }
+        if HOLE_SIZES.contains(&current.as_str())
+            && let Some(row) = row_of_designation(&current)
+        {
+            set(params, "size", json!(row));
+            changed = true;
         }
         // Taraudé : toutes les familles qui existent en intérieur.
         changed |= family_and_size(ui, params, "hole", "size", Some(true), None);
@@ -1823,11 +1810,25 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             remove(params, "drill_practice");
             changed = true;
         }
+        // Ø de perçage libre (R-1201) ; vide : celui de la désignation, affiché.
+        changed |= expr(ui, doc, op, "diameter", Msg::FieldDrillDiameter, params);
+        if text_of(params, "diameter").trim().is_empty()
+            && let Ok((d, _)) =
+                poncelet_core::threads::internal_designation(&text_of(params, "size"))
+        {
+            controls::muted(
+                ui,
+                Msg::HoleFromTapDrill.fmt(&[
+                    &gustave_widgets::numfmt::mm(d.spec.tap_drill_mm, 2),
+                    &d.spec.row_name(),
+                ]),
+            );
+        }
     } else {
         let current = text_of(params, "size");
         if !current.is_empty() && !HOLE_SIZES.contains(&current.as_str()) {
             // Retour d'un taraudage : la vis de même diamètre nominal (M6x1 → M6), sinon
-            // la taille ISO par défaut.
+            // plus de taille (les cotes se saisissent).
             let nominal = current.split(['x', '-']).next().unwrap_or_default();
             if HOLE_SIZES.contains(&nominal) {
                 set(params, "size", json!(nominal));
@@ -1837,30 +1838,17 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             remove(params, "drill_practice");
             changed = true;
         }
-        let sizes: Vec<(&str, &str)> = HOLE_SIZES.iter().map(|s| (*s, *s)).collect();
-        changed |= combo(
-            ui,
-            "hole-size",
-            Msg::FieldSize,
-            params,
-            "size",
-            &sizes,
-            "M6",
-        );
-        let fits = [
-            ("close", Msg::FitClose.text()),
-            ("normal", Msg::FitNormal.text()),
-            ("loose", Msg::FitLoose.text()),
-        ];
-        changed |= combo(
-            ui,
-            "hole-fit",
-            Msg::FieldFit,
-            params,
-            "fit",
-            &fits,
-            "normal",
-        );
+        // Cotes libres, vides par défaut (R-1201) : valeur, expression ou paramètre.
+        changed |= expr(ui, doc, op, "diameter", Msg::FieldDiameter, params);
+        if kind == "counterbore" {
+            changed |= expr(ui, doc, op, "cbore_diameter", Msg::FieldCboreDiameter, params);
+            changed |= expr(ui, doc, op, "cbore_depth", Msg::FieldCboreDepth, params);
+        } else if kind == "countersink" {
+            changed |= expr(ui, doc, op, "csink_diameter", Msg::FieldCsinkDiameter, params);
+            changed |= expr(ui, doc, op, "csink_angle", Msg::FieldCsinkAngle, params);
+        }
+        hole_size_hint(ui, params, &kind);
+        changed |= hole_suggestion(ui, params, &kind);
     }
     let extents = [
         ("blind", Msg::ExtentBlind.text()),
@@ -1875,20 +1863,14 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         &extents,
         "blind",
     );
-    if params
+    let blind = params
         .get("extent")
         .and_then(Json::as_str)
         .unwrap_or("blind")
-        == "blind"
-    {
-        // Profondeur par défaut : deux fois le diamètre nominal (R-317), au lieu d'un
-        // champ vide qui met l'aperçu en erreur.
-        if text_of(params, "depth").trim().is_empty()
-            && let Some(d) = default_hole_depth(&text_of(params, "size"))
-        {
-            set(params, "depth", json!(d));
-            changed = true;
-        }
+        == "blind";
+    if blind {
+        // Profondeur libre, vide par défaut (R-1201 remplace la valeur préremplie de
+        // R-317) : Valider reste grisé tant qu'elle manque, avec la raison ci-dessous.
         changed |= expr(ui, doc, op, "depth", Msg::FieldDepth, params);
         changed |= expr(ui, doc, op, "drill_point", Msg::FieldDrillPoint, params);
     }
@@ -1896,6 +1878,152 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         changed |= expr(ui, doc, op, "thread_depth", Msg::FieldThreadDepth, params);
     }
     changed |= hole_positions(ui, params, cx);
+    // Cote manquante : la raison, sous la liste, une fois la face choisie (l'absence de
+    // face est déjà dite au pied du dialogue).
+    if !text_of(params, "face").is_empty() || !text_of(params, "sketch").is_empty() {
+        let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+        if kind != "tapped" && hole_missing_diameter(params) {
+            controls::colored(ui, Msg::HoleNeedsDiameter.text(), warn);
+        }
+        if blind && text_of(params, "depth").trim().is_empty() {
+            controls::colored(ui, Msg::HoleNeedsDepth.text(), warn);
+        }
+    }
+    changed
+}
+
+/// Fit of the screw suggestion (dialog state, not a property: the suggestion only fills
+/// the fields).
+fn suggestion_fit(params: &Json) -> poncelet_core::hole_std::Fit {
+    text_of(params, "fit")
+        .parse()
+        .unwrap_or(poncelet_core::hole_std::Fit::Normal)
+}
+
+/// `true` when a simple, counterbored or countersunk hole has neither a diameter nor a
+/// screw size (document written before R-1201) to take it from.
+pub(crate) fn hole_missing_diameter(params: &Json) -> bool {
+    text_of(params, "diameter").trim().is_empty()
+        && poncelet_core::hole_std::screw_holes(&text_of(params, "size")).is_none()
+}
+
+/// Values a screw size gives to the empty fields (document written before R-1201:
+/// `size` without `diameter`), shown under the fields (« From M6: Ø 6.6 mm »).
+fn hole_size_hint(ui: &mut Ui, params: &Json, kind: &str) {
+    let size = text_of(params, "size");
+    let Some(t) = poncelet_core::hole_std::screw_holes(&size) else {
+        return;
+    };
+    let mm = |v: f64| gustave_widgets::numfmt::mm(v, 2);
+    let empty = |k: &str| text_of(params, k).trim().is_empty();
+    let mut parts = Vec::new();
+    if empty("diameter") {
+        parts.push(format!("Ø {}", mm(t.clearance(suggestion_fit(params)))));
+    }
+    if kind == "counterbore" {
+        if empty("cbore_diameter") {
+            parts.push(format!("{} {}", Msg::FieldCboreDiameter.text(), mm(t.cbore_diameter)));
+        }
+        if empty("cbore_depth") {
+            parts.push(format!("{} {}", Msg::FieldCboreDepth.text(), mm(t.cbore_depth)));
+        }
+    }
+    if kind == "countersink"
+        && empty("csink_diameter")
+        && let Some(c) = t.csink_diameter
+    {
+        parts.push(format!("{} {}", Msg::FieldCsinkDiameter.text(), mm(c)));
+    }
+    if !parts.is_empty() {
+        controls::muted(ui, Msg::HoleFromSize.fmt(&[&size, &parts.join(" · ")]));
+    }
+}
+
+/// Fills the free fields of a hole of type `kind` from the screw `t` and the fit
+/// (suggestion of R-1201) and drops the screw size, which nothing needs any more.
+/// Returns the screw name when the tables give it no countersink (field left as is).
+pub(crate) fn fill_hole_from_screw(
+    params: &mut Json,
+    kind: &str,
+    t: &poncelet_core::hole_std::ScrewHoles,
+    fit: poncelet_core::hole_std::Fit,
+) -> Option<String> {
+    let mm = |v: f64| json!(format!("{} mm", fmt_mm(v)));
+    let mut missing = None;
+    set(params, "diameter", mm(t.clearance(fit)));
+    if kind == "counterbore" {
+        set(params, "cbore_diameter", mm(t.cbore_diameter));
+        set(params, "cbore_depth", mm(t.cbore_depth));
+    }
+    if kind == "countersink" {
+        match t.csink_diameter {
+            Some(c) => set(params, "csink_diameter", mm(c)),
+            None => missing = Some(t.name.to_string()),
+        }
+    }
+    remove(params, "size");
+    missing
+}
+
+/// Optional suggestion (R-1201): a screw size and its fit fill the diameter (ISO 273),
+/// the counterbore and the countersink of the tables; the fields stay free and the
+/// screw size is not kept (nothing else depends on it).
+fn hole_suggestion(ui: &mut Ui, params: &mut Json, kind: &str) -> bool {
+    let mut changed = false;
+    field_label(ui, Msg::HoleSuggestion.text());
+    let fit = suggestion_fit(params);
+    let fits = [
+        (poncelet_core::hole_std::Fit::Close, "close", Msg::FitClose),
+        (poncelet_core::hole_std::Fit::Normal, "normal", Msg::FitNormal),
+        (poncelet_core::hole_std::Fit::Loose, "loose", Msg::FitLoose),
+    ];
+    let mut picked = None;
+    let mut new_fit = None;
+    ui.horizontal(|ui| {
+        controls::dropdown(ui, "hole-suggest", Msg::HoleSuggestionPick.text(), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for name in HOLE_SIZES {
+                        let Some(t) = poncelet_core::hole_std::screw_holes(name) else {
+                            continue;
+                        };
+                        let label = format!(
+                            "{name} · Ø {}",
+                            gustave_widgets::numfmt::mm(t.clearance(fit), 2)
+                        );
+                        if controls::choice_item(ui, false, &label) {
+                            picked = Some(*t);
+                        }
+                    }
+                });
+        })
+        .on_hover_text(Msg::HoleSuggestionHint.text());
+        let shown = fits
+            .iter()
+            .find(|f| f.0 == fit)
+            .map_or(Msg::FitNormal.text(), |f| f.2.text());
+        controls::dropdown(ui, "hole-suggest-fit", shown, |ui| {
+            for (f, id, label) in &fits {
+                if controls::choice_item(ui, *f == fit, label.text()) {
+                    new_fit = Some(*id);
+                }
+            }
+        });
+    });
+    if let Some(id) = new_fit {
+        // Ajustement de la suggestion : retenu le temps du dialogue (`fit` est ignoré
+        // par le cœur dès qu'un diamètre est saisi).
+        set(params, "fit", json!(id));
+        changed = true;
+    }
+    if let Some(t) = picked {
+        if let Some(name) = fill_hole_from_screw(params, kind, &t, fit) {
+            let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+            controls::colored(ui, Msg::HoleNoCsink.fmt(&[&name]), warn);
+        }
+        changed = true;
+    }
     changed
 }
 
@@ -2198,7 +2326,7 @@ fn pipe_thread_help(ui: &mut Ui) {
     });
 }
 
-fn fmt_mm(v: f64) -> String {
+pub(crate) fn fmt_mm(v: f64) -> String {
     let t = format!("{v:.3}");
     t.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -2231,6 +2359,13 @@ const CUSTOM_KEYS: &[&str] = &[
     "taper",
     "depth",
     "base",
+    "custom_name",
+    "major_min",
+    "major_max",
+    "pitch_min",
+    "pitch_max",
+    "minor_min",
+    "minor_max",
 ];
 
 /// `true` when the parameters describe a custom thread.
@@ -2286,6 +2421,13 @@ pub fn dialog_spec(
             taper_ratio: taper,
             depth_mm: len("depth"),
             base: None,
+            limits: {
+                let l = poncelet_core::threads::CustomLimits::from_values(
+                    poncelet_core::threads::custom::LIMIT_KEYS.map(len),
+                );
+                (!l.is_empty()).then_some(l)
+            },
+            name: Some(text_of(params, "custom_name")).filter(|n| !n.trim().is_empty()),
         })
         .ok();
     }

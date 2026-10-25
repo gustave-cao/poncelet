@@ -2013,12 +2013,14 @@ fn dedicated_dialogs_write_the_values_their_lists_show() {
     app.frame(Vec::new());
     let p = app.shell.dialog().expect("revolve").draft_params();
     assert_eq!(p["axis"], "X", "{p}");
-    // Perçage : « M6 » écrite ; Taraudé garde la taille (M6x1) ; retour : M6.
+    // Perçage : plus de taille écrite d'office (R-1201) ; une taille M6 (document
+    // existant) donne M6x1 en Taraudé, puis M6 au retour.
     app.shell.run_entry(&app.ctx.clone(), "design.hole");
     app.frame(Vec::new());
     app.frame(Vec::new());
     let p = app.shell.dialog().expect("hole").draft_params();
-    assert_eq!(p["size"], "M6", "{p}");
+    assert!(p.get("size").is_none_or(|v| v.is_null()), "{p}");
+    app.shell.update_dialog(&json!({"size": "M6"}), false);
     app.shell
         .update_dialog(&json!({"hole_type": "tapped"}), false);
     app.frame(Vec::new());
@@ -2307,4 +2309,9 @@ mod vague_d {
 // Revue doc 19, vague de contrôle, lot B (esquisse ; fichier propre au lot).
 mod vague_b {
     include!("session_tests_vagueB.rs");
+}
+// Revue doc 19, lot E (perçage et filetage ; fichier propre au lot).
+#[allow(non_snake_case)]
+mod lotE {
+    include!("session_tests_lotE.rs");
 }
