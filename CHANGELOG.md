@@ -7,7 +7,7 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
-## [0.1.0-alpha.1] — 2026-10-25
+## [0.1.0-alpha.1] — 2026-10-26
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
 candidate interne 1.0.0-rc.1 (jamais publiée) et toutes les corrections de la revue
