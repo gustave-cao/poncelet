@@ -881,8 +881,17 @@ fn a_custom_thread_takes_threads_per_inch_and_one_name() {
     settle(&mut app);
     let texts = painted(&mut app);
     assert!(shows(&texts, Msg::ThreadSaveNeedsName.text()), "{texts:?}");
+    // Dialogue modifié : Échap pose la question « Abandonner ? » (R-1601), on y répond.
     for _ in 0..3 {
-        if app.shell.dialog().is_some() {
+        if app.shell.pending_close() {
+            let texts = painted(&mut app);
+            let at = texts
+                .iter()
+                .find(|t| t.0 == "Abandonner")
+                .unwrap_or_else(|| panic!("abandon: {texts:?}"))
+                .1;
+            app.click(at);
+        } else if app.shell.dialog().is_some() {
             app.frame(vec![super::key(egui::Key::Escape, egui::Modifiers::NONE)]);
         }
     }
