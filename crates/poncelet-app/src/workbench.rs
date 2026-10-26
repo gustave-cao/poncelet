@@ -836,6 +836,19 @@ impl PonceletWorkbench {
         self.active_field.as_ref().and_then(|a| a.1.as_deref())
     }
 
+    /// Region of a sketch under the cursor while the open dialog takes a profile (Lot I,
+    /// I2, R-1752): `(sketch, region)`.
+    #[cfg(test)]
+    pub fn profile_hover(&self) -> Option<&(ObjectId, String)> {
+        self.regions.profile_hover.as_ref()
+    }
+
+    /// Makes `field` of the dialog `op` the field receiving the 3D clicks (tests).
+    #[cfg(test)]
+    pub fn set_active_field(&mut self, op: &str, field: Option<&str>) {
+        self.active_field = Some((op.to_string(), field.map(String::from)));
+    }
+
     /// Shows or hides an object in the 3D view: `design.visibility.set` (saved in the
     /// document, one undo step), sent at the next frame.
     pub fn toggle_hidden(&mut self, doc: &Document, id: ObjectId) {
@@ -883,6 +896,95 @@ impl PonceletWorkbench {
             _ => json!({}),
         };
         crate::region_pick::target(cx.host.doc(), op, field.as_deref(), &params)
+    }
+
+    /// Profile of the open dialog when it takes one (Lot I, I2, R-1752, R-1753): the
+    /// sketch chosen as profile (hatched), and whether a click in the view picks a
+    /// profile region now (the active field waits for no face or plane).
+    fn profile_pick(&self, cx: &ViewportContext<'_>) -> Option<(Option<ObjectId>, bool)> {
+        let d = cx.dialog?;
+        if !crate::region_pick::REGION_OPS.contains(&d.op) {
+            return None;
+        }
+        let field = match &self.active_field {
+            Some((op, f)) if *op == d.op => f.as_deref(),
+            _ => None,
+        };
+        let profile = self
+            .dialog_draft
+            .as_ref()
+            .filter(|(o, _)| *o == d.op)
+            .and_then(|(_, p)| p.get("profile").and_then(Json::as_str))
+            .and_then(|n| cx.host.doc().by_name(n))
+            .map(|o| o.id);
+        Some((profile, crate::region_pick::takes_profile(d.op, field)))
+    }
+
+    /// Sketches whose regions a click can pick as profile (R-1752): those drawn in the
+    /// view (free or selected, not hidden) and the current profile.
+    fn profile_candidates(&self, cx: &ViewportContext<'_>) -> Vec<ObjectId> {
+        let doc = cx.host.doc();
+        let selected = cx
+            .selection
+            .object
+            .as_ref()
+            .and_then(|s| s.parse::<ObjectId>().ok());
+        let profile = self
+            .dialog_draft
+            .as_ref()
+            .and_then(|(_, p)| p.get("profile").and_then(Json::as_str))
+            .map(String::from);
+        doc.objects()
+            .filter(|o| o.kind == poncelet_core::SKETCH_KIND && !o.suppressed)
+            .filter(|o| !self.hidden.1.contains(&o.id))
+            .filter(|o| {
+                !sketch_placement(doc, o.id).1
+                    || selected == Some(o.id)
+                    || profile.as_deref() == Some(o.name.as_str())
+            })
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// Click on the region `region` of `sketch` (with `regions` regions) while the open
+    /// dialog takes a profile (R-1752): the sketch becomes the profile, or the region is
+    /// added / removed. The click is used even when nothing changes (a single region
+    /// already chosen): the face under the sketch is not picked.
+    fn click_profile(
+        &mut self,
+        cx: &mut ViewportContext<'_>,
+        sketch: ObjectId,
+        region: &str,
+        regions: usize,
+    ) {
+        let Some(d) = cx.dialog else {
+            return;
+        };
+        let Some(name) = cx.host.doc().get(sketch).map(|o| o.name.clone()) else {
+            return;
+        };
+        let op = d.op.to_string();
+        let mut params = match &self.dialog_draft {
+            Some((o, p)) if *o == op => p.clone(),
+            _ => json!({}),
+        };
+        if !crate::region_pick::apply_profile_click(
+            cx.host.doc(),
+            &mut params,
+            &name,
+            region,
+            regions,
+        ) {
+            return;
+        }
+        if regions >= 2 {
+            self.active_field = Some((op.clone(), Some("regions".into())));
+        }
+        self.dialog_draft = Some((op, params.clone()));
+        cx.requests.push(ShellRequest::UpdateDialog {
+            params,
+            preview: true,
+        });
     }
 
     /// Adds the region `name` to the open dialog's regions or removes it.
@@ -1978,8 +2080,14 @@ impl PonceletWorkbench {
         }
 
         // Highlight: picks by name, hovered element, body of the selected feature.
+        // Région d'esquisse survolée par une fonction qui prend un profil (Lot I, I2,
+        // R-1752) : la face dessous n'est pas pré-sélectionnée.
         let mut hl = Highlight {
-            hovered: self.view.hovered().map(|h| h.pick),
+            hovered: self
+                .view
+                .hovered()
+                .map(|h| h.pick)
+                .filter(|_| self.regions.profile_hover.is_none()),
             ..Highlight::default()
         };
         for p in &self.picks {
@@ -2019,6 +2127,25 @@ impl PonceletWorkbench {
                         if !hl.selected.contains(&p) {
                             hl.selected.push(p);
                         }
+                    }
+                }
+            }
+        }
+        // Lot I, I2 (R-1753) : faces que la fonction ouverte va modifier, rayées.
+        if let Some(d) = cx.dialog
+            && let Some((op, params)) = &self.dialog_draft
+            && *op == d.op
+        {
+            for name in crate::dialogs::lot_i2::modified_faces(op, params) {
+                for (item, it) in scene.items.iter().enumerate() {
+                    if !it.pickable {
+                        continue;
+                    }
+                    if let Some(f) = it.mesh.face_index(name) {
+                        hl.hatched.push(Pick {
+                            item,
+                            element: Element::Face(f),
+                        });
                     }
                 }
             }
@@ -2126,8 +2253,28 @@ impl PonceletWorkbench {
                 rgba(cx.theme.palette.accent),
             ));
         }
-        // Régions d'un profil (R-902) : hachures des régions choisies et survolée.
-        let region_target = self.region_target(cx);
+        // Régions d'un profil (R-902) : depuis le lot I2 (R-1752, R-1753), elles passent par
+        // le choix de profil ci-dessous ; reste ici l'axe d'une révolution (R-903).
+        let region_target = self
+            .region_target(cx)
+            .filter(|t| matches!(t, crate::region_pick::PickTarget::AxisLine(_)));
+        let profile_pick = self.profile_pick(cx);
+        if let Some((profile, _)) = &profile_pick {
+            let params = self
+                .dialog_draft
+                .as_ref()
+                .map(|(_, p)| p.clone())
+                .unwrap_or_default();
+            scene.lines.extend(self.regions.profile_lines(
+                cx.host.doc(),
+                *profile,
+                &params,
+                rgba(vp.selection),
+                rgba(vp.hover),
+            ));
+        } else {
+            self.regions.profile_hover = None;
+        }
         if let Some(sk) = region_target {
             let params = self
                 .dialog_draft
@@ -2189,13 +2336,48 @@ impl PonceletWorkbench {
                 ui.ctx().request_repaint();
             }
         }
-        // Un clic sur une région du profil l'ajoute au champ « Régions » ou l'en retire.
-        let region_clicked = out.clicked.is_some()
-            && region_target.is_some_and(|sk| {
-                let at = out.response.interact_pointer_pos().map(local);
-                at.and_then(|(sx, sy)| self.regions.at(cx.host.doc(), sk, &out.frame, sx, sy))
-                    .is_some_and(|name| self.toggle_region(cx, sk, &name))
+        // Lot I, I2 (R-1752) : région d'une esquisse dessinée sous le curseur, avant la
+        // face qu'elle recouvre.
+        let takes_profile = profile_pick.as_ref().is_some_and(|(_, on)| *on);
+        if takes_profile {
+            let candidates = self.profile_candidates(cx);
+            let hover = out.response.hover_pos().and_then(|p| {
+                let (sx, sy) = local(p);
+                // Masquage par le solide : la face touchée (une arête survolée n'est pas
+                // un obstacle, elle borde souvent la région).
+                let solid =
+                    gustave_viewport::pick::pick_face(&scene, &out.frame, sx, sy).map(|h| h.t);
+                self.regions
+                    .profile_at(cx.host.doc(), &candidates, &out.frame, sx, sy, solid)
+                    .map(|(sk, name, _)| (sk, name))
             });
+            if hover != self.regions.profile_hover {
+                self.regions.profile_hover = hover;
+                ui.ctx().request_repaint();
+            }
+        } else {
+            self.regions.profile_hover = None;
+        }
+        let profile_clicked = takes_profile && out.clicked.is_some() && {
+            let candidates = self.profile_candidates(cx);
+            let at = out.response.interact_pointer_pos().map(local);
+            at.and_then(|(sx, sy)| {
+                let solid =
+                    gustave_viewport::pick::pick_face(&scene, &out.frame, sx, sy).map(|h| h.t);
+                self.regions
+                    .profile_at(cx.host.doc(), &candidates, &out.frame, sx, sy, solid)
+            })
+            .map(|(sk, name, n)| self.click_profile(cx, sk, &name, n))
+            .is_some()
+        };
+        // Un clic sur une région du profil l'ajoute au champ « Régions » ou l'en retire.
+        let region_clicked = profile_clicked
+            || out.clicked.is_some()
+                && region_target.is_some_and(|sk| {
+                    let at = out.response.interact_pointer_pos().map(local);
+                    at.and_then(|(sx, sy)| self.regions.at(cx.host.doc(), sk, &out.frame, sx, sy))
+                        .is_some_and(|name| self.toggle_region(cx, sk, &name))
+                });
         let wants_points = self.wants_sketch_points(cx);
         let hovered_point = out.response.hover_pos().and_then(|p| {
             let (sx, sy) = local(p);

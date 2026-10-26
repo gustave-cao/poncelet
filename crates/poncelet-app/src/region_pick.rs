@@ -7,6 +7,17 @@
 //! choisies restent hachurées dans la couleur de sélection. L'arrangement est gardé tant
 //! que la sortie de l'esquisse ne change pas.
 //!
+//! Lot I, I2 (R-1752, R-1753) : dès qu'une fonction qui prend un profil est ouverte
+//! (extrusion, enlèvement, révolution, balayage) et que son champ actif n'attend pas une
+//! face ou un plan, les régions de **toutes** les esquisses dessinées dans la vue sont
+//! candidates, avant les faces : une esquisse posée sur une face se choisit d'un clic sur
+//! sa région (la face dessous ne l'est plus), le survol hachure la région visée (et la
+//! face n'est plus pré-sélectionnée), un clic sur une autre esquisse en fait le profil.
+//! Une région cachée derrière le solide ne passe pas devant lui. Pour choisir la face
+//! (plan d'esquisse, « Jusqu'à »), on active son champ dans le dialogue : les faces
+//! reprennent alors la main. Le profil choisi reste hachuré tant que la fonction est
+//! ouverte (régions choisies, ou tout le profil quand aucune ne l'est).
+//!
 //! Même mécanique pour l'axe d'une révolution (R-903) : champ « Axe » actif, la ligne de
 //! l'esquisse du profil la plus proche du curseur (6 px, lignes de construction
 //! comprises) est surlignée ; un clic la prend comme axe (`axis = "E<id>"`).
@@ -20,6 +31,13 @@ use std::sync::Arc;
 
 /// Operations whose dialog has a « Regions » field.
 pub const REGION_OPS: &[&str] = &["design.extrude", "design.revolve", "design.sweep"];
+
+/// Is a click in the view a profile pick for the dialog `op` whose active field is
+/// `field` (Lot I, I2, R-1752)? Yes for the operations with a « Regions » field, unless
+/// the active field waits for something else (a face, a plane, a path…).
+pub fn takes_profile(op: &str, field: Option<&str>) -> bool {
+    REGION_OPS.contains(&op) && matches!(field, None | Some("regions" | "profile"))
+}
 
 /// Distance (pixels) under which a sketch line is picked as revolution axis.
 const LINE_PX: f64 = 6.0;
@@ -36,9 +54,63 @@ pub enum PickTarget {
 /// Arrangement cache and hovered region.
 #[derive(Default)]
 pub struct RegionPicker {
-    cache: Option<(ObjectId, usize, Arc<Arrangement>)>,
+    cache: Vec<(ObjectId, usize, Arc<Arrangement>)>,
     /// Region under the cursor (name), when the field is active.
     pub hover: Option<String>,
+    /// Region of a sketch under the cursor while a dialog takes a profile (Lot I, I2,
+    /// R-1752): `(sketch, region)`; it hides the hover of the face under it.
+    pub profile_hover: Option<(ObjectId, String)>,
+}
+
+/// Applies a click on the region `region` of `sketch` (named `name`) to the parameters of
+/// a dialog that takes a profile (Lot I, I2, R-1752): another sketch becomes the profile
+/// (with this region when it has several); a region of the current profile is added to
+/// its regions or removed (several regions), or kept (a single one). Returns `true` when
+/// the parameters changed.
+pub fn apply_profile_click(
+    doc: &Document,
+    params: &mut Json,
+    name: &str,
+    region: &str,
+    regions: usize,
+) -> bool {
+    let current = params.get("profile").and_then(Json::as_str) == Some(name);
+    if current {
+        if regions < 2 {
+            return false;
+        }
+        toggle(params, region);
+        return true;
+    }
+    let Some(obj) = params.as_object_mut() else {
+        return false;
+    };
+    obj.insert("profile".into(), Json::String(name.to_string()));
+    if regions >= 2 {
+        obj.insert("regions".into(), serde_json::json!([region]));
+    } else {
+        obj.remove("regions");
+    }
+    // L'esquisse posée sur une face s'ajoute au corps porteur (R-318), sans plan propre
+    // (R-322), comme au préremplissage.
+    if let Some((_, body)) = crate::model::sketch_face_support(doc, name) {
+        obj.remove("plane");
+        obj.remove("face");
+        // « Nouveau corps » est la valeur par défaut de la liste (elle est écrite dès son
+        // affichage, R-006) : sur une face, c'est « Ajouter » au corps porteur ; un
+        // enlèvement ou une intersection gardent leur opération.
+        if obj
+            .get("operation")
+            .and_then(Json::as_str)
+            .is_none_or(|o| o == "new")
+        {
+            obj.insert("operation".into(), Json::String("join".into()));
+        }
+        if obj.get("operation").and_then(Json::as_str) != Some("new") {
+            obj.insert("target".into(), Json::String(body));
+        }
+    }
+    true
 }
 
 /// Sketch whose regions the dialog `op` / `params` picks, when its field `regions` is
@@ -128,20 +200,54 @@ fn to3(f: &Frame, p: [f64; 2]) -> Vec3 {
     )
 }
 
+/// Spacing of the hatching of a region of area `area` (sketch units).
+fn step_of(area: f64) -> f64 {
+    (area.abs().sqrt().max(1.0) / 12.0).clamp(0.5, 8.0)
+}
+
 /// Hatching of a region (sketch coordinates): its outline, its holes and parallel
 /// strokes inside it (even-odd rule), `step` apart.
 fn hatch(r: &RegionInfo, step: f64) -> Vec<Vec<[f64; 2]>> {
-    let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
     let loops: Vec<&Vec<[f64; 2]>> = std::iter::once(&r.outline).chain(r.holes.iter()).collect();
-    for l in &loops {
-        let mut c = (*l).clone();
-        if let Some(first) = l.first() {
-            c.push(*first);
-        }
-        out.push(c);
+    let segments: Vec<([f64; 2], [f64; 2])> = loops
+        .iter()
+        .flat_map(|l| (0..l.len()).map(|i| (l[i], l[(i + 1) % l.len()])))
+        .collect();
+    hatch_segments(&segments, step)
+}
+
+/// Hatching of the whole profile (no region chosen, Lot I, I2, R-1753): what the
+/// extrusion takes by default, the even-odd union of the closed contours. The boundary
+/// pieces shared by two regions are counted once (the contours of the sketch).
+fn whole_profile_hatch(regions: &[RegionInfo]) -> Vec<Vec<[f64; 2]>> {
+    if let [r] = regions {
+        return hatch(r, step_of(r.area));
     }
+    let key = |p: [f64; 2]| ((p[0] * 1e6).round() as i64, (p[1] * 1e6).round() as i64);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut segments = Vec::new();
+    let mut area = 0.0;
+    for r in regions {
+        area += r.area.abs();
+        for l in std::iter::once(&r.outline).chain(r.holes.iter()) {
+            for i in 0..l.len() {
+                let (a, b) = (l[i], l[(i + 1) % l.len()]);
+                let (ka, kb) = (key(a), key(b));
+                if seen.insert(if ka <= kb { (ka, kb) } else { (kb, ka) }) {
+                    segments.push((a, b));
+                }
+            }
+        }
+    }
+    hatch_segments(&segments, step_of(area))
+}
+
+/// Hatching bounded by `segments` (closed contours, sketch coordinates): the segments
+/// themselves and strokes at 45° inside them (even-odd rule), `step` apart.
+fn hatch_segments(segments: &[([f64; 2], [f64; 2])], step: f64) -> Vec<Vec<[f64; 2]>> {
+    let mut out: Vec<Vec<[f64; 2]>> = segments.iter().map(|(a, b)| vec![*a, *b]).collect();
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for p in &r.outline {
+    for (p, _) in segments {
         // Hachures à 45° : abscisse u = x − y.
         lo = lo.min(p[0] - p[1]);
         hi = hi.max(p[0] - p[1]);
@@ -154,15 +260,11 @@ fn hatch(r: &RegionInfo, step: f64) -> Vec<Vec<[f64; 2]>> {
     while u < hi && guard < 400 {
         // Droite x − y = u, paramétrée par t = x + y.
         let mut ts: Vec<f64> = Vec::new();
-        for l in &loops {
-            let n = l.len();
-            for i in 0..n {
-                let (a, b) = (l[i], l[(i + 1) % n]);
-                let (ua, ub) = (a[0] - a[1], b[0] - b[1]);
-                if (ua - u) * (ub - u) < 0.0 {
-                    let k = (u - ua) / (ub - ua);
-                    ts.push((a[0] + a[1]) + k * ((b[0] + b[1]) - (a[0] + a[1])));
-                }
+        for (a, b) in segments {
+            let (ua, ub) = (a[0] - a[1], b[0] - b[1]);
+            if (ua - u) * (ub - u) < 0.0 {
+                let k = (u - ua) / (ub - ua);
+                ts.push((a[0] + a[1]) + k * ((b[0] + b[1]) - (a[0] + a[1])));
             }
         }
         ts.sort_by(f64::total_cmp);
@@ -182,15 +284,115 @@ impl RegionPicker {
         let stamp = doc
             .outputs(sketch)
             .map(|o| std::ptr::from_ref(o) as usize)?;
-        if let Some((id, s, a)) = &self.cache
-            && *id == sketch
-            && *s == stamp
+        if let Some((_, _, a)) = self
+            .cache
+            .iter()
+            .find(|(id, s, _)| *id == sketch && *s == stamp)
         {
             return Some(a.clone());
         }
         let a = Arc::new(sketch_arrangement(doc, sketch)?);
-        self.cache = Some((sketch, stamp, a.clone()));
+        self.cache.retain(|(id, _, _)| *id != sketch);
+        // Quelques esquisses candidates à la fois (R-1752) : un petit cache suffit.
+        if self.cache.len() >= 16 {
+            self.cache.remove(0);
+        }
+        self.cache.push((sketch, stamp, a.clone()));
         Some(a)
+    }
+
+    /// Region of one of `sketches` under the screen point (`sx`, `sy`), the nearest along
+    /// the ray, not hidden behind the solid hit at `solid_t` (Lot I, I2, R-1752):
+    /// `(sketch, region, number of regions of the sketch)`.
+    pub fn profile_at(
+        &mut self,
+        doc: &Document,
+        sketches: &[ObjectId],
+        view: &ViewFrame,
+        sx: f64,
+        sy: f64,
+        solid_t: Option<f64>,
+    ) -> Option<(ObjectId, String, usize)> {
+        let ray = view.ray(sx, sy);
+        let mut best: Option<(f64, ObjectId, String, usize)> = None;
+        for &sk in sketches {
+            let Some(arr) = self.arrangement(doc, sk) else {
+                continue;
+            };
+            let (f, _) = crate::model::sketch_placement(doc, sk);
+            let o = Vec3::new(f.origin.x, f.origin.y, f.origin.z);
+            let n = Vec3::new(f.normal.x, f.normal.y, f.normal.z);
+            let Some(t) = ray.hit_plane(o, n) else {
+                continue;
+            };
+            // Esquisse posée sur la face touchée : même distance, aux arrondis près.
+            if solid_t.is_some_and(|st| t > st + 1e-3 + 1e-4 * st.abs()) {
+                continue;
+            }
+            if best.as_ref().is_some_and(|(bt, ..)| *bt <= t) {
+                continue;
+            }
+            let w = ray.origin + ray.dir * t;
+            let d = w - o;
+            let p = gustave_math::Point2::new(
+                d.dot(Vec3::new(f.x.x, f.x.y, f.x.z)),
+                d.dot(Vec3::new(f.y.x, f.y.y, f.y.z)),
+            );
+            if let Some(i) = arr.region_at(p) {
+                let regions = arr.regions();
+                best = Some((t, sk, regions[i].name.clone(), regions.len()));
+            }
+        }
+        best.map(|(_, sk, name, n)| (sk, name, n))
+    }
+
+    /// Hatching of the profile of the open dialog (Lot I, I2, R-1753): its chosen regions,
+    /// or the whole profile when none is chosen, in `chosen_color`; the hovered region in
+    /// `hover_color`. Drawn over the solids.
+    pub fn profile_lines(
+        &mut self,
+        doc: &Document,
+        profile: Option<ObjectId>,
+        params: &Json,
+        chosen_color: [u8; 4],
+        hover_color: [u8; 4],
+    ) -> Vec<SceneLine> {
+        let mut out = Vec::new();
+        let picked = chosen(params);
+        let hover = self.profile_hover.clone();
+        if let Some(sk) = profile
+            && let Some(arr) = self.arrangement(doc, sk)
+        {
+            let (f, _) = crate::model::sketch_placement(doc, sk);
+            let regions = arr.regions();
+            let strokes: Vec<Vec<[f64; 2]>> = if picked.is_empty() {
+                whole_profile_hatch(&regions)
+            } else {
+                regions
+                    .iter()
+                    .filter(|r| picked.contains(&r.name))
+                    .filter(|r| hover.as_ref() != Some(&(sk, r.name.clone())))
+                    .flat_map(|r| hatch(r, step_of(r.area)))
+                    .collect()
+            };
+            out.extend(strokes.into_iter().map(|s| SceneLine {
+                points: s.iter().map(|p| to3(&f, *p)).collect(),
+                color: chosen_color,
+                on_top: true,
+            }));
+        }
+        if let Some((sk, name)) = hover
+            && let Some(arr) = self.arrangement(doc, sk)
+            && let Some(r) = arr.regions().into_iter().find(|r| r.name == name)
+        {
+            let (f, _) = crate::model::sketch_placement(doc, sk);
+            out.extend(hatch(&r, step_of(r.area)).into_iter().map(|s| SceneLine {
+                points: s.iter().map(|p| to3(&f, *p)).collect(),
+                color: hover_color,
+                on_top: true,
+            }));
+        }
+        out
     }
 
     /// Region (or axis line `E<id>`) of the target under the screen point (`sx`, `sy`).
@@ -276,8 +478,7 @@ impl RegionPicker {
             } else {
                 continue;
             };
-            let size = r.area.abs().sqrt().max(1.0);
-            for stroke in hatch(r, (size / 12.0).clamp(0.5, 8.0)) {
+            for stroke in hatch(r, step_of(r.area)) {
                 out.push(SceneLine {
                     points: stroke.iter().map(|p| to3(&f, *p)).collect(),
                     color,
