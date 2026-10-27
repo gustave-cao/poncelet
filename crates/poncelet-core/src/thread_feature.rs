@@ -50,7 +50,7 @@ use crate::placement::{face_frame, resolve_faces, selections_at};
 use crate::thread_stud::Stud;
 use crate::threads::check::{FaceMeasure, accepted_diameters, candidates, check_thread};
 use crate::threads::geometry::{ProfileMode, extra_half_width, groove};
-use crate::threads::suggest::{FaceSizing, SizingAction, sizing_for};
+use crate::threads::suggest::{FaceSizing, SizingAction, sizing_for_repr};
 use crate::threads::{
     CustomInput, Family, Hand, Representation, Thread, ThreadIssue, ThreadKind, ThreadSpec,
     custom_spec, fmt_num, lookup, parse_designation,
@@ -131,14 +131,45 @@ pub fn suggest_for_face(
     crate::threads::suggest::suggest(d, g.internal, 2.0 * g.k.abs(), family, face_tolerance(d))
 }
 
+/// The refusal of a thread **being created** on a face that does not suit its size
+/// (lot J3, FIL4-5): the [`crate::codes::NEEDS_REPAIR`] fault of a thread
+/// (`select` = `thread`) becomes [`crate::codes::THREAD_SIZE_MISMATCH`] with `kind` =
+/// `face` (a new feature is not « to repair »: its dialog says what to change). Any
+/// other fault is returned as it is.
+pub fn creation_fault(f: Fault) -> Fault {
+    if !f.is(crate::codes::NEEDS_REPAIR) || f.param_str("select") != Some("thread") {
+        return f;
+    }
+    let p = |k: &str| f.params.get(k).cloned().unwrap_or(serde_json::Value::Null);
+    let taper = p("taper").as_bool().unwrap_or(false);
+    let mut out = Fault::new(crate::codes::THREAD_SIZE_MISMATCH, f.message.clone())
+        .with("kind", "face")
+        .with("designation", p("designation"))
+        .with("internal", p("internal"))
+        .with("issue", p("issue"))
+        .with("diameter_mm", p("face_diameter_mm"))
+        .with("expected_mm", p("expected_mm"))
+        .with("fix", if taper { "designation" } else { "sizing" });
+    if let Some(c) = f.params.get("candidates") {
+        out = out.with("candidates", c.clone());
+    }
+    out
+}
+
 /// Candidate designations of a thread whose size no longer fits its face (the
-/// [`crate::codes::NEEDS_REPAIR`] fault with `select` = `thread`), best first; empty for
-/// any other fault. The quick fix sets one of them as `designation`.
+/// [`crate::codes::NEEDS_REPAIR`] fault with `select` = `thread`, or the refusal of a
+/// thread being created, [`crate::codes::THREAD_SIZE_MISMATCH`] with `kind` = `face`),
+/// best first; empty for any other fault. The quick fix sets one of them as
+/// `designation`.
 ///
 /// Conception (français) : lu dans les paramètres du défaut, jamais dans son message
 /// (ADR-0021).
 pub fn designation_candidates(fault: &Fault) -> Vec<String> {
-    if !fault.is(crate::codes::NEEDS_REPAIR) || fault.param_str("select") != Some("thread") {
+    let repair =
+        fault.is(crate::codes::NEEDS_REPAIR) && fault.param_str("select") == Some("thread");
+    let creation =
+        fault.is(crate::codes::THREAD_SIZE_MISMATCH) && fault.param_str("kind") == Some("face");
+    if !repair && !creation {
         return Vec::new();
     }
     fault
@@ -384,6 +415,43 @@ fn compact_faces(mesh: &mut kernel_api::Mesh) {
         *f = remap[*f as usize];
     }
     mesh.faces = table;
+}
+
+/// Thread of a modelled tapped hole (`design.hole`, `hole_type = tapped`,
+/// `representation = modeled`, lot J3 of doc 19).
+#[derive(Debug, Clone)]
+pub(crate) struct HoleTap {
+    /// Table row (or custom thread).
+    pub(crate) spec: ThreadSpec,
+    /// Tolerance class (empty: the default class).
+    pub(crate) class: String,
+    /// Hand.
+    pub(crate) hand: Hand,
+    /// Number of starts.
+    pub(crate) starts: u32,
+    /// Profile variant (`basic`, `mean`, `print`).
+    pub(crate) mode: ProfileMode,
+    /// Radial clearance of the printing profile (mm).
+    pub(crate) clearance: f64,
+}
+
+/// One wall of a modelled tapped hole.
+#[derive(Debug, Clone)]
+pub(crate) struct TapWall {
+    /// Centre of the hole on the face.
+    pub(crate) start: Point3,
+    /// Into the hole.
+    pub(crate) dir: Vec3,
+    /// Drill radius.
+    pub(crate) radius: f64,
+    /// Length of the wall (mm).
+    pub(crate) wall: f64,
+    /// Threaded length (mm).
+    pub(crate) length: f64,
+    /// The hole opens at its far end (through hole).
+    pub(crate) through: bool,
+    /// Name of the wall face (`Hole1/rev[k:4]`).
+    pub(crate) face: TopoId,
 }
 
 /// Everything resolved from the properties of a thread feature.
@@ -657,6 +725,17 @@ fn adapt_to_cone(spec: &mut ThreadSpec, plan: &Plan, internal: bool, gauge_t: f6
     .with("expected_gauge_mm", r(expected_d))
 }
 
+/// Diameter a face is brought to for its thread (mm): tap drill of a hole, major
+/// diameter of a shaft (gauge diameters of a taper thread, minor side for a hole).
+fn expected_target(spec: &ThreadSpec, internal: bool) -> f64 {
+    match (spec.taper, internal) {
+        (Some(t), true) => t.gauge_major_mm - spec.major_to_minor(),
+        (Some(t), false) => t.gauge_major_mm,
+        (None, true) => spec.tap_drill_mm,
+        (None, false) => spec.major_mm,
+    }
+}
+
 /// Expected face radius of the thread at distance `t` from its start (mm): major
 /// diameter (external) or minor diameter (internal), following the taper.
 fn spec_radius(spec: &ThreadSpec, internal: bool, t: f64, gauge_t: f64) -> f64 {
@@ -685,7 +764,7 @@ impl Engine {
         let (mut spec, mut class, hand, starts) = thread_spec(ctx, o)?;
         // Tige filetée (lot I4, R-1853) : la face filetée est le cylindre de la tige,
         // connu analytiquement ; `face` est sa face d'appui plane.
-        let stud = Stud::of(self, ctx, o, &spec, target, depth)?;
+        let stud = Stud::of(self, ctx, o, &spec, base, target, depth)?;
         let (face_ids, g) = match &stud {
             Some(st) => (vec![Stud::face_id(&o.name)], st.geom()),
             None => {
@@ -1018,8 +1097,15 @@ impl Engine {
         // filetage (nominal d'un arbre, avant-trou d'un trou) avant le filetage.
         let sizing_wanted = bool_prop(o, "sizing")?;
         let face_before = (plan.r_start, plan.k_dir);
-        let sizing = if sizing_wanted && !make_cone && plan.stud.is_none() {
-            sizing_for(spec, internal, d_face, tol)
+        // Filet modélisé dans un trou au nominal : rempli puis percé au Ø de taraudage
+        // (lot J3, FIL4-2 ; le trou d'un profil d'impression accepté tel quel reste).
+        let modeled_repr = plan.representation == Representation::Modeled;
+        let sizing = if sizing_wanted
+            && !make_cone
+            && plan.stud.is_none()
+            && !print_hole_fits(spec, internal, plan.mode, plan.clearance, d_face, tol)
+        {
+            sizing_for_repr(spec, internal, d_face, tol, modeled_repr)
         } else {
             None
         };
@@ -1095,7 +1181,23 @@ impl Engine {
                 .with("select", "thread")
                 .with("designation", spec.row_name())
                 .with("face_diameter_mm", face_mm)
-                .with("candidates", c));
+                .with("candidates", c)
+                // Lot J3 (FIL4-5) : de quoi formuler le refus à la création (trou trop
+                // petit ou trop grand, diamètre visé, mise aux cotes possible ou non).
+                .with("internal", internal)
+                .with(
+                    "expected_mm",
+                    crate::threads::family::round_to(expected_target(spec, internal), 3),
+                )
+                .with(
+                    "issue",
+                    if d_face < expected_target(spec, internal) {
+                        "too_small"
+                    } else {
+                        "too_large"
+                    },
+                )
+                .with("taper", spec.taper.is_some()));
             }
         }
         // Trou trop large pour un filet modélisé (lot I4, R-1854) : refus codé, la mise aux
@@ -1223,6 +1325,29 @@ impl Engine {
         let mut issues = check_thread(&thread, Some(&measure));
         if let Some(w) = cone_kept {
             issues.push(w.with("designation", spec.row_name()));
+        }
+        // Tige en partie hors de sa face (lot J3, FIL4-1) : avertissement.
+        if let Some(st) = plan
+            .stud
+            .filter(|st| st.support == crate::thread_stud::StudSupport::Partial)
+        {
+            issues.push(
+                ThreadIssue {
+                    severity: crate::threads::check::Severity::Warning,
+                    code: "stud_overhang",
+                    params: Default::default(),
+                    message: format!(
+                        "the foot of the stud (Ø{} mm) overhangs its face: part of it is \
+                         not supported",
+                        fmt_num(crate::threads::family::round_to(2.0 * st.radius, 3))
+                    ),
+                }
+                .with("designation", spec.row_name())
+                .with(
+                    "diameter",
+                    crate::threads::family::round_to(2.0 * st.radius, 3),
+                ),
+            );
         }
         let mut extra: Vec<(String, Value)> = vec![
             (
@@ -1667,6 +1792,87 @@ impl Engine {
             .boolean(solid, &op.shape, BooleanKind::Difference, feature)
             .map_err(kernel_error)?;
         unwrap_names(&r.shape, feature)
+    }
+
+    /// Modelled threads of the walls of a tapped hole feature (lot J3 of doc 19, ENV4-1
+    /// and FIL4-4): each wall is threaded from the face into the hole, over `length`
+    /// (the whole wall at most), as a modelled thread on a hole face would be. Parallel
+    /// threads only (a taper tapping is cut by the thread tool on a cone).
+    pub(crate) fn tap_walls(
+        &self,
+        solid: &MeshSolid,
+        tap: &HoleTap,
+        walls: &[TapWall],
+        feature: &str,
+    ) -> Result<MeshSolid, Fault> {
+        let spec = &tap.spec;
+        if spec.taper.is_some() {
+            return Err(format!(
+                "a modelled tapped hole takes a parallel thread, not {} (thread the hole \
+                 with the thread tool and « create the cone »)",
+                spec.row_name()
+            )
+            .into());
+        }
+        let chord = self.kernel.approximation_tolerance();
+        let trunc = if spec.family.form() == crate::threads::Form::Whitworth55 {
+            crate::threads::geometry::crest_clearance(spec.pitch_mm, chord)
+        } else {
+            0.0
+        };
+        let mut cur = solid.clone();
+        for w in walls {
+            // Trou trop large pour le filet (diamètre saisi) : refus codé.
+            let outer = w.radius - 0.5 * spec.major_mm - 0.05 * spec.pitch_mm;
+            if outer >= -0.1 * spec.major_to_minor() {
+                let d = crate::threads::family::round_to(2.0 * w.radius, 3);
+                return Err(Fault::new(
+                    crate::codes::THREAD_SIZE_MISMATCH,
+                    format!(
+                        "the drill (Ø{}) is too wide for a modelled {}: leave the diameter \
+                         empty to drill at the tap drill (Ø{})",
+                        fmt_num(d),
+                        spec.row_name(),
+                        fmt_num(spec.tap_drill_mm)
+                    ),
+                )
+                .with("designation", spec.row_name())
+                .with("kind", "drill")
+                .with("issue", "too_large")
+                .with("diameter_mm", d)
+                .with("expected_mm", spec.tap_drill_mm)
+                .with("fix", "drill"));
+            }
+            let plan = Plan {
+                spec: spec.clone(),
+                class: tap.class.clone(),
+                hand: tap.hand,
+                starts: tap.starts,
+                internal: true,
+                start: w.start,
+                dir: w.dir,
+                r_start: w.radius,
+                k_dir: 0.0,
+                face_length: w.wall,
+                offset: 0.0,
+                length: w.length.min(w.wall),
+                runout: 0.0,
+                chamfer: 0.0,
+                representation: Representation::Modeled,
+                mode: tap.mode,
+                clearance: tap.clearance,
+                create_taper: false,
+                face_ids: vec![w.face.clone()],
+                far_free: w.through,
+                stud: None,
+            };
+            cur = self
+                .modeled_thread(
+                    &cur, &plan, spec, true, &tap.class, 0.0, None, trunc, feature,
+                )
+                .map_err(|e| format!("tapped hole `{feature}`: {e}"))?;
+        }
+        Ok(cur)
     }
 
     /// Helical sweep of the thread groove and boolean with the body.

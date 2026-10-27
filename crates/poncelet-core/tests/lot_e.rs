@@ -147,7 +147,9 @@ fn several_faces_are_threaded_in_one_undo_step() {
         "design.thread",
         json!({"faces": [a, b], "designation": "M10"}),
     );
-    assert!(e.is(codes::NEEDS_REPAIR), "{e}");
+    // Création : refus formulé pour le dialogue (lot J3, FIL4-5), pas « à réparer ».
+    assert!(e.is(codes::THREAD_SIZE_MISMATCH), "{e}");
+    assert_eq!(e.param_str("kind"), Some("face"));
 }
 
 #[test]

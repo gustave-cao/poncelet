@@ -5,13 +5,15 @@
 //! La pièce d'étalonnage le fait trouver par l'essai : une plaque « écrous » percée de
 //! taraudages modélisés au profil d'impression, chacun au jeu de sa colonne (0,10 /
 //! 0,15 / 0,20 / 0,25 / 0,30 mm par défaut), et une barrette de tiges filetées
-//! modélisées au profil de base (le jeu essayé est tout entier dans le trou), le jeu
-//! gravé en centièmes de millimètre sous chaque trou et chaque tige (chiffres à sept
-//! segments : des rectangles disjoints, sans police de caractères). On imprime, on
-//! visse chaque tige dans le trou de même numéro ; le plus petit jeu qui se visse à la
-//! main sans point dur est le jeu de l'imprimante : à saisir sur le taraudage quand la
-//! vis est au profil de base (ou du commerce), à partager entre les deux pièces quand
-//! les deux sont imprimées.
+//! modélisées **au même profil et au même jeu que l'écrou de leur colonne** (lot J3 du
+//! doc 19, FIL4-3 : la paire « 20 » est exactement ce que Poncelet fera d'une vis et
+//! d'un écrou imprimés au jeu 0,20 — flancs de chaque pièce décalés du jeu, crête de la
+//! tige abaissée et crête de l'écrou relevée de jeu / sin β, fonds au profil de base),
+//! le jeu gravé en centièmes de millimètre sous chaque trou et chaque tige (chiffres à
+//! sept segments : des rectangles disjoints, sans police de caractères). On imprime, on
+//! visse la tige N dans l'écrou N ; le plus petit jeu qui se visse à la main sans point
+//! dur est le jeu de l'imprimante, à saisir tel quel au profil « Impression 3D » des
+//! pièces imprimées.
 //!
 //! [`calibration_steps`] rend les étapes d'un `core.batch` (une étape d'annulation,
 //! tout ou rien, déterministe) : n'importe quel client (interface, ligne de commande,
@@ -233,7 +235,8 @@ pub fn calibration_steps(c: &Calibration) -> Result<Vec<Json>, String> {
             );
         }
     }
-    // Taraudages et tiges modélisés, profil « Impression 3D », un jeu par colonne.
+    // Taraudages et tiges modélisés, profil « Impression 3D », un jeu par colonne : la
+    // tige et l'écrou d'une colonne portent le même jeu (FIL4-3).
     for (i, cl) in c.clearances.iter().enumerate() {
         step(
             "design.thread",
@@ -247,7 +250,7 @@ pub fn calibration_steps(c: &Calibration) -> Result<Vec<Json>, String> {
             json!({"target": n.studs, "points": [[x_of(i), stud_y, stud_t]], "designation": row,
                    "kind": "external", "stud_length": mm(nut_t + 4.0),
                    "chamfer": mm((0.5 * pitch).min(0.2 * major)),
-                   "representation": "modeled", "profile": "basic",
+                   "representation": "modeled", "profile": "print", "clearance": mm(*cl),
                    "name": format!("{}{}", n.thread, 2 * i + 2)}),
         );
     }

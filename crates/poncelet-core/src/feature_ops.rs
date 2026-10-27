@@ -765,6 +765,17 @@ struct HoleParams {
     /// Custom thread: name shown next to its neutral designation.
     #[serde(default)]
     custom_name: Option<String>,
+    /// Tapped holes: `cosmetic` (default: the thread is recorded on the wall) or
+    /// `modeled` (the thread is cut in each wall; parallel threads).
+    #[serde(default)]
+    representation: Option<String>,
+    /// Modelled tapped holes: profile `basic` (default), `mean` or `print` (3D printing,
+    /// with `clearance`).
+    #[serde(default)]
+    profile: Option<String>,
+    /// Modelled tapped holes, profile `print`: radial clearance (default 0.1 mm).
+    #[serde(default)]
+    clearance: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1161,7 +1172,9 @@ pub(crate) fn register(r: &mut Registry) {
          the hole is drilled at the usual tap drill diameter (or reamed 1:16 for Rc / \
          NPT with `drill_practice` `taper_ream`) and carries a cosmetic thread \
          (designation, pitch, class, length, drilling practice…) recorded on its faces \
-         for drawings. Positions are in \
+         for drawings, or, with `representation` `modeled`, a thread cut in each wall \
+         (parallel threads; profile `print` with its `clearance` for 3D printing). \
+         Positions are in \
          the face's canonical frame (for a face parallel to XY: u = X, v = Y).",
         Risk::Write,
         vec![
@@ -1211,7 +1224,7 @@ pub(crate) fn register(r: &mut Registry) {
                     ));
                 }
             }
-            for (k, v) in [("hole_type", &p.hole_type), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice), ("standard", &p.standard), ("base", &p.base), ("custom_name", &p.custom_name)] {
+            for (k, v) in [("hole_type", &p.hole_type), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice), ("standard", &p.standard), ("base", &p.base), ("custom_name", &p.custom_name), ("representation", &p.representation), ("profile", &p.profile)] {
                 if let Some(v) = v.as_ref().filter(|v| !v.trim().is_empty()) {
                     o = o.with(k, Value::Text(v.trim().to_string()));
                 }
@@ -1263,6 +1276,7 @@ pub(crate) fn register(r: &mut Registry) {
                 ("cbore_depth", &p.cbore_depth, "mm"),
                 ("csink_diameter", &p.csink_diameter, "mm"),
                 ("csink_angle", &p.csink_angle, "deg"),
+                ("clearance", &p.clearance, "mm"),
             ] {
                 if let Some(v) = v {
                     o = o.with(k, expr_value(v, k, unit)?);

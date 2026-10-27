@@ -356,7 +356,9 @@ fn thread_one(
     if p.reverse {
         o = o.with("reverse", Value::Bool(true));
     }
-    let id = add_checked(s, o, format!("Thread {}", body_name(s, tip)))?;
+    // Création : une face hors cotes n'est pas « à réparer » (lot J3, FIL4-5).
+    let id = add_checked(s, o, format!("Thread {}", body_name(s, tip)))
+        .map_err(|e| OpError::failed(crate::thread_feature::creation_fault(e.fault())))?;
     Ok(body_op_created(s, id, "thread"))
 }
 
@@ -591,7 +593,8 @@ fn stud_feature(
     place: Vec<(&'static str, Value)>,
     name: Option<String>,
 ) -> Result<BodyOpCreated, OpError> {
-    let name = new_name(s, name, "Thread")?;
+    // Tiges suivantes : préfixe du nom donné (`Filetage2` après `Filetage1`, lot J3).
+    let name = new_name(s, name, &name_prefix(p.name.as_deref(), "Thread"))?;
     let mut o = Object::new(THREAD_KIND, name)
         .with("target", Value::Ref(tip))
         .with("face", selection_json(std::slice::from_ref(sel))?)
@@ -636,14 +639,14 @@ fn stud_on_face_centre(
 ) -> Result<BodyOpCreated, OpError> {
     let tip = target_tip(s, p.target.as_deref(), "thread")?;
     let (_, sel) = capture_face(s, None, Some(tip), face)?;
-    // Origine du repère de la face : son centre de gravité, recalculé à chaque
-    // reconstruction ; la position [0, 0] suit donc le centre.
+    // Centre de gravité de la surface de la face, recalculé à chaque reconstruction
+    // (lot J3, FIL4-1 : l'origine du repère de la face n'est pas son centre).
     stud_feature(
         s,
         p,
         tip,
         &sel,
-        vec![("positions", Value::Json(json!([[0.0, 0.0]])))],
+        vec![("at_centre", Value::Bool(true))],
         name,
     )
 }
@@ -721,6 +724,9 @@ fn at_points(
     if !male && let Some(d) = p.hole_diameter.as_ref().and_then(|v| length_mm(&s.doc, v)) {
         check_drill(&spec, p, d, modeled)?;
     }
+    // Taraudage modélisé : un seul perçage taraudé modélisé par groupe de points (lot J3,
+    // FIL4-4) ; un filetage conique garde le perçage simple puis un filetage par paroi.
+    let split = modeled && spec.taper.is_some();
     let mut out = Vec::new();
     if male {
         // Une tige par point (R-1853) : sur la face du point, à sa position (associative
@@ -768,9 +774,9 @@ fn at_points(
         let stored = sel.dir.map(|a| Vec3::new(a[0], a[1], a[2]));
         let frame = Frame::following(c, n, stored).ok_or_else(|| fail("face without normal"))?;
         let prefix = p.hole_prefix.as_deref().unwrap_or("Hole");
-        // Modélisé : le nom donné va au premier filetage, les perçages prennent leur
-        // préfixe.
-        let given = if gi == 0 && !modeled {
+        // Filetage conique modélisé : le nom donné va au premier filetage, les perçages
+        // prennent leur préfixe.
+        let given = if gi == 0 && !split {
             name.clone()
         } else {
             None
@@ -782,7 +788,7 @@ fn at_points(
             .with("face", selection_json(&[sel])?)
             .with(
                 "hole_type",
-                Value::Text(if modeled { "simple" } else { "tapped" }.into()),
+                Value::Text(if split { "simple" } else { "tapped" }.into()),
             );
         match sketch {
             Some((_, sk_id)) => {
@@ -811,7 +817,7 @@ fn at_points(
             .as_deref()
             .and_then(Family::parse)
             .is_some_and(|f| f == Family::Custom);
-        if modeled {
+        if split {
             // Trou simple au Ø de taraudage, filets modélisés ensuite sur sa paroi.
             let mm = |x: f64| json!(format!("{} mm", crate::threads::fmt_num(x)));
             o = o
@@ -911,6 +917,17 @@ fn at_points(
         );
         if let Some(v) = &p.hole_diameter {
             o = o.with("diameter", expr_value(v, "hole_diameter", "mm")?);
+        }
+        if modeled {
+            // Filets taillés par le perçage lui-même (lot J3, FIL4-4) : un objet, qui se
+            // rouvre avec ses points dans le dialogue Perçage.
+            o = o.with("representation", Value::Text("modeled".into()));
+            if let Some(v) = &p.profile {
+                o = o.with("profile", Value::Text(v.trim().to_string()));
+            }
+            if let Some(v) = &p.clearance {
+                o = o.with("clearance", expr_value(v, "clearance", "mm")?);
+            }
         }
         let id = add_checked(s, o, format!("Hole {}", body_name(s, tip)))?;
         out.push(body_op_created(s, id, "hole"));
