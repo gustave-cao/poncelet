@@ -46,6 +46,25 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot J, J3 (perçage et filetage, vague 4 : R-1961 à R-1968)
+
+- **Tige au centre de la face** : sur une face plane, la tige filetée se pose au centre
+  de la face (associatif), plus au coin de la pièce ; pied sur un trou ou hors de la face
+  refusé (`thread.stud_off_face`), pied en porte-à-faux averti. Mâle choisi d'office.
+- **M12 dans un trou de Ø 12** : en modélisé, « Mettre la face aux cotes » rebouche et
+  reperce le trou au diamètre de taraudage ; la liste des propositions le dit.
+- **Pièce d'étalonnage** : chaque tige porte le jeu de son écrou (profil Impression 3D),
+  comme les vraies pièces.
+- **Perçage taraudé modélisé** : le Perçage propose « Modélisé / Dessiné » comme le
+  Filetage, d'après la préférence ; un taraudage modélisé sur des points est un seul
+  perçage, qui se rouvre avec ses points.
+- **Messages** : refus de création rédigé pour le dialogue (plus « à réparer avec
+  Réparer… »), débouchant sans « À travers tout », note « cône conservé » neutre,
+  chanfrein dit « cône trop ouvert ».
+- **Divers** : tailles courantes en tête de liste, esquisse de points sélectionnée
+  reprise, libellés des propriétés de tige, Préférences › Filetages avant « Développeur »
+  et défilantes.
+
 ### Lot I, I3 (lissage strié, R-1801)
 
 - **Lissage propre** (R-1801) : un lissage d'un profil à coins vifs vers un profil arrondi
