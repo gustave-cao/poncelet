@@ -46,6 +46,16 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot I, I3 (lissage strié, R-1801)
+
+- **Lissage propre** (R-1801) : un lissage d'un profil à coins vifs vers un profil arrondi
+  ne montre plus de stries. La forme elle-même était fausse. Les coins et les raccords des
+  sections sont maintenant gardés exactement (ils étaient rognés jusqu'à 0,9 mm). Les
+  sections se correspondent segment à segment quand elles ont le même nombre de segments.
+  Des anneaux intermédiaires suivent la torsion de la surface réglée : chaque facette se
+  plie de 3° au plus, contre 40 à 60° avant. Un pli qui s'efface (du coin vif vers
+  l'arrondi) est ombré sans cassure.
+
 ### Revue doc 19, lot H3 (modélisation de pièce, R-1601 à R-1613)
 
 - **Échap dans un champ** (R-1601) : quitte le champ au lieu de fermer le dialogue ; un
