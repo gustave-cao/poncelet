@@ -15,10 +15,11 @@ path = "src/main.rs"
 [dependencies]
 poncelet-core = { workspace = true }
 gustave-cli = { workspace = true }
+# Rapport JSON de `analyse` (lot K5, ADR-0030).
+serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-serde_json = { workspace = true }
 gustave-api = { workspace = true }
 gustave-document = { workspace = true }
 # Bancs d'essai du recalcul (MIT OR Apache-2.0).
