@@ -20,6 +20,8 @@
 //! choix cliqué écrit le nouveau modèle (`hole_type`, `entry`).
 
 use super::*;
+use gustave_widgets::Icon;
+use gustave_widgets::icon_choice::{IconOption, icon_choice};
 use poncelet_core::hole_model::{Entry, Extent, HoleModel, Nature, Tip};
 use poncelet_core::hole_std::{Fit, ScrewHoles, screw_holes};
 
@@ -199,6 +201,55 @@ fn choice_row<T: Copy + PartialEq>(
     picked
 }
 
+/// A row of icon tiles (lot K4 widget): the section of the hole shows the choice at a
+/// glance, the tooltip says it in words.
+fn icon_row<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &'static str,
+    options: &[(T, Msg, Msg)],
+    icon: fn(T) -> Icon,
+    current: T,
+) -> Option<T> {
+    let tiles: Vec<IconOption<'_, T>> = options
+        .iter()
+        .map(|(v, text, tip)| IconOption::new(*v, icon(*v), text.text()).tip(tip.text()))
+        .collect();
+    icon_choice(ui, id, Some(current), &tiles).filter(|v| *v != current)
+}
+
+fn entry_icon(e: Entry) -> Icon {
+    match e {
+        Entry::Simple => Icon::HoleEntrySimple,
+        Entry::Counterbore => Icon::HoleCounterbore,
+        Entry::Countersink => Icon::HoleCountersink,
+        Entry::CounterboreCountersink => Icon::HoleCounterboreCountersink,
+        Entry::Chamfer => Icon::HoleEntryChamfer,
+    }
+}
+
+fn nature_icon(n: Nature) -> Icon {
+    match n {
+        Nature::Simple => Icon::HoleSimple,
+        Nature::Clearance => Icon::HoleClearance,
+        Nature::Tapped => Icon::HoleTapped,
+    }
+}
+
+fn extent_icon(x: Extent) -> Icon {
+    match x {
+        Extent::ThroughAll => Icon::HoleThrough,
+        Extent::Blind => Icon::HoleBlindDrill,
+        Extent::UpToFace => Icon::HoleToFace,
+    }
+}
+
+fn tip_icon(t: Tip) -> Icon {
+    match t {
+        Tip::Point => Icon::HoleBlindDrill,
+        Tip::Flat => Icon::HoleBlindFlat,
+    }
+}
+
 /// Writes the entry and the nature (new model) after a choice of the dialog.
 fn write_model(params: &mut Json, m: HoleModel) {
     set(params, "hole_type", json!(m.nature.as_str()));
@@ -237,7 +288,7 @@ pub(crate) fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         ),
         (Entry::Chamfer, Msg::EntryChamfer, Msg::TipEntryChamfer),
     ];
-    if let Some(e) = choice_row(ui, None, &entries, m.entry) {
+    if let Some(e) = icon_row(ui, "hole_entry", &entries, entry_icon, m.entry) {
         for k in ENTRY_KEYS {
             if !entry_keys(e).contains(k) {
                 remove(params, k);
@@ -259,7 +310,7 @@ pub(crate) fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         ),
         (Nature::Tapped, Msg::NatureTapped, Msg::TipNatureTapped),
     ];
-    if let Some(n) = choice_row(ui, None, &natures, m.nature) {
+    if let Some(n) = icon_row(ui, "hole_nature", &natures, nature_icon, m.nature) {
         switch_nature(params, m.nature, n);
         m.nature = n;
         write_model(params, m);
@@ -558,7 +609,7 @@ fn bottom_fields(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>, _m: HoleMo
         ),
     ];
     let extent = shown_extent(params);
-    if let Some(x) = choice_row(ui, None, &extents, extent) {
+    if let Some(x) = icon_row(ui, "hole_extent", &extents, extent_icon, extent) {
         set(params, "extent", json!(x.as_str()));
         if x == Extent::UpToFace {
             *cx.active = Some("up_to_face".into());
@@ -595,7 +646,7 @@ fn bottom_fields(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>, _m: HoleMo
             (Tip::Flat, Msg::BottomFlat, Msg::BottomFlat),
         ];
         let tip = shown_tip(doc, params);
-        if let Some(t) = choice_row(ui, None, &tips, tip) {
+        if let Some(t) = icon_row(ui, "hole_tip", &tips, tip_icon, tip) {
             set(params, "bottom", json!(t.as_str()));
             // Ancien fond plat écrit par l'angle (180°) : l'angle n'a plus de sens.
             remove(params, "drill_point");
