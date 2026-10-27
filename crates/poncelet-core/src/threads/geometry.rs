@@ -251,7 +251,9 @@ pub fn groove(
                     pts.push((w(inner), inner, FlankPlus));
                 } else {
                     let dr_lim = -(w_lim - w0) / tb;
-                    if dr_lim > crest - 0.005 * p {
+                    // Face au-dessus du mineur de base (trou d'un taraudage au profil
+                    // d'impression, lot I4) : le sommet de l'écrou est à la face.
+                    if dr_lim > crest.max(outer + 0.05 * p) - 0.005 * p {
                         return Err(too_wide(2.0 * w(crest)));
                     }
                     pts.push((-w_lim, inner, Crest));
@@ -274,7 +276,10 @@ pub fn groove(
                     pts.push((-w(top), top, FlankMinus));
                 } else {
                     let dr_lim = (w_lim - wr) / tb - depth;
-                    if dr_lim < 0.005 * p {
+                    // Les flancs se rejoignent au-dessus de la face (`outer` = face +
+                    // 0,05·P) : une face sous le nominal (tige au profil d'impression,
+                    // lot I4) garde un sommet de filet.
+                    if dr_lim < (outer - 0.05 * p).min(0.0) + 0.005 * p {
                         return Err(too_wide(2.0 * w(0.0)));
                     }
                     pts.push((w_lim, dr_lim, Crest));
