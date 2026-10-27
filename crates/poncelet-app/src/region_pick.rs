@@ -202,7 +202,8 @@ fn to3(f: &Frame, p: [f64; 2]) -> Vec3 {
 
 /// Spacing of the hatching of a region of area `area` (sketch units).
 fn step_of(area: f64) -> f64 {
-    (area.abs().sqrt().max(1.0) / 12.0).clamp(0.5, 8.0)
+    // Rayures lisibles comme telles (une demi-douzaine sur la largeur), pas un aplat.
+    (area.abs().sqrt().max(1.0) / 6.0).clamp(0.5, 8.0)
 }
 
 /// Hatching of a region (sketch coordinates): its outline, its holes and parallel
