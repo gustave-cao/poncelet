@@ -221,16 +221,16 @@ impl BlackBox {
             self.revision = host.revision();
             let doc = host.doc();
             let depth = doc.undo_depth();
-            if depth > self.undo_depth {
-                if let Some(call) = doc.undo_records().last().and_then(|r| r.call.as_ref()) {
-                    let mut e = TraceEvent::now("op").with_op(&call.op, Some(call.params.clone()));
-                    if !call.created.is_empty() {
-                        e.detail = Some(json!({"created": call.created}));
-                    }
-                    self.push(e);
-                    if self.pending_ok.as_deref() == Some(call.op.as_str()) {
-                        self.pending_ok = None;
-                    }
+            if depth > self.undo_depth
+                && let Some(call) = doc.undo_records().last().and_then(|r| r.call.as_ref())
+            {
+                let mut e = TraceEvent::now("op").with_op(&call.op, Some(call.params.clone()));
+                if !call.created.is_empty() {
+                    e.detail = Some(json!({"created": call.created}));
+                }
+                self.push(e);
+                if self.pending_ok.as_deref() == Some(call.op.as_str()) {
+                    self.pending_ok = None;
                 }
             }
             self.undo_depth = depth;

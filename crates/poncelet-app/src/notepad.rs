@@ -449,13 +449,12 @@ impl Notepad {
                         }
                         self.focus = true;
                     }
-                    if self.category == Category::Problem {
-                        if controls::checkbox(ui, &mut self.attach, Msg::NotepadAttach.text())
+                    if self.category == Category::Problem
+                        && controls::checkbox(ui, &mut self.attach, Msg::NotepadAttach.text())
                             .on_hover_text(Msg::NotepadAttachHint.text())
                             .changed()
-                        {
-                            self.focus = true;
-                        }
+                    {
+                        self.focus = true;
                     }
                 });
                 controls::separator(ui);
