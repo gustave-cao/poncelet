@@ -53,6 +53,32 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot K, K5 (bloc-notes rapide et instantanés d'état, R-2201 à R-2209, ADR-0030)
+
+- **Bloc-notes** (R-2201, R-2202) : F9 ou ☰ › « Bloc-notes » ouvre un panneau flottant
+  pour noter une idée ou un problème sans quitter ce qu'on fait (Ctrl+Entrée pour
+  ajouter). Chaque note garde sa date et le contexte (mode, outil, dialogue, document,
+  version) ; la liste se modifie et se vide note par note ; « Exporter en .txt » écrit un
+  texte lisible, trié par date et groupé par catégorie. Les notes restent d'une session à
+  l'autre (dossier de configuration, jamais dans le document). Échap ferme le panneau.
+- **Capturer l'état** (R-2203) : Maj+F9 ou ☰ › « Capturer l'état » enregistre un
+  instantané (document, historique d'annulation, opération échouée et ses valeurs,
+  dernières opérations, version) pour analyser un défaut plus tard. Une note
+  « Problème » peut joindre l'état d'un clic.
+- **Boîte noire et capture automatique** (R-2204, R-2205) : Poncelet garde la trace
+  récente de la session (opérations, erreurs, temps de reconstruction), aussi dans un
+  petit fichier borné ; à chaque échec d'opération, un instantané est gardé (les 10
+  derniers ; préférence « Diagnostic »).
+- **Analyse** (R-2206) : `poncelet-cli analyse INSTANTANÉ` rejoue l'état et vérifie
+  qu'il se reconstruit à l'identique, que les solides sont fermés et de volume positif,
+  sans face dégénérée, que les esquisses sont résolues et que l'erreur se reproduit ;
+  rapport en français (ou `--json`), code de sortie 1 en cas d'anomalie.
+- **Confidentialité** (R-2207) : un instantané ne contient ni dossier personnel (écrit
+  `~`), ni nom d'utilisateur, ni adresse électronique ; il reste sur l'ordinateur, rien
+  n'est envoyé.
+- gustave-shell (R-2208) : une application peut ajouter ses entrées au menu ☰, avec un
+  raccourci global, et suivre chaque opération exécutée.
+
 ### Lot J, J1 (saisie au clavier et esquisse, R-1901 à R-1912)
 
 - **Tab remplace au lieu d'ajouter** (R-1901) : partout (dialogues de la pièce et saisie

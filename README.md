@@ -410,6 +410,26 @@ poncelet-cli --json run design.assembly.status -d assemblage.gustaveproj
 poncelet-cli --json run design.interference -d assemblage.gustaveproj
 ```
 
+## Bloc-notes et instantanés d'état (ADR-0030)
+
+Dans Poncelet, **F9** ouvre le bloc-notes (idées et problèmes notés à la volée, export
+`.txt`) et **Maj+F9** capture l'état : un instantané JSON autoportant (document, historique
+d'annulation, opération échouée et ses paramètres, trace récente, version, commit) écrit
+dans `~/.config/gustave/poncelet/instantanes/` (Linux). À chaque échec d'opération, un
+instantané automatique est gardé dans `instantanes/auto/` (les 10 derniers ; préférence
+« Diagnostic »). Ni dossier personnel, ni nom d'utilisateur, ni adresse ; rien n'est
+envoyé.
+
+```sh
+poncelet-cli analyse ~/.config/gustave/poncelet/instantanes/instantane-20261027-140312.json
+poncelet-cli analyse instantane.json --json                       # constats à codes analyse.*
+poncelet-cli analyse instantane.json --document rejeu.gustaveproj # document à rouvrir
+```
+
+L'analyse rejoue l'instantané (historique, deux reconstructions, empreinte de la capture,
+solides, esquisses, erreurs, opération échouée) ; code de sortie 0 sans anomalie, 1 avec,
+2 si le fichier est illisible.
+
 ## Installer / construire
 
 **Binaires** (version alpha, non signés) : page
