@@ -46,6 +46,16 @@ pub fn primary_field(op: &str, params: &Json) -> Option<&'static str> {
             _ => "diameter",
         },
         "design.pattern" => "count",
+        // Filetage (lot I4) : longueur de la tige d'un mâle posé sur des points, longueur
+        // taraudée d'un femelle posé sur des points, longueur filetée d'une face.
+        "design.thread" if super::lot_e::points_only(params) => {
+            if super::lot_i4::is_male(params) {
+                "stud_length"
+            } else {
+                "length"
+            }
+        }
+        "design.thread" if text("extent") == "length" => "length",
         "design.point" if params.get("vertex").is_none() => "x",
         _ => return None,
     })
@@ -109,6 +119,19 @@ mod tests {
         assert_eq!(p("design.point", json!({})), Some("x"));
         assert_eq!(p("design.mirror", json!({})), None);
         assert_eq!(p("design.thread", json!({})), None);
+        let pt = json!({"sketch": "S", "sketch_point": 1});
+        assert_eq!(
+            p("design.thread", json!({"points": [pt.clone()]})),
+            Some("length")
+        );
+        assert_eq!(
+            p("design.thread", json!({"points": [pt], "kind": "external"})),
+            Some("stud_length")
+        );
+        assert_eq!(
+            p("design.thread", json!({"face": "B/f", "extent": "length"})),
+            Some("length")
+        );
     }
 
     #[test]
