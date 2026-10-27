@@ -1088,11 +1088,37 @@ impl Engine {
         let fail = |e: String| format!("{what} of body `{}` failed: {e}", target.body);
         let solid = match plan {
             Plan::Shell(ids, t) => {
-                let r = self
-                    .kernel
-                    .shell(&base.solid, &ids, t, &o.name)
-                    .map_err(|e| crate::feature::feature_kernel_fault(e, what, &target.body))?;
-                r.shape
+                // Revue doc 19, lot J2 (PIE4-2) : une coque plus épaisse que la pièce peut
+                // « réussir » sans rien enlever (l'intérieur décalé passe entièrement
+                // au-delà de la face ouverte) ; elle ne doit jamais être annoncée comme
+                // appliquée. Un échec qui disparaît avec une paroi plus fine est expliqué
+                // par l'épaisseur, avec le maximum estimé.
+                let before = base.solid.mesh().volume();
+                match self.kernel.shell(&base.solid, &ids, t, &o.name) {
+                    Ok(r) if !crate::feature::same_volume(before, r.shape.mesh().volume()) => {
+                        r.shape
+                    }
+                    res => {
+                        let max = self.max_shell_thickness(&base.solid, &ids, t, &o.name);
+                        return Err(match (res, max) {
+                            (_, Some(max)) => shell_too_thick(&o.name, &target.body, t, max),
+                            (Err(e), None) => {
+                                crate::feature::feature_kernel_fault(e, what, &target.body)
+                            }
+                            (Ok(_), None) => Fault::new(
+                                crate::codes::SHELL_TOO_THICK,
+                                format!(
+                                    "the shell of body `{}` removes no material: the wall \
+                                     thickness {t} mm is too large for this part",
+                                    target.body
+                                ),
+                            )
+                            .with("feature", o.name.as_str())
+                            .with("body", target.body.as_str())
+                            .with("thickness_mm", t),
+                        });
+                    }
+                }
             }
             Plan::Hole => {
                 let (tool, spec, frame, positions) = hole.ok_or("hole tool missing")?;
@@ -1235,6 +1261,69 @@ fn tap_walls_of(
             }
         })
         .collect()
+}
+
+/// The error of a shell whose wall is thicker than the part allows (PIE4-2).
+fn shell_too_thick(feature: &str, body: &str, thickness: f64, max: f64) -> Fault {
+    Fault::new(
+        crate::codes::SHELL_TOO_THICK,
+        format!(
+            "the shell thickness {thickness} mm is too large for body `{body}`: at most \
+             about {max} mm"
+        ),
+    )
+    .with("feature", feature)
+    .with("body", body)
+    .with("thickness_mm", thickness)
+    .with("max_mm", max)
+}
+
+impl Engine {
+    /// Largest wall thickness (rounded down to 0.1 mm, or 0.01 mm under 1 mm) for which
+    /// the shell of `solid` succeeds and removes material, when a much thinner wall does;
+    /// `None` when even a thin wall fails (the cause is not the thickness) or the body is
+    /// too heavy to search.
+    ///
+    /// Conception (français) : recherche par dichotomie sur le noyau lui-même, ce qui
+    /// tient compte de toutes ses règles (parois qui se croisent, intérieur qui sort de la
+    /// pièce) sans en dupliquer aucune. Elle ne tourne qu'en cas d'échec et reste bornée
+    /// (14 essais, corps de moins de 20 000 triangles) ; déterministe.
+    fn max_shell_thickness(
+        &self,
+        solid: &MeshSolid,
+        open: &[TopoId],
+        thickness: f64,
+        feature: &str,
+    ) -> Option<f64> {
+        const MAX_TRIANGLES: usize = 20_000;
+        if solid.mesh().triangles.len() > MAX_TRIANGLES || thickness.is_nan() || thickness <= 0.0 {
+            return None;
+        }
+        let before = solid.mesh().volume();
+        let works = |t: f64| {
+            self.kernel
+                .shell(solid, open, t, feature)
+                .is_ok_and(|r| !crate::feature::same_volume(before, r.shape.mesh().volume()))
+        };
+        let mut lo = (thickness * 1e-3).max(1e-3);
+        if lo >= thickness || !works(lo) {
+            return None;
+        }
+        let mut hi = thickness;
+        for _ in 0..14 {
+            let mid = 0.5 * (lo + hi);
+            if works(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        // Arrondi par défaut au dixième (au centième sous 1 mm) : `n / 10` plutôt que
+        // `n * 0.1`, pour garder la valeur décimale la plus proche (11.9, pas 11.900…02).
+        let per_mm = if lo < 1.0 { 100.0 } else { 10.0 };
+        let max = (lo * per_mm).floor() / per_mm;
+        Some(if max > 0.0 { max } else { lo })
+    }
 }
 
 /// Evaluator of shell, hole, pattern and mirror features.

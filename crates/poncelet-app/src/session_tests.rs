@@ -2352,3 +2352,7 @@ mod lot_j1;
 // Lot J3 du doc 19 (vague 4 : perçage et filetage ; fichier propre au lot).
 #[path = "session_tests_lotJ3.rs"]
 mod lot_j3;
+// Lot J2 du doc 19 (vague 4 : coque sans effet, sélection reprise à l'ouverture, message
+// d'un formulaire incomplet ; fichier propre au lot).
+#[path = "session_tests_lotJ2.rs"]
+mod lot_j2;

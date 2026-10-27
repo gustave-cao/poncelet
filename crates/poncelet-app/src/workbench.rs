@@ -693,6 +693,38 @@ impl PonceletWorkbench {
         &self.picks
     }
 
+    /// Names retained by the open dialog (`None` without a dialog): the picks it did not
+    /// take are not highlighted while it is open (lot J2 du doc 19, PIE4-3). Its first
+    /// frame, before its parameters are known, retains nothing.
+    fn retained_by_dialog(&self, dialog_open: bool) -> Option<HashSet<String>> {
+        if !dialog_open {
+            return None;
+        }
+        let mut out = HashSet::new();
+        if let Some((_, params)) = &self.dialog_draft {
+            dialog_texts(params, &mut out);
+        }
+        Some(out)
+    }
+
+    /// Picks highlighted as selected in the view now: all of them, or, while a dialog is
+    /// open, those its parameters retain (lot J2 du doc 19, PIE4-3).
+    pub fn shown_picks(&self, dialog_open: bool) -> Vec<&Picked> {
+        let retained = self.retained_by_dialog(dialog_open);
+        self.picks
+            .iter()
+            .filter(|p| {
+                retained.as_ref().is_none_or(|r| {
+                    r.contains(if p.kind == PickedKind::Body {
+                        &p.body
+                    } else {
+                        &p.name
+                    })
+                })
+            })
+            .collect()
+    }
+
     /// The construction tree widget.
     pub fn tree(&self) -> &FeatureTree {
         &self.tree
@@ -903,13 +935,18 @@ impl PonceletWorkbench {
     /// profile region now (the active field waits for no face or plane).
     fn profile_pick(&self, cx: &ViewportContext<'_>) -> Option<(Option<ObjectId>, bool)> {
         let d = cx.dialog?;
-        if !crate::region_pick::REGION_OPS.contains(&d.op) {
-            return None;
-        }
         let field = match &self.active_field {
             Some((op, f)) if *op == d.op => f.as_deref(),
             _ => None,
         };
+        // Lot J2 du doc 19 (PIE4-6) : un clic sur une esquisse ajoute une section au
+        // lissage (comme le choix d'un profil, R-1752).
+        if d.op == crate::region_pick::LOFT_OP {
+            return Some((None, matches!(field, None | Some("sections"))));
+        }
+        if !crate::region_pick::REGION_OPS.contains(&d.op) {
+            return None;
+        }
         let profile = self
             .dialog_draft
             .as_ref()
@@ -968,6 +1005,15 @@ impl PonceletWorkbench {
             Some((o, p)) if *o == op => p.clone(),
             _ => json!({}),
         };
+        if op == crate::region_pick::LOFT_OP {
+            crate::region_pick::toggle_section(&mut params, &name);
+            self.dialog_draft = Some((op, params.clone()));
+            cx.requests.push(ShellRequest::UpdateDialog {
+                params,
+                preview: true,
+            });
+            return;
+        }
         if !crate::region_pick::apply_profile_click(
             cx.host.doc(),
             &mut params,
@@ -2060,11 +2106,10 @@ impl PonceletWorkbench {
             .object
             .as_ref()
             .and_then(|s| s.parse::<ObjectId>().ok());
+        // Lot J2 du doc 19 (PIE4-3) : une fonction ouverte montre sa propre sélection.
+        let shown = self.shown_picks(cx.dialog.is_some());
         for d in &datums {
-            let picked = self
-                .picks
-                .iter()
-                .any(|p| p.kind.is_datum() && p.name == d.name);
+            let picked = shown.iter().any(|p| p.kind.is_datum() && p.name == d.name);
             let color = if picked || selected_obj == Some(d.id) {
                 rgba(vp.selection)
             } else if self.hovered_datum == Some(d.id) {
@@ -2090,7 +2135,11 @@ impl PonceletWorkbench {
                 .filter(|_| self.regions.profile_hover.is_none()),
             ..Highlight::default()
         };
-        for p in &self.picks {
+        // Fonction ouverte (PIE4-3) : seuls les éléments repris par son dialogue restent
+        // en évidence, rayés s'ils sont modifiés, unis s'ils servent de référence ; une
+        // face préselectionnée dont le dialogue a tiré son profil (esquisse posée dessus)
+        // n'est plus peinte par-dessus les hachures du profil.
+        for p in self.shown_picks(cx.dialog.is_some()) {
             let Some(item) = scene.item_index(&p.body) else {
                 continue;
             };
@@ -2265,11 +2314,30 @@ impl PonceletWorkbench {
                 .as_ref()
                 .map(|(_, p)| p.clone())
                 .unwrap_or_default();
+            // Sections d'un lissage (PIE4-6) : chacune quadrillée comme un profil choisi.
+            if cx
+                .dialog
+                .is_some_and(|d| d.op == crate::region_pick::LOFT_OP)
+            {
+                for name in crate::region_pick::sections(&params) {
+                    let Some(id) = cx.host.doc().by_name(&name).map(|o| o.id) else {
+                        continue;
+                    };
+                    scene.lines.extend(self.regions.section_lines(
+                        cx.host.doc(),
+                        id,
+                        rgba(cx.theme.palette.success),
+                    ));
+                }
+            }
+            // Lot J2 du doc 19 (PIE4-3) : profil choisi quadrillé dans la couleur de
+            // réussite (verte), jamais orange : il se distingue d'une face sélectionnée
+            // (aplat orange) et d'une face modifiée (rayures orange).
             scene.lines.extend(self.regions.profile_lines(
                 cx.host.doc(),
                 *profile,
                 &params,
-                rgba(vp.selection),
+                rgba(cx.theme.palette.success),
                 rgba(vp.hover),
             ));
         } else {
@@ -2678,14 +2746,16 @@ impl PonceletWorkbench {
                 crate::model::AssemblySeverity::Free => p.warning.to_egui(),
                 crate::model::AssemblySeverity::Done => p.text_muted.to_egui(),
             };
+            // À droite du trièdre (lot J2 du doc 19, ENV4-14) : le X restait caché.
+            let left = assembly_banner_left(rect);
             let galley = painter.layout(
                 a.summary(),
                 FontId::proportional(typography::SMALL),
                 color,
-                (rect.width() - 24.0).max(100.0),
+                (rect.right() - left - 12.0).max(100.0),
             );
             let bottom = assembly_banner_bottom(rect, task.as_ref().map(|t| t.2));
-            let at = pos2(rect.left() + 12.0, bottom - galley.size().y);
+            let at = pos2(left, bottom - galley.size().y);
             let bg = Rect::from_min_size(at, galley.size()).expand(5.0);
             painter.rect_filled(bg, 4.0, p.bg_elevated.to_egui().gamma_multiply(0.92));
             painter.galley(at, galley, color);
@@ -3181,6 +3251,19 @@ fn failing_edge_of<'a>(d: gustave_shell::DialogState<'a>) -> Option<&'a str> {
         return None;
     }
     d.preview_fault?.params.get("edge").and_then(Json::as_str)
+}
+
+/// Every text of the parameters of a dialog (names of faces, edges, bodies, planes…),
+/// at any depth.
+fn dialog_texts(params: &Json, out: &mut HashSet<String>) {
+    match params {
+        Json::String(s) => {
+            out.insert(s.clone());
+        }
+        Json::Array(items) => items.iter().for_each(|v| dialog_texts(v, out)),
+        Json::Object(m) => m.values().for_each(|v| dialog_texts(v, out)),
+        _ => {}
+    }
 }
 
 fn dialog_element_names(params: &Json) -> Vec<&str> {
@@ -4356,6 +4439,11 @@ impl Workbench for PonceletWorkbench {
         Some(crate::result_text::result_text)
     }
 
+    fn missing_check(&self) -> Option<gustave_shell::MissingCheck> {
+        // Lot J2 du doc 19 (ENV4-3) : formulaire incomplet dit sans rouge.
+        Some(crate::dialogs::lot_j2::missing)
+    }
+
     fn result_toasts(
         &self,
         result: &gustave_api::ExecResult,
@@ -5184,6 +5272,13 @@ impl Workbench for PonceletWorkbench {
 
 /// Feature selected in the tree as the seed of a pattern or a mirror (R-319): the
 /// dialog repeats it, not the whole body.
+/// Left edge of the assembly status banner in the 3D view `rect`: right of the axis
+/// triad drawn in the bottom-left corner (lot J2 du doc 19, ENV4-14 : the banner hid the
+/// X of the triad).
+pub fn assembly_banner_left(rect: Rect) -> f32 {
+    rect.left() + gustave_viewport::widget::TRIAD_CLEARANCE
+}
+
 /// Bottom of the assembly status banner in the 3D view `rect`: above the box of the
 /// current task when there is one (revue doc 19, R-1151), else near the bottom edge.
 pub fn assembly_banner_bottom(rect: Rect, task_box: Option<Rect>) -> f32 {
