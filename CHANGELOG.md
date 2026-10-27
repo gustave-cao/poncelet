@@ -46,6 +46,26 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot I, I2 (saisie directe, esquisse posée sur une face, surface modifiée hachurée, R-1751 à R-1753)
+
+- **Taper la cote sans cliquer** (R-1751) : pendant qu'une fonction est ouverte, un chiffre
+  (ou `-`, `.`, `,`, `=`) tapé hors de tout champ va dans son champ principal (distance de
+  l'extrusion et de l'enlèvement, angle de la révolution, rayon du congé, distance du
+  chanfrein, épaisseur de la coque, diamètre ou profondeur du perçage, nombre de la
+  répétition, distance ou angle du plan, X du point), mis en évidence par un contour ;
+  l'aperçu suit, les clics dans la vue continuent de choisir, Entrée valide. Tab donne le
+  focus au champ principal puis passe au champ de valeur suivant. Une lettre seule ne
+  démarre pas la saisie (`=` puis le nom pour un paramètre) ; les touches de vue 1, 3, 7,
+  0, 5 cèdent la place aux chiffres tant que la fonction est ouverte.
+- **Esquisse posée sur une face** (R-1752) : dans l'extrusion, l'enlèvement, la révolution
+  et le balayage, la région d'une esquisse passe avant la face qu'elle recouvre : le survol
+  la hachure, un clic en fait le profil (ou ajoute / retire la région). La face se choisit
+  toujours en activant son champ (« Jusqu'à », plan d'esquisse).
+- **Ce qui sera modifié est hachuré** (R-1753) : le profil choisi (régions, ou tout le
+  profil) et les faces que la fonction modifie (coque, congé, chanfrein, perçage,
+  filetage) sont rayés de la couleur de sélection, aussi pendant l'aperçu ; une face de
+  référence reste une sélection unie.
+
 ### Revue doc 19, lot H3 (modélisation de pièce, R-1601 à R-1613)
 
 - **Échap dans un champ** (R-1601) : quitte le champ au lieu de fermer le dialogue ; un
