@@ -2334,3 +2334,7 @@ mod lot_h2;
 // Revue doc 19, lot H3 (avant la 0.1 alpha : modélisation de pièce ; fichier propre au lot).
 #[path = "session_tests_lotH3.rs"]
 mod lot_h3;
+// Lot I, I2 (avant publication : valeur tapée sans cliquer, esquisse posée sur une face,
+// surface modifiée hachurée ; fichier propre au lot).
+#[path = "session_tests_lotI2.rs"]
+mod lot_i2;

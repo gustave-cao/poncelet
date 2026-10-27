@@ -56,6 +56,9 @@ use std::sync::OnceLock;
 mod lot_e;
 #[path = "dialogs_lot_h2.rs"]
 pub(crate) mod lot_h2;
+// Lot I, I2 : champ principal de chaque fonction (fichier propre au lot).
+#[path = "dialogs_lot_i2.rs"]
+pub(crate) mod lot_i2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -451,6 +454,10 @@ fn expr(ui: &mut Ui, doc: &Document, op: &str, key: &str, label: Msg, params: &m
         .strict(true)
         .keep_invalid(true)
         .create_parameter(label.text())
+        // Lot I, I2 : la valeur tapée hors champ arrive au champ principal ; Tab passe
+        // d'un champ de valeur au suivant.
+        .primary(lot_i2::primary_field(op, params) == Some(key))
+        .tab_cycle(true)
         .show(ui);
     // Valeur démesurée : signalée sans être refusée (R-314).
     if expected == Some(gustave_units::Dimension::LENGTH)
