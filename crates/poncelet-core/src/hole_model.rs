@@ -63,7 +63,7 @@ impl Entry {
         let t = text
             .trim()
             .to_ascii_lowercase()
-            .split(|c: char| c == ' ' || c == '-' || c == '+' || c == '_')
+            .split([' ', '-', '+', '_'])
             .filter(|w| !w.is_empty())
             .collect::<Vec<_>>()
             .join("_");
