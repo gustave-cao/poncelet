@@ -905,7 +905,6 @@ fn a_custom_thread_takes_threads_per_inch_and_one_name() {
     );
     settle(&mut app);
     scroll_form(&mut app, 500.0);
-    scroll_form(&mut app, 500.0);
     let texts = painted(&mut app);
     assert!(
         texts.iter().any(|t| t.0 == Msg::ThreadSave.text()),
@@ -1000,7 +999,8 @@ fn the_preview_of_a_sized_thread_shows_its_rings() {
     open(&mut app, "design.thread");
     // Arbre Ø 12 fileté M10 : la face est mise aux cotes (enlèvement).
     app.shell.update_dialog(
-        &json!({"face": side, "target": "Shaft", "designation": "M10x1.5", "sizing": true}),
+        &json!({"face": side, "target": "Shaft", "designation": "M10x1.5", "sizing": true,
+                "representation": "cosmetic"}),
         true,
     );
     settle(&mut app);

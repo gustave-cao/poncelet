@@ -320,7 +320,7 @@ fn a_thread_at_points_drills_and_taps_in_one_undo_step() {
     let p = draft(&app);
     assert!(p.get("designation").is_none_or(|v| v.is_null()), "{p}");
     app.shell
-        .update_dialog(&json!({"designation": "M6x1"}), true);
+        .update_dialog(&json!({"designation": "M6x1", "representation": "cosmetic"}), true);
     settle(&mut app);
     let d = app.shell.dialog().expect("dialog");
     assert!(d.blocked().is_none(), "{:?}", d.blocked());

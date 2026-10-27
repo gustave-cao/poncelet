@@ -56,6 +56,9 @@ use std::sync::OnceLock;
 mod lot_e;
 #[path = "dialogs_lot_h2.rs"]
 pub(crate) mod lot_h2;
+// Lot I4 du doc 19 : dialogue Filetage en sections, mâle ou femelle (fichier propre au lot).
+#[path = "dialogs_lot_i4.rs"]
+pub(crate) mod lot_i4;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -1001,7 +1004,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
             changed |= seeds_form(ui, "design.mirror", params, cx);
         }
         "design.delete" => changed |= delete_form(ui, params, cx),
-        "design.thread" => changed |= thread_form(ui, params, cx),
+        "design.thread" => changed |= lot_i4::thread_form(ui, params, cx),
         "design.check" => changed |= check_form(ui, params, cx),
         "design.thread.check" => changed |= pair_form(ui, params, cx),
         "design.mate" => changed |= mate_form(ui, params, cx),
@@ -2899,200 +2902,6 @@ fn sizing_option(
             &format!("{sign}{}", gustave_widgets::numfmt::fixed(cm3, 2)),
         ]),
         color,
-    );
-    changed
-}
-
-fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
-    let doc = cx.doc;
-    let op = "design.thread";
-    lot_h2::reset_on_open(ui, cx.editing);
-    let mut changed = lot_e::selection(ui, params, cx);
-    // Un filetage personnalisé n'a pas de classe de tolérance normalisée : une classe
-    // restée de la taille précédente (écrite par sa liste) serait refusée par le cœur.
-    if params.get("standard").and_then(Json::as_str) == Some("custom")
-        && params.get("tolerance_class").is_some_and(|c| !c.is_null())
-    {
-        remove(params, "tolerance_class");
-        changed = true;
-    }
-    let face = match &cx.thread_face {
-        Some(Ok(f)) => {
-            let mut what = if f.internal {
-                Msg::ThreadInternal.text().to_string()
-            } else {
-                Msg::ThreadExternal.text().to_string()
-            };
-            if f.tapered() {
-                what = format!(
-                    "{what}, {}",
-                    Msg::ThreadTapered.fmt(&[&gustave_widgets::numfmt::fixed(1.0 / f.taper, 1)])
-                );
-            }
-            controls::muted(
-                ui,
-                Msg::ThreadFaceMeasure.fmt(&[&shown_mm(f.diameter_mm), &what]),
-            );
-            Some(*f)
-        }
-        Some(Err(e)) => {
-            // Raison en clair, face nommée (revue doc 19, lot H2, R-1554).
-            let name =
-                single_listed_name(params, "face").unwrap_or_else(|| text_of(params, "face"));
-            controls::colored(
-                ui,
-                lot_h2::face_refused_line(&name, e),
-                gustave_widgets::style::theme(ui.ctx()).palette.warning,
-            );
-            None
-        }
-        None => None,
-    };
-    // Points seuls : un taraudage (R-1202).
-    let kind = face
-        .map(|f| f.internal)
-        .or_else(|| lot_e::points_only(params).then_some(true));
-    changed |= lot_e::mode_switch(ui, params, kind, face.as_ref());
-    // Tailles normalisées proposées : sans objet en personnalisé (R-1560).
-    if !is_custom_thread(params) {
-        changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
-    }
-    changed |= family_and_size_with(
-        ui,
-        params,
-        "thread",
-        "designation",
-        kind,
-        face.as_ref(),
-        true,
-    );
-    let internal = kind.unwrap_or(false);
-    let spec = dialog_spec(doc, params, internal);
-    changed |= thread_dimensions(ui, doc, params, spec.as_ref(), internal);
-    changed |= lot_e::custom_extras(ui, doc, params);
-    let spec = dialog_spec(doc, params, internal);
-    changed |= sizing_option(ui, params, spec.as_ref(), face.as_ref());
-    changed |= lot_e::per_face_sizes(ui, params, cx, face.as_ref());
-    changed |= lot_e::points_section(ui, doc, params, spec.as_ref());
-    lot_h2::through_note(ui, cx.through_holes);
-    let family = family_of_designation(&text_of(params, "designation"));
-    if let Some(f) = family {
-        let classes: Vec<&str> = f
-            .classes(internal)
-            .iter()
-            .copied()
-            .filter(|c| !c.is_empty())
-            .collect();
-        if !classes.is_empty() {
-            let opts: Vec<(&str, &str)> = classes.iter().map(|c| (*c, *c)).collect();
-            changed |= combo(
-                ui,
-                "thread-class",
-                Msg::FieldClass,
-                params,
-                "tolerance_class",
-                &opts,
-                f.default_class(internal),
-            );
-        }
-    }
-    let hands = [
-        ("right", Msg::HandRight.text()),
-        ("left", Msg::HandLeft.text()),
-    ];
-    changed |= combo(
-        ui,
-        "thread-hand",
-        Msg::FieldHand,
-        params,
-        "hand",
-        &hands,
-        "right",
-    );
-    // Nombre d'entrées : entier, rangé sous « Options » (revue doc 19, R-407).
-    let tapered = family.is_some_and(Family::tapered);
-    let mut extents = vec![
-        ("full", Msg::ThreadExtentFull.text()),
-        ("length", Msg::ThreadExtentLength.text()),
-        ("up_to", Msg::ThreadExtentUpTo.text()),
-    ];
-    if tapered {
-        extents.push(("taper_useful", Msg::ThreadExtentTaperUseful.text()));
-    }
-    changed |= combo(
-        ui,
-        "thread-extent",
-        Msg::FieldExtent,
-        params,
-        "extent",
-        &extents,
-        "full",
-    );
-    match params
-        .get("extent")
-        .and_then(Json::as_str)
-        .unwrap_or("full")
-    {
-        "length" => changed |= expr(ui, doc, op, "length", Msg::FieldLength, params),
-        "up_to" => {
-            changed |= element_picker(
-                ui,
-                cx,
-                Msg::FieldUpTo,
-                params,
-                "up_to_face",
-                PickedKind::Face,
-            )
-        }
-        _ => {}
-    }
-    changed |= expr(ui, doc, op, "start_offset", Msg::FieldStartOffset, params);
-    changed |= expr(ui, doc, op, "runout", Msg::FieldRunout, params);
-    let reprs = [
-        ("cosmetic", Msg::ReprCosmetic.text()),
-        ("modeled", Msg::ReprModeled.text()),
-    ];
-    changed |= combo(
-        ui,
-        "thread-repr",
-        Msg::FieldRepresentation,
-        params,
-        "representation",
-        &reprs,
-        "cosmetic",
-    );
-    if text_of(params, "representation") == "modeled" {
-        changed |= expr(ui, doc, op, "chamfer", Msg::FieldChamfer, params);
-        let profiles = [
-            ("basic", Msg::ProfileBasic.text()),
-            ("mean", Msg::ProfileMean.text()),
-            ("print", Msg::ProfilePrint.text()),
-        ];
-        changed |= combo(
-            ui,
-            "thread-profile",
-            Msg::FieldThreadProfile,
-            params,
-            "profile",
-            &profiles,
-            "basic",
-        );
-        if text_of(params, "profile") == "print" {
-            changed |= expr(ui, doc, op, "clearance", Msg::FieldClearance, params);
-        }
-    }
-    if spec.as_ref().is_some_and(|s| s.taper.is_some()) && !face.is_some_and(|f| f.tapered()) {
-        changed |= checkbox(ui, Msg::FieldCreateTaper, params, "create_taper", false);
-    }
-    changed |= checkbox(ui, Msg::FieldReverse, params, "reverse", false);
-    changed |= lot_e::pairing_section(
-        ui,
-        doc,
-        params,
-        cx.editing,
-        kind,
-        spec.as_ref(),
-        face.as_ref(),
     );
     changed
 }

@@ -3859,6 +3859,18 @@ impl Workbench for PonceletWorkbench {
                 NEW_SKETCH => self.new_sketch(cx),
                 NEW_PART => self.new_document(cx, false),
                 NEW_ASSEMBLY => self.new_document(cx, true),
+                // Pièce d'étalonnage des filetages (lot I4 du doc 19, R-1857) : construite
+                // dans le nouveau document, une étape d'annulation.
+                crate::dialogs::lot_i4::NEW_THREAD_CALIBRATION => {
+                    self.new_document(cx, false);
+                    let size = crate::dialogs::lot_i4::take_calibration_size();
+                    if let Some(params) = crate::dialogs::lot_i4::calibration_batch(&size) {
+                        cx.requests.push(ShellRequest::Execute {
+                            op: "core.batch".into(),
+                            params,
+                        });
+                    }
+                }
                 OPEN_PART => {
                     if let Some(id) = cx
                         .selection
@@ -4130,6 +4142,7 @@ impl Workbench for PonceletWorkbench {
             Projection::Perspective => "perspective",
         };
         workspace.insert(PROJECTION_KEY.into(), projection.into());
+        crate::dialogs::lot_i4::save_preference(workspace);
     }
 
     fn load_workspace(&mut self, workspace: &std::collections::BTreeMap<String, String>) {
@@ -4138,6 +4151,11 @@ impl Workbench for PonceletWorkbench {
             Some("perspective") => self.view.camera.projection = Projection::Perspective,
             _ => {}
         }
+        crate::dialogs::lot_i4::load_preference(workspace);
+    }
+
+    fn preferences_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        crate::dialogs::lot_i4::preferences_ui(ui)
     }
 
     fn result_presenter(&self) -> Option<gustave_shell::ResultPresenter> {
