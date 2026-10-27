@@ -46,6 +46,25 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot J, J2 (modélisation de pièce, rendu de la sélection, messages, R-1931 à R-1940)
+
+- **Coque impossible refusée** (R-1931, PIE4-2) : une coque qui ne laisserait aucune paroi
+  n'est plus annoncée « appliquée » ; le dialogue dit « Épaisseur (21 mm) trop grande pour
+  cette pièce… Maximum ≈ 11,9 mm » (nouveau code `shell.too_thick`).
+- **Ce que la fonction reprend, selon son rôle** (R-1932, PIE4-3) : dialogue ouvert, seule la
+  sélection reprise reste en évidence, rayée si elle est modifiée, unie si c'est une
+  référence ; le profil choisi est quadrillé en vert, bien distinct d'une face.
+- **Formulaire incomplet sans rouge** (R-1933, ENV4-3, ENV3-9, PIE3-6) : Congé, Chanfrein,
+  Perçage, Filetage et Répétition disent en gris ce qui manque (« Choisir les arêtes à
+  arrondir… ») ; le rouge reste pour les vrais échecs.
+- **Rendu** : une face rayée garde ses rayures au survol (R-1934, PIE4-4) ; un plan de
+  construction ne strie plus la face qui lui est confondue (R-1935, PIE4-8).
+- **Lissage** : un clic sur une esquisse l'ajoute aux sections (R-1936, PIE4-6).
+- **Panneau de droite** : il garde sa largeur, Perçage et Filetage ne recouvrent plus la vue
+  ni ne repoussent Annuler / Valider hors de l'écran (R-1937, PIE4-9, ENV4-10).
+- **Assemblage** : le bandeau d'état ne cache plus le X du trièdre (R-1938, ENV4-14).
+- **Export STL, OBJ, 3MF** : l'aperçu ne reste plus « en calcul » sans fin (R-1939, ENV4-11).
+
 ### Lot I, I3 (lissage strié, R-1801)
 
 - **Lissage propre** (R-1801) : un lissage d'un profil à coins vifs vers un profil arrondi
