@@ -2356,3 +2356,7 @@ mod lot_j3;
 // d'un formulaire incomplet ; fichier propre au lot).
 #[path = "session_tests_lotJ2.rs"]
 mod lot_j2;
+
+// Lot K5 du doc 19 : bloc-notes rapide et capture de l'état (ADR-0030).
+#[path = "session_tests_lotK5.rs"]
+mod lot_k5;

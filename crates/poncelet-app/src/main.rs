@@ -19,15 +19,18 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod args;
+mod blackbox;
 mod constraint_list;
 mod datums;
 mod default_names;
 mod demo;
+mod diagnostics;
 mod dialogs;
 mod edit;
 mod export_dialog;
 mod measure_tool;
 mod model;
+mod notepad;
 mod params_panel;
 mod present;
 mod properties;
@@ -610,7 +613,14 @@ fn main() -> ExitCode {
                 &cc.egui_ctx,
                 config(renderer_name),
                 // « Ouvrir la pièce » (R-701) : nouvelle fenêtre, sauf en scénario.
-                workbench::PonceletWorkbench::default().spawning_windows(interactive),
+                workbench::PonceletWorkbench::default()
+                    .spawning_windows(interactive)
+                    // Bloc-notes et boîte noire de l'utilisateur (lot K5), hors scénarios.
+                    .with_diagnostics(if interactive {
+                        diagnostics::Diagnostics::from_config()
+                    } else {
+                        diagnostics::Diagnostics::default()
+                    }),
                 host,
                 options,
             );

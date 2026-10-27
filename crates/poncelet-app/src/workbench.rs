@@ -414,6 +414,8 @@ pub struct PonceletWorkbench {
     regions: crate::region_pick::RegionPicker,
     /// Selection rectangles take only the visible elements (R-904).
     visible_only: bool,
+    /// Bloc-notes (F9), capture de l'état (Maj+F9) et boîte noire (lot K5, ADR-0030).
+    diagnostics: crate::diagnostics::Diagnostics,
 }
 
 /// An action of the context menu of the 3D view (R-210).
@@ -3102,6 +3104,25 @@ impl PonceletWorkbench {
         self.spawn_windows = on;
         self
     }
+
+    /// Notepad and black box of the session (lot K5): the user's own, read from the
+    /// configuration folder, in an interactive session.
+    pub fn with_diagnostics(mut self, d: crate::diagnostics::Diagnostics) -> PonceletWorkbench {
+        self.diagnostics = d;
+        self
+    }
+
+    #[cfg(test)]
+    /// Notepad and black box (tests).
+    pub fn diagnostics(&self) -> &crate::diagnostics::Diagnostics {
+        &self.diagnostics
+    }
+
+    #[cfg(test)]
+    /// Notepad and black box, mutable (tests).
+    pub fn diagnostics_mut(&mut self) -> &mut crate::diagnostics::Diagnostics {
+        &mut self.diagnostics
+    }
 }
 
 /// Properties of an assembly object: « fixed » box and remaining degrees of freedom of
@@ -4102,6 +4123,9 @@ impl Workbench for PonceletWorkbench {
             self.run_script(cx, cmds);
         }
         cx.requests.append(&mut self.pending);
+        // Lot K5 : bloc-notes, capture de l'état, boîte noire (avant les vues : Échap).
+        let mode = self.toolbar_context();
+        self.diagnostics.frame(&ui.ctx().clone(), cx, mode);
         // Dialogue fermé : son champ actif, son brouillon et la mesure de la face filetée
         // ne valent plus (R-307) ; la prochaine ouverture repart de son préremplissage.
         if cx.dialog.is_none() {
@@ -4328,11 +4352,25 @@ impl Workbench for PonceletWorkbench {
 
     // Lot J, J1 (R-1912) : M fait défiler les modes de tracé de l'outil d'esquisse.
     fn extra_shortcuts(&self) -> Vec<(String, String, String)> {
-        vec![(
+        let mut lines = vec![(
             Msg::ModeSketch.text().to_string(),
             Msg::SkModeShortcut.text().to_string(),
             "M".to_string(),
-        )]
+        )];
+        lines.extend(crate::diagnostics::Diagnostics::shortcut_lines());
+        lines
+    }
+
+    fn menu_entries(&self) -> Vec<gustave_shell::MenuEntry> {
+        crate::diagnostics::Diagnostics::menu_entries()
+    }
+
+    fn executed(
+        &mut self,
+        op: &str,
+        result: &Result<gustave_api::ExecResult, gustave_api::OpError>,
+    ) {
+        self.diagnostics.executed(op, result);
     }
 
     fn context_label(&self, context: &str) -> Option<String> {
@@ -4419,6 +4457,7 @@ impl Workbench for PonceletWorkbench {
         // Dernier mode de construction de chaque outil d'esquisse (lot I1, R-1701).
         self.sketch.save_modes(workspace);
         crate::dialogs::lot_i4::save_preference(workspace);
+        self.diagnostics.save_workspace(workspace);
     }
 
     fn load_workspace(&mut self, workspace: &std::collections::BTreeMap<String, String>) {
@@ -4429,10 +4468,13 @@ impl Workbench for PonceletWorkbench {
         }
         self.sketch.load_modes(workspace);
         crate::dialogs::lot_i4::load_preference(workspace);
+        self.diagnostics.load_workspace(workspace);
     }
 
     fn preferences_ui(&mut self, ui: &mut egui::Ui) -> bool {
-        crate::dialogs::lot_i4::preferences_ui(ui)
+        let threads = crate::dialogs::lot_i4::preferences_ui(ui);
+        let diagnostics = self.diagnostics.preferences_ui(ui);
+        threads || diagnostics
     }
 
     fn result_presenter(&self) -> Option<gustave_shell::ResultPresenter> {
