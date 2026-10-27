@@ -53,6 +53,30 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot K, K1 (opération « Fusion automatique » : fusion au contact, R-2001 à R-2004)
+
+- **Les fonctions additives fusionnent avec ce qu'elles touchent** (R-2001, ADR-0026) :
+  l'opération par défaut des extrusions, révolutions, balayages et lissages est
+  « Fusion automatique ». Une extrusion posée sur la face d'un bloc, ou dessinée sur un plan
+  d'origine à cheval sur le bloc ou collée à sa face, s'unit au bloc au lieu de créer un
+  corps séparé ; un volume qui ne touche rien crée un nouveau corps. Les choix
+  « Nouveau corps », « Ajouter », « Enlever » et « Intersection » restent et sont
+  respectés. Création et décision : une seule étape d'annulation.
+- **Plusieurs corps touchés : un seul corps** (R-2002) : un pont entre deux blocs les
+  fusionne tous ; le plus ancien garde son nom. Supprimer un des corps fusionnés garde la
+  jointure.
+- **Décision stable** (R-2003) : prise à la création et à la modification de la fonction,
+  jamais à la reconstruction ; changer une cote amont ne fait pas basculer un corps. Les
+  documents enregistrés gardent leur comportement (une opération absente reste « Nouveau
+  corps », y compris quand on modifie la fonction).
+- **Ce qui a été fait est dit** (R-2004) : « Extrusion2 : fusionné avec Plaque » ou
+  « … : nouveau corps, il ne touche aucun corps existant » après validation ; le panneau
+  des propriétés montre « Fusionné avec … (fusion automatique) ». En « Fusion automatique », le dialogue
+  ne demande pas de corps cible et rappelle la règle.
+- API : `operation` accepte `auto` (défaut des opérations de création) ; le résultat porte
+  `auto: {result: "merged" | "new", bodies}` ; `design.set_operation` avec `auto` décide
+  de nouveau ; propriété `merge` (corps fusionnés), sorties `auto` et `merged_bodies`.
+
 ### Lot J, J1 (saisie au clavier et esquisse, R-1901 à R-1912)
 
 - **Tab remplace au lieu d'ajouter** (R-1901) : partout (dialogues de la pièce et saisie
