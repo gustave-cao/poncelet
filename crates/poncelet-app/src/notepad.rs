@@ -416,6 +416,8 @@ impl Notepad {
                     for c in [Category::Idea, Category::Problem] {
                         if controls::choice(ui, self.category == c, c.label()).clicked() {
                             self.category = c;
+                            // On continue d'écrire après avoir choisi la catégorie.
+                            self.focus = true;
                         }
                     }
                 });
@@ -448,13 +450,23 @@ impl Notepad {
                         self.focus = true;
                     }
                     if self.category == Category::Problem {
-                        controls::checkbox(ui, &mut self.attach, Msg::NotepadAttach.text())
-                            .on_hover_text(Msg::NotepadAttachHint.text());
+                        if controls::checkbox(ui, &mut self.attach, Msg::NotepadAttach.text())
+                            .on_hover_text(Msg::NotepadAttachHint.text())
+                            .changed()
+                        {
+                            self.focus = true;
+                        }
                     }
                 });
                 controls::separator(ui);
                 ui.horizontal(|ui| {
-                    controls::muted(ui, Msg::NotepadCount.fmt(&[&self.book.notes().len()]));
+                    let n = self.book.notes().len();
+                    let count = if n == 1 {
+                        Msg::NotepadCountOne.text().to_string()
+                    } else {
+                        Msg::NotepadCount.fmt(&[&n])
+                    };
+                    controls::muted(ui, count);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if Button::new(Msg::NotepadExport.text())
                             .ghost()
@@ -553,7 +565,10 @@ impl Notepad {
                                             controls::muted(ui, line);
                                         }
                                         if let Some(p) = &n.snapshot {
-                                            controls::muted(ui, Msg::NotepadSnapshot.fmt(&[p]));
+                                            // Nom du fichier, chemin complet au survol.
+                                            let name = p.rsplit(['/', '\\']).next().unwrap_or(p);
+                                            controls::muted(ui, Msg::NotepadSnapshot.fmt(&[&name]))
+                                                .on_hover_text(p);
                                         }
                                     }
                                 }
