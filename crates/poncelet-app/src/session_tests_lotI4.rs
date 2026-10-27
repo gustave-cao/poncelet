@@ -198,23 +198,23 @@ fn a_modelled_tapping_is_made_from_points_in_one_step() {
     assert!(app.shell.dialog().is_none(), "{:?}", toast_texts(&app));
     let doc = app.shell.host().doc();
     assert_eq!(doc.undo_labels().len(), undo + 1, "{:?}", doc.undo_labels());
-    let hole = doc.by_name("Perçage1").expect("hole");
+    // Lot J3 (FIL4-4) : un seul perçage taraudé modélisé, plus de filetage à part.
+    let holes: Vec<_> = doc.objects().filter(|o| o.kind == "design.hole").collect();
+    assert_eq!(holes.len(), 1);
+    let hole = holes[0];
     assert_eq!(
         hole.props.get("hole_type"),
-        Some(&Value::Text("simple".into()))
+        Some(&Value::Text("tapped".into()))
     );
-    let thread = doc
-        .objects()
-        .find(|o| o.kind == poncelet_core::THREAD_KIND)
-        .expect("thread");
     assert_eq!(
-        thread.props.get("representation"),
+        hole.props.get("representation"),
         Some(&Value::Text("modeled".into()))
     );
+    assert!(doc.objects().all(|o| o.kind != poncelet_core::THREAD_KIND));
     assert!(
-        matches!(doc.state(thread.id), ObjectState::Ok),
+        matches!(doc.state(hole.id), ObjectState::Ok),
         "{:?}",
-        doc.state(thread.id)
+        doc.state(hole.id)
     );
 }
 
@@ -309,9 +309,11 @@ fn the_calibration_part_opens_as_a_new_document() {
             toast_texts(&app)
         );
     }
+    // Lot J3 (FIL4-3, FIL4-4) : l'écrou est un perçage taraudé modélisé, la vis un
+    // filetage.
     let threads: Vec<_> = doc
         .objects()
-        .filter(|o| o.kind == poncelet_core::THREAD_KIND)
+        .filter(|o| o.kind == poncelet_core::THREAD_KIND || o.kind == "design.hole")
         .collect();
     assert_eq!(threads.len(), 2);
     for t in &threads {

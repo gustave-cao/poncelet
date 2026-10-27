@@ -103,11 +103,20 @@ fn french_issue(code: &str, p: &Params) -> String {
                 s(p, "row")
             ),
             _ => format!(
-                "{d} : la ligne {} de la table est recoupée entre sources publiques, pas \
-                 encore relue sur la norme.",
+                "{d} : cotes de la ligne {} issues de sources publiques concordantes (texte \
+                 de la norme non consulté).",
                 s(p, "row")
             ),
         },
+        // Lot J3 du doc 19 (FIL4-1) : pied de la tige en porte-à-faux.
+        "stud_overhang" => format!(
+            "{d} : le pied de la tige (Ø {} mm) dépasse de sa face ; une partie n'est pas \
+             portée par la matière.",
+            p.get("diameter")
+                .and_then(Value::as_f64)
+                .map(|v| gustave_widgets::numfmt::number_in(Lang::Fr, v, 3))
+                .unwrap_or_default()
+        ),
         // Lot I4 du doc 19 (R-1855) : cône modélisé conservé.
         "cone_kept" => {
             let ratio = |k: &str| {

@@ -370,7 +370,12 @@ fn stud_dimensions(
             .map(|v| v.0)
             .or(stud)
             .unwrap_or(0.0);
-        controls::muted(ui, Msg::ThreadStudSummary.fmt(&[&mm(s.major_mm), &mm(l)]));
+        let summary = if has_points(params) {
+            Msg::ThreadStudSummary
+        } else {
+            Msg::ThreadStudSummaryFace
+        };
+        controls::muted(ui, summary.fmt(&[&mm(s.major_mm), &mm(l)]));
     }
     changed
 }
@@ -460,6 +465,18 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
         remove(params, "tolerance_class");
         changed = true;
     }
+    // Représentation écrite dès l'ouverture (lot J3, FIL4-2) : les propositions et la
+    // mise aux cotes en dépendent.
+    if params.get("representation").is_none_or(Json::is_null) {
+        let edit = cx.editing.is_some() || lot_j3::edited_name(doc, params, op).is_some();
+        let default = if !edit && modeled_by_default() {
+            "modeled"
+        } else {
+            "cosmetic"
+        };
+        set(params, "representation", json!(default));
+        changed = true;
+    }
     // ---------------------------------------------------------------- Où
     group_title(ui, Msg::GroupThreadWhere.text());
     changed |= lot_e::selection(ui, params, cx);
@@ -500,7 +517,13 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     };
     // Type : demandé quand la géométrie ne le dit pas (points seuls, face plane).
     let choose = planar || (face.is_none() && lot_e::points_only(params));
-    if face.is_some() && params.get("kind").is_some_and(|k| !k.is_null()) {
+    changed |= lot_j3::male_on_new_planar_face(ui, params, cx.editing, planar);
+    // `kind` contraire à la face seulement (lot J3, FIL4-4 : un `kind` égal à celui de
+    // la face reste, sans modification fantôme à l'édition).
+    if let Some(f) = face
+        && let Some(k) = params.get("kind").and_then(Json::as_str)
+        && (k == "internal") != f.internal
+    {
         remove(params, "kind");
         changed = true;
     }
@@ -629,10 +652,13 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     }
     if male && (planar || has_points(params)) {
         changed |= stud_dimensions(ui, doc, params, spec.as_ref());
+        if !has_points(params) {
+            lot_j3::stud_support_note(ui, doc, params, spec.as_ref());
+        }
     } else if has_points(params) {
         changed |= tap_dimensions(ui, doc, params, spec.as_ref());
     }
-    lot_h2::through_note(ui, cx.through_holes);
+    lot_j3::thread_through_note(ui, cx.through_holes);
     // ---------------------------------------------------------------- Représentation
     group_title(ui, Msg::GroupThreadRepresentation.text());
     let default = if cx.editing.is_some() {
@@ -707,7 +733,7 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
         );
         if text_of(params, "profile") == "print" {
             changed |= expr(ui, doc, op, "clearance", Msg::FieldClearance, params);
-            controls::muted(ui, Msg::PrintClearanceHelp.text());
+            // Bouton d'étalonnage juste sous le jeu, l'aide ensuite (lot J3, ENV4-4).
             if Button::new(Msg::PrintCalibrate.text())
                 .ghost()
                 .height(22.0)
@@ -723,6 +749,7 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
                 cx.requests
                     .push(ShellRequest::NewDocument(Some(NEW_THREAD_CALIBRATION)));
             }
+            controls::muted(ui, Msg::PrintClearanceHelp.text());
         }
     }
     if spec.as_ref().is_some_and(|s| s.taper.is_some()) && !face.is_some_and(|f| f.tapered()) {

@@ -62,6 +62,9 @@ pub(crate) mod lot_i2;
 // Lot I4 du doc 19 : dialogue Filetage en sections, mâle ou femelle (fichier propre au lot).
 #[path = "dialogs_lot_i4.rs"]
 pub(crate) mod lot_i4;
+// Lot J3 du doc 19 : perçage et filetage, corrections de la vague 4 (fichier propre au lot).
+#[path = "dialogs_lot_j3.rs"]
+mod lot_j3;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -2007,6 +2010,7 @@ fn hole_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     if kind == "tapped" {
         changed |= expr(ui, doc, op, "thread_depth", Msg::FieldThreadDepth, params);
     }
+    changed |= lot_j3::hole_representation(ui, doc, params, cx.editing, kind == "tapped");
     if blind {
         lot_h2::through_note(ui, cx.through_holes);
     }
@@ -2385,10 +2389,17 @@ fn family_and_size_with(
         egui::ScrollArea::vertical()
             .max_height(260.0)
             .show(ui, |ui| {
-                for r in &rows {
-                    let label = format!("{} · Ø{}", r.row, shown_mm(r.major_mm));
-                    if controls::choice_item(ui, current_row.as_deref() == Some(&r.row), &label) {
-                        picked = Some(r.row.clone());
+                // Tailles courantes en tête (lot J3, ENV4-5).
+                for (title, group) in lot_j3::common_first(&rows) {
+                    if let Some(t) = title {
+                        controls::muted(ui, t.text());
+                    }
+                    for r in group {
+                        let label = format!("{} · Ø{}", r.row, shown_mm(r.major_mm));
+                        if controls::choice_item(ui, current_row.as_deref() == Some(&r.row), &label)
+                        {
+                            picked = Some(r.row.clone());
+                        }
                     }
                 }
             });
@@ -2601,6 +2612,11 @@ pub(crate) fn suggestion_label(c: &poncelet_core::threads::suggest::ThreadSugges
     .fmt(&[&d]);
     if c.fits {
         Msg::ThreadSuggestFits.fmt(&[&c.designation, &dev, &reference])
+    } else if let Some(z) = c.sizing.as_ref().filter(|z| {
+        c.reference == R::Nominal && z.action == poncelet_core::threads::suggest::SizingAction::Fill
+    }) {
+        // Trou au nominal et filet modélisé (lot J3, FIL4-2) : rebouché puis repercé.
+        Msg::ThreadSuggestRedrill.fmt(&[&c.designation, &shown_mm(z.to_diameter_mm), &reference])
     } else if c.sizing.is_some() {
         Msg::ThreadSuggestSizing.fmt(&[&c.designation, &dev, &reference])
     } else {
@@ -2624,22 +2640,27 @@ fn thread_suggestions(
         return false;
     };
     let preferred = family_of_designation(&text_of(params, "designation"));
-    let list = poncelet_core::threads::suggest::suggest(
+    // Liste et mise aux cotes selon la représentation (lot J3, FIL4-2) : un filet
+    // modélisé ne se taille pas dans un trou au nominal.
+    let modeled = text_of(params, "representation") == "modeled";
+    let list = poncelet_core::threads::suggest::suggest_repr(
         f.diameter_mm,
         f.internal,
         f.taper,
         preferred,
         poncelet_core::face_tolerance(f.diameter_mm),
+        modeled,
     );
     let snapshot = |p: &Json| {
         (
             text_of(p, "face"),
             text_of(p, "designation"),
             text_of(p, "standard"),
+            text_of(p, "representation"),
         )
     };
     let id = egui::Id::unique(("poncelet.thread-auto", editing.unwrap_or("")));
-    let prev: Option<(String, String, String)> = ui.ctx().data(|d| d.get_temp(id));
+    let prev: Option<(String, String, String, String)> = ui.ctx().data(|d| d.get_temp(id));
     let now = snapshot(params);
     let custom = is_custom_thread(params);
     let empty = now.1.trim().is_empty() && !custom;
@@ -2650,15 +2671,16 @@ fn thread_suggestions(
             set_designation(params, &best.designation, best.sizing.is_some());
             changed = true;
         }
-    } else if !custom && prev.as_ref().is_some_and(|p| p.1 != now.1) {
-        // Nouvelle désignation : la mise aux cotes suit le besoin (cochée si la face ne
-        // convient pas, décochée sinon).
+    } else if !custom && prev.as_ref().is_some_and(|p| p.1 != now.1 || p.3 != now.3) {
+        // Nouvelle désignation ou représentation : la mise aux cotes suit le besoin
+        // (cochée si la face ne convient pas, décochée sinon).
         if let Some(spec) = dialog_spec(doc, params, f.internal) {
-            let need = poncelet_core::threads::suggest::sizing_for(
+            let need = poncelet_core::threads::suggest::sizing_for_repr(
                 &spec,
                 f.internal,
                 f.diameter_mm,
                 poncelet_core::face_tolerance(f.diameter_mm),
+                modeled,
             )
             .is_some();
             if params.get("sizing").and_then(Json::as_bool) != Some(need) {
@@ -2863,8 +2885,14 @@ fn sizing_option(
         return changed;
     }
     let tol = poncelet_core::face_tolerance(f.diameter_mm);
-    let Some(z) = poncelet_core::threads::suggest::sizing_for(spec, f.internal, f.diameter_mm, tol)
-    else {
+    let modeled = text_of(params, "representation") == "modeled";
+    let Some(z) = poncelet_core::threads::suggest::sizing_for_repr(
+        spec,
+        f.internal,
+        f.diameter_mm,
+        tol,
+        modeled,
+    ) else {
         controls::muted(ui, Msg::ThreadSizingFits.text());
         return changed;
     };
@@ -2939,7 +2967,8 @@ fn thread_list(ui: &mut Ui, doc: &Document) -> Vec<poncelet_core::ThreadCheckEnt
         let title = if e.designation.is_empty() {
             e.feature.clone()
         } else {
-            format!("{} — {} ({kind})", e.feature, e.designation)
+            // Lot J3 (FIL-18) : pas de parenthèses imbriquées (« intérieure (taraudage) »).
+            format!("{} — {}, {kind}", e.feature, e.designation)
         };
         controls::label(ui, title);
         if e.issues.is_empty() {

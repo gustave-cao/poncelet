@@ -4986,6 +4986,27 @@ impl Workbench for PonceletWorkbench {
                     .collect();
                 if !points.is_empty() {
                     params["points"] = json!(points);
+                } else if faces.is_empty()
+                    && let Some(sk) = selected.filter(|o| o.kind == poncelet_core::SKETCH_KIND)
+                {
+                    // Esquisse de points sélectionnée (lot J3, ENV4-13) : ses points isolés,
+                    // sur le corps qui porte l'esquisse.
+                    let isolated: Vec<Json> =
+                        poncelet_core::sketch_place::sketch_points(doc, sk.id)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|p| {
+                                !p.construction
+                                    && p.roles == [poncelet_core::sketch_place::PointRole::Isolated]
+                            })
+                            .map(|p| json!(p.name))
+                            .collect();
+                    if !isolated.is_empty() {
+                        params["points"] = json!(isolated);
+                        if let Some((_, body)) = crate::model::sketch_face_support(doc, &sk.name) {
+                            params["target"] = json!(body);
+                        }
+                    }
                 }
             }
             "design.shell" | "design.hole" | "design.pattern" | "design.mirror"

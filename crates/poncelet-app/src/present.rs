@@ -116,6 +116,13 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "pitch_max" => Msg::FieldPitchDiaMax,
         "minor_min" => Msg::FieldMinorMin,
         "minor_max" => Msg::FieldMinorMax,
+        // Lot J3 (FIL-5) : propriétés des tiges et des taraudages modélisés.
+        "stud_length" => Msg::FieldStudLength,
+        "stud_relief" => Msg::FieldStudRelief,
+        "at_centre" => Msg::FieldAtCentre,
+        "keep_cone" => Msg::FieldKeepCone,
+        "hole_depth" => Msg::FieldDrillDepth,
+        "hole_diameter" => Msg::FieldTapDrillDiameter,
         _ => return None,
     })
 }
@@ -152,7 +159,7 @@ impl ObjectPresenter for PonceletPresenter {
             // Filetage et perçage taraudé (revue doc 19, lot H2, R-1555) : « profile » est
             // le profil du filet, pas une esquisse ; « depth » d'un filetage est la
             // profondeur radiale du filet ; « base » d'un perçage, la taille de départ.
-            ("design.thread", "profile") => Msg::FieldThreadProfileProp.text(),
+            ("design.thread" | "design.hole", "profile") => Msg::FieldThreadProfileProp.text(),
             ("design.thread", "depth") => Msg::FieldProfileDepth.text(),
             ("design.hole", "base") => Msg::PropBaseDesignation.text(),
             _ => field_label(key).map_or(key, |m| m.text()),

@@ -2345,3 +2345,6 @@ mod lot_i1;
 // Lot I4 du doc 19 (demandes avant publication : outil Filetage ; fichier propre au lot).
 #[path = "session_tests_lotI4.rs"]
 mod lot_i4;
+// Lot J3 du doc 19 (vague 4 : perçage et filetage ; fichier propre au lot).
+#[path = "session_tests_lotJ3.rs"]
+mod lot_j3;

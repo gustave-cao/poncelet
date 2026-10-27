@@ -407,7 +407,10 @@ pub(crate) fn hole_reasons(doc: &Document, params: &Json, kind: &str) -> Vec<Str
 /// text of `poncelet_core::analyse_face` (revue doc 19, lot H2, R-1554): a fillet is a
 /// portion of cylinder, not a whole revolution.
 pub(crate) fn face_refusal(e: &str) -> String {
-    if e.contains("is planar") {
+    if e.contains("is a wide cone") {
+        // Lot J3 (FIL4-7) : chanfrein, cône trop ouvert.
+        Msg::ThreadFaceWideCone.text().to_string()
+    } else if e.contains("is planar") {
         Msg::ThreadFacePlanar.text().to_string()
     } else if e.contains("not a full") || e.contains("no axis") {
         Msg::ThreadFacePartial.text().to_string()

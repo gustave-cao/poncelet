@@ -699,11 +699,12 @@ fn pair_sizing_note(
     if params.get("sizing").and_then(Json::as_bool) == Some(true) {
         return false;
     }
-    let Some(z) = poncelet_core::threads::suggest::sizing_for(
+    let Some(z) = poncelet_core::threads::suggest::sizing_for_repr(
         &s,
         f.internal,
         f.diameter_mm,
         poncelet_core::face_tolerance(f.diameter_mm),
+        text_of(params, "representation") == "modeled",
     ) else {
         return false;
     };
