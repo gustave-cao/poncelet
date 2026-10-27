@@ -684,7 +684,11 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
 ///
 /// A sketch with its own support (plane, face) gives world points, projected on the
 /// face; a sketch without support is read in the face frame (historical behaviour).
-fn hole_positions(ctx: &EvalContext<'_>, o: &Object, face: &Frame) -> Result<Vec<Point2>, Fault> {
+pub(crate) fn hole_positions(
+    ctx: &EvalContext<'_>,
+    o: &Object,
+    face: &Frame,
+) -> Result<Vec<Point2>, Fault> {
     if let Some(v) = o.props.get("positions") {
         let Value::Json(j) = v else {
             return Err("`positions` must be a JSON list of [u, v] (mm)".into());

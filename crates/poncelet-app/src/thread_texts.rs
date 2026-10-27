@@ -108,6 +108,36 @@ fn french_issue(code: &str, p: &Params) -> String {
                 s(p, "row")
             ),
         },
+        // Lot I4 du doc 19 (R-1855) : cône modélisé conservé.
+        "cone_kept" => {
+            let ratio = |k: &str| {
+                p.get(k)
+                    .and_then(Value::as_f64)
+                    .filter(|r| *r > 1e-9)
+                    .map(|r| {
+                        format!(
+                            "1:{}",
+                            gustave_widgets::numfmt::number_in(Lang::Fr, 1.0 / r, 1)
+                        )
+                    })
+                    .unwrap_or_default()
+            };
+            let mm = |k: &str| {
+                p.get(k)
+                    .and_then(Value::as_f64)
+                    .map(|v| gustave_widgets::numfmt::number_in(Lang::Fr, v, 3))
+                    .unwrap_or_default()
+            };
+            format!(
+                "{d} suit le cône modélisé (conicité {}, Ø {} mm au plan de jauge) au lieu \
+                 des cotes de la norme ({}, Ø {} mm) : vérifiez l'assemblage avec la pièce \
+                 en vis-à-vis.",
+                ratio("face_taper"),
+                mm("gauge_mm"),
+                ratio("expected_taper"),
+                mm("expected_gauge_mm")
+            )
+        }
         "taper" => match (s(p, "taper"), s(p, "face")) {
             ("", f) => format!(
                 "{d} est un filetage cylindrique, mais la face est conique ({}) : utilisez \

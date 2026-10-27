@@ -53,9 +53,11 @@ mod sketch_ops;
 pub mod sketch_place;
 pub mod sketch_refs;
 pub mod sweep;
+pub mod thread_calibration;
 pub mod thread_feature;
 pub mod thread_multi;
 mod thread_ops;
+pub mod thread_stud;
 pub mod threads;
 
 pub use body::{

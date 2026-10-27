@@ -47,12 +47,13 @@ use crate::feature::{
     target_input, text_prop,
 };
 use crate::placement::{face_frame, resolve_faces, selections_at};
+use crate::thread_stud::Stud;
 use crate::threads::check::{FaceMeasure, accepted_diameters, candidates, check_thread};
 use crate::threads::geometry::{ProfileMode, extra_half_width, groove};
 use crate::threads::suggest::{FaceSizing, SizingAction, sizing_for};
 use crate::threads::{
-    CustomInput, Family, Hand, Representation, Thread, ThreadKind, ThreadSpec, custom_spec,
-    fmt_num, lookup, parse_designation,
+    CustomInput, Family, Hand, Representation, Thread, ThreadIssue, ThreadKind, ThreadSpec,
+    custom_spec, fmt_num, lookup, parse_designation,
 };
 use gustave_document::Fault;
 use gustave_document::{EvalContext, Object, Value};
@@ -410,6 +411,8 @@ struct Plan {
     face_ids: Vec<TopoId>,
     /// The far end of the face is free (nothing beyond it).
     far_free: bool,
+    /// Threaded stud created by the feature (male thread at a point, lot I4).
+    stud: Option<Stud>,
 }
 
 fn len_or_zero(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<f64, String> {
@@ -589,6 +592,71 @@ pub(crate) fn thread_spec(
     Ok((spec, class, hand, starts))
 }
 
+/// A hole of a modelled thread with the 3D printing profile may be drilled up to the
+/// basic minor diameter raised by the clearance on the flanks (`2·c / sin β`, the nut
+/// crest keeps its width; lot I4, R-1857).
+fn print_hole_fits(
+    spec: &ThreadSpec,
+    internal: bool,
+    mode: ProfileMode,
+    clearance: f64,
+    d: f64,
+    tol: f64,
+) -> bool {
+    if !internal || mode != ProfileMode::Print || spec.taper.is_some() {
+        return false;
+    }
+    let beta = (0.5 * spec.angle_deg()).to_radians();
+    let lo = spec.minor_diameter_mm();
+    let hi = lo + 2.0 * clearance.max(0.0) / beta.sin().max(1e-3);
+    d >= lo - tol && d <= hi.max(spec.tap_drill_mm) + tol
+}
+
+/// Fits a taper row to the modelled cone (`keep_cone`, lot I4, R-1855): same pitch,
+/// profile and gauge distance, taper and gauge diameter of the face (external: its
+/// diameter; internal: its diameter plus the thread depth). Returns the warning
+/// `cone_kept` (taper and gauge diameter expected and kept).
+fn adapt_to_cone(spec: &mut ThreadSpec, plan: &Plan, internal: bool, gauge_t: f64) -> ThreadIssue {
+    let face_taper = 2.0 * plan.k_dir.abs();
+    let expected = spec.taper.map_or(0.0, |t| t.ratio);
+    let expected_d = spec.taper.map_or(spec.major_mm, |t| t.gauge_major_mm);
+    let r_face = plan.r_start + plan.k_dir * gauge_t;
+    let minor = spec.major_to_minor();
+    let kept_d = if internal {
+        2.0 * r_face + minor
+    } else {
+        2.0 * r_face
+    };
+    if let Some(t) = spec.taper.as_mut() {
+        t.ratio = face_taper;
+        t.gauge_major_mm = kept_d;
+    }
+    let r = |v: f64| crate::threads::family::round_to(v, 3);
+    ThreadIssue {
+        severity: crate::threads::check::Severity::Warning,
+        code: "cone_kept",
+        params: Default::default(),
+        message: format!(
+            "the cone (taper 1:{:.1}, gauge Ø{} mm) does not match the row (taper 1:{:.1}, \
+             gauge Ø{} mm): the thread follows the modelled cone",
+            1.0 / face_taper.max(1e-9),
+            fmt_num(r(kept_d)),
+            1.0 / expected.max(1e-9),
+            fmt_num(r(expected_d))
+        ),
+    }
+    .with(
+        "face_taper",
+        crate::threads::family::round_to(face_taper, 5),
+    )
+    .with(
+        "expected_taper",
+        crate::threads::family::round_to(expected, 5),
+    )
+    .with("gauge_mm", r(kept_d))
+    .with("expected_gauge_mm", r(expected_d))
+}
+
 /// Expected face radius of the thread at distance `t` from its start (mm): major
 /// diameter (external) or minor diameter (internal), following the taper.
 fn spec_radius(spec: &ThreadSpec, internal: bool, t: f64, gauge_t: f64) -> f64 {
@@ -615,18 +683,27 @@ impl Engine {
         depth: usize,
     ) -> Result<(Plan, FaceGeom), Fault> {
         let (mut spec, mut class, hand, starts) = thread_spec(ctx, o)?;
-        let sels = selections_at(o, "face")?;
-        let sel = match sels.as_slice() {
-            [one] => one,
-            [] => return Err("`face` names no face".into()),
-            _ => return Err("`face` must name exactly one face".into()),
+        // Tige filetée (lot I4, R-1853) : la face filetée est le cylindre de la tige,
+        // connu analytiquement ; `face` est sa face d'appui plane.
+        let stud = Stud::of(self, ctx, o, &spec, target, depth)?;
+        let (face_ids, g) = match &stud {
+            Some(st) => (vec![Stud::face_id(&o.name)], st.geom()),
+            None => {
+                let sels = selections_at(o, "face")?;
+                let sel = match sels.as_slice() {
+                    [one] => one,
+                    [] => return Err("`face` names no face".into()),
+                    _ => return Err("`face` must name exactly one face".into()),
+                };
+                let face_ids = resolve_faces(base, std::slice::from_ref(sel))
+                    .map_err(|e| e.fault(&o.name, Some("face")))?
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                let g = analyse_face(base, &face_ids)?;
+                (face_ids, g)
+            }
         };
-        let face_ids = resolve_faces(base, std::slice::from_ref(sel))
-            .map_err(|e| e.fault(&o.name, Some("face")))?
-            .into_iter()
-            .next()
-            .unwrap_or_default();
-        let g = analyse_face(base, &face_ids)?;
         let internal = match text_prop(o, "kind")?
             .map(|t| t.trim().to_ascii_lowercase())
             .as_deref()
@@ -687,8 +764,11 @@ impl Engine {
             let p = g.origin + g.axis * q + radial * rr;
             !kernel_mesh::point_in_solid(base.solid.mesh(), p)
         };
-        let free_max = probe(g.s_max, 1.0);
-        let free_min = probe(g.s_min, -1.0);
+        // Tige : le bout est libre, le pied aussi quand une gorge de dégagement le suit.
+        let (free_max, free_min) = match &stud {
+            Some(st) => (true, st.relief > 0.0),
+            None => (probe(g.s_max, 1.0), probe(g.s_min, -1.0)),
+        };
         let mut at_max = free_max || !free_min;
         if bool_prop(o, "reverse")? {
             at_max = !at_max;
@@ -702,7 +782,12 @@ impl Engine {
         let r_start = g.radius(s0);
         let offset = len_or_zero(ctx, o, "start_offset", "1 mm")?;
         let runout = len_or_zero(ctx, o, "runout", "2 mm")?;
-        let chamfer = len_or_zero(ctx, o, "chamfer", "1 mm")?;
+        // Le chanfrein d'une tige est dans son profil (cosmétique comme modélisé).
+        let chamfer = if stud.is_some() {
+            0.0
+        } else {
+            len_or_zero(ctx, o, "chamfer", "1 mm")?
+        };
         let extent = text_prop(o, "extent")?
             .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
             .unwrap_or_else(|| {
@@ -798,6 +883,7 @@ impl Engine {
                 create_taper: bool_prop(o, "create_taper")?,
                 face_ids,
                 far_free: if at_max { free_min } else { free_max },
+                stud,
             },
             g,
         ))
@@ -818,24 +904,36 @@ impl Engine {
         let material = material_of(ctx, o, Some(&target))?;
         let base = self.target_shape(ctx, &target, depth)?;
         let (mut plan, _geom) = self.thread_plan(ctx, o, &base, target.id, depth)?;
-        let spec_owned = plan.spec.clone();
-        let spec = &spec_owned;
+        let mut spec_owned = plan.spec.clone();
         let internal = plan.internal;
         let tol = self.kernel.approximation_tolerance().max(1e-3);
         // Conicité : celle de la ligne (1:16 des tables) exigée sur un cône (ou créée
         // sur un cylindre).
         let face_taper = 2.0 * plan.k_dir.abs();
-        let needs_taper = spec.taper.is_some();
-        let taper_ok = match spec.taper {
+        let needs_taper = spec_owned.taper.is_some();
+        let taper_ok = match spec_owned.taper {
             Some(tp) => (face_taper - tp.ratio).abs() <= 0.004,
             None => face_taper <= 0.004,
         };
-        let make_cone = needs_taper && plan.create_taper && face_taper <= 0.004;
-        if !taper_ok && !make_cone {
-            return Err(if needs_taper {
+        // Tige d'un filetage conique : le cône est toujours taillé sur son cylindre.
+        let make_cone =
+            needs_taper && (plan.create_taper || plan.stud.is_some()) && face_taper <= 0.004;
+        // Cône modélisé conservé (lot I4, R-1855) : le filetage suit le cône tel qu'il
+        // est, avec un avertissement `cone_kept`, au lieu d'un refus.
+        let keep_cone = bool_prop(o, "keep_cone")? && needs_taper && face_taper > 0.004;
+        if !taper_ok && !make_cone && !keep_cone {
+            let spec = &spec_owned;
+            let issue = if !needs_taper {
+                "parallel"
+            } else if face_taper <= 0.004 {
+                "no_cone"
+            } else {
+                "taper"
+            };
+            let message = if needs_taper {
                 format!(
                     "{} needs a {} conical face (this face has {}): set `create_taper` to \
-                     cut the cone on a cylinder",
+                     cut the cone on a cylinder, or `keep_cone` to fit the thread to the cone",
                     spec.row_name(),
                     crate::threads::custom::taper_text(spec.taper.map_or(1.0 / 16.0, |t| t.ratio)),
                     if face_taper <= 0.004 {
@@ -844,17 +942,57 @@ impl Engine {
                         format!("1:{:.1}", 1.0 / face_taper)
                     }
                 )
-                .into()
             } else {
                 format!(
                     "{} is a parallel thread: the face is conical (1:{:.1})",
                     spec.row_name(),
                     1.0 / face_taper
                 )
-                .into()
-            });
+            };
+            return Err(Fault::new(crate::codes::THREAD_CONE_MISMATCH, message)
+                .with("feature", o.name.as_str())
+                .with("designation", spec.row_name())
+                .with("issue", issue)
+                .with(
+                    "face_taper",
+                    crate::threads::family::round_to(face_taper, 5),
+                )
+                .with(
+                    "expected_taper",
+                    spec.taper
+                        .map_or(0.0, |t| crate::threads::family::round_to(t.ratio, 5)),
+                ));
         }
-        if needs_taper && taper_ok {
+        // Plan de jauge (le long du filet, depuis son départ) : la conicité adaptée ne
+        // change pas sa distance au départ.
+        let gauge_t = match spec_owned.taper {
+            Some(tp) if !internal => plan.offset + tp.gauge_length_mm,
+            Some(_) => plan.offset,
+            None => 0.0,
+        };
+        let mut cone_kept: Option<ThreadIssue> = None;
+        if keep_cone {
+            let fits = taper_ok && {
+                let spec = &spec_owned;
+                let d_face = 2.0 * (plan.r_start + plan.k_dir * plan.offset);
+                let expected = 2.0 * spec_radius(spec, internal, plan.offset, gauge_t);
+                let minor = if internal { spec.major_to_minor() } else { 0.0 };
+                let dev = (d_face - (expected - minor)) / spec.taper.map_or(1.0, |t| t.ratio);
+                let tol_mm = spec.taper.map_or(0.0, |t| {
+                    if internal {
+                        t.internal_gauge_tolerance_mm
+                    } else {
+                        t.gauge_tolerance_mm
+                    }
+                });
+                dev.abs() <= tol_mm + spec.pitch_mm + 1e-6
+            };
+            if !fits {
+                cone_kept = Some(adapt_to_cone(&mut spec_owned, &plan, internal, gauge_t));
+            }
+        }
+        let spec = &spec_owned;
+        if needs_taper && (taper_ok || keep_cone) {
             // Sens : un mâle s'élargit depuis le petit bout, un taraudage se rétrécit
             // depuis l'entrée.
             let widening = plan.k_dir > 0.0;
@@ -869,12 +1007,6 @@ impl Engine {
                 .into());
             }
         }
-        // Plan de jauge (le long du filet, depuis son départ).
-        let gauge_t = match spec.taper {
-            Some(tp) if !internal => plan.offset + tp.gauge_length_mm,
-            Some(_) => plan.offset,
-            None => 0.0,
-        };
         // Diamètre de la face au départ du filet comparé à la ligne de la table.
         let mut d_face = 2.0 * (plan.r_start + plan.k_dir * plan.offset);
         let class = if plan.class.trim().is_empty() {
@@ -886,7 +1018,7 @@ impl Engine {
         // filetage (nominal d'un arbre, avant-trou d'un trou) avant le filetage.
         let sizing_wanted = bool_prop(o, "sizing")?;
         let face_before = (plan.r_start, plan.k_dir);
-        let sizing = if sizing_wanted && !make_cone {
+        let sizing = if sizing_wanted && !make_cone && plan.stud.is_none() {
             sizing_for(spec, internal, d_face, tol)
         } else {
             None
@@ -896,7 +1028,7 @@ impl Engine {
             plan.r_start = 0.5 * z.to_diameter_mm;
             plan.k_dir = 0.0;
         }
-        if !make_cone {
+        if !make_cone && cone_kept.is_none() && plan.stud.is_none() {
             let expected = if spec.taper.is_some() {
                 2.0 * spec_radius(spec, internal, plan.offset, gauge_t)
             } else {
@@ -919,6 +1051,7 @@ impl Engine {
                     || crate::threads::check::diameter_fits(spec, internal, &class, d_face, tol)
             } else {
                 crate::threads::check::diameter_fits(spec, internal, &class, d_face, tol)
+                    || print_hole_fits(spec, internal, plan.mode, plan.clearance, d_face, tol)
             };
             if !fits {
                 let zones: Vec<String> = accepted_diameters(spec, internal, &class)
@@ -963,6 +1096,34 @@ impl Engine {
                 .with("designation", spec.row_name())
                 .with("face_diameter_mm", face_mm)
                 .with("candidates", c));
+            }
+        }
+        // Trou trop large pour un filet modélisé (lot I4, R-1854) : refus codé, la mise aux
+        // cotes (remplir puis percer au Ø de taraudage) est proposée.
+        if plan.representation == Representation::Modeled && internal && !make_cone {
+            let r_face = |t: f64| plan.r_start + plan.k_dir * t;
+            let r_spec = |t: f64| spec_radius(spec, internal, t, gauge_t);
+            let (t0, t1) = (plan.offset, plan.offset + plan.length);
+            let outer =
+                (r_face(t0) - r_spec(t0)).min(r_face(t1) - r_spec(t1)) - 0.05 * spec.pitch_mm;
+            if outer >= -0.1 * spec.major_to_minor() {
+                let d = crate::threads::family::round_to(2.0 * r_face(t0), 3);
+                return Err(Fault::new(
+                    crate::codes::THREAD_SIZE_MISMATCH,
+                    format!(
+                        "the hole (Ø{}) is too wide for a modelled {}: model it at the tap \
+                         drill diameter (Ø{}), or set `sizing`",
+                        fmt_num(d),
+                        spec.row_name(),
+                        fmt_num(spec.tap_drill_mm)
+                    ),
+                )
+                .with("designation", spec.row_name())
+                .with("kind", "hole")
+                .with("issue", "too_large")
+                .with("diameter_mm", d)
+                .with("expected_mm", spec.tap_drill_mm)
+                .with("fix", "sizing"));
             }
         }
         let mut thread = Thread::from_spec(
@@ -1014,6 +1175,12 @@ impl Engine {
         for id in &plan.face_ids {
             h.str(&id.to_string());
         }
+        if let Some(st) = &plan.stud {
+            st.hash(&mut h);
+        }
+        if let Some(tp) = spec.taper.filter(|_| cone_kept.is_some()) {
+            h.str("cone_kept").f64(tp.ratio).f64(tp.gauge_major_mm);
+        }
         let key = h.finish();
         // Face du filet après une mise aux cotes : la face cylindrique de l'outil.
         let sizing_face = sizing.map(|z| {
@@ -1053,7 +1220,10 @@ impl Engine {
             length_mm: plan.length,
             tolerance_mm: tol,
         };
-        let issues = check_thread(&thread, Some(&measure));
+        let mut issues = check_thread(&thread, Some(&measure));
+        if let Some(w) = cone_kept {
+            issues.push(w.with("designation", spec.row_name()));
+        }
         let mut extra: Vec<(String, Value)> = vec![
             (
                 "threads".into(),
@@ -1151,6 +1321,10 @@ impl Engine {
         } else {
             0.0
         };
+        if let Some(st) = &plan.stud {
+            cur = st.join(self, &cur, &o.name).map_err(fail)?;
+            changed = true;
+        }
         if let Some(z) = sizing {
             cur = self
                 .size_face(&cur, &base, &plan, face_before, z, &o.name)
@@ -1190,7 +1364,9 @@ impl Engine {
             });
         }
         let mut history = history_of(&base, &cur);
-        if plan.representation == Representation::Modeled {
+        if plan.stud.is_some() {
+            // Faces de la tige : nouvelles, rien à suivre depuis le corps d'origine.
+        } else if plan.representation == Representation::Modeled {
             let crest = TopoId::new(
                 &o.name,
                 FaceRole::Thread {

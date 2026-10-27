@@ -247,13 +247,8 @@ fn faces_and_points_together_and_refusals() {
         "{r}"
     );
     run(&mut s, "core.history.undo", json!({}));
-    let e = fails(
-        &mut s,
-        "design.thread",
-        json!({"points": [[8, 8, 20]], "designation": "M6", "representation": "modeled"}),
-    );
-    assert!(e.is(codes::THREAD_POINT_REFUSED), "{e}");
-    assert_eq!(e.param_str("reason"), Some("modeled"));
+    // Le filetage modélisé depuis un point n'est plus refusé (lot I4, R-1852 : voir
+    // tests/lot_i4.rs).
     let e = fails(
         &mut s,
         "design.thread",

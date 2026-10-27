@@ -89,6 +89,27 @@ section et sous celle de la 1.0.0-rc.1.
   suit ensuite sa source (`fx d1 / 2 = 40 mm`, `d1 = 80 mm`). Boucles, source de
   référence et noms déjà pris sont refusés avec un message clair ; supprimer la source
   garde la dernière valeur dans les cotes qui l'utilisaient.
+### Lot I, I4 (outil Filetage : mâle ou femelle, modélisé par défaut, R-1851 à R-1858)
+
+- **Dialogue Filetage en sections** (R-1851) : « Où », « Filetage », « Dimensions »,
+  « Représentation » ; libellés explicites avec infobulles et valeur prise quand le champ
+  est vide ; plus de champs « (points) » ni de champs de face pour des points seuls.
+- **Modélisé par défaut** (R-1852) : préférence « Filetages : modélisés / dessinés par
+  défaut » (Préférences › Filetages) ; taraudage modélisé depuis un point (perçage simple
+  puis filetage modélisé de la paroi, une étape d'annulation).
+- **Filetage mâle depuis un point ou une face plane** (R-1853) : tige filetée (longueur,
+  longueur filetée, chanfrein d'entrée, gorge de dégagement), type « Femelle / Mâle »
+  demandé seulement quand la géométrie ne le dit pas.
+- **Trou ou perçage hors cotes** (R-1854) : code `thread.size_mismatch`, dit dans le
+  dialogue avec « Percer au diamètre de taraudage ».
+- **Cône d'une autre conicité** (R-1855) : code `thread.cone_mismatch` et option
+  « Conserver le cône modélisé » (avertissement `cone_kept` dans Vérifier).
+- **Gorge sur une face en retrait** (R-1856) : le contrôle « gorge aussi large que le pas »
+  part du niveau de la face.
+- **Pièce d'étalonnage du jeu d'impression** (R-1857) : sous le profil Impression 3D,
+  explication du jeu radial et « Créer la pièce d'étalonnage… » (nouveau document,
+  taraudages aux jeux 0,10 à 0,30 mm, tiges, jeux gravés ; exportable). Décision :
+  ADR-0025.
 
 ### Revue doc 19, lot H3 (modélisation de pièce, R-1601 à R-1613)
 

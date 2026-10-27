@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 pub(crate) struct ThreadParams {
     /// Feature name (generated when omitted: `Thread1`…).
     #[serde(default)]
@@ -49,7 +49,9 @@ pub(crate) struct ThreadParams {
     #[serde(default)]
     pub(crate) faces: Vec<crate::thread_multi::FaceItem>,
     /// Points where a tapped hole is drilled and threaded in the same step (one
-    /// `design.hole` per face and sketch, cosmetic thread): sketch points
+    /// `design.hole` per face and sketch: a tapped hole for a cosmetic thread, a simple
+    /// hole at the tap drill and one modelled thread per hole for a modelled one; a stud
+    /// per point for a male thread, see `stud_length`): sketch points
     /// (`Sketch1/P3`, circle centres included), vertices of the body, construction
     /// points (`Point1`) or `[x, y, z]` (mm).
     #[serde(default)]
@@ -185,6 +187,22 @@ pub(crate) struct ThreadParams {
     /// Start from the other end of the face.
     #[serde(default)]
     pub(crate) reverse: bool,
+    /// Male thread at `points` (or at the centre of a planar face of `faces`): length of
+    /// the threaded rod (stud) created out of the face at each point, number (mm) or
+    /// expression (default 2 × the nominal diameter). A `kind` `external` without it
+    /// makes studs of the default length. The thread runs from the tip (`length`:
+    /// threaded length, default the whole rod).
+    #[serde(default)]
+    pub(crate) stud_length: Option<serde_json::Value>,
+    /// Width of the relief groove at the foot of a stud (default none): the thread runs
+    /// out into it.
+    #[serde(default)]
+    pub(crate) stud_relief: Option<serde_json::Value>,
+    /// Taper thread on a cone of other dimensions: keep the modelled cone and fit the
+    /// thread to it (warning `cone_kept` in the thread check) instead of the refusal
+    /// `thread.cone_mismatch` / `feature.needs_repair`.
+    #[serde(default)]
+    pub(crate) keep_cone: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]

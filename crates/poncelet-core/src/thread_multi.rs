@@ -13,6 +13,12 @@
 //! Face de départ d'un point : `points_face` si elle est donnée, sinon la face de
 //! l'esquisse, sinon la face plane du corps qui contient le point (à l'intérieur d'abord,
 //! puis la plus tournée vers +Z, puis l'ordre du maillage : déterministe).
+//!
+//! Lot I4 du doc 19 (ADR-0025) : un filetage **modélisé** depuis des points perce des
+//! trous simples au Ø de taraudage puis file chaque paroi (une fonction de filetage par
+//! trou, `Perçage1/rev[k:4]`) ; un filetage **mâle** (`kind` = `external`, ou
+//! `stud_length`) crée à chaque point, ou au centre d'une face plane de `faces`, une
+//! tige filetée ([`crate::thread_stud`]). Toujours un seul groupe de transactions.
 
 use crate::bodyops::HOLE_KIND;
 use crate::feature_ops::{
@@ -23,7 +29,7 @@ use crate::ops::{expr_value, fail, new_name, recompute, shape};
 use crate::placement::{Frame, POINT_KIND, planar_faces};
 use crate::thread_feature::{THREAD_KIND, analyse_face};
 use crate::thread_ops::ThreadParams;
-use crate::threads::{Family, family::round_to};
+use crate::threads::{CustomInput, Family, ThreadSpec, custom_spec, family::round_to};
 use gustave_api::{OpError, Session};
 use gustave_document::{EvalContext, Object, ObjectId, Value};
 use kernel_api::TopoId;
@@ -119,19 +125,7 @@ pub(crate) fn run(s: &mut Session, p: &ThreadParams) -> Result<BodyOpCreated, Op
             "give a `face` (or `faces`) to thread, or `points` to drill and tap",
         ));
     }
-    if !p.points.is_empty()
-        && p.representation
-            .as_deref()
-            .is_some_and(|r| r.trim().to_ascii_lowercase().starts_with("model"))
-    {
-        return Err(refused(
-            &point_text(&p.points[0]),
-            "modeled",
-            "a thread made at a point is a tapped hole with a cosmetic thread: set \
-             `representation` to cosmetic, or drill the hole first and thread its wall"
-                .into(),
-        ));
-    }
+    let male = is_male(p);
     let mark = s.doc.begin_group();
     let out = (|| -> Result<BodyOpCreated, OpError> {
         let mut made: Vec<BodyOpCreated> = Vec::new();
@@ -147,6 +141,11 @@ pub(crate) fn run(s: &mut Session, p: &ThreadParams) -> Result<BodyOpCreated, Op
                     &name_prefix(p.name.as_deref(), "Thread"),
                 )?)
             };
+            // Face plane d'un filetage mâle : une tige filetée en son centre (R-1853).
+            if male && is_planar_face(s, p, face)? {
+                made.push(stud_on_face_centre(s, p, face, name)?);
+                continue;
+            }
             made.push(thread_one(
                 s,
                 p,
@@ -157,12 +156,12 @@ pub(crate) fn run(s: &mut Session, p: &ThreadParams) -> Result<BodyOpCreated, Op
             )?);
         }
         if !p.points.is_empty() {
-            let name = if faces.is_empty() {
+            let name = if made.is_empty() {
                 p.name.clone()
             } else {
                 None
             };
-            made.extend(holes_at_points(s, p, name)?);
+            made.extend(at_points(s, p, name, male)?);
         }
         let mut first = made.remove(0);
         first.merge(made);
@@ -351,6 +350,9 @@ fn thread_one(
     if p.create_taper {
         o = o.with("create_taper", Value::Bool(true));
     }
+    if p.keep_cone {
+        o = o.with("keep_cone", Value::Bool(true));
+    }
     if p.reverse {
         o = o.with("reverse", Value::Bool(true));
     }
@@ -517,11 +519,152 @@ fn triangle_margin(a: Point3, b: Point3, d: Point3, n: Vec3, p: Point3) -> Optio
     Some(m)
 }
 
-/// Tapped holes at `p.points` (one per face and sketch).
-fn holes_at_points(
+/// `true` for a male thread at points or on planar faces: `kind` `external` (`male`),
+/// or a `stud_length`.
+fn is_male(p: &ThreadParams) -> bool {
+    p.stud_length.is_some()
+        || p.kind
+            .as_deref()
+            .map(|k| k.trim().to_ascii_lowercase())
+            .is_some_and(|k| k == "external" || k == "male")
+}
+
+/// `true` when `p.representation` asks for a modelled thread.
+fn is_modeled(p: &ThreadParams) -> bool {
+    p.representation
+        .as_deref()
+        .is_some_and(|r| r.trim().to_ascii_lowercase().starts_with("model"))
+}
+
+/// `true` when `face` is a planar face of its body.
+fn is_planar_face(s: &mut Session, p: &ThreadParams, face: &str) -> Result<bool, OpError> {
+    let (tip, sel) = match p.target.as_deref() {
+        Some(t) => {
+            let tip = target_tip(s, Some(t), "thread")?;
+            capture_face(s, None, Some(tip), face)?
+        }
+        None => capture_face(s, None, None, face)?,
+    };
+    let built = shape(s, tip)?;
+    let id = sel.id.parse::<TopoId>().map_err(fail)?;
+    Ok(planar_faces(&built, std::slice::from_ref(&id)).is_ok()
+        && analyse_face(&built, std::slice::from_ref(&id)).is_err())
+}
+
+/// Default stud length of a male thread at a point (mm): 2 × the nominal diameter,
+/// rounded to 0.1 mm.
+pub fn default_stud_length(major_mm: f64) -> f64 {
+    round_to(2.0 * major_mm, 1)
+}
+
+/// Thread properties shared by the studs and the threads of modelled holes made at
+/// points: size, hand, class, representation, profile, clearance, thread length.
+fn common_props(p: &ThreadParams, mut o: Object) -> Result<Object, OpError> {
+    for (k, v) in [
+        ("designation", &p.designation),
+        ("standard", &p.standard),
+        ("size", &p.size),
+        ("base", &p.base),
+        ("tolerance_class", &p.tolerance_class),
+        ("hand", &p.hand),
+        ("representation", &p.representation),
+        ("profile", &p.profile),
+    ] {
+        if let Some(v) = v {
+            o = o.with(k, Value::Text(v.trim().to_string()));
+        }
+    }
+    o = custom_props(p, o, "depth")?;
+    if let Some(v) = &p.clearance {
+        o = o.with("clearance", expr_value(v, "clearance", "mm")?);
+    }
+    Ok(o)
+}
+
+/// A stud thread feature on the planar face `sel` of `tip` at `place` (`positions` or
+/// `sketch` + `sketch_points`).
+fn stud_feature(
+    s: &mut Session,
+    p: &ThreadParams,
+    tip: ObjectId,
+    sel: &crate::dressup::EdgeSelection,
+    place: Vec<(&'static str, Value)>,
+    name: Option<String>,
+) -> Result<BodyOpCreated, OpError> {
+    let name = new_name(s, name, "Thread")?;
+    let mut o = Object::new(THREAD_KIND, name)
+        .with("target", Value::Ref(tip))
+        .with("face", selection_json(std::slice::from_ref(sel))?)
+        .with("kind", Value::Text("external".into()));
+    for (k, v) in place {
+        o = o.with(k, v);
+    }
+    o = common_props(p, o)?;
+    let major = point_spec(s, p)?.major_mm;
+    let mm = |x: f64| json!(format!("{} mm", crate::threads::fmt_num(x)));
+    o = o.with(
+        "stud_length",
+        match &p.stud_length {
+            Some(v) => expr_value(v, "stud_length", "mm")?,
+            None => expr_value(&mm(default_stud_length(major)), "stud_length", "mm")?,
+        },
+    );
+    for (k, v) in [
+        ("stud_relief", &p.stud_relief),
+        ("chamfer", &p.chamfer),
+        ("runout", &p.runout),
+    ] {
+        if let Some(v) = v {
+            o = o.with(k, expr_value(v, k, "mm")?);
+        }
+    }
+    if let Some(v) = &p.length {
+        o = o
+            .with("extent", Value::Text("length".into()))
+            .with("length", expr_value(v, "length", "mm")?);
+    }
+    let id = add_checked(s, o, format!("Thread {}", body_name(s, tip)))?;
+    Ok(body_op_created(s, id, "thread"))
+}
+
+/// A stud at the centre of the planar face `face` (R-1853).
+fn stud_on_face_centre(
+    s: &mut Session,
+    p: &ThreadParams,
+    face: &str,
+    name: Option<String>,
+) -> Result<BodyOpCreated, OpError> {
+    let tip = target_tip(s, p.target.as_deref(), "thread")?;
+    let (_, sel) = capture_face(s, None, Some(tip), face)?;
+    // Origine du repère de la face : son centre de gravité, recalculé à chaque
+    // reconstruction ; la position [0, 0] suit donc le centre.
+    stud_feature(
+        s,
+        p,
+        tip,
+        &sel,
+        vec![("positions", Value::Json(json!([[0.0, 0.0]])))],
+        name,
+    )
+}
+
+/// Axial length of the cylindrical wall `face` of a hole just made (mm), `None` when it
+/// cannot be measured.
+fn wall_length(s: &mut Session, face: &str) -> Option<f64> {
+    let (tip, sel) = capture_face(s, None, None, face).ok()?;
+    let built = shape(s, tip).ok()?;
+    let id = sel.id.parse::<TopoId>().ok()?;
+    analyse_face(&built, std::slice::from_ref(&id))
+        .ok()
+        .map(|g| g.s_max - g.s_min)
+}
+
+/// Holes or studs at `p.points` (one hole per face and sketch; one stud per point).
+fn at_points(
     s: &mut Session,
     p: &ThreadParams,
     name: Option<String>,
+    male: bool,
 ) -> Result<Vec<BodyOpCreated>, OpError> {
     let tip = target_tip(s, p.target.as_deref(), "thread")?;
     let built = shape(s, tip)?;
@@ -570,10 +713,52 @@ fn holes_at_points(
         }
     }
     // Profondeurs par défaut : d'après la taille (désignation ou propriétés libres).
-    let (major, pitch) = point_size(s, p)?;
+    let spec = point_spec(s, p)?;
+    let (major, pitch) = (spec.major_mm, spec.pitch_mm);
     let length = p.length.as_ref().and_then(|v| length_mm(&s.doc, v));
     let (thread_depth, drill_depth) = point_depths(major, pitch, length);
+    let modeled = is_modeled(p);
+    if !male && let Some(d) = p.hole_diameter.as_ref().and_then(|v| length_mm(&s.doc, v)) {
+        check_drill(&spec, p, d, modeled)?;
+    }
     let mut out = Vec::new();
+    if male {
+        // Une tige par point (R-1853) : sur la face du point, à sa position (associative
+        // pour un point d'esquisse).
+        let mut first = name;
+        for (face, sketch, idx) in groups {
+            for i in idx {
+                let tip = target_tip(s, p.target.as_deref(), "thread")?;
+                let (_, sel) = capture_face(s, None, Some(tip), &face)?;
+                let place = match (&sketch, &pts[i].sketch) {
+                    (Some((_, sk_id)), Some(x)) => vec![
+                        ("sketch", Value::Ref(*sk_id)),
+                        (
+                            "sketch_points",
+                            Value::List(vec![Value::Int(i64::from(x.2))]),
+                        ),
+                    ],
+                    _ => {
+                        let built = shape(s, tip)?;
+                        let fid = sel.id.parse::<TopoId>().map_err(fail)?;
+                        let (c, n) =
+                            planar_faces(&built, std::slice::from_ref(&fid)).map_err(fail)?;
+                        let stored = sel.dir.map(|a| Vec3::new(a[0], a[1], a[2]));
+                        let frame = Frame::following(c, n, stored)
+                            .ok_or_else(|| fail("face without normal"))?;
+                        let d = pts[i].at - frame.origin;
+                        let r = |x: f64| (x * 1e6).round() / 1e6 + 0.0;
+                        vec![(
+                            "positions",
+                            Value::Json(json!([[r(d.dot(frame.x)), r(d.dot(frame.y))]])),
+                        )]
+                    }
+                };
+                out.push(stud_feature(s, p, tip, &sel, place, first.take())?);
+            }
+        }
+        return Ok(out);
+    }
     for (gi, (face, sketch, idx)) in groups.into_iter().enumerate() {
         let tip = target_tip(s, p.target.as_deref(), "thread")?;
         let (_, sel) = capture_face(s, None, Some(tip), &face)?;
@@ -583,11 +768,22 @@ fn holes_at_points(
         let stored = sel.dir.map(|a| Vec3::new(a[0], a[1], a[2]));
         let frame = Frame::following(c, n, stored).ok_or_else(|| fail("face without normal"))?;
         let prefix = p.hole_prefix.as_deref().unwrap_or("Hole");
-        let hname = new_name(s, if gi == 0 { name.clone() } else { None }, prefix)?;
-        let mut o = Object::new(HOLE_KIND, hname)
+        // Modélisé : le nom donné va au premier filetage, les perçages prennent leur
+        // préfixe.
+        let given = if gi == 0 && !modeled {
+            name.clone()
+        } else {
+            None
+        };
+        let hname = new_name(s, given, prefix)?;
+        let count = idx.len();
+        let mut o = Object::new(HOLE_KIND, hname.clone())
             .with("target", Value::Ref(tip))
             .with("face", selection_json(&[sel])?)
-            .with("hole_type", Value::Text("tapped".into()));
+            .with(
+                "hole_type",
+                Value::Text(if modeled { "simple" } else { "tapped" }.into()),
+            );
         match sketch {
             Some((_, sk_id)) => {
                 let ids: Vec<Value> = idx
@@ -615,6 +811,62 @@ fn holes_at_points(
             .as_deref()
             .and_then(Family::parse)
             .is_some_and(|f| f == Family::Custom);
+        if modeled {
+            // Trou simple au Ø de taraudage, filets modélisés ensuite sur sa paroi.
+            let mm = |x: f64| json!(format!("{} mm", crate::threads::fmt_num(x)));
+            o = o
+                .with(
+                    "diameter",
+                    match &p.hole_diameter {
+                        Some(v) => expr_value(v, "hole_diameter", "mm")?,
+                        None => {
+                            expr_value(&mm(print_drill(&s.doc, p, &spec)), "hole_diameter", "mm")?
+                        }
+                    },
+                )
+                .with(
+                    "depth",
+                    match &p.hole_depth {
+                        Some(v) => expr_value(v, "hole_depth", "mm")?,
+                        None => expr_value(&mm(drill_depth), "hole_depth", "mm")?,
+                    },
+                );
+            let id = add_checked(s, o, format!("Hole {}", body_name(s, tip)))?;
+            out.push(body_op_created(s, id, "hole"));
+            let mut tp = p.clone();
+            tp.points.clear();
+            tp.faces.clear();
+            tp.face = None;
+            tp.target = Some(hname.clone());
+            tp.extent = Some("length".into());
+            tp.length = Some(match &p.length {
+                Some(v) => v.clone(),
+                None => mm(thread_depth),
+            });
+            tp.sizing = false;
+            tp.up_to_face = None;
+            tp.kind = Some("internal".into());
+            for k in 1..=count {
+                let face = format!("{hname}/rev[{k}:4]");
+                let first = (gi == 0 && k == 1).then(|| name.clone()).flatten();
+                let tname = match first {
+                    Some(n) => n,
+                    None => new_name(s, None, &name_prefix(p.name.as_deref(), "Thread"))?,
+                };
+                // Paroi plus courte que la longueur par défaut (trou débouchant d'une
+                // plaque mince) : toute la paroi est filetée. Une longueur saisie reste.
+                let mut tk = tp.clone();
+                if p.length.is_none()
+                    && let Some(wall) = wall_length(s, &face)
+                    && wall < thread_depth - 1e-6
+                {
+                    tk.extent = Some("full".into());
+                    tk.length = None;
+                }
+                out.push(thread_one(s, &tk, &face, None, None, Some(tname))?);
+            }
+            continue;
+        }
         if custom {
             o = o.with("standard", Value::Text("custom".into()));
             if let Some(b) = &p.base {
@@ -666,9 +918,10 @@ fn holes_at_points(
     Ok(out)
 }
 
-/// Nominal diameter and pitch of the size of the operation (designation or custom
-/// properties), to compute the default depths of tapped holes at points.
-fn point_size(s: &Session, p: &ThreadParams) -> Result<(f64, f64), OpError> {
+/// Thread row of the operation (designation or custom properties, the taper of a
+/// custom thread left aside), to compute the default depths, drill and stud of the
+/// features made at points.
+fn point_spec(s: &Session, p: &ThreadParams) -> Result<ThreadSpec, OpError> {
     let custom = p
         .standard
         .as_deref()
@@ -681,11 +934,31 @@ fn point_size(s: &Session, p: &ThreadParams) -> Result<(f64, f64), OpError> {
             .and_then(|v| length_mm(&s.doc, v))
             .ok_or_else(|| fail("a custom thread needs a `major_diameter` (e.g. `10 mm`)"))?;
         let pitch = match (p.tpi, p.pitch.as_ref().and_then(|v| length_mm(&s.doc, v))) {
-            (Some(n), _) if n > 0.0 => 25.4 / n,
-            (_, Some(x)) => x,
+            (Some(n), _) if n > 0.0 => None,
+            (_, Some(x)) => Some(x),
             _ => return Err(fail("a custom thread needs a `pitch` (or a `tpi`)")),
         };
-        return Ok((major, pitch));
+        // Angle : nombre en degrés, quantité d'angle en radians (base).
+        let angle = match &p.flank_angle {
+            Some(serde_json::Value::Number(n)) => n.as_f64(),
+            Some(v @ serde_json::Value::String(t)) => match gustave_units::parse_number(t.trim()) {
+                Some(x) => Some(x),
+                None => length_mm(&s.doc, v).map(f64::to_degrees),
+            },
+            _ => None,
+        };
+        return custom_spec(&CustomInput {
+            major_mm: major,
+            pitch_mm: pitch,
+            tpi: p.tpi.filter(|n| *n > 0.0),
+            flank_angle_deg: angle,
+            taper_ratio: None,
+            depth_mm: p.depth.as_ref().and_then(|v| length_mm(&s.doc, v)),
+            base: None,
+            limits: None,
+            name: None,
+        })
+        .map_err(fail);
     }
     let text = p
         .designation
@@ -697,6 +970,83 @@ fn point_size(s: &Session, p: &ThreadParams) -> Result<(f64, f64), OpError> {
                 "give the `designation` of the tapped holes (e.g. `M6`)",
             )
         })?;
-    let (d, _) = crate::threads::internal_designation(&text).map_err(fail)?;
-    Ok((d.spec.major_mm, d.spec.pitch_mm))
+    let d = if is_male(p) {
+        crate::threads::parse_designation(&text).map_err(fail)?
+    } else {
+        crate::threads::internal_designation(&text).map_err(fail)?.0
+    };
+    Ok(d.spec.clone())
+}
+
+/// Drill of a modelled tapped hole made at a point: the tap drill; with the 3D printing
+/// profile, at least the basic minor diameter raised by the clearance on the flanks
+/// (`2·c / sin β`: the nut crest keeps its width, lot I4, R-1857).
+fn print_drill(doc: &gustave_document::Document, p: &ThreadParams, spec: &ThreadSpec) -> f64 {
+    let print = p
+        .profile
+        .as_deref()
+        .and_then(|t| crate::threads::geometry::ProfileMode::parse(t).ok())
+        == Some(crate::threads::geometry::ProfileMode::Print);
+    if !print {
+        return spec.tap_drill_mm;
+    }
+    let c = p
+        .clearance
+        .as_ref()
+        .and_then(|v| length_mm(doc, v))
+        .unwrap_or(0.1)
+        .max(0.0);
+    let beta = (0.5 * spec.angle_deg()).to_radians();
+    let raised = spec.minor_diameter_mm() + 2.0 * c / beta.sin().max(1e-3);
+    round_to(spec.tap_drill_mm.max(raised), 3)
+}
+
+/// Checks the drill diameter typed for the holes made at points (R-1854): from the
+/// smallest minor diameter to the tap drill (or the nominal diameter of a cosmetic
+/// tapped hole modelled at its nominal size); else `thread.size_mismatch`.
+fn check_drill(spec: &ThreadSpec, p: &ThreadParams, d: f64, modeled: bool) -> Result<(), OpError> {
+    let class = p
+        .tolerance_class
+        .clone()
+        .unwrap_or_else(|| spec.family.default_class(true).to_string());
+    let zones = crate::threads::check::accepted_diameters(spec, true, &class);
+    let (lo, hi) = zones
+        .first()
+        .copied()
+        .unwrap_or((spec.minor_diameter_mm(), spec.tap_drill_mm));
+    let tol = 1e-3;
+    let nominal = !modeled && (d - spec.major_mm).abs() <= tol;
+    let issue = if d < lo - tol {
+        "too_small"
+    } else if d > hi + tol && !nominal {
+        "too_large"
+    } else {
+        return Ok(());
+    };
+    let r = |v: f64| round_to(v, 3);
+    Err(OpError::failed(
+        gustave_document::Fault::new(
+            crate::codes::THREAD_SIZE_MISMATCH,
+            format!(
+                "a hole of Ø{} mm is {} for {} (Ø{}–{} mm): leave `hole_diameter` empty to \
+                 drill at the tap drill (Ø{} mm)",
+                crate::threads::fmt_num(r(d)),
+                if issue == "too_small" {
+                    "too small"
+                } else {
+                    "too large"
+                },
+                spec.row_name(),
+                crate::threads::fmt_num(r(lo)),
+                crate::threads::fmt_num(r(hi)),
+                crate::threads::fmt_num(spec.tap_drill_mm)
+            ),
+        )
+        .with("designation", spec.row_name())
+        .with("kind", "drill")
+        .with("issue", issue)
+        .with("diameter_mm", r(d))
+        .with("expected_mm", spec.tap_drill_mm)
+        .with("fix", "drill"),
+    ))
 }

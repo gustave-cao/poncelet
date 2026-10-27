@@ -2342,3 +2342,6 @@ mod lot_i2;
 // fichier propre au lot).
 #[path = "session_tests_lotI1.rs"]
 mod lot_i1;
+// Lot I4 du doc 19 (demandes avant publication : outil Filetage ; fichier propre au lot).
+#[path = "session_tests_lotI4.rs"]
+mod lot_i4;

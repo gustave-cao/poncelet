@@ -195,3 +195,20 @@ pub const THREAD_POINT_REFUSED: &str = "thread.point_refused";
 /// Params: `extent` (`through_all`, `up_to_next`), `body`, `direction` (`normal`,
 /// `reverse`: the direction that failed).
 pub const EXTENT_MISSES_BODY: &str = "extent.misses_body";
+
+// --- Lot I4 du doc 19 (filetage mâle ou femelle, modélisé par défaut, ADR-0025).
+
+/// A taper thread on a face of another taper (or a parallel thread on a cone), refused
+/// unless `keep_cone` (fit the thread to the modelled cone, warning `cone_kept`) or
+/// `create_taper` (cut the cone on a cylinder) is set (R-1855). Params: `feature`,
+/// `designation`, `issue` (`taper`: the cone has another taper; `no_cone`: the face is
+/// a cylinder; `parallel`: a parallel thread on a cone), `face_taper`,
+/// `expected_taper` (taper on the diameter, `0.0625` for 1:16).
+pub const THREAD_CONE_MISMATCH: &str = "thread.cone_mismatch";
+/// The diameter of a hole does not suit the thread and is not adapted (R-1854).
+/// Params: `designation`, `kind` (`hole`: a hole face too wide for a modelled thread;
+/// `drill`: the drill diameter typed for the holes made at points), `issue`
+/// (`too_small`, `too_large`), `diameter_mm` (the diameter found), `expected_mm` (the
+/// tap drill of the size), `fix` (`sizing`: tick « Bring the face to size »; `drill`:
+/// clear the drill diameter).
+pub const THREAD_SIZE_MISMATCH: &str = "thread.size_mismatch";
