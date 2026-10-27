@@ -377,7 +377,8 @@ fn cosmetic_thread_records_the_attribute_and_keeps_the_solid() {
         "design.thread",
         json!({"face": side, "designation": "M12"}),
     );
-    assert!(e.is(codes::NEEDS_REPAIR), "{e}");
+    // Création : refus formulé pour le dialogue (lot J3, FIL4-5), candidats gardés.
+    assert!(e.is(codes::THREAD_SIZE_MISMATCH), "{e}");
     assert!(
         poncelet_core::designation_candidates(&e)
             .iter()
@@ -496,7 +497,8 @@ fn modelled_internal_m10_in_a_tap_drill_hole() {
         "design.thread",
         json!({"face": wall, "designation": "M8"}),
     );
-    assert!(e.is(codes::NEEDS_REPAIR), "{e}");
+    assert!(e.is(codes::THREAD_SIZE_MISMATCH), "{e}");
+    assert_eq!(e.param_str("kind"), Some("face"));
 }
 
 #[test]

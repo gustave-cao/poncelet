@@ -375,6 +375,40 @@ fn family_of(text: &str) -> Result<Family, OpError> {
         })
 }
 
+/// Findings of the build that [`check_thread`] cannot recompute from the recorded
+/// thread (lot J3): `cone_kept` (as a neutral note, severity info) and
+/// `stud_overhang`, read from the `thread_check` output.
+fn stored_notes(doc: &Document, o: &Object) -> Vec<crate::threads::check::ThreadIssue> {
+    let Some(Value::Json(serde_json::Value::Array(items))) =
+        doc.outputs(o.id).and_then(|out| out.get("thread_check"))
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|i| {
+            let (code, severity) = match i.get("code").and_then(serde_json::Value::as_str)? {
+                "cone_kept" => ("cone_kept", Severity::Info),
+                "stud_overhang" => ("stud_overhang", Severity::Warning),
+                _ => return None,
+            };
+            Some(crate::threads::check::ThreadIssue {
+                severity,
+                code,
+                params: i
+                    .get("params")
+                    .and_then(|p| serde_json::from_value(p.clone()).ok())
+                    .unwrap_or_default(),
+                message: i
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+        })
+        .collect()
+}
+
 /// Threads recorded by a feature (thread or tapped hole) and its face measure.
 fn recorded(doc: &Document, o: &Object) -> (Vec<Thread>, Option<FaceMeasure>) {
     let Some(out) = doc.outputs(o.id) else {
@@ -440,7 +474,16 @@ pub fn thread_checks(doc: &Document, only: &[String]) -> Result<Vec<ThreadCheckE
             continue;
         }
         let (threads, measure) = recorded(doc, o);
+        let kept = stored_notes(doc, o);
         for t in threads {
+            let mut issues = check_thread(&t, measure.as_ref());
+            // Cône gardé (`keep_cone`, lot J3, FIL4-6) : la conicité et le diamètre
+            // mesurés sont ceux voulus ; Vérifier le dit par une note neutre, pas par
+            // une erreur.
+            if kept.iter().any(|i| i.code == "cone_kept") {
+                issues.retain(|i| i.code != "taper" && i.code != "diameter");
+            }
+            issues.extend(kept.iter().cloned());
             out.push(ThreadCheckEntry {
                 feature: o.name.clone(),
                 designation: t.designation.clone(),
@@ -450,7 +493,7 @@ pub fn thread_checks(doc: &Document, only: &[String]) -> Result<Vec<ThreadCheckE
                     "external"
                 }
                 .into(),
-                issues: check_thread(&t, measure.as_ref()),
+                issues,
             });
         }
     }

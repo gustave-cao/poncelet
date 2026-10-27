@@ -349,6 +349,8 @@ pub(crate) struct HoleSpec {
     /// Drill diameter.
     pub(crate) diameter: f64,
     thread: Option<Thread>,
+    /// Modelled tapping (`representation = modeled`, lot J3 of doc 19).
+    tap: Option<crate::thread_feature::HoleTap>,
 }
 
 /// Row of a tapped hole: a table row or a custom thread (doc 19 R-1202).
@@ -474,6 +476,7 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
         })
     };
     let mut thread = None;
+    let mut tap = None;
     let mut taper_ream: Option<f64> = None;
     let diameter = match ty {
         HoleType::Tapped => {
@@ -548,6 +551,43 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
                     .into());
                 }
             };
+            // Taraudage modélisé (lot J3, ENV4-1 / FIL4-4) : les filets sont taillés dans
+            // chaque paroi après le perçage ; profil d'impression : perçage au moins au
+            // petit diamètre de base augmenté de 2c / sin β (comme depuis des points).
+            let modeled = matches!(
+                text_prop(o, "representation")?
+                    .map(|t| t.trim().to_ascii_lowercase())
+                    .as_deref(),
+                Some("modeled") | Some("modelled") | Some("model")
+            );
+            let mut drill = drill;
+            if modeled {
+                let mode = crate::threads::geometry::ProfileMode::parse(
+                    &text_prop(o, "profile")?.unwrap_or_default(),
+                )?;
+                let clearance = if mode == crate::threads::geometry::ProfileMode::Print {
+                    quantity_prop(ctx, o, "clearance", Dimension::LENGTH, "0.1 mm", true)?
+                        .unwrap_or(0.1)
+                        .max(0.0)
+                } else {
+                    0.0
+                };
+                if mode == crate::threads::geometry::ProfileMode::Print {
+                    let beta = (0.5 * d.spec.angle_deg()).to_radians();
+                    let raised =
+                        d.spec.minor_diameter_mm() + 2.0 * clearance / beta.sin().max(1e-3);
+                    drill = crate::threads::family::round_to(drill.max(raised), 3);
+                }
+                t.representation = crate::threads::Representation::Modeled;
+                tap = Some(crate::thread_feature::HoleTap {
+                    spec: d.spec.clone(),
+                    class: class.clone(),
+                    hand,
+                    starts,
+                    mode,
+                    clearance,
+                });
+            }
             thread = Some(t);
             len_prop(ctx, o, "diameter", "5 mm")?.unwrap_or(drill)
         }
@@ -676,6 +716,7 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
         section: sec,
         diameter,
         thread,
+        tap,
     })
 }
 
@@ -918,7 +959,7 @@ impl Engine {
             }
         };
         // Holes: the tool is part of the key (positions, sizes…).
-        let mut hole: Option<(MeshSolid, HoleSpec)> = None;
+        let mut hole: Option<(MeshSolid, HoleSpec, Frame, Vec<Point2>)> = None;
         if let Plan::Hole = plan {
             let (tool, mut spec, frame, positions) = self.hole_tool(ctx, o, depth)?;
             h.str("hole");
@@ -929,10 +970,36 @@ impl Engine {
             for p in &positions {
                 h.f64(p.x).f64(p.y);
             }
+            let modeled = spec.tap.is_some();
+            if let Some(tp) = &spec.tap {
+                // Taraudage modélisé : le filet fait partie de la forme.
+                h.str("tap")
+                    .str(&tp.spec.row_name())
+                    .str(&format!("{:?}", tp.spec.custom))
+                    .str(&tp.class)
+                    .u64(u64::from(tp.hand == Hand::Left))
+                    .u64(u64::from(tp.starts))
+                    .str(&format!("{:?}", tp.mode))
+                    .f64(tp.clearance)
+                    .f64(
+                        spec.thread
+                            .as_ref()
+                            .and_then(|t| t.length_mm)
+                            .unwrap_or(-1.0),
+                    );
+            }
             if let Some(t) = spec.thread.as_mut() {
-                t.faces = (1..=positions.len())
-                    .map(|k| format!("{}/rev[{k}:4]", o.name))
-                    .collect();
+                t.faces = if modeled {
+                    use kernel_api::ThreadPart as P;
+                    [P::FlankPlus, P::FlankMinus, P::Crest, P::Root]
+                        .iter()
+                        .map(|p| format!("{}/{}", o.name, p.as_str()))
+                        .collect()
+                } else {
+                    (1..=positions.len())
+                        .map(|k| format!("{}/rev[{k}:4]", o.name))
+                        .collect()
+                };
             }
             extra.push(("holes".into(), Value::Int(positions.len() as i64)));
             // Trou borgne plus profond que la matière sous lui : il débouche (revue doc 19,
@@ -1004,7 +1071,7 @@ impl Engine {
                 "threads".into(),
                 Value::Json(serde_json::to_value(&threads).unwrap_or_default()),
             ));
-            hole = Some((tool, spec));
+            hole = Some((tool, spec, frame, positions));
         }
         let key = h.finish();
         if let Some(shape) = self.cache.get(o.id, key) {
@@ -1028,7 +1095,7 @@ impl Engine {
                 r.shape
             }
             Plan::Hole => {
-                let (tool, _) = hole.ok_or("hole tool missing")?;
+                let (tool, spec, frame, positions) = hole.ok_or("hole tool missing")?;
                 let r = self
                     .kernel
                     .boolean(&base.solid, &tool, BooleanKind::Difference, &o.name)
@@ -1038,7 +1105,14 @@ impl Engine {
                         }
                         e => crate::feature::feature_kernel_fault(e, what, &target.body),
                     })?;
-                unwrap_names(&r.shape, &o.name)?
+                let drilled = unwrap_names(&r.shape, &o.name)?;
+                match &spec.tap {
+                    None => drilled,
+                    Some(tap) => {
+                        let walls = tap_walls_of(&base, &spec, &frame, &positions, &o.name);
+                        self.tap_walls(&drilled, tap, &walls, &o.name)?
+                    }
+                }
             }
             Plan::Repeat(inst, seeds) => {
                 if seeds.is_empty() {
@@ -1111,6 +1185,56 @@ impl Engine {
             extra,
         })
     }
+}
+
+/// Walls of the holes of a modelled tapped hole feature (lot J3 of doc 19): from the
+/// face into the matter, over the drill depth of a blind hole or the thickness of the
+/// body under a hole that breaks through; threaded over the thread length (the whole
+/// wall by default for a through hole).
+fn tap_walls_of(
+    base: &BuiltShape,
+    spec: &HoleSpec,
+    frame: &Frame,
+    positions: &[Point2],
+    feature: &str,
+) -> Vec<crate::thread_feature::TapWall> {
+    let down = Vec3::new(-frame.normal.x, -frame.normal.y, -frame.normal.z);
+    let drill = spec
+        .section
+        .iter()
+        .find(|(_, tag)| *tag == 4)
+        .map_or(0.0, |(p, _)| -p.y);
+    let length = spec.thread.as_ref().and_then(|t| t.length_mm);
+    positions
+        .iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let start = frame.origin + frame.x * p.x + frame.y * p.y;
+            // Paroi : profondeur du perçage, bornée par l'épaisseur de matière sous le
+            // trou quand il débouche.
+            let thick = exit_distance(base.solid.mesh(), start, down);
+            let opens = thick.is_some_and(|t| drill >= t - 1e-6);
+            let wall = match thick {
+                Some(t) if opens => t,
+                _ => drill,
+            };
+            crate::thread_feature::TapWall {
+                start,
+                dir: down,
+                radius: 0.5 * spec.diameter,
+                wall,
+                length: length.unwrap_or(wall).min(wall),
+                through: opens,
+                face: TopoId::new(
+                    feature,
+                    FaceRole::Revolved {
+                        loop_index: k as u32 + 1,
+                        segment_index: 4,
+                    },
+                ),
+            }
+        })
+        .collect()
 }
 
 /// Evaluator of shell, hole, pattern and mirror features.

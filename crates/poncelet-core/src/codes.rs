@@ -207,8 +207,17 @@ pub const EXTENT_MISSES_BODY: &str = "extent.misses_body";
 pub const THREAD_CONE_MISMATCH: &str = "thread.cone_mismatch";
 /// The diameter of a hole does not suit the thread and is not adapted (R-1854).
 /// Params: `designation`, `kind` (`hole`: a hole face too wide for a modelled thread;
-/// `drill`: the drill diameter typed for the holes made at points), `issue`
-/// (`too_small`, `too_large`), `diameter_mm` (the diameter found), `expected_mm` (the
-/// tap drill of the size), `fix` (`sizing`: tick « Bring the face to size »; `drill`:
-/// clear the drill diameter).
+/// `drill`: the drill diameter typed for the holes made at points; `face`: the face
+/// chosen when the thread is created, lot J3, FIL4-5 — also `internal`, a boolean),
+/// `issue` (`too_small`, `too_large`), `diameter_mm` (the diameter found),
+/// `expected_mm` (the tap drill of the size, or the nominal diameter of a shaft), `fix`
+/// (`sizing`: tick « Bring the face to size »; `drill`: clear the drill diameter;
+/// `designation`: choose another size, a taper thread is not brought to size).
 pub const THREAD_SIZE_MISMATCH: &str = "thread.size_mismatch";
+
+// --- Lot J3 du doc 19 (corrections de la vague 4, perçage et filetage).
+
+/// The foot of a threaded stud lies off its planar face: over a hole or beyond an edge
+/// (lot J3, FIL4-1). Params: `feature`, `at` (`centre`: stud at the centre of the face;
+/// `point`: stud at a point), `diameter_mm` (stud diameter).
+pub const THREAD_STUD_OFF_FACE: &str = "thread.stud_off_face";

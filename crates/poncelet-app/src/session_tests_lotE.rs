@@ -491,15 +491,16 @@ fn points_alone_offer_the_tap_sizes_and_keep_the_one_picked() {
     app.click(at);
     settle(&mut app);
     let texts = painted(&mut app);
+    // Lot J3 (ENV4-5) : les tailles courantes sont en tête de liste.
     let item = texts
         .iter()
-        .find(|t| t.0.starts_with("M2x0.4"))
+        .find(|t| t.0.starts_with("M6x1 "))
         .expect("item")
         .clone();
     app.click(item.1);
     settle(&mut app);
     let p = draft(&app);
-    assert_eq!(p["designation"], "M2x0.4", "{p}");
+    assert_eq!(p["designation"], "M6x1", "{p}");
     assert_eq!(p["tolerance_class"], "6H", "{p}");
     assert_eq!(p["hole_prefix"], "Perçage", "{p}");
 }

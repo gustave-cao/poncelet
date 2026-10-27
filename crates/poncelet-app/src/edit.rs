@@ -379,6 +379,10 @@ fn implicit_default(kind: &str, key: &str) -> Option<&'static str> {
         ("design.extrude" | "design.revolve", "operation") => "new",
         ("design.hole", "hole_type") => "simple",
         ("design.hole", "fit") => "normal",
+        // Lot J3 (FIL4-4, ENV4-1) : une représentation absente est dessinée ; la montrer
+        // à l'édition n'est pas une modification.
+        ("design.hole" | "design.thread", "representation") => "cosmetic",
+        ("design.hole" | "design.thread", "profile") => "basic",
         _ => return None,
     })
 }

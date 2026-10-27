@@ -151,31 +151,28 @@ fn a_modelled_tapping_is_made_at_a_point_in_one_step() {
         json!({"points": [[12, 12, 20], [28, 28, 20]], "designation": "M6",
                "representation": "modeled", "hole_prefix": "Perçage"}),
     );
-    // Un perçage simple au Ø de taraudage, puis un filetage modélisé par trou.
-    assert_eq!(
-        r["details"]["features"],
-        json!(["Perçage1", "Thread1", "Thread2"]),
-        "{r}"
-    );
-    assert_eq!(s.doc.len(), n0 + 3);
+    // Lot J3 (FIL4-4) : un seul perçage taraudé modélisé, qui taille les filets de
+    // chaque trou.
+    assert_eq!(r["name"], "Perçage1", "{r}");
+    assert_eq!(s.doc.len(), n0 + 1);
     let hole = s.doc.by_name("Perçage1").expect("hole");
     assert_eq!(
         hole.props.get("hole_type"),
-        Some(&Value::Text("simple".into()))
+        Some(&Value::Text("tapped".into()))
     );
-    for t in ["Thread1", "Thread2"] {
-        let th = &threads_of(&s, t)[0];
-        assert!(th.is_internal(), "{t}");
-        assert_eq!(th.designation, "M6x1-6H");
-        assert_eq!(th.length_mm, Some(9.0), "1,5 × d");
-        assert_eq!(
-            th.representation,
-            poncelet_core::threads::Representation::Modeled
-        );
-    }
-    // Les filets sont dans le solide : plus de matière enlevée que le seul perçage.
-    let drilled = v0 - volume(&s, "Perçage1");
-    let threaded = v0 - volume(&s, "Thread2");
+    let th = &threads_of(&s, "Perçage1")[0];
+    assert!(th.is_internal());
+    assert_eq!(th.designation, "M6x1-6H");
+    assert_eq!(th.length_mm, Some(9.0), "1,5 × d");
+    assert_eq!(
+        th.representation,
+        poncelet_core::threads::Representation::Modeled
+    );
+    // Les filets sont dans le solide : plus de matière enlevée que les seuls perçages
+    // Ø 5 × 12 (et leur pointe).
+    let tip = 2.5 / 59f64.to_radians().tan();
+    let drilled = 2.0 * std::f64::consts::PI * 2.5 * 2.5 * (12.0 + tip / 3.0);
+    let threaded = v0 - volume(&s, "Perçage1");
     assert!(threaded > drilled * 1.05, "{threaded} vs {drilled}");
     // Une seule étape d'annulation.
     run(&mut s, "core.history.undo", json!({}));
@@ -206,7 +203,7 @@ fn a_modelled_tapping_follows_its_sketch_points() {
     );
     let hole = s.doc.by_name("Hole1").expect("hole");
     assert!(matches!(hole.props.get("sketch"), Some(Value::Ref(_))));
-    let th = &threads_of(&s, "Thread1")[0];
+    let th = &threads_of(&s, "Hole1")[0];
     assert_eq!(th.length_mm, Some(10.0));
     assert_eq!(th.faces.len(), 4, "faces of the modelled thread");
 }
@@ -329,7 +326,8 @@ fn a_hole_too_small_is_bored_and_one_too_wide_is_refused_with_a_code() {
         json!({"face": "Hole1/rev[1:4]", "designation": "M6", "representation": "modeled",
                "extent": "length", "length": "8 mm"}),
     );
-    assert!(e.is(codes::NEEDS_REPAIR), "{e}");
+    assert!(e.is(codes::THREAD_SIZE_MISMATCH), "{e}");
+    assert_eq!(e.param_str("kind"), Some("face"));
     run(
         &mut s,
         "design.thread",
@@ -435,7 +433,7 @@ fn studs_and_modelled_tappings_are_deterministic() {
             json!({"points": [[30, 30, 20]], "designation": "M5", "kind": "external",
                    "stud_length": "8 mm", "representation": "modeled"}),
         );
-        (mesh_bits(&s, "Thread2"), volume(&s, "Thread2").to_bits())
+        (mesh_bits(&s, "Thread1"), volume(&s, "Thread1").to_bits())
     };
     assert_eq!(build(), build());
 }
@@ -471,7 +469,7 @@ fn the_printer_calibration_part_is_built_in_one_step() {
         "core.batch",
         json!({"steps": steps, "label": "Calibration"}),
     );
-    // Taraudages au profil d'impression (jeux croissants) et tiges au profil de base,
+    // Taraudages et tiges au profil d'impression, même jeu par colonne (lot J3),
     // tous modélisés.
     let mut seen = Vec::new();
     for k in 1..=4 {
@@ -488,7 +486,9 @@ fn the_printer_calibration_part_is_built_in_one_step() {
     }
     assert!(seen[0].contains("0.1 mm"), "{seen:?}");
     assert!(seen[2].contains("0.3 mm"), "{seen:?}");
-    assert_eq!(seen[1], "None", "stud at the basic profile");
+    // Lot J3 (FIL4-3) : la tige de la colonne porte le jeu de son écrou.
+    assert!(seen[1].contains("0.1 mm"), "{seen:?}");
+    assert!(seen[3].contains("0.3 mm"), "{seen:?}");
     // La gravure enlève de la matière aux deux corps.
     assert!(volume(&s, "Engraving1") < volume(&s, "Nuts"));
     assert!(volume(&s, "Engraving2") < volume(&s, "Studs"));

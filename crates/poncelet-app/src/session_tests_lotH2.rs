@@ -713,7 +713,7 @@ fn a_greyed_hole_says_why() {
 fn the_drill_diameter_follows_the_thread_size() {
     gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
     let base = json!({"face": "Plate/end", "positions": [[15, 15]], "hole_type": "tapped",
-                      "depth": "6 mm"});
+                      "depth": "6 mm", "representation": "cosmetic"});
     let mut p = base.clone();
     p["size"] = json!("M6x1");
     p["diameter"] = json!("5 mm");
@@ -727,7 +727,10 @@ fn the_drill_diameter_follows_the_thread_size() {
     let mut p = base;
     p["size"] = json!("M8x1.25");
     p["diameter"] = json!("6.6 mm");
-    let (mut app, texts) = hole_dialog(p);
+    let (mut app, _) = hole_dialog(p);
+    // Section Représentation du taraudé (lot J3) : la note est au-dessus du bas.
+    scroll_form(&mut app, -250.0);
+    let texts = painted(&mut app);
     assert_eq!(draft(&app)["diameter"], "6.6 mm");
     assert!(
         texts.iter().any(|t| t.0.starts_with("Ø de perçage 6,6")),
@@ -938,7 +941,8 @@ fn a_hole_deeper_than_the_plate_is_said_to_break_through() {
     scroll_form(&mut app, 600.0);
     let texts = painted(&mut app);
     // M6 : perçage de 12 mm environ sur une plaque de 8 mm.
-    let want = Msg::HolesBreakThrough.fmt(&[&2]);
+    // Lot J3 (FIL4-10) : texte propre au Filetage, sans « À travers tout ».
+    let want = Msg::ThreadBreaksThroughMany.fmt(&[&2]);
     assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
     let mut p = base;
     p["hole_depth"] = json!("5 mm");

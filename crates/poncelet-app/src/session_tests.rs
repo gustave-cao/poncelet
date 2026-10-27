@@ -2349,3 +2349,6 @@ mod lot_i4;
 // propre au lot).
 #[path = "session_tests_lotJ1.rs"]
 mod lot_j1;
+// Lot J3 du doc 19 (vague 4 : perçage et filetage ; fichier propre au lot).
+#[path = "session_tests_lotJ3.rs"]
+mod lot_j3;

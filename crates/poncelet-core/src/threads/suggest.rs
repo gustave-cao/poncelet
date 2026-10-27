@@ -118,10 +118,37 @@ pub struct ThreadSuggestion {
 /// Taper of a face considered conical (on the diameter).
 const TAPER_MIN: f64 = 0.004;
 
-/// Sizing of a face of diameter `d` for a parallel row (`None` when it fits).
+/// Sizing of a face of diameter `d` for a parallel row (`None` when it fits), for a
+/// cosmetic thread ([`sizing_for_repr`] with `modeled = false`).
 pub fn sizing_for(spec: &ThreadSpec, internal: bool, d: f64, tol: f64) -> Option<FaceSizing> {
+    sizing_for_repr(spec, internal, d, tol, false)
+}
+
+/// `true` when a face of diameter `d` fits the thread as it is, for its representation:
+/// a modelled tapping needs a hole in the zone of the minor diameter (up to the tap
+/// drill); a hole modelled at the nominal diameter suits a cosmetic tapping only (lot
+/// J3, FIL4-2).
+pub fn fits_repr(spec: &ThreadSpec, internal: bool, d: f64, tol: f64, modeled: bool) -> bool {
     let class = spec.family.default_class(internal);
-    if spec.taper.is_some() || diameter_fits(spec, internal, class, d, tol) {
+    if modeled && internal && spec.taper.is_none() {
+        return super::check::accepted_diameters(spec, internal, class)
+            .first()
+            .is_some_and(|(lo, hi)| d >= lo - tol && d <= hi + tol);
+    }
+    diameter_fits(spec, internal, class, d, tol)
+}
+
+/// Sizing of a face of diameter `d` for a parallel row (`None` when it fits as it is,
+/// [`fits_repr`]); `modeled`: the thread is cut in the solid, a hole at the nominal
+/// diameter is filled then drilled at the tap drill (lot J3, FIL4-2).
+pub fn sizing_for_repr(
+    spec: &ThreadSpec,
+    internal: bool,
+    d: f64,
+    tol: f64,
+    modeled: bool,
+) -> Option<FaceSizing> {
+    if spec.taper.is_some() || fits_repr(spec, internal, d, tol, modeled) {
         return None;
     }
     let (action, to) = if internal {
@@ -153,13 +180,15 @@ pub fn sizing_for(spec: &ThreadSpec, internal: bool, d: f64, tol: f64) -> Option
 }
 
 /// Candidate of `spec` for a face of diameter `d`; `nominal` compares a hole with the
-/// nominal diameter instead of the tap drill.
+/// nominal diameter instead of the tap drill; `modeled`: fit and sizing of a modelled
+/// thread ([`fits_repr`]).
 fn candidate(
     spec: &ThreadSpec,
     internal: bool,
     d: f64,
     tol: f64,
     nominal: bool,
+    modeled: bool,
 ) -> ThreadSuggestion {
     let (reference, kind) = match spec.taper {
         Some(t) if internal => (
@@ -171,7 +200,6 @@ fn candidate(
         None if internal => (spec.tap_drill_mm, SuggestReference::TapDrill),
         None => (spec.major_mm, SuggestReference::Major),
     };
-    let class = spec.family.default_class(internal);
     ThreadSuggestion {
         family: spec.family.id().into(),
         designation: spec.row_name(),
@@ -179,8 +207,8 @@ fn candidate(
         reference: kind,
         face_diameter_mm: d,
         deviation_mm: d - reference,
-        fits: diameter_fits(spec, internal, class, d, tol),
-        sizing: sizing_for(spec, internal, d, tol),
+        fits: fits_repr(spec, internal, d, tol, modeled),
+        sizing: sizing_for_repr(spec, internal, d, tol, modeled),
     }
 }
 
@@ -203,13 +231,29 @@ fn rank(v: &mut [ThreadSuggestion]) {
 /// Candidate threads for a face of diameter `d` (mm, at the middle of the face), hole
 /// or shaft, with a taper on the diameter `taper`; `family` is the preferred family
 /// (document or dialog), `tol` the modelling tolerance on diameters. Best first;
-/// empty for a conical face that is not 1:16.
+/// empty for a conical face that is not 1:16. Fits and sizings of a cosmetic thread
+/// ([`suggest_repr`]).
 pub fn suggest(
     d: f64,
     internal: bool,
     taper: f64,
     family: Option<Family>,
     tol: f64,
+) -> Vec<ThreadSuggestion> {
+    suggest_repr(d, internal, taper, family, tol, false)
+}
+
+/// [`suggest`] for a thread of the given representation: with `modeled`, the hole at
+/// the nominal diameter is still proposed but does not fit as it is (it will be filled
+/// and drilled at the tap drill, lot J3, FIL4-2), so that the list and the check of the
+/// thread agree.
+pub fn suggest_repr(
+    d: f64,
+    internal: bool,
+    taper: f64,
+    family: Option<Family>,
+    tol: f64,
+    modeled: bool,
 ) -> Vec<ThreadSuggestion> {
     let tol = tol.max(1e-3);
     let mut out: Vec<ThreadSuggestion> = Vec::new();
@@ -226,7 +270,7 @@ pub fn suggest(
         out = all_specs()
             .iter()
             .filter(|s| families.contains(&s.family))
-            .map(|s| candidate(s, internal, d, tol, false))
+            .map(|s| candidate(s, internal, d, tol, false, modeled))
             .collect();
         rank(&mut out);
         out.truncate(6);
@@ -242,7 +286,7 @@ pub fn suggest(
     let mut best: Vec<ThreadSuggestion> = all_specs()
         .iter()
         .filter(|s| s.family == preferred)
-        .map(|s| candidate(s, internal, d, tol, false))
+        .map(|s| candidate(s, internal, d, tol, false, modeled))
         .collect();
     rank(&mut best);
     if internal {
@@ -252,8 +296,10 @@ pub fn suggest(
         let mut nominal: Vec<ThreadSuggestion> = all_specs()
             .iter()
             .filter(|s| s.family == preferred)
-            .map(|s| candidate(s, internal, d, tol, true))
-            .filter(|c| c.fits)
+            // Au nominal : la face convient à un taraudage cosmétique ; modélisé, elle
+            // sera remplie puis percée (proposition gardée, non conforme telle quelle).
+            .filter(|s| diameter_fits(s, internal, s.family.default_class(internal), d, tol))
+            .map(|s| candidate(s, internal, d, tol, true, modeled))
             .collect();
         rank(&mut nominal);
         if let Some(n) = nominal.into_iter().next() {
@@ -270,7 +316,7 @@ pub fn suggest(
         .iter()
         .filter(|f| **f != preferred && !f.tapered() && f.allows(internal))
         .flat_map(|f| all_specs().iter().filter(move |s| s.family == *f))
-        .map(|s| candidate(s, internal, d, tol, false))
+        .map(|s| candidate(s, internal, d, tol, false, modeled))
         // Trou : à l'avant-trou seulement (une seule proposition au nominal, ci-dessus) ;
         // une taille dont l'avant-trou s'écarte d'un demi-millimètre ou plus ne
         // conviendrait qu'au nominal.
