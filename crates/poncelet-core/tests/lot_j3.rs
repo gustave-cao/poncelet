@@ -522,3 +522,44 @@ fn verify_keeps_the_cone_note_neutral() {
         "{issues:?}"
     );
 }
+
+// FIL4-7 — Face de chanfrein (cône complet à 90°) : dite cône trop ouvert.
+
+#[test]
+fn a_chamfer_face_is_refused_as_a_wide_cone() {
+    let mut s = session();
+    run(&mut s, "sketch.create", json!({"name": "S"}));
+    run(
+        &mut s,
+        "sketch.add_circle",
+        json!({"sketch": "S", "center": [0, 0], "radius": 6.0}),
+    );
+    run(
+        &mut s,
+        "design.extrude",
+        json!({"profile": "S", "distance": "20 mm"}),
+    );
+    run(
+        &mut s,
+        "design.chamfer",
+        json!({"faces": ["Extrude1/end"], "distance": 2}),
+    );
+    let faces: Vec<String> = match out(&s, "Chamfer1", "topo_ids") {
+        Value::List(l) => l
+            .iter()
+            .filter_map(|v| match v {
+                Value::Text(t) if t.starts_with("Chamfer1") => Some(t.clone()),
+                _ => None,
+            })
+            .collect(),
+        other => panic!("{other:?}"),
+    };
+    assert!(!faces.is_empty(), "no chamfer face");
+    let e = fails(
+        &mut s,
+        "design.thread",
+        json!({"face": faces[0], "designation": "M12", "representation": "cosmetic"}),
+    );
+    assert!(e.message.contains("wide cone"), "{e}");
+    assert!(e.message.contains("90°"), "{e}");
+}

@@ -149,7 +149,8 @@ pub fn creation_fault(f: Fault) -> Fault {
         .with("issue", p("issue"))
         .with("diameter_mm", p("face_diameter_mm"))
         .with("expected_mm", p("expected_mm"))
-        .with("fix", if taper { "designation" } else { "sizing" });
+        .with("fix", if taper { "designation" } else { "sizing" })
+        .with("custom", p("custom").as_bool().unwrap_or(false));
     if let Some(c) = f.params.get("candidates") {
         out = out.with("candidates", c.clone());
     }
@@ -366,6 +367,14 @@ pub fn analyse_face(shape: &BuiltShape, ids: &[TopoId]) -> Result<FaceGeom, Stri
         gap = gap.max(w[1] - w[0]);
     }
     if gap > std::f64::consts::FRAC_PI_2 {
+        // Cône très ouvert (chanfrein, lot J3, FIL4-7) : l'axe des normales non centrées
+        // est faux ; on le dit pour ce qu'il est au lieu d'une « portion de cylindre ».
+        if let Some(deg) = wide_cone_angle(&data, total) {
+            return Err(format!(
+                "face `{name}` is a wide cone (included angle {deg:.0}°, a chamfer?): too \
+                 open for a thread"
+            ));
+        }
         return Err(format!(
             "face `{name}` is not a full cylinder or cone (a thread needs a whole revolution)"
         ));
@@ -395,6 +404,40 @@ pub fn analyse_face(shape: &BuiltShape, ids: &[TopoId]) -> Result<FaceGeom, Stri
         internal: inward < 0.0,
         fit_error,
     })
+}
+
+/// Included angle (degrees) of a face that is a wide cone (a chamfer): the mean normal
+/// has a large axial part and the centred normals are perpendicular to it (lot J3,
+/// FIL4-7). `None` for any other face.
+fn wide_cone_angle(data: &[(Point3, Vec3, f64)], total: f64) -> Option<f64> {
+    if total <= 0.0 {
+        return None;
+    }
+    let mut m = Vec3::new(0.0, 0.0, 0.0);
+    for (_, n, w) in data {
+        m += *n * *w;
+    }
+    let m = m * (1.0 / total);
+    let ml = m.length();
+    if ml < 0.2 {
+        return None;
+    }
+    let mut cov = [[0.0; 3]; 3];
+    for (_, n, w) in data {
+        let d = *n - m;
+        let dv = [d.x, d.y, d.z];
+        for (i, row) in cov.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell += w * dv[i] * dv[j];
+            }
+        }
+    }
+    let (axis, ev) = smallest_eigen(cov);
+    let axis = axis.normalized()?;
+    let trace = ev.iter().sum::<f64>().max(1e-300);
+    let small = ev.iter().copied().fold(f64::INFINITY, f64::min);
+    (axis.dot(m).abs() / ml > 0.95 && small < 0.05 * trace)
+        .then(|| 2.0 * ml.min(1.0).asin().to_degrees())
 }
 
 /// Drops the names of faces that no triangle uses any more.
@@ -1197,7 +1240,8 @@ impl Engine {
                         "too_large"
                     },
                 )
-                .with("taper", spec.taper.is_some()));
+                .with("taper", spec.taper.is_some())
+                .with("custom", spec.family == Family::Custom));
             }
         }
         // Trou trop large pour un filet modélisé (lot I4, R-1854) : refus codé, la mise aux
