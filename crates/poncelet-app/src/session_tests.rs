@@ -2345,3 +2345,7 @@ mod lot_i1;
 // Lot I4 du doc 19 (demandes avant publication : outil Filetage ; fichier propre au lot).
 #[path = "session_tests_lotI4.rs"]
 mod lot_i4;
+// Lot J2 du doc 19 (vague 4 : coque sans effet, sélection reprise à l'ouverture, message
+// d'un formulaire incomplet ; fichier propre au lot).
+#[path = "session_tests_lotJ2.rs"]
+mod lot_j2;

@@ -854,7 +854,10 @@ fn a_custom_thread_takes_threads_per_inch_and_one_name() {
         !texts.iter().any(|t| t.0 == Msg::FieldThreadSuggest.text()),
         "{texts:?}"
     );
-    // « 20 tpi » dans le pas.
+    // « 20 tpi » dans le pas. Le titre de la liste de faces passe à la ligne (lot J2,
+    // PIE4-9 : le panneau ne s'élargit plus) : le champ est amené dans la vue.
+    scroll_form(&mut app, 120.0);
+    let texts = painted(&mut app);
     let at = texts
         .iter()
         .find(|t| t.0 == "1.5 mm" || t.0 == "1,5 mm" || t.0 == "1,5\u{a0}mm")
@@ -869,6 +872,7 @@ fn a_custom_thread_takes_threads_per_inch_and_one_name() {
     assert_eq!(p["tpi"].as_f64(), Some(20.0), "{p}");
     assert!(p.get("pitch").is_none_or(|v| v.is_null()), "{p}");
     // Enregistrer sans nom : la note ; après Annuler et réouverture, plus de note.
+    scroll_form(&mut app, -120.0);
     scroll_form(&mut app, 500.0);
     scroll_form(&mut app, 500.0);
     let texts = painted(&mut app);

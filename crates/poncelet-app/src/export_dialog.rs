@@ -275,10 +275,11 @@ pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
         }
         controls::colored(ui, Msg::ExportStepNote.text(), warning);
     } else {
-        if params.get("faceted").is_some()
-            && let Some(m) = params.as_object_mut()
-        {
-            m.remove("faceted");
+        // Remis à faux, pas retiré (lot J2 du doc 19, ENV4-11) : le formulaire généré
+        // garde la case du schéma et la rendait à chaque image ; la retirer comptait
+        // comme une modification à chaque image, l'aperçu était jeté et relancé sans fin.
+        if params["faceted"].as_bool() == Some(true) {
+            params["faceted"] = json!(false);
             changed = true;
         }
         controls::colored(ui, Msg::ExportMeshNote.text(), warning);
@@ -336,5 +337,35 @@ mod tests {
         let detail = t[0].2.clone().unwrap_or_default();
         assert!(detail.contains(&cwd.display().to_string()), "{detail}");
         assert_eq!(t[1].0, ToastKind::Info);
+    }
+
+    /// ENV4-11 (lot J2 du doc 19) : en STL, le formulaire ne compte plus de modification à
+    /// chaque image (le formulaire généré rend `faceted: false` ; le retirer relançait
+    /// l'aperçu sans fin).
+    #[test]
+    fn env4_11_a_mesh_format_form_is_stable_from_frame_to_frame() {
+        let ctx = egui::Context::default();
+        let doc = Document::new("p");
+        for fmt in ["stl", "obj", "3mf"] {
+            let mut params =
+                json!({"format": fmt, "path": format!("/tmp/p.{fmt}"), "faceted": false});
+            let mut changed = true;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                changed = export_form(ui, &mut params, &doc);
+            });
+            out.textures_delta.clear();
+            assert!(!changed, "{fmt}: {params}");
+            // Une case cochée en STEP est bien remise à faux.
+            let mut params =
+                json!({"format": fmt, "path": format!("/tmp/p.{fmt}"), "faceted": true});
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                changed = export_form(ui, &mut params, &doc);
+            });
+            out.textures_delta.clear();
+            assert!(
+                changed && params["faceted"] == json!(false),
+                "{fmt}: {params}"
+            );
+        }
     }
 }

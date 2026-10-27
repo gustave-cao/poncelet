@@ -219,8 +219,9 @@ fn r1752_a_click_on_a_sketch_lying_on_a_face_picks_its_region() {
     let away = app.screen_of(Vec3::new(45.0, 30.0, 8.0));
     hover(&mut app, away);
     assert!(app.wb().profile_hover().is_none());
+    // Quadrillé dans la couleur de réussite depuis le lot J2 (PIE4-3).
     assert!(
-        selection_pixels_near(&app, at) > 20,
+        super::lot_j2::profile_pixels_near(&app, at) > 20,
         "the region is hatched"
     );
     app.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);

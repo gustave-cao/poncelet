@@ -62,6 +62,9 @@ pub(crate) mod lot_i2;
 // Lot I4 du doc 19 : dialogue Filetage en sections, mâle ou femelle (fichier propre au lot).
 #[path = "dialogs_lot_i4.rs"]
 pub(crate) mod lot_i4;
+// Lot J2 du doc 19 : ce qui manque à un formulaire, dit sans rouge (fichier propre au lot).
+#[path = "dialogs_lot_j2.rs"]
+pub(crate) mod lot_j2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -2128,7 +2131,9 @@ fn hole_suggestion(ui: &mut Ui, params: &mut Json, kind: &str) -> bool {
     ];
     let mut picked = None;
     let mut new_fit = None;
-    ui.horizontal(|ui| {
+    // Passe à la ligne (lot J2 du doc 19, PIE4-9) : les deux listes côte à côte étaient
+    // plus larges que la colonne et repoussaient Annuler / Valider hors de l'écran.
+    ui.horizontal_wrapped(|ui| {
         controls::dropdown(ui, "hole-suggest", Msg::HoleSuggestionPick.text(), |ui| {
             egui::ScrollArea::vertical()
                 .max_height(260.0)

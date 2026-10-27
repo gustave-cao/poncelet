@@ -32,6 +32,40 @@ use std::sync::Arc;
 /// Operations whose dialog has a « Regions » field.
 pub const REGION_OPS: &[&str] = &["design.extrude", "design.revolve", "design.sweep"];
 
+/// The loft: a click on a sketch drawn in the view adds it to the sections, or removes it
+/// (lot J2 du doc 19, PIE4-6).
+pub const LOFT_OP: &str = "design.loft";
+
+/// Section sketches of a loft dialog, in order.
+pub fn sections(params: &Json) -> Vec<String> {
+    params
+        .get("sections")
+        .and_then(Json::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(Json::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Adds the sketch `name` after the sections of a loft, or removes it when it is one.
+pub fn toggle_section(params: &mut Json, name: &str) {
+    let mut l = sections(params);
+    if let Some(i) = l.iter().position(|n| n == name) {
+        l.remove(i);
+    } else {
+        l.push(name.to_string());
+    }
+    if let Some(obj) = params.as_object_mut() {
+        obj.insert(
+            "sections".into(),
+            Json::Array(l.into_iter().map(Json::String).collect()),
+        );
+    }
+}
+
 /// Is a click in the view a profile pick for the dialog `op` whose active field is
 /// `field` (Lot I, I2, R-1752)? Yes for the operations with a « Regions » field, unless
 /// the active field waits for something else (a face, a plane, a path…).
@@ -206,23 +240,39 @@ fn step_of(area: f64) -> f64 {
     (area.abs().sqrt().max(1.0) / 6.0).clamp(0.5, 8.0)
 }
 
+/// Boundary segments of a region (outline and holes, sketch coordinates).
+fn region_segments(r: &RegionInfo) -> Vec<([f64; 2], [f64; 2])> {
+    std::iter::once(&r.outline)
+        .chain(r.holes.iter())
+        .flat_map(|l| (0..l.len()).map(|i| (l[i], l[(i + 1) % l.len()])))
+        .collect()
+}
+
 /// Hatching of a region (sketch coordinates): its outline, its holes and parallel
 /// strokes inside it (even-odd rule), `step` apart.
 fn hatch(r: &RegionInfo, step: f64) -> Vec<Vec<[f64; 2]>> {
-    let loops: Vec<&Vec<[f64; 2]>> = std::iter::once(&r.outline).chain(r.holes.iter()).collect();
-    let segments: Vec<([f64; 2], [f64; 2])> = loops
-        .iter()
-        .flat_map(|l| (0..l.len()).map(|i| (l[i], l[(i + 1) % l.len()])))
-        .collect();
-    hatch_segments(&segments, step)
+    hatch_segments(&region_segments(r), step)
+}
+
+/// Cross-hatching of a region: its outline and strokes in both diagonal directions (the
+/// chosen profile, lot J2 du doc 19, PIE4-3).
+fn cross_hatch(r: &RegionInfo, step: f64) -> Vec<Vec<[f64; 2]>> {
+    let segments = region_segments(r);
+    let mut out = hatch_segments(&segments, step);
+    out.extend(diagonal_strokes(&segments, step, -1.0));
+    out
 }
 
 /// Hatching of the whole profile (no region chosen, Lot I, I2, R-1753): what the
 /// extrusion takes by default, the even-odd union of the closed contours. The boundary
 /// pieces shared by two regions are counted once (the contours of the sketch).
+///
+/// Lot J2 du doc 19 (PIE4-3) : quadrillage (deux diagonales) et non plus rayures
+/// simples, pour qu'un profil ne se confonde jamais avec une face rayée (faces modifiées,
+/// rayures à 45° en pixels d'écran) ni avec une face sélectionnée (aplat).
 fn whole_profile_hatch(regions: &[RegionInfo]) -> Vec<Vec<[f64; 2]>> {
     if let [r] = regions {
-        return hatch(r, step_of(r.area));
+        return cross_hatch(r, step_of(r.area));
     }
     let key = |p: [f64; 2]| ((p[0] * 1e6).round() as i64, (p[1] * 1e6).round() as i64);
     let mut seen = std::collections::BTreeSet::new();
@@ -240,18 +290,30 @@ fn whole_profile_hatch(regions: &[RegionInfo]) -> Vec<Vec<[f64; 2]>> {
             }
         }
     }
-    hatch_segments(&segments, step_of(area))
+    let mut out = hatch_segments(&segments, step_of(area));
+    out.extend(diagonal_strokes(&segments, step_of(area), -1.0));
+    out
 }
 
 /// Hatching bounded by `segments` (closed contours, sketch coordinates): the segments
 /// themselves and strokes at 45° inside them (even-odd rule), `step` apart.
 fn hatch_segments(segments: &[([f64; 2], [f64; 2])], step: f64) -> Vec<Vec<[f64; 2]>> {
     let mut out: Vec<Vec<[f64; 2]>> = segments.iter().map(|(a, b)| vec![*a, *b]).collect();
+    out.extend(diagonal_strokes(segments, step, 1.0));
+    out
+}
+
+/// Strokes inside `segments` (even-odd rule), `step` apart, along the diagonal `x − y`
+/// constant (`sign` = 1, 45°) or `x + y` constant (`sign` = −1, 135°).
+fn diagonal_strokes(segments: &[([f64; 2], [f64; 2])], step: f64, sign: f64) -> Vec<Vec<[f64; 2]>> {
+    let mut out = Vec::new();
+    // Abscisse u = x − sign·y le long de la normale aux traits, paramètre t = x + sign·y.
+    let u_of = |p: [f64; 2]| p[0] - sign * p[1];
+    let t_of = |p: [f64; 2]| p[0] + sign * p[1];
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for (p, _) in segments {
-        // Hachures à 45° : abscisse u = x − y.
-        lo = lo.min(p[0] - p[1]);
-        hi = hi.max(p[0] - p[1]);
+        lo = lo.min(u_of(*p));
+        hi = hi.max(u_of(*p));
     }
     if !lo.is_finite() || step <= 0.0 {
         return out;
@@ -259,18 +321,17 @@ fn hatch_segments(segments: &[([f64; 2], [f64; 2])], step: f64) -> Vec<Vec<[f64;
     let mut u = (lo / step).floor() * step + step * 0.5;
     let mut guard = 0;
     while u < hi && guard < 400 {
-        // Droite x − y = u, paramétrée par t = x + y.
         let mut ts: Vec<f64> = Vec::new();
         for (a, b) in segments {
-            let (ua, ub) = (a[0] - a[1], b[0] - b[1]);
+            let (ua, ub) = (u_of(*a), u_of(*b));
             if (ua - u) * (ub - u) < 0.0 {
                 let k = (u - ua) / (ub - ua);
-                ts.push((a[0] + a[1]) + k * ((b[0] + b[1]) - (a[0] + a[1])));
+                ts.push(t_of(*a) + k * (t_of(*b) - t_of(*a)));
             }
         }
         ts.sort_by(f64::total_cmp);
         for pair in ts.as_chunks::<2>().0 {
-            let p = |t: f64| [(t + u) / 2.0, (t - u) / 2.0];
+            let p = |t: f64| [(t + u) / 2.0, sign * (t - u) / 2.0];
             out.push(vec![p(pair[0]), p(pair[1])]);
         }
         u += step;
@@ -373,7 +434,7 @@ impl RegionPicker {
                     .iter()
                     .filter(|r| picked.contains(&r.name))
                     .filter(|r| hover.as_ref() != Some(&(sk, r.name.clone())))
-                    .flat_map(|r| hatch(r, step_of(r.area)))
+                    .flat_map(|r| cross_hatch(r, step_of(r.area)))
                     .collect()
             };
             out.extend(strokes.into_iter().map(|s| SceneLine {
@@ -394,6 +455,27 @@ impl RegionPicker {
             }));
         }
         out
+    }
+
+    /// Cross-hatching of a whole sketch (section of a loft, PIE4-6), drawn over the solids.
+    pub fn section_lines(
+        &mut self,
+        doc: &Document,
+        sketch: ObjectId,
+        color: [u8; 4],
+    ) -> Vec<SceneLine> {
+        let Some(arr) = self.arrangement(doc, sketch) else {
+            return Vec::new();
+        };
+        let (f, _) = crate::model::sketch_placement(doc, sketch);
+        whole_profile_hatch(&arr.regions())
+            .into_iter()
+            .map(|s| SceneLine {
+                points: s.iter().map(|p| to3(&f, *p)).collect(),
+                color,
+                on_top: true,
+            })
+            .collect()
     }
 
     /// Region (or axis line `E<id>`) of the target under the screen point (`sx`, `sy`).
@@ -540,5 +622,46 @@ mod tests {
         toggle(&mut params, "E2");
         toggle(&mut params, "E1");
         assert_eq!(chosen(&params), vec!["E2".to_string()]);
+    }
+
+    /// Lot J2 du doc 19 (PIE4-3) : le profil choisi est quadrillé (traits dans les deux
+    /// diagonales), à l'intérieur de sa région, pour ne pas ressembler à une face rayée.
+    #[test]
+    fn the_chosen_profile_is_cross_hatched_inside_its_region() {
+        let r = RegionInfo {
+            name: "E1".into(),
+            area: 100.0,
+            entities: vec![1],
+            outline: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            holes: Vec::new(),
+        };
+        let strokes = cross_hatch(&r, 2.0);
+        let dir = |s: &Vec<[f64; 2]>| {
+            let (dx, dy) = (s[1][0] - s[0][0], s[1][1] - s[0][1]);
+            (dx * dy).signum()
+        };
+        // Contour (4 côtés), puis traits à 45° (dx·dy > 0) et à 135° (dx·dy < 0).
+        let up = strokes.iter().skip(4).filter(|s| dir(s) > 0.0).count();
+        let down = strokes.iter().skip(4).filter(|s| dir(s) < 0.0).count();
+        assert!(up >= 5 && down >= 5, "{up} / {down}");
+        for s in &strokes {
+            for p in s {
+                assert!((-1e-9..=10.0 + 1e-9).contains(&p[0]), "{p:?}");
+                assert!((-1e-9..=10.0 + 1e-9).contains(&p[1]), "{p:?}");
+            }
+        }
+        // Les rayures simples (survol) gardent une seule direction.
+        assert!(hatch(&r, 2.0).iter().skip(4).all(|s| dir(s) > 0.0));
+    }
+
+    /// PIE4-6 : un clic sur une esquisse l'ajoute à la suite des sections du lissage ; un
+    /// second clic l'en retire.
+    #[test]
+    fn a_click_adds_a_section_after_the_others() {
+        let mut p = serde_json::json!({"sections": ["A"]});
+        toggle_section(&mut p, "B");
+        assert_eq!(sections(&p), ["A", "B"]);
+        toggle_section(&mut p, "A");
+        assert_eq!(sections(&p), ["B"]);
     }
 }
