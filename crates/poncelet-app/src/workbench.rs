@@ -4130,6 +4130,8 @@ impl Workbench for PonceletWorkbench {
             Projection::Perspective => "perspective",
         };
         workspace.insert(PROJECTION_KEY.into(), projection.into());
+        // Dernier mode de construction de chaque outil d'esquisse (lot I1, R-1701).
+        self.sketch.save_modes(workspace);
     }
 
     fn load_workspace(&mut self, workspace: &std::collections::BTreeMap<String, String>) {
@@ -4138,6 +4140,7 @@ impl Workbench for PonceletWorkbench {
             Some("perspective") => self.view.camera.projection = Projection::Perspective,
             _ => {}
         }
+        self.sketch.load_modes(workspace);
     }
 
     fn result_presenter(&self) -> Option<gustave_shell::ResultPresenter> {

@@ -1038,7 +1038,8 @@ fn r1116_polygon_sides_hint_shows_the_default_then_the_last_value() {
     h.frame(Vec::new());
     let sides_hint = |h: &Harness, at: Point2| {
         let t = h.wb.sketcher.tool_state().expect("tool").clone();
-        assert_eq!(t.input_fields(), &[InputField::Sides]);
+        // Lot I1 : le diamètre se tape aussi (inscrit ou circonscrit).
+        assert_eq!(t.input_fields()[0], InputField::Sides);
         live_value(&t, InputField::Sides, at).map(|v| short(v, false))
     };
     let centre = h.screen(0.0, 0.0);
@@ -1049,7 +1050,7 @@ fn r1116_polygon_sides_hint_shows_the_default_then_the_last_value() {
     assert_eq!(sides_hint(&h, Point2::new(20.0, 0.0)).as_deref(), Some("6"));
     h.text("5");
     h.frame(Vec::new());
-    assert_eq!(h.wb.dyn_input.texts, ["5"]);
+    assert_eq!(h.wb.dyn_input.texts, ["5", ""]);
     h.click(at, PointerButton::Primary);
     h.frame(Vec::new());
     let lines = h
