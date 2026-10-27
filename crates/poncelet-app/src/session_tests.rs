@@ -2356,3 +2356,7 @@ mod lot_j3;
 // d'un formulaire incomplet ; fichier propre au lot).
 #[path = "session_tests_lotJ2.rs"]
 mod lot_j2;
+// Lot K, K4 du doc 19 (choix à icônes, icônes de l'arbre, passe d'ergonomie ; fichier
+// propre au lot).
+#[path = "session_tests_lotK4.rs"]
+mod lot_k4;
