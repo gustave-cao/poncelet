@@ -284,6 +284,7 @@ fn the_bar_position_skips_the_assembly_rows() {
         rolled_back: false,
         detail: None,
         parent: None,
+        variant: None,
     };
     let all = vec![
         row("Import1", "design.import"),

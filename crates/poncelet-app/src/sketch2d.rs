@@ -2849,7 +2849,12 @@ impl SketchEditor {
                             .weak(),
                         );
                         for (k, label) in &kinds {
-                            if Button::new(label.text()).height(24.0).show(ui).clicked() {
+                            if Button::new(label.text())
+                                .icon(modes::constrain_icon(*k))
+                                .height(24.0)
+                                .show(ui)
+                                .clicked()
+                            {
                                 action = Some(Action::Constrain(*k));
                             }
                         }
@@ -3223,6 +3228,7 @@ impl SketchEditor {
                         .show(ui, |ui| {
                             for (k, label, reason) in &rows {
                                 if Button::new(label.text())
+                                    .icon(modes::constrain_icon(*k))
                                     .enabled(reason.is_none())
                                     .min_width(120.0)
                                     .height(24.0)
@@ -3239,10 +3245,20 @@ impl SketchEditor {
                                 ui.end_row();
                             }
                         });
-                    close = Button::new(Msg::Cancel.text())
-                        .height(24.0)
-                        .show(ui)
-                        .clicked();
+                    // « Fermer » à droite, comme le pied des dialogues (lot K, K4, R-2162) :
+                    // rien n'est à annuler tant qu'aucune contrainte n'est posée.
+                    let w = ui.min_rect().width();
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(w, 24.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            close = Button::new(Msg::Close.text())
+                                .ghost()
+                                .height(24.0)
+                                .show(ui)
+                                .clicked();
+                        },
+                    );
                 });
             });
         if let Some(kind) = apply {

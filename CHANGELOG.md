@@ -104,6 +104,23 @@ section et sous celle de la 1.0.0-rc.1.
 - **Anciens documents** (R-2106) : un perçage « Lamé » ou « Fraisé » d'avant se relit à
   l'identique (même solide) et se montre « Lamage » ou « Fraisure » + « Passage de vis » ;
   le rouvrir sans rien changer ne le modifie pas.
+### Lot K, K4 (symboles et passe d'ergonomie, R-2151 à R-2163)
+
+- **Choix à icônes** (R-2151 à R-2154) : opération (nouveau corps, ajouter, enlever,
+  intersection ; « Automatique » dès que le cœur la connaît, lot K1), étendue de
+  l'extrusion (« Distance » remplace « Borgne »), méthodes de plan, d'axe, de point et de
+  chanfrein, type de répétition : rangées de tuiles avec icône, libellé court et
+  infobulle, au clavier par les flèches.
+- **Icônes justes** (R-2155 à R-2157) : polygone, rainure et construction ont leurs
+  propres icônes dans le ruban ; enlèvement, répétition circulaire, balayage et lissage
+  dans l'arbre ; chaque mode de construction d'esquisse et chaque contrainte a son dessin.
+- **Disposition commune** (R-2158) : Répétition, Symétrie et Coque mettent leurs
+  sélections en tête, comme les autres dialogues.
+- **Textes plus clairs** (R-2159 à R-2162) : une seule aide sous l'axe d'une révolution,
+  sans identifiant interne ; un point sur un sommet dit quoi cliquer ; le balayage nomme
+  son « Profil » ; le menu des contraintes se ferme par « Fermer », à droite.
+- **Point sur un sommet** (R-2163) : le mode « Sommet » se choisit enfin (il retombait sur
+  « Coordonnées »).
 
 ### Lot J, J1 (saisie au clavier et esquisse, R-1901 à R-1912)
 

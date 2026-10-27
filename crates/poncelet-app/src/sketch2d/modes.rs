@@ -45,6 +45,51 @@ pub(super) fn mode_label(m: DrawMode) -> Msg {
     }
 }
 
+/// Icon of a construction mode (mode bar, lot K, K4, R-2156): the shape and the points
+/// it is built from.
+pub(super) fn mode_icon(m: DrawMode) -> gustave_widgets::Icon {
+    use DrawMode as M;
+    use gustave_widgets::Icon as I;
+    match m {
+        M::Point => I::Point,
+        M::LineTwoPoints => I::LineTwoPoints,
+        M::LineMidpoint => I::LineMidpoint,
+        M::RectCorners => I::RectCorners,
+        M::RectCenter => I::RectCenter,
+        M::RectThreePoints => I::RectThreePoints,
+        M::RectCenterThreePoints => I::RectCenterThreePoints,
+        M::CircleCenter => I::CircleCenter,
+        M::CircleTwoPoints => I::CircleTwoPoints,
+        M::CircleThreePoints => I::CircleThreePoints,
+        M::ArcCenter => I::ArcCenter,
+        M::ArcThreePoints => I::ArcThreePoints,
+        M::ArcTangent => I::ArcTangent,
+        M::PolygonInscribed => I::PolygonInscribed,
+        M::PolygonCircumscribed => I::PolygonCircumscribed,
+        M::PolygonEdge => I::PolygonEdge,
+        M::SlotCenters => I::SlotCenters,
+        M::SlotOverall => I::SlotOverall,
+        M::SlotArc => I::SlotArc,
+    }
+}
+
+/// Icon of a constraint kind (constraint menu, lot K, K4, R-2157).
+pub(super) fn constrain_icon(k: ConstrainKind) -> gustave_widgets::Icon {
+    use gustave_widgets::Icon as I;
+    match k {
+        ConstrainKind::Horizontal => I::ConstrainHorizontal,
+        ConstrainKind::Vertical => I::ConstrainVertical,
+        ConstrainKind::Parallel => I::ConstrainParallel,
+        ConstrainKind::Perpendicular => I::ConstrainPerpendicular,
+        ConstrainKind::Equal => I::ConstrainEqual,
+        ConstrainKind::Coincident => I::ConstrainCoincident,
+        ConstrainKind::Tangent => I::ConstrainTangent,
+        ConstrainKind::Midpoint => I::ConstrainMidpoint,
+        ConstrainKind::Symmetric => I::ConstrainSymmetric,
+        ConstrainKind::Fix => I::ConstrainFix,
+    }
+}
+
 /// Status-bar hint of a construction mode: the clicks it expects.
 pub(super) fn mode_hint(m: DrawMode) -> Msg {
     use DrawMode as M;
@@ -165,6 +210,7 @@ impl SketchEditor {
                             .on_hover_text(Msg::SkModeNext.text());
                         for m in modes {
                             if Button::new(mode_label(*m).text())
+                                .icon(mode_icon(*m))
                                 .selected(*m == current)
                                 .tooltip(mode_hint(*m).text())
                                 .height(24.0)
@@ -207,6 +253,37 @@ impl SketchEditor {
             for (kind, mode) in parse_modes(v) {
                 self.sketcher.remember_mode(kind, mode);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_lot_k4 {
+    use super::*;
+
+    /// Lot K, K4 (R-2156, R-2157) : chaque mode d'un outil a sa propre icône, chaque
+    /// contrainte aussi.
+    #[test]
+    fn modes_and_constraints_have_distinct_icons() {
+        for kind in [
+            ToolKind::Line,
+            ToolKind::Rectangle,
+            ToolKind::Circle,
+            ToolKind::Arc,
+            ToolKind::Polygon,
+            ToolKind::Slot,
+        ] {
+            let icons: Vec<_> = kind.modes().iter().map(|m| mode_icon(*m)).collect();
+            for (i, a) in icons.iter().enumerate() {
+                assert!(!icons[i + 1..].contains(a), "{kind:?}: {icons:?}");
+            }
+        }
+        let icons: Vec<_> = CONSTRAIN_KINDS
+            .iter()
+            .map(|(k, _)| constrain_icon(*k))
+            .collect();
+        for (i, a) in icons.iter().enumerate() {
+            assert!(!icons[i + 1..].contains(a), "{icons:?}");
         }
     }
 }

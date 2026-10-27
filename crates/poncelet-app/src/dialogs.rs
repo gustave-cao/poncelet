@@ -71,6 +71,9 @@ pub(crate) mod lot_j2;
 // Lot K3 du doc 19 : perçage aux modificateurs cumulables (fichier propre au lot).
 #[path = "dialogs_lot_k3.rs"]
 pub(crate) mod lot_k3;
+// Lot K, K4 du doc 19 : choix à icônes des dialogues (fichier propre au lot).
+#[path = "dialogs_lot_k4.rs"]
+pub(crate) mod lot_k4;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -546,6 +549,13 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Records a value shown by a choice of the form (tests of R-006); no-op outside tests.
+#[cfg_attr(not(test), allow(unused_variables))]
+pub(crate) fn shown_push(key: &str, value: &str) {
+    #[cfg(test)]
+    SHOWN.with(|s| s.borrow_mut().push((key.to_string(), value.to_string())));
+}
+
 /// Choice list writing `key`. Rule of the dedicated dialogs (revue doc 19, R-006): the
 /// value shown is the value written — an absent `key` takes `default` in the parameters
 /// as soon as the list is drawn (the dry run then sees it); without default, the list
@@ -967,26 +977,28 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.plane" => changed |= plane_form(ui, params, cx),
         "design.axis" => changed |= axis_form(ui, params, cx),
         "design.point" => {
-            let opts = [
-                ("coordinates", Msg::MethodCoordinates.text()),
-                ("vertex", Msg::MethodVertex.text()),
-            ];
-            let mut mode = if params.get("vertex").and_then(Json::as_str).is_some() {
+            // Le mode « Sommet » se retient hors des paramètres (lot K, K4, R-2163) : un
+            // sommet encore vide (`""`) n'est pas écrit dans le brouillon, le mode
+            // retombait sur « Coordonnées » à l'image suivante et « Sommet » était
+            // impossible à choisir.
+            let memo = egui::Id::unique("poncelet.point.vertex_mode");
+            let has_vertex = !text_of(params, "vertex").is_empty();
+            let has_coords = ["x", "y", "z"]
+                .iter()
+                .any(|k| !text_of(params, k).is_empty());
+            let remembered = ui.data(|d| d.get_temp::<bool>(memo)).unwrap_or(false);
+            let mut mode = if has_vertex || (remembered && !has_coords) {
                 json!({"m": "vertex"})
             } else {
                 json!({"m": "coordinates"})
             };
-            if combo(
-                ui,
-                "pt-method",
-                Msg::FieldMethod,
-                &mut mode,
-                "m",
-                &opts,
-                "coordinates",
-            ) {
-                if mode["m"] == "vertex" {
-                    set(params, "vertex", json!(""));
+            if lot_k4::point_method_row(ui, &mut mode) {
+                let vertex = mode["m"] == "vertex";
+                ui.data_mut(|d| d.insert_temp(memo, vertex));
+                if vertex {
+                    for k in ["x", "y", "z"] {
+                        remove(params, k);
+                    }
                 } else {
                     remove(params, "vertex");
                 }
@@ -995,7 +1007,10 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
             if mode["m"] == "vertex" {
                 field_label(ui, Msg::FieldVertex.text());
                 let mut t = text_of(params, "vertex");
-                if controls::text_input(ui, &mut t, "A & B & C", f32::INFINITY).changed() {
+                // Plus de « A & B & C » en aide (R-2160) : on dit quoi faire.
+                if controls::text_input(ui, &mut t, Msg::PointPickHintVertex.text(), f32::INFINITY)
+                    .changed()
+                {
                     set(params, "vertex", json!(t));
                     changed = true;
                 }
@@ -1008,15 +1023,17 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         }
         "design.extrude" => changed |= extrude_form(ui, params, cx),
         "design.shell" => {
+            // Le corps est une sélection (R-2158) : avec les faces, avant l'épaisseur.
             group_title(ui, Msg::GroupSelections.text());
             changed |= list_picker(ui, cx, Msg::FieldOpenFaces, params, "faces");
+            changed |= body_combo(ui, "shell-target", doc, params);
             group_title(ui, Msg::GroupParameters.text());
             changed |= expr(ui, doc, op, "thickness", Msg::FieldThickness, params);
-            changed |= body_combo(ui, "shell-target", doc, params);
         }
         "design.hole" => changed |= hole_form(ui, params, cx),
         "design.pattern" => changed |= pattern_form(ui, params, cx),
         "design.mirror" => {
+            group_title(ui, Msg::GroupSelections.text());
             changed |= body_combo(ui, "mirror-target", doc, params);
             let face = text_of(params, "face");
             if face.is_empty() {
@@ -1139,27 +1156,9 @@ fn sketch_names(doc: &Document) -> Vec<String> {
         .collect()
 }
 
+/// Operation of the feature and its body: a row of icon tiles (lot K, K4, R-2152).
 fn operation_combo(ui: &mut Ui, id: &str, params: &mut Json, doc: &Document) -> bool {
-    let ops = [
-        ("new", Msg::OpNew.text()),
-        ("join", Msg::OpJoin.text()),
-        ("cut", Msg::OpCut.text()),
-        ("intersect", Msg::OpIntersect.text()),
-    ];
-    let mut changed = combo(
-        ui,
-        &format!("{id}-op"),
-        Msg::FieldOperation,
-        params,
-        "operation",
-        &ops,
-        "new",
-    );
-    let operation = text_of(params, "operation");
-    if !operation.is_empty() && operation != "new" {
-        changed |= body_combo(ui, &format!("{id}-target"), doc, params);
-    }
-    changed
+    lot_k4::operation_row(ui, id, params, doc)
 }
 
 /// Revolution: profile, axis, angle; operation; sketch plane in « Options ».
@@ -1204,7 +1203,10 @@ fn revolve_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         );
     }
     changed |= axis_edge_box(ui, cx, params);
-    controls::muted(ui, Msg::RevolveAxisHint.text());
+    // Une seule aide sous l'axe (R-2159) : celle du clic quand le champ est actif.
+    if cx.active.as_deref() != Some("axis") && text_of(params, "axis_edge").is_empty() {
+        controls::muted(ui, Msg::RevolveAxisHint.text());
+    }
     group_title(ui, Msg::GroupParameters.text());
     changed |= expr(ui, doc, op, "angle", Msg::FieldAngle, params);
     changed |= operation_combo(ui, "rev", params, doc);
@@ -1279,7 +1281,7 @@ fn sweep_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let mut changed = combo(
         ui,
         "sweep-profile",
-        Msg::FieldProfile,
+        Msg::FieldSweepProfile,
         params,
         "profile",
         &sk,
@@ -1439,20 +1441,8 @@ fn chamfer_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed |= tangent_checkbox(ui, params);
     group_title(ui, Msg::GroupParameters.text());
     let angled = params.get("angle").is_some_and(|v| !v.is_null());
-    let kinds = [
-        ("equal", Msg::ChamferEqual.text()),
-        ("angle", Msg::ChamferAngle.text()),
-    ];
     let mut kind = json!({"k": if angled { "angle" } else { "equal" }});
-    if combo(
-        ui,
-        "chamfer-kind",
-        Msg::FieldMethod,
-        &mut kind,
-        "k",
-        &kinds,
-        "equal",
-    ) {
+    if lot_k4::chamfer_method_row(ui, &mut kind) {
         if kind["k"] == "angle" {
             set(params, "angle", json!("45 deg"));
             *cx.active = Some("reference_face".into());
@@ -1480,20 +1470,7 @@ fn chamfer_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
 fn plane_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.plane";
-    let opts = [
-        ("offset", Msg::MethodOffset.text()),
-        ("three_points", Msg::MethodThreePoints.text()),
-        ("angle", Msg::MethodAngle.text()),
-    ];
-    let mut changed = combo(
-        ui,
-        "plane-method",
-        Msg::FieldMethod,
-        params,
-        "method",
-        &opts,
-        "offset",
-    );
+    let mut changed = lot_k4::plane_method_row(ui, params);
     if changed {
         *cx.active = default_active(op, params).map(String::from);
     }
@@ -1555,21 +1532,7 @@ fn plane_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
 }
 
 fn axis_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
-    let opts = [
-        ("two_points", Msg::MethodTwoPoints.text()),
-        ("edge", Msg::MethodEdge.text()),
-        ("planes", Msg::MethodPlanes.text()),
-        ("cylinder", Msg::MethodCylinder.text()),
-    ];
-    let mut changed = combo(
-        ui,
-        "axis-method",
-        Msg::FieldMethod,
-        params,
-        "method",
-        &opts,
-        "two_points",
-    );
+    let mut changed = lot_k4::axis_method_row(ui, params);
     if changed {
         *cx.active = default_active("design.axis", params).map(String::from);
     }
@@ -1610,21 +1573,8 @@ fn extrude_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     changed |= regions_picker(ui, cx, params);
     // Paramètres principaux : étendue, distance, sens, opération.
     group_title(ui, Msg::GroupParameters.text());
-    let extents = [
-        ("blind", Msg::ExtentBlind.text()),
-        ("through_all", Msg::ExtentThroughAll.text()),
-        ("up_to", Msg::ExtentUpTo.text()),
-        ("up_to_next", Msg::ExtentUpToNext.text()),
-    ];
-    changed |= combo(
-        ui,
-        "ex-extent",
-        Msg::FieldExtent,
-        params,
-        "extent",
-        &extents,
-        "blind",
-    );
+    // Étendue en tuiles à icône (lot K, K4, R-2153) : plus de « Borgne », mot de perçage.
+    changed |= lot_k4::extent_row(ui, params);
     match params
         .get("extent")
         .and_then(Json::as_str)
@@ -2912,20 +2862,13 @@ fn seeds_form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> 
 fn pattern_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let op = "design.pattern";
+    // Disposition commune (E-41, lot K, K4, R-2158) : ce qu'on répète en tête, puis le
+    // type en tuiles à icône et ses cotes.
+    group_title(ui, Msg::GroupSelections.text());
     let mut changed = body_combo(ui, "pat-target", doc, params);
-    let kinds = [
-        ("linear", Msg::PatternLinear.text()),
-        ("circular", Msg::PatternCircularKind.text()),
-    ];
-    if combo(
-        ui,
-        "pat-kind",
-        Msg::FieldPattern,
-        params,
-        "pattern",
-        &kinds,
-        "linear",
-    ) {
+    changed |= seeds_form(ui, op, params, cx);
+    group_title(ui, Msg::GroupParameters.text());
+    if lot_k4::pattern_kind_row(ui, params) {
         *cx.active = default_active(op, params).map(String::from);
         changed = true;
     }
@@ -2975,7 +2918,6 @@ fn pattern_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             changed |= expr(ui, doc, op, "spacing2", Msg::FieldSpacing, params);
         }
     }
-    changed |= seeds_form(ui, op, params, cx);
     changed
 }
 

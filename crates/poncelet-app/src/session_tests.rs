@@ -2364,3 +2364,7 @@ mod lot_k5;
 // fichier propre au lot).
 #[path = "session_tests_lotK3.rs"]
 mod lot_k3;
+// Lot K, K4 du doc 19 (choix à icônes, icônes de l'arbre, passe d'ergonomie ; fichier
+// propre au lot).
+#[path = "session_tests_lotK4.rs"]
+mod lot_k4;

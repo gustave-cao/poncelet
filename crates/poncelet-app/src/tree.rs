@@ -140,6 +140,16 @@ pub fn gap_at(top: f32, n: usize, y: f32) -> usize {
     (((y - top) / ROW_H).round().max(0.0) as usize).min(n)
 }
 
+/// Icon of a tree row: its kind, refined by its variant (lot K, K4, R-2155: an
+/// extrusion that cuts shows « Enlèvement », a circular pattern its own icon).
+pub(crate) fn row_icon(row: &FeatureRow) -> Icon {
+    match (row.kind.as_str(), row.variant.as_deref()) {
+        ("design.extrude", Some("cut")) => Icon::Cut,
+        ("design.pattern", Some("circular")) => Icon::PatternCircular,
+        (kind, _) => icon_of(kind),
+    }
+}
+
 fn icon_of(kind: &str) -> Icon {
     match kind {
         "sketch.sketch" => Icon::Sketch,
@@ -161,6 +171,11 @@ fn icon_of(kind: &str) -> Icon {
         "design.component" => Icon::Component,
         "design.occurrence" => Icon::Body,
         "design.mate" => Icon::Mate,
+        "design.sweep" => Icon::Sweep,
+        "design.loft" => Icon::Loft,
+        "design.check" => Icon::Verify,
+        "design.interference" => Icon::Interference,
+        "design.measure" => Icon::Measure,
         _ => Icon::Object,
     }
 }
@@ -389,7 +404,7 @@ impl FeatureTree {
                     } else {
                         text
                     };
-                    icon_of(&row.kind).paint(
+                    row_icon(row).paint(
                         ui.painter(),
                         Rect::from_center_size(
                             pos2(r.left() + 18.0, r.center().y),
@@ -696,7 +711,7 @@ impl FeatureTree {
             p.text.to_egui()
         };
         let x = r.left() + 18.0 + 18.0 * indent as f32;
-        icon_of(&row.kind).paint(
+        row_icon(row).paint(
             ui.painter(),
             Rect::from_center_size(pos2(x, r.center().y), vec2(16.0, 16.0)),
             muted,

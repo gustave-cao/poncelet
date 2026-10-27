@@ -226,13 +226,15 @@ fn config(renderer: String) -> ShellConfig {
             // Revue doc 19, lot 1b (R-109) : polygone, rainure, ajuster, prolonger, bascule
             // Construction (X), accrochage à la grille. L'arc 3 points est un mode de l'outil
             // Arc (lot I1, R-1701 : barre des modes, touche M).
+            // Icônes propres (lot K, K4, R-2155) : le polygone n'est plus une polyligne, la
+            // rainure n'est plus un perçage, la construction n'est plus un axe.
             mode_nokey(
-                Icon::Polyline,
+                Icon::Polygon,
                 Msg::ToolPolygon,
                 Some("polygon"),
                 "ui.tool.polygon",
             ),
-            mode_nokey(Icon::Hole, Msg::ToolSlot, Some("slot"), "ui.tool.slot"),
+            mode_nokey(Icon::Slot, Msg::ToolSlot, Some("slot"), "ui.tool.slot"),
             mode(
                 Icon::Trim,
                 Msg::ToolTrim,
@@ -247,7 +249,7 @@ fn config(renderer: String) -> ShellConfig {
                 "ui.tool.extend",
             ),
             command(
-                Icon::Axis,
+                Icon::Construction,
                 Msg::ToolConstruction,
                 Msg::ToolConstructionHint,
                 workbench::CONSTRUCTION,

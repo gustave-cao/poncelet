@@ -69,6 +69,9 @@ pub struct FeatureRow {
     pub detail: Option<String>,
     /// Component of an assembly occurrence (the occurrence is shown under it).
     pub parent: Option<ObjectId>,
+    /// Variant refining the icon of the row: the `operation` of an extrusion (`cut`) or
+    /// the `pattern` of a repetition (`circular`) (lot K, K4, R-2155).
+    pub variant: Option<String>,
 }
 
 /// State of an object for the tree (texts in the interface language, R-402).
@@ -138,8 +141,23 @@ pub fn feature_rows(doc: &Document) -> Vec<FeatureRow> {
                 Some(Value::Ref(c)) if o.kind == OCCURRENCE_KIND => Some(*c),
                 _ => None,
             },
+            variant: row_variant(o),
         })
         .collect()
+}
+
+/// Variant of a row for its icon (R-2155): `operation` of an extrusion, `pattern` of a
+/// repetition.
+fn row_variant(o: &Object) -> Option<String> {
+    let key = match o.kind.as_str() {
+        "design.extrude" => "operation",
+        "design.pattern" => "pattern",
+        _ => return None,
+    };
+    match o.props.get(key) {
+        Some(Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    }
 }
 
 /// Threads recorded by a feature (`threads` output of a thread or a tapped hole).
