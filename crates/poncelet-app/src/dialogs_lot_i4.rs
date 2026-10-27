@@ -406,6 +406,13 @@ fn face_dimensions(
             )
         })
         .inner;
+    let extent = text_of(params, "extent");
+    // Lot J, J1 (R-1904) : la longueur filetée est le champ principal d'une face, aussi
+    // en « Toute la face » (vide, la face entière) ; une valeur tapée passe l'étendue en
+    // « Longueur », revenir à « Toute la face » l'efface.
+    if changed && matches!(extent.as_str(), "" | "full") {
+        remove(params, "length");
+    }
     match params
         .get("extent")
         .and_then(Json::as_str)
@@ -420,6 +427,22 @@ fn face_dimensions(
                 Msg::TipThreadExtent,
                 params,
             )
+        }
+        "full" => {
+            changed |= field(
+                ui,
+                doc,
+                "length",
+                Msg::FieldLength,
+                Msg::TipThreadExtent,
+                params,
+            );
+            if text_of(params, "length").trim().is_empty() {
+                empty_default(ui, params, "length", Msg::ThreadExtentFull.text());
+            } else {
+                set(params, "extent", json!("length"));
+                changed = true;
+            }
         }
         "up_to" => {
             changed |= element_picker(

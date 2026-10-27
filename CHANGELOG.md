@@ -46,6 +46,42 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot J, J1 (saisie au clavier et esquisse, R-1901 à R-1912)
+
+- **Tab remplace au lieu d'ajouter** (R-1901) : partout (dialogues de la pièce et saisie
+  de l'esquisse), Tab passe au champ de valeur suivant, ou reboucle sur le même s'il est
+  seul, et sélectionne tout son texte. « 2 Tab 1 » dans la Coque donne 1 mm (et non
+  21 mm), « 12 Tab 5 » dans l'Extrusion 5 mm, « 40 Tab 10 » dans la rainure 10. Le champ
+  principal ayant le focus implicite de la frappe directe, le premier Tab, avant toute
+  saisie, va déjà au champ suivant (hauteur du rectangle, angle du chanfrein « Distance et
+  angle »).
+- **Arc tangent depuis l'origine** (R-1902) : une ligne qui finit sur l'origine sert de
+  départ à l'arc tangent ; l'extrémité d'une ligne ou d'un arc l'emporte sur le point de
+  référence confondu.
+- **Clic sur le texte d'une cote pendant un tracé** (R-1903) : il insère toujours le nom
+  de la cote dans le champ actif (le premier si aucun n'a le focus), sans saisie
+  préalable ; il ne place plus de point. Ailleurs, le clic place le point.
+- **Frappe directe sur un filetage posé sur une face** (R-1904) : le chiffre va à la
+  longueur filetée (en « Toute la face », l'étendue passe en « Longueur ») ou à la longueur
+  de la tige d'un mâle sur face plane. Une fonction ouverte sans valeur à taper
+  (« À travers tout », Symétrie…) ne bascule plus la vue sur un chiffre : un court message
+  le dit.
+- **Virgule décimale en tête** (R-1905) : `,5` vaut 0,5 comme `.5`, dans les dialogues,
+  l'esquisse et les expressions.
+- **Cycle de cotes signalé dès l'aperçu** (R-1906), avec le même message qu'à la
+  validation.
+- **Polygone** (R-1907) : le diamètre en premier champ, le nombre de côtés ensuite ; le
+  mode « par un côté » prend la longueur du côté (cote pilotante).
+- **Rectangles** : l'aperçu du rectangle 3 points suit la longueur et l'angle tapés
+  (R-1908) ; le rectangle centre et 2 points prend la hauteur dès la première étape
+  (R-1909).
+- **Barre « Tracer par »** à gauche de la colonne des notifications (R-1910) ; bulle de
+  saisie raccourcie (une ligne d'aide).
+- **Historique** (R-1911) : les modes de tracé gardent le libellé de leur forme (« Tracer
+  un rectangle », etc.).
+- **Aide des raccourcis** (R-1912) : M (mode de tracé suivant) avec l'esquisse, et un
+  groupe « Saisie des valeurs » (chiffres, Tab).
+
 ### Lot I, I3 (lissage strié, R-1801)
 
 - **Lissage propre** (R-1801) : un lissage d'un profil à coins vifs vers un profil arrondi

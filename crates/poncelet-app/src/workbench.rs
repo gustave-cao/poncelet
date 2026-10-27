@@ -4243,6 +4243,15 @@ impl Workbench for PonceletWorkbench {
         out
     }
 
+    // Lot J, J1 (R-1912) : M fait défiler les modes de tracé de l'outil d'esquisse.
+    fn extra_shortcuts(&self) -> Vec<(String, String, String)> {
+        vec![(
+            Msg::ModeSketch.text().to_string(),
+            Msg::SkModeShortcut.text().to_string(),
+            "M".to_string(),
+        )]
+    }
+
     fn context_label(&self, context: &str) -> Option<String> {
         Some(
             match context {

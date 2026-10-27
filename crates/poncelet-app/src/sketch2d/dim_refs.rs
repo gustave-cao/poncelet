@@ -8,7 +8,11 @@
 //!   tracé) ;
 //! - l'aperçu de la valeur connaît ces noms (valeurs mesurées de l'esquisse) ;
 //! - une cote de référence (mesurée) ou la cote éditée elle-même ne s'insèrent pas : le
-//!   message le dit tout de suite, sans attendre la validation.
+//!   message le dit tout de suite, sans attendre la validation ;
+//! - lot J, J1 (R-1903) : pendant un tracé, un clic sur le **texte** d'une cote insère
+//!   toujours son nom dans le champ actif (le premier, qui a le focus implicite de la
+//!   frappe directe, si aucun n'a le focus) : une cote ne sert jamais de point
+//!   d'accroche. Ailleurs (ligne de cote, vide), le clic place le point.
 //!
 //! Module enfant de `sketch2d`.
 
@@ -44,6 +48,57 @@ pub(super) fn sketch_locals(doc: &Document, name: &str, pending: &[(u32, String)
         out.insert(n, Quantity::from_base(v, dim));
     }
     out
+}
+
+/// Names of the dimensions that would depend on each other if the dimension `editing`
+/// of `sketch` took the value `text` (lot J, J1, R-1906): `editing` first, then the name
+/// used in `text` that leads back to it; `None` without a cycle. `pending`: the names
+/// given by a click, not declared yet.
+pub(super) fn cycle_names(
+    doc: &Document,
+    sketch: &str,
+    editing: u32,
+    text: &str,
+    pending: &[(u32, String)],
+) -> Option<Vec<String>> {
+    let o = doc.by_name(sketch)?;
+    let names: Vec<(String, u32)> = sketch_refs::dimension_names(o)
+        .into_iter()
+        .chain(pending.iter().map(|(c, n)| (n.clone(), *c)))
+        .collect();
+    let used = |t: &str| -> Vec<(String, u32)> {
+        names
+            .iter()
+            .filter(|(n, _)| uses_name(t, n))
+            .cloned()
+            .collect()
+    };
+    let name_of = |c: u32| {
+        names
+            .iter()
+            .find(|(_, k)| *k == c)
+            .map_or_else(|| format!("dim_{c}"), |(n, _)| n.clone())
+    };
+    for (first, start) in used(text) {
+        let mut stack = vec![start];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(c) = stack.pop() {
+            if c == editing {
+                let mut out = vec![name_of(editing)];
+                if first != out[0] {
+                    out.push(first);
+                }
+                return Some(out);
+            }
+            if !seen.insert(c) {
+                continue;
+            }
+            if let Some(gustave_document::Value::Expr(e)) = o.props.get(&format!("dim_{c}")) {
+                stack.extend(used(e).into_iter().map(|(_, k)| k));
+            }
+        }
+    }
+    None
 }
 
 /// `true` when the expression `text` uses the name `name` (a whole word).
@@ -191,8 +246,11 @@ impl SketchEditor {
             }
             return true;
         }
-        // Champ de saisie dynamique qui avait le focus (ou en cours de frappe).
-        let Some(i) = dyn_focus.or_else(|| self.dyn_input.texts.iter().position(|t| !t.is_empty()))
+        // Champ de saisie dynamique qui avait le focus (ou en cours de frappe), sinon le
+        // premier (focus implicite de la frappe directe, R-1903).
+        let Some(i) = dyn_focus
+            .or_else(|| self.dyn_input.texts.iter().position(|t| !t.is_empty()))
+            .or_else(|| (!self.dyn_input.texts.is_empty()).then_some(0))
         else {
             return false;
         };
@@ -267,4 +325,23 @@ impl SketchEditor {
             );
         }
     }
+}
+
+/// Is `at` (screen) on the text of the dimension `d` (not on its lines)? Lot J, J1,
+/// R-1903: during a shape, a click there inserts the name of the dimension.
+pub(super) fn on_dimension_text(
+    scenes: &[SketchScene],
+    view: &gustave_canvas2d::transform::ViewTransform,
+    d: DimHit,
+    at: egui::Pos2,
+) -> bool {
+    scenes.get(d.sketch).is_some_and(|s| {
+        gustave_canvas2d::dimension_layouts(s, view)
+            .iter()
+            .any(|l| {
+                l.constraint == d.constraint
+                    && (at.x - l.text_pos.x).abs() <= l.half.0 + 2.0
+                    && (at.y - l.text_pos.y).abs() <= l.half.1 + 2.0
+            })
+    })
 }

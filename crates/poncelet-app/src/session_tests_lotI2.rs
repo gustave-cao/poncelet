@@ -112,8 +112,9 @@ fn r1751_digits_go_to_the_field_not_to_the_view_keys() {
     assert_eq!(num(&draft(&app)["radius"]), Some(2.5));
 }
 
-/// R-1751 : Tab hors champ donne le focus au champ principal ; dans un champ, Tab passe au
-/// champ de valeur suivant (Chanfrein : distance → angle), texte sélectionné.
+/// R-1751 : dans un champ, Tab passe au champ de valeur suivant (Chanfrein : distance →
+/// angle), texte sélectionné. (Lot J, J1, R-1901 : hors champ, le premier Tab va déjà au
+/// champ qui suit le champ principal, voir `session_tests_lotJ1.rs`.)
 #[test]
 fn r1751_tab_moves_between_the_value_fields() {
     let mut app = App::new(plate_host());
@@ -123,12 +124,12 @@ fn r1751_tab_moves_between_the_value_fields() {
         false,
     );
     app.frame(Vec::new());
-    app.frame(vec![key(egui::Key::Tab, Modifiers::NONE)]);
-    app.frame(Vec::new());
-    assert!(app.ctx.text_edit_focused(), "Tab focuses the primary field");
-    // Texte sélectionné : la frappe remplace la distance.
-    app.frame(vec![Event::Text("3".into())]);
-    app.frame(Vec::new());
+    // La frappe directe remplace la distance.
+    type_keys(&mut app, "3");
+    assert!(
+        app.ctx.text_edit_focused(),
+        "the primary field has the focus"
+    );
     assert_eq!(num(&draft(&app)["distance"]), Some(3.0));
     app.frame(vec![key(egui::Key::Tab, Modifiers::NONE)]);
     app.frame(Vec::new());
@@ -141,17 +142,17 @@ fn r1751_tab_moves_between_the_value_fields() {
     assert_eq!(num(&p["distance"]), Some(3.0), "{p}");
 }
 
-/// R-1751 : sans champ principal (Symétrie), les chiffres gardent leur rôle de touches de
-/// vue.
+/// R-1751 : sans champ principal (Symétrie), aucun champ ne prend la frappe. (Lot J, J1,
+/// R-1904 : le chiffre ne change plus la vue non plus, un court message le dit.)
 #[test]
-fn r1751_without_a_primary_field_the_view_keys_still_work() {
+fn r1751_without_a_primary_field_no_field_takes_the_keys() {
     let mut app = App::new(plate_host());
     open(&mut app, "design.mirror");
     assert!(app.shell.dialog().is_some());
     let before = app.wb().view().camera;
     type_keys(&mut app, "7");
     assert!(!app.ctx.text_edit_focused());
-    assert_ne!(app.wb().view().camera, before, "7 still shows the top view");
+    assert_eq!(app.wb().view().camera, before, "7 does not turn the view");
 }
 
 // ------------------------------------------------------------------ R-1752, R-1753

@@ -225,6 +225,9 @@ struct DynInput {
     texts: Vec<String>,
     /// Field to focus on this frame, with the text cursor at the end.
     focus: Option<usize>,
+    /// The field focused by [`DynInput::focus`] gets its whole text selected (reached by
+    /// Tab: the next keystroke replaces the value, lot J, J1, R-1901).
+    select_all: bool,
     /// Screen position of the fields while one is being typed in (they stop following
     /// the cursor so that they can be clicked).
     pinned: Option<egui::Pos2>,
@@ -640,6 +643,31 @@ fn field_line(
     }
 }
 
+/// Line under the field of the value editor: the computed value, or why the value is
+/// refused — a cycle of dimensions first, from the preview on (lot J, J1, R-1906: the
+/// same check as the validation, so that the message does not change after a refusal).
+fn editor_line(
+    doc: &Document,
+    locals: &dim_refs::Locals,
+    pending: &[(u32, String)],
+    ed: &DimEditor,
+) -> Option<(String, bool)> {
+    if ed.over {
+        return None;
+    }
+    if let EditTarget::Existing { constraint, .. } = ed.target
+        && let Some(names) = dim_refs::cycle_names(doc, &ed.sketch, constraint, &ed.text, pending)
+    {
+        let f = gustave_document::Fault::new(
+            gustave_document::codes::SKETCH_DIMENSION_CYCLE,
+            "circular definition between dimensions",
+        )
+        .with("names", names);
+        return Some((gustave_shell::doc_view::fault_text(&f), true));
+    }
+    field_line(doc, locals, &ed.text, ed.angular)
+}
+
 /// Value of a field measured from the cursor (shown greyed until a value is typed).
 fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
     use DrawMode as M;
@@ -653,6 +681,8 @@ fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
             let u = (p.get(1)?.at - first).normalized()?;
             return Some(2.0 * (at - first).dot(gustave_math::Vec2::new(-u.y, u.x)).abs());
         }
+        // Centre et 2 points, étape 1 : la hauteur vaut deux fois la distance au centre.
+        (InputField::Height, M::RectCenterThreePoints) => return Some(2.0 * first.distance(at)),
         (InputField::Height, M::RectThreePoints) => {
             let d = p.get(1)?.at - first;
             let v = at - first;
@@ -1303,6 +1333,11 @@ impl SketchEditor {
     /// Draws the value editor; returns `(validate, create driven, cancel)`. « Create a
     /// parameter from this value » is recorded in [`DimEditor::create`].
     fn editor_ui(&mut self, ui: &mut egui::Ui, doc: &Document) -> (bool, bool, bool) {
+        let pending = self
+            .editor
+            .as_ref()
+            .map(|e| self.pending_of(&e.sketch))
+            .unwrap_or_default();
         let locals = &self.locals;
         let Some(ed) = &mut self.editor else {
             return (false, false, false);
@@ -1383,9 +1418,7 @@ impl SketchEditor {
                     });
                     // Une seule erreur à la fois : celle du champ (« abc » n'est pas un
                     // paramètre connu) dit mieux pourquoi que l'échec de la validation.
-                    let line = (!ed.over)
-                        .then(|| field_line(doc, locals, &ed.text, angular))
-                        .flatten();
+                    let line = editor_line(doc, locals, &pending, ed);
                     let field_refused = line.as_ref().is_some_and(|(_, refused)| *refused);
                     if let Some((text, refused)) = line {
                         let p = gustave_widgets::style::theme(ui.ctx()).palette;
@@ -1512,6 +1545,7 @@ impl SketchEditor {
                 key: Some(key),
                 texts: vec![String::new(); fields.len()],
                 focus,
+                select_all: false,
                 pinned: None,
                 create: None,
                 focus_last: None,
@@ -1524,7 +1558,9 @@ impl SketchEditor {
             .iter()
             .position(|id| ui.ctx().memory(|m| m.has_focus(*id)));
         self.dyn_input.focus_last = focused;
-        // Tab / Maj+Tab : champ suivant / précédent (le champ garde le focus clavier).
+        // Tab / Maj+Tab : champ suivant / précédent (le champ garde le focus clavier),
+        // texte sélectionné ; un champ seul reboucle sur lui-même (lot J, J1, R-1901 : « 40
+        // Tab 10 » donnait 4010).
         if let Some(i) = focused {
             let (tab, back) = ui.input(|inp| {
                 (
@@ -1535,8 +1571,10 @@ impl SketchEditor {
             let n = fields.len();
             if tab {
                 self.dyn_input.focus = Some((i + 1) % n);
+                self.dyn_input.select_all = true;
             } else if back {
                 self.dyn_input.focus = Some((i + n - 1) % n);
+                self.dyn_input.select_all = true;
             }
         }
         // Au-dessus à droite du curseur (les cotes fantômes sont dessous et à droite de la
@@ -1579,6 +1617,7 @@ impl SketchEditor {
         let mut enter = false;
         let mut create = None;
         let focus = self.dyn_input.focus.take();
+        let select_all = std::mem::take(&mut self.dyn_input.select_all);
         egui::Area::new(egui::Id::unique("sk-dyn-area"))
             .order(egui::Order::Foreground)
             // Gardée dans le canevas (vague de contrôle, R-1124).
@@ -1615,12 +1654,16 @@ impl SketchEditor {
                             if focus == Some(i) {
                                 r.response.request_focus();
                                 let len = r.text.chars().count();
-                                if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), ids[i]) {
-                                    let c = egui::text::CCursor::new(len);
-                                    st.cursor
-                                        .set_char_range(Some(egui::text::CCursorRange::one(c)));
-                                    st.store(ui.ctx(), ids[i]);
-                                }
+                                let mut st = egui::TextEdit::load_state(ui.ctx(), ids[i])
+                                    .unwrap_or_default();
+                                let c = egui::text::CCursor::new(len);
+                                let range = if select_all {
+                                    egui::text::CCursorRange::two(egui::text::CCursor::new(0), c)
+                                } else {
+                                    egui::text::CCursorRange::one(c)
+                                };
+                                st.cursor.set_char_range(Some(range));
+                                st.store(ui.ctx(), ids[i]);
                             }
                             if r.response.lost_focus()
                                 && ui.input(|inp| inp.key_pressed(Key::Enter))
@@ -1700,7 +1743,8 @@ impl SketchEditor {
     }
 
     /// Keyboard entry into the dynamic input fields when none has the focus: Tab focuses
-    /// the first one, typing starts the first one with what is typed — a number, a
+    /// the second one (the first one has the implicit focus of typing), its text selected;
+    /// typing starts the first one with what is typed — a number, a
     /// parameter name, a parenthesis (revue doc 19, R-111: the letters are not tool
     /// shortcuts while a shape is in progress, see [`SketchEditor::keyboard_captured`]).
     fn dyn_keyboard(&mut self, ui: &egui::Ui) {
@@ -1712,9 +1756,9 @@ impl SketchEditor {
             let text = i.events.iter().find_map(|e| match e {
                 egui::Event::Text(t)
                     if t.starts_with(|c: char| {
+                        // Virgule décimale française en tête aussi (`,5`, lot J, J1, R-1905).
                         c.is_ascii_digit()
-                            || c == '.'
-                            || c == '-'
+                            || matches!(c, '.' | ',' | '-' | '+')
                             || in_progress && (c.is_alphabetic() || c == '(' || c == '_')
                     }) =>
                 {
@@ -1733,7 +1777,11 @@ impl SketchEditor {
             self.dyn_input.texts[0] = t;
             self.dyn_input.focus = Some(0);
         } else if tab {
-            self.dyn_input.focus = Some(0);
+            // Le premier champ a le focus implicite de la frappe directe : le premier Tab va
+            // déjà au deuxième (lot J, J1, R-1901), ou reprend le seul champ, texte
+            // sélectionné. Même règle que dans les dialogues de la pièce.
+            self.dyn_input.focus = Some(1 % self.dyn_input.texts.len());
+            self.dyn_input.select_all = true;
         }
     }
 }
@@ -2074,8 +2122,19 @@ impl SketchEditor {
         let typing_value = self.editor.is_some()
             || dyn_focus.is_some()
             || self.dyn_input.texts.iter().any(|t| !t.is_empty());
-        if typing_value
-            && let Some(d) = r.clicked_dim
+        // Pendant un tracé, un clic sur le texte d'une cote insère toujours son nom, même
+        // sans saisie préalable (lot J, J1, R-1903) : il ne place jamais de point.
+        let on_text = |d: DimHit| {
+            let shape_fields = self.sketcher.tool().is_some()
+                && self.dyn_input.key.is_some()
+                && !self.dyn_input.texts.is_empty();
+            shape_fields
+                && ui.input(|i| i.pointer.interact_pos()).is_some_and(|at| {
+                    dim_refs::on_dimension_text(&base, &self.view.transform, d, at)
+                })
+        };
+        if let Some(d) = r.clicked_dim
+            && (typing_value || on_text(d))
             && self.reference_click(ui.ctx(), cx, &base, d, dyn_focus)
         {
             r.clicked = None;
@@ -2707,6 +2766,19 @@ impl SketchEditor {
         }
         if let Some(t) = self.sketcher.tool_state() {
             tools.placed = t.placed().iter().map(|p| p.at).collect();
+            // Rectangle 3 points, premier côté : il suit la longueur et l'angle tapés
+            // (lot J, J1, R-1908).
+            if let Some((a, b)) = self
+                .sketcher
+                .hover()
+                .and_then(|h| t.pending_side(h, self.sketcher.typed()))
+            {
+                tools.ghost.push(gustave_canvas2d::scene::Prim {
+                    entity: u32::MAX,
+                    geom: Geom::Line(a, b),
+                    construction: false,
+                });
+            }
         }
         if let Some(scene) = self
             .dim_tool
@@ -3397,6 +3469,10 @@ mod tests {
     // Tests de la revue doc 19, lot I1 (fichier propre au lot).
     mod lot_i1 {
         include!("sketch2d_lotI1_tests.rs");
+    }
+    // Tests du lot J, J1 (corrections de la vague 4 ; fichier propre au lot).
+    mod lot_j1 {
+        include!("sketch2d_lotJ1_tests.rs");
     }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {

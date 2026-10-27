@@ -143,15 +143,24 @@ impl SketchEditor {
         }
         let current = t.mode();
         let mut chosen = None;
+        // À gauche de la colonne des notifications (lot J, J1, R-1910 : un toast cachait
+        // « Tangent » au moment où il en parlait) : centrée dans la place qui reste, sinon
+        // comme les autres barres du bas.
+        let avail = rect.width() - TOAST_COLUMN_PX - 16.0;
+        let (x, width) = if avail >= 320.0 {
+            (rect.left() + 8.0 + avail / 2.0, avail - 16.0)
+        } else {
+            (rect.center().x, bottom_bar_width(rect))
+        };
         egui::Area::new(egui::Id::unique("sk-mode-bar"))
             .order(egui::Order::Foreground)
             .constrain_to(rect)
             .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 44.0))
+            .fixed_pos(egui::pos2(x, rect.bottom() - 44.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(bottom_bar_width(rect));
+                        ui.set_max_width(width);
                         ui.label(egui::RichText::new(Msg::SkModeLabel.text()).weak())
                             .on_hover_text(Msg::SkModeNext.text());
                         for m in modes {

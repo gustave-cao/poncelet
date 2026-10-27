@@ -9,7 +9,8 @@
 //! - Extrusion et Enlèvement : la distance (profondeur), en « Borgne » seulement (« À
 //!   travers tout » et « Jusqu'à » n'ont pas de cote) ;
 //! - Révolution : l'angle ;
-//! - Congé : le rayon ; Chanfrein : la distance (puis l'angle par Tab) ;
+//! - Congé : le rayon ; Chanfrein : la distance (en « Distance et angle », l'angle suit
+//!   par Tab ; la méthode par défaut, « Distances égales », n'a que la distance) ;
 //! - Coque : l'épaisseur ;
 //! - Perçage : le diamètre pour un trou simple, lamé ou fraisé (la profondeur suit par
 //!   Tab) ; la profondeur pour un taraudage, dont le diamètre vient de la désignation ;
@@ -17,9 +18,21 @@
 //! - Plan de construction : la distance du décalage, ou l'angle ;
 //! - Point : X (puis Y, Z par Tab).
 //!
-//! Le filetage (dialogue repris par le lot I4) et les fonctions sans cote (symétrie,
-//! balayage, lissage, liaisons) n'ont pas de champ principal : leurs touches gardent leur
-//! rôle habituel.
+//! - Filetage (lot I4, complété au lot J, J1, R-1904) : la longueur de la tige d'un mâle
+//!   (sur des points ou une face plane), la longueur taraudée d'un femelle sur des points,
+//!   la longueur filetée d'une face (en « Toute la face », la frappe passe l'étendue en
+//!   « Longueur »).
+//!
+//! Tab (lot J, J1, R-1901) : le champ principal a le focus implicite de la frappe
+//! directe ; Tab passe au champ de valeur suivant, ou reboucle sur le même s'il est seul,
+//! et sélectionne tout son texte : la frappe suivante remplace la valeur. Le premier Tab,
+//! avant toute saisie, va donc déjà au champ qui suit le champ principal. Même règle dans
+//! la saisie dynamique de l'esquisse.
+//!
+//! Les fonctions sans cote (symétrie, balayage, lissage, liaisons) ou sans cote dans leur
+//! réglage courant (« À travers tout », « Jusqu'à ») n'ont pas de champ principal : un
+//! chiffre tapé n'y change pas la vue (on y choisit dans la vue, la touche de vue serait
+//! une surprise) ; un court message le dit (lot J, J1, R-1904, voir le shell).
 
 use serde_json::Value as Json;
 
@@ -55,7 +68,16 @@ pub fn primary_field(op: &str, params: &Json) -> Option<&'static str> {
                 "length"
             }
         }
-        "design.thread" if text("extent") == "length" => "length",
+        // Tige filetée posée sur une face plane (seul cas où un mâle a une face) : la
+        // longueur de la tige (lot J, J1, R-1904).
+        "design.thread" if super::lot_i4::is_male(params) => "stud_length",
+        // Face filetée : la longueur filetée, aussi en « Toute la face » (le champ y est
+        // affiché ; une valeur tapée passe l'étendue en « Longueur »).
+        "design.thread"
+            if !text("face").is_empty() && matches!(text("extent"), "" | "full" | "length") =>
+        {
+            "length"
+        }
         "design.point" if params.get("vertex").is_none() => "x",
         _ => return None,
     })
@@ -131,6 +153,16 @@ mod tests {
         assert_eq!(
             p("design.thread", json!({"face": "B/f", "extent": "length"})),
             Some("length")
+        );
+        // Lot J, J1 (R-1904) : face en « Toute la face », tige sur face plane.
+        assert_eq!(p("design.thread", json!({"face": "B/f"})), Some("length"));
+        assert_eq!(
+            p("design.thread", json!({"face": "B/f", "extent": "up_to"})),
+            None
+        );
+        assert_eq!(
+            p("design.thread", json!({"face": "B/f", "kind": "external"})),
+            Some("stud_length")
         );
     }
 
