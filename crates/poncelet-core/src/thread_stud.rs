@@ -7,13 +7,14 @@
 //! face (`positions` `[[u, v]]` dans le repère de la face, ou `sketch` + `sketch_points`
 //! d'un point d'esquisse : la tige suit l'esquisse). La tige est une révolution unie au
 //! corps : cylindre au diamètre nominal du filetage, chanfrein d'entrée facultatif
-//! (`chamfer`) au bout, gorge de dégagement facultative (`stud_relief`, largeur) au pied,
-//! où le filet vient mourir. Le filetage se fait ensuite sur le cylindre, du bout vers le
-//! pied, en cosmétique ou modélisé, comme sur une face d'arbre.
+//! (`chamfer`) au bout. Le filetage se fait ensuite sur le cylindre, du bout vers le
+//! pied, en cosmétique ou modélisé, comme sur une face d'arbre ; la gorge de dégagement
+//! facultative (lot K2 : `relief`, ou l'ancienne `stud_relief` = largeur) est taillée au
+//! pied par [`crate::thread_feature`] comme sur un arbre épaulé (forme DIN 76).
 //!
 //! Faces : boucle `STUD_LOOP` (`Filetage1/rev[91:k]`) ; `k` = 1 pied noyé dans le corps,
-//! 2 fond de gorge, 3 épaulement de gorge, 4 cylindre fileté, 5 chanfrein, 6 bout,
-//! 7 axe.
+//! 4 cylindre fileté, 5 chanfrein, 6 bout, 7 axe (2 et 3, l'ancienne gorge carrée, ne
+//! sont plus produites).
 //!
 //! Lot J3 du doc 19 (FIL4-1) : une tige posée « au centre d'une face plane » porte
 //! `at_centre = true` ; sa position est le **centre de gravité de la surface** de la
@@ -195,10 +196,6 @@ pub(crate) struct Stud {
     pub(crate) length: f64,
     /// Entry chamfer at the tip (axial = radial, mm; 0: none).
     pub(crate) chamfer: f64,
-    /// Width of the relief groove at the foot (mm; 0: none).
-    pub(crate) relief: f64,
-    /// Radius of the bottom of the relief groove (mm).
-    pub(crate) relief_radius: f64,
     /// Depth of the foot sunk into the body (union overlap, mm).
     pub(crate) embed: f64,
     /// How the foot sits on the support face (never [`StudSupport::Off`]: refused).
@@ -270,22 +267,31 @@ impl Stud {
         let radius = 0.5 * major - clearance / beta.sin().max(1e-3);
         let chamfer =
             quantity_prop(ctx, o, "chamfer", Dimension::LENGTH, "1 mm", true)?.unwrap_or(0.0);
-        let relief =
-            quantity_prop(ctx, o, "stud_relief", Dimension::LENGTH, "2 mm", true)?.unwrap_or(0.0);
-        if chamfer < 0.0 || relief < 0.0 {
-            return Err("`chamfer` and `stud_relief` must not be negative".into());
-        }
-        if chamfer >= 0.9 * radius || chamfer + relief >= length - 1e-3 {
-            return Err(format!(
-                "the stud ({} mm long, Ø{}) has no room for its chamfer and relief",
-                crate::threads::fmt_num(length),
-                crate::threads::fmt_num(2.0 * radius)
+        if chamfer < 0.0 {
+            return Err(Fault::new(
+                crate::codes::THREAD_CHAMFER_INVALID,
+                "`chamfer` must not be negative",
             )
-            .into());
+            .with("feature", o.name.as_str())
+            .with("issue", "negative")
+            .with("key", "chamfer"));
         }
-        // Fond de gorge : sous le diamètre mineur, le filet y débouche entièrement.
-        let relief_radius =
-            (radius - 0.5 * spec.major_to_minor() - 0.05 * spec.pitch_mm).max(0.3 * radius);
+        let max_chamfer = (0.9 * radius).min(length - 1e-3);
+        if chamfer >= max_chamfer {
+            return Err(Fault::new(
+                crate::codes::THREAD_CHAMFER_INVALID,
+                format!(
+                    "the entry chamfer ({} mm) is too large for the stud ({} mm long, Ø{})",
+                    crate::threads::fmt_num(chamfer),
+                    crate::threads::fmt_num(length),
+                    crate::threads::fmt_num(2.0 * radius)
+                ),
+            )
+            .with("feature", o.name.as_str())
+            .with("issue", "too_large")
+            .with("chamfer_mm", chamfer)
+            .with("max_mm", crate::threads::family::round_to(max_chamfer, 2)));
+        }
         // Pied de la tige sur la face (lot J3, FIL4-1) : hors de la matière, refusé.
         let support = foot_support(
             base,
@@ -322,8 +328,6 @@ impl Stud {
             radius,
             length,
             chamfer,
-            relief,
-            relief_radius,
             embed: (0.1 * radius).clamp(0.05, 0.5),
             support,
         }))
@@ -340,16 +344,17 @@ impl Stud {
         )
     }
 
-    /// The threaded cylinder as an analysed face: axis along the normal, from the top of
-    /// the relief to the start of the chamfer.
+    /// The threaded cylinder as an analysed face: axis along the normal, from the foot
+    /// to the tip (lot K2: the threaded length counts from the tip, chamfer included;
+    /// the relief groove is cut at the foot by the thread feature).
     pub(crate) fn geom(&self) -> FaceGeom {
         FaceGeom {
             origin: self.centre,
             axis: self.normal,
             r0: self.radius,
             k: 0.0,
-            s_min: self.relief,
-            s_max: self.length - self.chamfer,
+            s_min: 0.0,
+            s_max: self.length,
             internal: false,
             fit_error: 0.0,
         }
@@ -370,22 +375,15 @@ impl Stud {
             .f64(self.radius)
             .f64(self.length)
             .f64(self.chamfer)
-            .f64(self.relief)
-            .f64(self.relief_radius)
             .f64(self.embed);
     }
 
     /// Half section `(r, t)` of the stud and the tag of each segment (from a point to
     /// the next one).
     fn section(&self) -> Vec<(Point2, u32)> {
-        let (r, l, c, w) = (self.radius, self.length, self.chamfer, self.relief);
-        let foot = if w > 0.0 { self.relief_radius } else { r };
+        let (r, l, c) = (self.radius, self.length, self.chamfer);
         let mut sec = vec![(Point2::new(0.0, -self.embed), 1)];
-        sec.push((Point2::new(foot, -self.embed), if w > 0.0 { 2 } else { 4 }));
-        if w > 0.0 {
-            sec.push((Point2::new(foot, w), 3));
-            sec.push((Point2::new(r, w), STUD_CYLINDER));
-        }
+        sec.push((Point2::new(r, -self.embed), STUD_CYLINDER));
         if c > 0.0 {
             sec.push((Point2::new(r, l - c), 5));
             sec.push((Point2::new(r - c, l), 6));

@@ -164,12 +164,30 @@ pub(crate) struct ThreadParams {
     /// Distance from the free end of the face to the start of the thread.
     #[serde(default)]
     pub(crate) start_offset: Option<serde_json::Value>,
-    /// Length of the runout (incomplete thread) at the end of the thread.
+    /// Length of the runout (incomplete thread) at the end of the thread (ignored with a
+    /// relief groove: the thread runs out into it).
     #[serde(default)]
     pub(crate) runout: Option<serde_json::Value>,
-    /// Entry chamfer (modelled threads starting at the end of the face).
+    /// Entry chamfer at 45° at the start end of the face (cosmetic and modelled threads,
+    /// faces and studs); the end must be free.
     #[serde(default)]
     pub(crate) chamfer: Option<serde_json::Value>,
+    /// Cut a relief groove after the thread (DIN 76 shape: 30° flank on the thread
+    /// side, bottom at the groove diameter, fillet on the shoulder side): at the end of
+    /// the threaded length of a shaft or stud, at the bottom of a tapping. Its dimensions
+    /// come from the table by pitch unless `relief_width`, `relief_diameter`,
+    /// `relief_radius` are given.
+    #[serde(default)]
+    pub(crate) relief: bool,
+    /// Total width of the relief groove along the axis (default: the table, `g2`).
+    #[serde(default)]
+    pub(crate) relief_width: Option<serde_json::Value>,
+    /// Diameter of the bottom of the relief groove (default: the table).
+    #[serde(default)]
+    pub(crate) relief_diameter: Option<serde_json::Value>,
+    /// Fillet radius of the relief groove on the shoulder side (default: the table).
+    #[serde(default)]
+    pub(crate) relief_radius: Option<serde_json::Value>,
     /// `cosmetic` (default: attribute only) or `modeled` (helical groove cut in the
     /// solid).
     #[serde(default)]
@@ -194,8 +212,8 @@ pub(crate) struct ThreadParams {
     /// threaded length, default the whole rod).
     #[serde(default)]
     pub(crate) stud_length: Option<serde_json::Value>,
-    /// Width of the relief groove at the foot of a stud (default none): the thread runs
-    /// out into it.
+    /// Former width of the relief groove at the foot of a stud (documents before lot K2;
+    /// same as `relief` with `relief_width`).
     #[serde(default)]
     pub(crate) stud_relief: Option<serde_json::Value>,
     /// Taper thread on a cone of other dimensions: keep the modelled cone and fit the

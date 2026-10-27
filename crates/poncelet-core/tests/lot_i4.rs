@@ -242,7 +242,9 @@ fn a_male_thread_at_a_point_makes_a_threaded_stud() {
                "representation": "modeled"}),
     );
     let th = &threads_of(&s, "Thread1")[0];
-    assert_eq!(th.length_mm, Some(15.0 - 0.8 - 2.0));
+    // Lot K2 : la longueur filetée se compte depuis le bout, chanfrein compris ; la
+    // gorge (2 mm) la suit.
+    assert_eq!(th.length_mm, Some(15.0 - 2.0));
     let added = volume(&s, "Thread1") - v0;
     let full = std::f64::consts::PI * 9.0 * 15.0;
     assert!(added > 0.5 * full && added < full, "{added} vs {full}");
