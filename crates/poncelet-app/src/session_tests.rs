@@ -2360,3 +2360,7 @@ mod lot_j2;
 // Lot K5 du doc 19 : bloc-notes rapide et capture de l'état (ADR-0030).
 #[path = "session_tests_lotK5.rs"]
 mod lot_k5;
+// Lot K3 du doc 19 (retours avant publication : perçage aux modificateurs cumulables ;
+// fichier propre au lot).
+#[path = "session_tests_lotK3.rs"]
+mod lot_k3;

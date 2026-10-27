@@ -10,9 +10,18 @@
 //!   de M2 à M10 ; au-delà, diamètre de tête théorique maximal de l'**ISO 10642**
 //!   (M12, M16, M20).
 //!
-//! Ces tables sont à faire relire (décision humaine en attente, comme les autres tables
-//! de pièces normalisées) ; chaque valeur peut être remplacée dans la fonction
-//! (`cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle`).
+//! **Tables non relues contre la norme** (décision humaine en attente, comme les autres
+//! tables de pièces normalisées) : les valeurs viennent de la mémoire des séries usuelles,
+//! aucune n'a été recopiée d'un texte normatif ni vérifiée contre lui. Chaque valeur est
+//! seulement une proposition : le perçage la prend quand le champ est vide, et l'utilisateur
+//! peut la remplacer (`cbore_diameter`, `cbore_depth`, `csink_diameter`, `csink_angle`).
+//! Depuis le lot K3 (ADR-0028), ces propositions servent quelle que soit la nature du trou
+//! (passage de vis, taraudé, simple avec une taille) : la taille de vis donne le lamage
+//! (tête cylindrique ISO 4762) et la fraisure (tête fraisée ISO 10642).
+
+/// `false` until a human has checked [`SCREW_HOLES`] against the standards; shown by the
+/// hole dialog next to the proposed values.
+pub const TABLES_REVIEWED: bool = false;
 
 /// Clearance hole series of ISO 273.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

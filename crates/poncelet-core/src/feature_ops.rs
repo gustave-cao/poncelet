@@ -666,10 +666,27 @@ struct HoleParams {
     /// `sketch` and `sketch_points`).
     #[serde(default)]
     points: Vec<String>,
-    /// `simple` (default), `counterbore`, `countersink` or `tapped`.
+    /// Nature of the hole: `simple` (default, free `diameter`), `clearance` (screw
+    /// clearance hole: `size` and `fit`) or `tapped`. Combines with any `entry`. The
+    /// older values `counterbore` / `countersink` still mean a clearance hole with that
+    /// entry.
     #[serde(default)]
     hole_type: Option<String>,
-    /// Size. Simple, counterbored, countersunk holes: ISO metric `M2` … `M24`.
+    /// Entry form: `simple` (default), `counterbore`, `countersink`,
+    /// `counterbore_countersink` (counterbore with a countersunk top edge: give
+    /// `csink_diameter` too) or `chamfer` (45° entry chamfer of length `chamfer`).
+    #[serde(default)]
+    entry: Option<String>,
+    /// Entry chamfer length (radial = axial, 45°), for `entry` `chamfer`.
+    #[serde(default)]
+    chamfer: Option<serde_json::Value>,
+    /// Bottom of a blind hole: `point` (default, drill point `drill_point`) or `flat`.
+    #[serde(default)]
+    bottom: Option<String>,
+    /// Planar face the hole goes up to (`extent` `up_to_face`), persistent name.
+    #[serde(default)]
+    up_to_face: Option<String>,
+    /// Size. Simple, clearance holes and their entries: ISO metric `M2` … `M24`.
     /// Tapped holes: any thread designation (`M6`, `M10x1.25`, `1/4-20 UNC`,
     /// `#10-32 UNF`, `G 1/2`, `Rc 1/2`, `Rp 3/8`, `1/2-14 NPT`, `PT 1/2`…; see
     /// design.thread.sizes).
@@ -681,17 +698,18 @@ struct HoleParams {
     /// Clearance series (ISO 273): `close`, `normal` (default) or `loose`.
     #[serde(default)]
     fit: Option<String>,
-    /// `blind` (default, with `depth`) or `through_all`.
+    /// `blind` (default, with `depth`), `through_all` or `up_to_face` (with
+    /// `up_to_face`).
     #[serde(default)]
     extent: Option<String>,
-    /// Depth of a blind hole (cylindrical part, without the drill point).
+    /// Depth of a blind hole (cylindrical part, without the drill point), from the face.
     #[serde(default)]
     depth: Option<serde_json::Value>,
     /// Drill point angle (default 118 deg; 180 = flat bottom).
     #[serde(default)]
     drill_point: Option<serde_json::Value>,
-    /// Tapped holes: thread length (default: depth − 3 pitches; whole hole when
-    /// through).
+    /// Tapped holes: thread length, from the bottom of the entry (default: bore depth −
+    /// 3 pitches; whole hole when through). At most the depth below the entry.
     #[serde(default)]
     thread_depth: Option<serde_json::Value>,
     /// Tapped holes: tolerance class (default: `6H` metric, `2B` Unified).
@@ -1164,9 +1182,13 @@ pub(crate) fn register(r: &mut Registry) {
         "design.hole",
         "Hole wizard",
         "Creates a `design.hole` feature: ISO metric holes drilled into a planar face at \
-         the given positions (or at the isolated points of a sketch), simple, \
-         counterbored (ISO 4762 screws, DIN 974-1), countersunk (90°, ISO 15065) or \
-         tapped, blind with a drill point or through all. Clearance diameters follow \
+         the given positions (or at the isolated points of a sketch). Three independent \
+         choices combine freely: the entry (`entry`: simple, counterbore — ISO 4762 \
+         screws, DIN 974-1 —, countersink — 90°, ISO 15065 / ISO 10642 —, counterbore \
+         with a countersunk edge, or 45° chamfer), the hole (`hole_type`: simple, \
+         clearance or tapped) and the bottom (`extent`: blind with a drill point or a \
+         flat `bottom`, through all, or up to a planar face). A counterbored tapped hole \
+         or a countersunk clearance hole is one feature. Clearance diameters follow \
          ISO 273 (`fit`). Tapped holes accept every thread family of design.thread \
          (ISO metric coarse / fine, UNC / UNF / UNEF, G, Rc / Rp, NPT, JIS / GB names): \
          the hole is drilled at the usual tap drill diameter (or reamed 1:16 for Rc / \
@@ -1188,11 +1210,15 @@ pub(crate) fn register(r: &mut Registry) {
             ),
             (
                 "Counterbored M8, through",
-                json!({"face": "Extrude1/end", "positions": [[25, 25]], "hole_type": "counterbore", "size": "M8", "extent": "through_all"}),
+                json!({"face": "Extrude1/end", "positions": [[25, 25]], "hole_type": "clearance", "entry": "counterbore", "size": "M8", "extent": "through_all"}),
+            ),
+            (
+                "Counterbored M6 tapped hole, flat bottom",
+                json!({"face": "Extrude1/end", "positions": [[15, 15]], "hole_type": "tapped", "entry": "counterbore", "size": "M6", "depth": "20 mm", "bottom": "flat"}),
             ),
             (
                 "Countersunk M5 at sketch points",
-                json!({"face": "Extrude1/end", "sketch": "HolePoints", "hole_type": "countersink", "size": "M5", "extent": "through_all"}),
+                json!({"face": "Extrude1/end", "sketch": "HolePoints", "hole_type": "clearance", "entry": "countersink", "size": "M5", "extent": "through_all"}),
             ),
         ],
         |s, p: HoleParams| {
@@ -1206,6 +1232,13 @@ pub(crate) fn register(r: &mut Registry) {
             let mut o = Object::new(HOLE_KIND, name.clone())
                 .with("target", Value::Ref(tip))
                 .with("face", selection_json(&[sel])?);
+            // Fond « jusqu'à une face » (lot K3) : face plane du même corps.
+            if let Some(f) = p.up_to_face.as_deref().filter(|f| !f.trim().is_empty()) {
+                let (_, up) = capture_face(s, None, Some(tip), f.trim())?;
+                let ids = [up.id.parse::<TopoId>().map_err(fail)?];
+                crate::placement::planar_faces(&built, &ids).map_err(fail)?;
+                o = o.with("up_to_face", selection_json(&[up])?);
+            }
             let (sketch, rule) = hole_sketch_points(s, &p.sketch, &p.sketch_points, &p.points)?;
             match (sketch, p.positions.is_empty()) {
                 (Some(sk), true) => {
@@ -1224,7 +1257,7 @@ pub(crate) fn register(r: &mut Registry) {
                     ));
                 }
             }
-            for (k, v) in [("hole_type", &p.hole_type), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice), ("standard", &p.standard), ("base", &p.base), ("custom_name", &p.custom_name), ("representation", &p.representation), ("profile", &p.profile)] {
+            for (k, v) in [("hole_type", &p.hole_type), ("entry", &p.entry), ("bottom", &p.bottom), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice), ("standard", &p.standard), ("base", &p.base), ("custom_name", &p.custom_name), ("representation", &p.representation), ("profile", &p.profile)] {
                 if let Some(v) = v.as_ref().filter(|v| !v.trim().is_empty()) {
                     o = o.with(k, Value::Text(v.trim().to_string()));
                 }
@@ -1276,6 +1309,7 @@ pub(crate) fn register(r: &mut Registry) {
                 ("cbore_depth", &p.cbore_depth, "mm"),
                 ("csink_diameter", &p.csink_diameter, "mm"),
                 ("csink_angle", &p.csink_angle, "deg"),
+                ("chamfer", &p.chamfer, "mm"),
                 ("clearance", &p.clearance, "mm"),
             ] {
                 if let Some(v) = v {

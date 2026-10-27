@@ -280,8 +280,10 @@ fn painted_texts(app: &mut App) -> Vec<String> {
 }
 
 // R-502 : Perçage montre type, taille et profondeur avant la liste des positions.
+// Lot K3 du doc 19 (demande de l'utilisateur, ADR-0028) : l'ordre devient celui du perçage
+// réel, Position → Entrée → Trou → Fond ; la position vient donc en premier.
 #[test]
-fn hole_dialog_puts_the_parameters_before_the_positions() {
+fn hole_dialog_puts_the_position_then_the_entry() {
     let mut app = App::new(plate_host());
     app.shell.trigger_action(&app.ctx.clone(), "design.hole");
     app.frame(Vec::new());
@@ -294,8 +296,9 @@ fn hole_dialog_puts_the_parameters_before_the_positions() {
             .position(|s| s == t)
             .unwrap_or_else(|| panic!("{t} in {texts:?}"))
     };
-    assert!(pos("Type de trou") < pos("Positions des trous"));
-    assert!(pos("Profondeur") < pos("Positions des trous"));
+    assert!(pos("POSITION") < pos("Positions des trous"));
+    assert!(pos("Positions des trous") < pos("ENTRÉE DU TROU"));
+    assert!(pos("ENTRÉE DU TROU") < pos("Lamage"));
 }
 
 // R-507 : à 1280 px, le ruban compact garde ses titres de sections et des libellés

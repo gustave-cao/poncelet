@@ -11,13 +11,19 @@
 //! - **Perçage** (`design.hole`) : assistant ISO sur une face plane (`face`), aux
 //!   positions `positions` (`[[u, v], …]` en mm dans le repère canonique de la face, voir
 //!   [`crate::placement`]) ou aux points isolés d'une esquisse `sketch` dessinée dans ce
-//!   même repère ; `hole_type` = `simple` / `counterbore` / `countersink` / `tapped`,
+//!   même repère. Trois choix cumulables (lot K3, ADR-0028, [`crate::hole_model`]) :
+//!   l'entrée `entry` (`simple` / `counterbore` / `countersink` /
+//!   `counterbore_countersink` / `chamfer`), la nature `hole_type` (`simple` /
+//!   `clearance` / `tapped` ; les anciens `counterbore` / `countersink` restent lus),
 //!   `size` (`M6`…, tables de [`crate::hole_std`] et [`crate::threads`]) ou `diameter`,
-//!   `fit`, `extent` (`blind` avec `depth`, ou `through_all`), pointe de foret
-//!   `drill_point` (118° par défaut). Faces : `Hole1/rev[k:s]` pour le trou n° `k`
-//!   (1, 2…) et le rôle `s` : 2 = paroi du lamage / cône de fraisure, 3 = fond du lamage,
-//!   4 = paroi du trou, 5 = fond (pointe). Un taraudage enregistre un filetage
-//!   cosmétique structuré ([`crate::threads::Thread`], sortie `threads`).
+//!   `fit`, et le fond `extent` (`blind` avec `depth`, `through_all`, ou `up_to_face`
+//!   avec la face `up_to_face`), `bottom` (`point` : pointe de foret `drill_point`, 118°
+//!   par défaut, ou `flat`). Faces : `Hole1/rev[k:s]` pour le trou n° `k`
+//!   (1, 2…) et le rôle `s` : 2 = paroi du lamage / cône de fraisure / chanfrein,
+//!   3 = fond du lamage, 4 = paroi du trou, 5 = fond (pointe), 7 = fraisure de l'arête du
+//!   lamage. Un taraudage enregistre un filetage cosmétique structuré
+//!   ([`crate::threads::Thread`], sortie `threads`) ; sa longueur se compte depuis le bas
+//!   de l'entrée.
 //! - **Répétition** (`design.pattern`) : `pattern` = `linear` (`direction`, `count`,
 //!   `spacing`, et facultativement `direction2`, `count2`, `spacing2`) ou `circular`
 //!   (`axis`, `count`, `angle` : 360° par défaut, réparti sur `count` ; un angle
@@ -37,6 +43,7 @@ use crate::feature::{
     Engine, Evaluated, Operation, SketchInput, kernel_error, material_of, quantity_prop,
     target_input, text_prop,
 };
+use crate::hole_model::{Entry, Extent, HoleModel, Nature, Tip};
 use crate::hole_std::{Fit, screw_holes, size_names};
 use crate::placement::{Frame, axis_value, face_frame, plane_value, resolve_faces, selections_at};
 use crate::threads::{Hand, Thread, ThreadKind};
@@ -332,15 +339,6 @@ fn hash_transform(h: &mut StableHasher, t: &Transform3) {
 
 // ------------------------------------------------------------------------- holes
 
-/// Kind of hole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HoleType {
-    Simple,
-    Counterbore,
-    Countersink,
-    Tapped,
-}
-
 /// Hole geometry and thread of a hole feature.
 pub(crate) struct HoleSpec {
     /// Points `(r, z)` of the half section (z = 0 on the face, material at z < 0),
@@ -348,6 +346,9 @@ pub(crate) struct HoleSpec {
     section: Vec<(Point2, u32)>,
     /// Drill diameter.
     pub(crate) diameter: f64,
+    /// Depth of the entry (counterbore, countersink, chamfer) below the face: the
+    /// drilled (and tapped) bore starts there (lot K3 of doc 19).
+    entry_depth: f64,
     thread: Option<Thread>,
     /// Modelled tapping (`representation = modeled`, lot J3 of doc 19).
     tap: Option<crate::thread_feature::HoleTap>,
@@ -358,23 +359,51 @@ struct TappedRow<'a> {
     spec: &'a crate::threads::ThreadSpec,
 }
 
-fn hole_type(o: &Object) -> Result<HoleType, String> {
-    Ok(
-        match text_prop(o, "hole_type")?
-            .map(|t| t.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("") | Some("simple") => HoleType::Simple,
-            Some("counterbore") | Some("counterbored") | Some("cbore") => HoleType::Counterbore,
-            Some("countersink") | Some("countersunk") | Some("csink") => HoleType::Countersink,
-            Some("tapped") | Some("threaded") => HoleType::Tapped,
-            Some(other) => {
-                return Err(format!(
-                    "unknown hole type `{other}` (expected simple, counterbore, countersink or tapped)"
-                ));
-            }
-        },
+/// How far a hole goes: blind (`depth`), or a computed length (`through_all`, or
+/// `up_to_face` on a face the hole opens into), or a computed blind depth (`up_to_face`
+/// on a face inside the matter).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Reach {
+    /// Blind hole of depth `depth`.
+    Blind,
+    /// Open at the far end: length to go past (flat end, a margin further).
+    Open(f64),
+    /// Blind hole of this computed depth (its bottom follows `bottom`).
+    Depth(f64),
+}
+
+fn hole_model(o: &Object) -> Result<HoleModel, String> {
+    HoleModel::read(
+        text_prop(o, "hole_type")?.as_deref(),
+        text_prop(o, "entry")?.as_deref(),
     )
+}
+
+/// Threaded length longer than the bore below the entry (code `hole.thread_too_long`).
+fn thread_too_long(thread_mm: f64, max_mm: f64, entry_mm: f64) -> Fault {
+    Fault::new(
+        crate::codes::HOLE_THREAD_TOO_LONG,
+        format!(
+            "the threaded length ({thread_mm} mm) exceeds the hole depth below its entry \
+             ({max_mm} mm)"
+        ),
+    )
+    .with("thread_mm", mm_param(thread_mm))
+    .with("max_mm", mm_param(max_mm))
+    .with("entry_mm", mm_param(entry_mm))
+}
+
+/// A hole that cannot go « up to » its face (code `hole.up_to_face`).
+fn up_to_face_fault(issue: &str) -> Fault {
+    let text = match issue {
+        "parallel_axis" => "the face « up to » is parallel to the hole axis",
+        "not_parallel" => {
+            "the face « up to » is not parallel to the start face: the holes would get \
+             different depths (use one hole per feature)"
+        }
+        _ => "the face « up to » is not below the start face",
+    };
+    Fault::new(crate::codes::HOLE_UP_TO_FACE, text).with("issue", issue)
 }
 
 fn len_prop(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<Option<f64>, Fault> {
@@ -453,33 +482,18 @@ fn recess_too_deep(recess: &str, depth_mm: f64, hole_depth_mm: f64) -> Fault {
     .with("hole_depth_mm", mm_param(hole_depth_mm))
 }
 
-/// Hole section and thread from the properties; `through` = length of a through hole.
-fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<HoleSpec, Fault> {
-    let ty = hole_type(o)?;
+/// Hole section and thread from the properties; `reach`: how far the hole goes.
+fn hole_spec(ctx: &EvalContext<'_>, o: &Object, reach: Reach) -> Result<HoleSpec, Fault> {
+    let model = hole_model(o)?;
+    let explicit_clearance =
+        text_prop(o, "hole_type")?.is_some_and(|t| t.trim().eq_ignore_ascii_case("clearance"));
     let size = text_prop(o, "size")?;
     let fit = text_prop(o, "fit")?.map_or(Ok(Fit::Normal), |f| f.parse::<Fit>())?;
-    // Ni diamètre ni taille de vis : la valeur manquante est le diamètre (revue doc 19,
-    // lot H2, R-1554).
-    let table = |what: &str| -> Result<&'static crate::hole_std::ScrewHoles, Fault> {
-        let s = size.as_deref().ok_or_else(|| {
-            missing(
-                "diameter",
-                format!("a {what} hole needs a `diameter` or a `size` (e.g. `M6`)"),
-            )
-        })?;
-        screw_holes(s).ok_or_else(|| {
-            format!(
-                "unknown ISO metric size `{s}` (available: {})",
-                size_names()
-            )
-            .into()
-        })
-    };
     let mut thread = None;
     let mut tap = None;
     let mut taper_ream: Option<f64> = None;
-    let diameter = match ty {
-        HoleType::Tapped => {
+    let diameter = match model.nature {
+        Nature::Tapped => {
             // Taraudage personnalisé (doc 19 R-1202) : même description que la fonction
             // filetage (`standard = "custom"`, ADR-0020) ; sinon une désignation.
             let (spec, s, d_hand, d_class, d_starts) = if crate::thread_feature::is_custom(o) {
@@ -591,47 +605,85 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             thread = Some(t);
             len_prop(ctx, o, "diameter", "5 mm")?.unwrap_or(drill)
         }
-        HoleType::Simple => match len_prop(ctx, o, "diameter", "6.6 mm")? {
+        Nature::Simple | Nature::Clearance => match len_prop(ctx, o, "diameter", "6.6 mm")? {
             Some(d) => d,
-            None => table("simple")?.clearance(fit),
-        },
-        _ => match len_prop(ctx, o, "diameter", "6.6 mm")? {
-            Some(d) => d,
-            None => table(if ty == HoleType::Counterbore {
-                "counterbored"
-            } else {
-                "countersunk"
-            })?
-            .clearance(fit),
+            None => {
+                // Ni diamètre ni taille de vis : la valeur manquante est le diamètre
+                // (revue doc 19, lot H2, R-1554), la taille pour un trou de passage
+                // explicite (lot K3).
+                let s = size.as_deref().ok_or_else(|| {
+                    if explicit_clearance {
+                        missing(
+                            "size",
+                            "a clearance hole needs a screw `size` (e.g. `M6`) or a `diameter`",
+                        )
+                    } else {
+                        missing(
+                            "diameter",
+                            "a hole needs a `diameter` or a screw `size` (e.g. `M6`)",
+                        )
+                    }
+                })?;
+                screw_holes(s)
+                    .ok_or_else(|| {
+                        Fault::from(format!(
+                            "unknown ISO metric size `{s}` (available: {})",
+                            size_names()
+                        ))
+                    })?
+                    .clearance(fit)
+            }
         },
     };
     let r = 0.5 * diameter;
-    let length = match through {
-        Some(l) => l,
-        None => len_prop(ctx, o, "depth", "10 mm")?.ok_or_else(|| {
-            missing(
-                "depth",
-                "missing `depth` (e.g. `10 mm`) or use extent `through_all`",
-            )
-        })?,
+    let (length, open) = match reach {
+        Reach::Open(l) => (l, true),
+        Reach::Depth(d) => (d, false),
+        Reach::Blind => (
+            len_prop(ctx, o, "depth", "10 mm")?.ok_or_else(|| {
+                missing(
+                    "depth",
+                    "missing `depth` (e.g. `10 mm`) or use extent `through_all`",
+                )
+            })?,
+            false,
+        ),
     };
+    let tip = Tip::parse(&text_prop(o, "bottom")?.unwrap_or_default())?;
     let point = quantity_prop(ctx, o, "drill_point", Dimension::ANGLE, "118 deg", false)?
         .unwrap_or(118f64.to_radians());
-    let flat = through.is_some() || point <= 1e-9 || point >= std::f64::consts::PI - 1e-9;
+    let flat = open || tip == Tip::Flat || point <= 1e-9 || point >= std::f64::consts::PI - 1e-9;
     let margin = 0.5_f64;
-    // Section from the top of the axis, going outwards then down.
+    // Rayon du perçage à la cote z (alésage conique 1:16 : le rayon diminue de 1/32 par
+    // unité de profondeur).
+    let r_at = |z: f64| taper_ream.map_or(r, |top| 0.5 * top + z / 32.0);
+    let screw = size.as_deref().and_then(screw_holes);
+    let csink_angle = || -> Result<f64, Fault> {
+        let ang = quantity_prop(ctx, o, "csink_angle", Dimension::ANGLE, "90 deg", false)?
+            .unwrap_or(std::f64::consts::FRAC_PI_2);
+        if !(ang > 0.0 && ang < std::f64::consts::PI) {
+            return Err("`csink_angle` must be between 0 and 180 deg".into());
+        }
+        Ok(ang)
+    };
+    // Section depuis le haut de l'axe, vers l'extérieur puis vers le bas : l'entrée
+    // (lamage, fraisure, chanfrein), puis le perçage, puis le fond (lot K3 : l'entrée et
+    // la nature du trou se cumulent).
     let mut sec: Vec<(Point2, u32)> = vec![(Point2::new(0.0, margin), 6)];
-    let mut top = 0.0;
-    match ty {
-        HoleType::Counterbore => {
-            let t = size.as_deref().and_then(screw_holes);
+    let mut entry_depth = 0.0;
+    match model.entry {
+        Entry::Simple => match taper_ream {
+            Some(top) => sec.push((Point2::new(0.5 * top + margin / 32.0, margin), 1)),
+            None => sec.push((Point2::new(r, margin), 1)),
+        },
+        Entry::Counterbore | Entry::CounterboreCountersink => {
             let cd = len_prop(ctx, o, "cbore_diameter", "11 mm")?
-                .or(t.map(|t| t.cbore_diameter))
+                .or(screw.map(|t| t.cbore_diameter))
                 .ok_or_else(|| {
                     missing("cbore_diameter", "give `cbore_diameter` (no standard size)")
                 })?;
             let ch = len_prop(ctx, o, "cbore_depth", "6 mm")?
-                .or(t.map(|t| t.cbore_depth))
+                .or(screw.map(|t| t.cbore_depth))
                 .ok_or_else(|| missing("cbore_depth", "give `cbore_depth` (no standard size)"))?;
             if cd <= diameter {
                 return Err(recess_too_small("counterbore", cd, diameter));
@@ -639,15 +691,35 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
             if ch >= length {
                 return Err(recess_too_deep("counterbore", ch, length));
             }
-            sec.push((Point2::new(0.5 * cd, margin), 1));
+            if model.entry == Entry::CounterboreCountersink {
+                // Fraisure de l'arête du lamage : pas de valeur normalisée.
+                let sd = len_prop(ctx, o, "csink_diameter", "14 mm")?.ok_or_else(|| {
+                    missing(
+                        "csink_diameter",
+                        "give `csink_diameter` (countersink of the counterbore edge)",
+                    )
+                })?;
+                let ang = csink_angle()?;
+                if sd <= cd {
+                    return Err(recess_too_small("cbore_countersink", sd, cd));
+                }
+                let tan = (0.5 * ang).tan();
+                let hc = (0.5 * sd - 0.5 * cd) / tan;
+                if hc >= ch {
+                    return Err(recess_too_deep("cbore_countersink", hc, ch));
+                }
+                sec.push((Point2::new(0.5 * sd + margin * tan, margin), 1));
+                sec.push((Point2::new(0.5 * cd, -hc), 7));
+            } else {
+                sec.push((Point2::new(0.5 * cd, margin), 1));
+            }
             sec.push((Point2::new(0.5 * cd, -ch), 2));
-            sec.push((Point2::new(r, -ch), 3));
-            top = -ch;
+            sec.push((Point2::new(r_at(-ch), -ch), 3));
+            entry_depth = ch;
         }
-        HoleType::Countersink => {
-            let t = size.as_deref().and_then(screw_holes);
+        Entry::Countersink => {
             let cd = len_prop(ctx, o, "csink_diameter", "12.4 mm")?
-                .or(t.and_then(|t| t.csink_diameter))
+                .or(screw.and_then(|t| t.csink_diameter))
                 .ok_or_else(|| {
                     missing(
                         "csink_diameter",
@@ -657,11 +729,7 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
                         ),
                     )
                 })?;
-            let ang = quantity_prop(ctx, o, "csink_angle", Dimension::ANGLE, "90 deg", false)?
-                .unwrap_or(std::f64::consts::FRAC_PI_2);
-            if !(ang > 0.0 && ang < std::f64::consts::PI) {
-                return Err("`csink_angle` must be between 0 and 180 deg".into());
-            }
+            let ang = csink_angle()?;
             if cd <= diameter {
                 return Err(recess_too_small("countersink", cd, diameter));
             }
@@ -671,50 +739,55 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, through: Option<f64>) -> Result<
                 return Err(recess_too_deep("countersink", h, length));
             }
             sec.push((Point2::new(0.5 * cd + margin * tan, margin), 1));
-            sec.push((Point2::new(r, -h), 2));
-            top = -h;
+            sec.push((Point2::new(r_at(-h), -h), 2));
+            entry_depth = h;
         }
-        _ => match taper_ream {
-            Some(top) => sec.push((Point2::new(0.5 * top + margin / 32.0, margin), 1)),
-            None => sec.push((Point2::new(r, margin), 1)),
-        },
+        Entry::Chamfer => {
+            // Chanfrein d'entrée à 45° : longueur radiale = longueur axiale.
+            let c = len_prop(ctx, o, "chamfer", "0.5 mm")?
+                .ok_or_else(|| missing("chamfer", "give the entry `chamfer` (e.g. `0.5 mm`)"))?;
+            if c >= length {
+                return Err(recess_too_deep("chamfer", c, length));
+            }
+            sec.push((Point2::new(r + c + margin, margin), 1));
+            sec.push((Point2::new(r_at(-c), -c), 2));
+            entry_depth = c;
+        }
     }
-    let _ = top;
-    let bottom = if through.is_some() {
-        -(length + margin)
-    } else {
-        -length
-    };
-    // Alésage conique 1:16 : le rayon diminue de 1/32 par unité de profondeur.
-    let r = taper_ream.map_or(r, |top| 0.5 * top + bottom / 32.0);
-    sec.push((Point2::new(r, bottom), 4));
+    let bottom = if open { -(length + margin) } else { -length };
+    let rb = r_at(bottom);
+    sec.push((Point2::new(rb, bottom), 4));
     if flat {
         sec.push((Point2::new(0.0, bottom), 5));
     } else {
-        let tip = r / (0.5 * point).tan();
+        let tip = rb / (0.5 * point).tan();
         sec.push((Point2::new(0.0, bottom - tip), 5));
     }
     if let Some(t) = thread.as_mut() {
+        // Longueur filetée comptée depuis le bas de l'entrée (lot K3) : elle tient dans
+        // le perçage sous le lamage, la fraisure ou le chanfrein.
         let td = len_prop(ctx, o, "thread_depth", "12 mm")?;
-        t.length_mm = match (through, td) {
-            (Some(_), None) => None,
+        let avail = length - entry_depth;
+        t.length_mm = match (open, td) {
+            (true, None) => None,
             (_, Some(d)) => {
-                if d > length + 1e-9 {
-                    return Err("`thread_depth` exceeds the hole depth".into());
+                if d > avail + 1e-9 {
+                    return Err(thread_too_long(d, avail, entry_depth));
                 }
                 Some(d)
             }
-            (None, None) => {
-                // Default thread length: drill depth minus 3 pitches (tap run-out,
+            (false, None) => {
+                // Default thread length: bore depth minus 3 pitches (tap run-out,
                 // ISO 4753 / DIN 76), at least one pitch.
                 let p = t.pitch_mm.unwrap_or(1.0);
-                Some((length - 3.0 * p).max(p))
+                Some((avail - 3.0 * p).max(p))
             }
         };
     }
     Ok(HoleSpec {
         section: sec,
         diameter,
+        entry_depth,
         thread,
         tap,
     })
@@ -813,12 +886,10 @@ impl Engine {
         let target = target_input(ctx, o, Operation::Cut)?.ok_or("a hole needs a `target` body")?;
         let frame = face_frame(self, ctx, o, "face", target.id, depth)?;
         let positions = hole_positions(ctx, o, &frame)?;
-        let through = match text_prop(o, "extent")?
-            .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
-            .as_deref()
-        {
-            None | Some("") | Some("blind") => None,
-            Some("through_all") | Some("through") => {
+        let extent = Extent::parse(&text_prop(o, "extent")?.unwrap_or_default())?;
+        let reach = match extent {
+            Extent::Blind => Reach::Blind,
+            Extent::ThroughAll => {
                 let shape = self.target_shape(ctx, &target, depth)?;
                 let bb = shape.unit_mass.bbox;
                 let mut deep = 0.0f64;
@@ -833,16 +904,42 @@ impl Engine {
                 if deep <= 1e-9 {
                     return Err("through all: the body lies above the face".into());
                 }
-                Some(deep + 1.0)
+                Reach::Open(deep + 1.0)
             }
-            Some(other) => {
-                return Err(format!(
-                    "unknown hole extent `{other}` (expected blind or through_all)"
-                )
-                .into());
+            Extent::UpToFace => {
+                // Jusqu'à une face plane (lot K3) : profondeur mesurée le long de l'axe
+                // jusqu'au plan de la face. Une face qui regarde dans le sens du perçage
+                // est une sortie de matière : le trou s'y ouvre (fond plat, un peu au-delà,
+                // comme « à travers tout ») ; sinon le trou s'arrête à son niveau, avec le
+                // fond choisi.
+                let to = face_frame(self, ctx, o, "up_to_face", target.id, depth)?;
+                let down = Vec3::new(-frame.normal.x, -frame.normal.y, -frame.normal.z);
+                let along = down.dot(to.normal);
+                if along.abs() < 1e-6 {
+                    return Err(up_to_face_fault("parallel_axis"));
+                }
+                let depths: Vec<f64> = positions
+                    .iter()
+                    .map(|p| {
+                        let c = frame.origin + frame.x * p.x + frame.y * p.y;
+                        (to.origin - c).dot(to.normal) / along
+                    })
+                    .collect();
+                let d = depths.first().copied().unwrap_or(0.0);
+                if depths.iter().any(|x| *x <= 1e-6) {
+                    return Err(up_to_face_fault("behind"));
+                }
+                if depths.iter().any(|x| (x - d).abs() > 1e-6) {
+                    return Err(up_to_face_fault("not_parallel"));
+                }
+                if along > 0.0 {
+                    Reach::Open(d)
+                } else {
+                    Reach::Depth(d)
+                }
             }
         };
-        let spec = hole_spec(ctx, o, through)?;
+        let spec = hole_spec(ctx, o, reach)?;
         let tol = Tolerance {
             linear: 1e-7,
             ..Tolerance::default()
@@ -1244,8 +1341,12 @@ fn tap_walls_of(
                 Some(t) if opens => t,
                 _ => drill,
             };
+            // Sous un lamage, une fraisure ou un chanfrein (lot K3), la paroi taraudée
+            // commence au bas de l'entrée.
+            let e = spec.entry_depth.min(wall);
+            let wall = wall - e;
             crate::thread_feature::TapWall {
-                start,
+                start: start + down * e,
                 dir: down,
                 radius: 0.5 * spec.diameter,
                 wall,

@@ -60,6 +60,11 @@ const EXPR_KEYS: &[(&str, &str)] = &[
     ("pitch_max", "mm"),
     ("minor_min", "mm"),
     ("minor_max", "mm"),
+    // Lot K3 du doc 19 : cotes de l'entrée d'un perçage (lamage, fraisure).
+    ("cbore_diameter", "mm"),
+    ("cbore_depth", "mm"),
+    ("csink_diameter", "mm"),
+    ("csink_angle", "deg"),
 ];
 
 /// Properties holding persistent selections, and the kind of their elements for
@@ -343,6 +348,17 @@ pub fn translate(
             steps.extend(selection_steps(object, key, v, old, new)?);
             continue;
         }
+        // Face d'arrêt choisie à la modification (lot K3 : perçage « jusqu'à une face ») :
+        // une sélection persistante, pas un texte.
+        if key == "up_to_face"
+            && stored.is_none()
+            && let Some(face) = new.as_str()
+        {
+            steps.push(json!({"op": "core.property.set",
+                "params": {"object": object, "key": key,
+                           "value": {"json": [{"select": "face", "id": face}]}}}));
+            continue;
+        }
         let value = match (stored, new) {
             (Some(Value::Ref(_) | Value::Refs(_)), _) => ref_value(doc, new)?,
             (Some(Value::Expr(_) | Value::Quantity(_)), _) => expr_value(key, new),
@@ -378,6 +394,9 @@ fn implicit_default(kind: &str, key: &str) -> Option<&'static str> {
         ("design.extrude" | "design.hole", "extent") => "blind",
         ("design.extrude" | "design.revolve", "operation") => "new",
         ("design.hole", "hole_type") => "simple",
+        // Lot K3 du doc 19 : entrée simple et pointe de foret par défaut.
+        ("design.hole", "entry") => "simple",
+        ("design.hole", "bottom") => "point",
         ("design.hole", "fit") => "normal",
         // Lot J3 (FIL4-4, ENV4-1) : une représentation absente est dessinée ; la montrer
         // à l'édition n'est pas une modification.

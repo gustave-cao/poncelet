@@ -39,6 +39,7 @@ pub mod dressup;
 mod dressup_ops;
 pub mod feature;
 mod feature_ops;
+pub mod hole_model;
 pub mod hole_std;
 mod import;
 mod material;

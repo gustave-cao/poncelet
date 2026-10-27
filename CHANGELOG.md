@@ -78,6 +78,32 @@ section et sous celle de la 1.0.0-rc.1.
   n'est envoyé.
 - gustave-shell (R-2208) : une application peut ajouter ses entrées au menu ☰, avec un
   raccourci global, et suivre chaque opération exécutée.
+### Lot K, K3 (perçage aux modificateurs cumulables, R-2101 à R-2106, ADR-0028)
+
+- **Lamage + taraudage, fraisure + passage de vis…** (R-2101) : un perçage se décrit par
+  trois choix indépendants, l'entrée (simple, lamage, fraisure, lamage + fraisure de
+  l'arête, chanfrein à 45°), le trou (simple, passage de vis, taraudé) et le fond
+  (débouchant, borgne, jusqu'à une face). Toutes les combinaisons font une seule fonction
+  et une seule étape d'annulation. La longueur filetée se compte depuis le bas de
+  l'entrée ; un taraudage modélisé commence au fond du lamage.
+- **Valeurs proposées d'après la taille de vis** (R-2102) : lamage pour tête cylindrique
+  ISO 4762, fraisure pour tête fraisée ISO 10642, passage ISO 273 (serré, moyen, large),
+  aussi pour un trou taraudé (un M6x1 lamé propose le lamage de la vis M6). Elles
+  s'affichent dans le champ vide (« 11 mm d'après M6 ») ; tout champ reste libre. Tables
+  signalées « non relues contre la norme ».
+- **Fond plat ou pointe de foret, jusqu'à une face** (R-2103) : choix « Pointe de foret /
+  Fond plat » pour un trou borgne ; nouveau fond « Jusqu'à une face » (face plane de la
+  pièce : le trou s'arrête à son niveau, ou débouche si la face est une sortie de
+  matière).
+- **Dialogue Perçage réordonné** (R-2104) : Position → Entrée du trou → Trou → Fond, une
+  rangée d'options par choix, un seul champ par grandeur.
+- **Combinaisons impossibles expliquées** (R-2105) : longueur filetée plus longue que le
+  trou sous son entrée, fraisure du lamage plus petite que le lamage, entrée aussi
+  profonde que le trou, face d'arrêt mal placée ; à côté des champs et au pied du
+  dialogue (codes `hole.thread_too_long`, `hole.up_to_face`).
+- **Anciens documents** (R-2106) : un perçage « Lamé » ou « Fraisé » d'avant se relit à
+  l'identique (même solide) et se montre « Lamage » ou « Fraisure » + « Passage de vis » ;
+  le rouvrir sans rien changer ne le modifie pas.
 
 ### Lot J, J1 (saisie au clavier et esquisse, R-1901 à R-1912)
 
