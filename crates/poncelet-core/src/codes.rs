@@ -18,6 +18,10 @@ pub const BASE_DISABLED: &str = "feature.base_disabled";
 /// The feature removes (or adds) no material: it has no effect. Params: `feature`,
 /// `body` when known.
 pub const NO_EFFECT: &str = "feature.no_effect";
+/// The shell wall is too thick for the part: the shell would fail or remove no
+/// material. Params: `feature`, `body`, `thickness_mm`, and `max_mm` (largest wall that
+/// works, rounded down) when it could be found (revue doc 19, lot J2, PIE4-2).
+pub const SHELL_TOO_THICK: &str = "shell.too_thick";
 /// A size (radius, distance, depth, density…) is zero or negative. Params: `key`.
 pub const NOT_POSITIVE: &str = "value.not_positive";
 /// A signed size (extrusion distance, revolution angle, pattern spacing) is zero.
