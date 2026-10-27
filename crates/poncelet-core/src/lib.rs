@@ -52,6 +52,8 @@ mod revolve_axis;
 mod sketch_ops;
 pub mod sketch_place;
 pub mod sketch_refs;
+// Instantanés d'état et analyse (lot K5, ADR-0030).
+pub mod snapshot;
 pub mod sweep;
 pub mod thread_calibration;
 pub mod thread_feature;
