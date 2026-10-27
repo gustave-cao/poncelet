@@ -7,11 +7,11 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
-## [0.1.0-alpha.1] — 2026-10-26
+## [0.1.0-alpha.1] — 2026-10-27
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
 candidate interne 1.0.0-rc.1 (jamais publiée) et toutes les corrections de la revue
-d'ergonomie qui l'a suivie (lots 1a à H) : le détail est dans le journal, sous cette
+d'ergonomie qui l'a suivie (lots 1a à J) : le détail est dans le journal, sous cette
 section et sous celle de la 1.0.0-rc.1.
 
 > **Avertissement — version alpha.** Poncelet est utilisable pour essayer et faire des
@@ -38,6 +38,13 @@ section et sous celle de la 1.0.0-rc.1.
   ou retirer l'attribut de quarantaine (`xattr -dr com.apple.quarantine Poncelet.app`).
 - **Construire depuis les sources** : Rust ≥ 1.95, `cargo build --release -p
   poncelet-app` (voir « Installer / construire » dans le `README.md`).
+- **Nouveautés de dernière minute** (lots I et J) : plusieurs façons de tracer chaque forme
+  d'esquisse (barre « Tracer par », touche M), cotes nommées qu'une autre cote reprend d'un
+  clic (`d1 / 2`), valeur tapée au clavier sans cliquer de champ pendant qu'on sélectionne,
+  région d'une esquisse posée sur une face choisie avant la face et surfaces modifiées
+  rayées, lissage sans stries, outil Filetage mâle ou femelle modélisé par défaut (depuis
+  des points ou des faces cylindriques et coniques) et pièce d'étalonnage du jeu
+  d'impression 3D.
 - **Limites connues** : celles de la 1.0.0-rc.1 (journal) restent valables, sauf les
   paquets : l'AppImage, l'archive Windows et l'application macOS sont désormais fournies.
   Pas encore de Flatpak, d'installateur Windows ni d'association des fichiers `.gustave`.
