@@ -68,6 +68,9 @@ pub fn field_label(key: &str) -> Option<Msg> {
         // Revue doc 19, lot 4 (R-404) : plus aucune clé interne affichée telle quelle.
         "size" => Msg::FieldSize,
         "hole_type" => Msg::FieldHoleType,
+        // Lot K3 du doc 19 : entrée et fond d'un perçage.
+        "entry" => Msg::GroupHoleEntry,
+        "bottom" => Msg::GroupHoleBottom,
         "fit" => Msg::FieldFit,
         "diameter" => Msg::FieldDiameter,
         "x" => Msg::FieldX,

@@ -2356,3 +2356,7 @@ mod lot_j3;
 // d'un formulaire incomplet ; fichier propre au lot).
 #[path = "session_tests_lotJ2.rs"]
 mod lot_j2;
+// Lot K3 du doc 19 (retours avant publication : perçage aux modificateurs cumulables ;
+// fichier propre au lot).
+#[path = "session_tests_lotK3.rs"]
+mod lot_k3;

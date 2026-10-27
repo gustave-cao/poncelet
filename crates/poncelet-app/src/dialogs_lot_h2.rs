@@ -9,8 +9,9 @@
 //! en « Taraudé », la même bascule « Normalisé / Personnalisé » que le dialogue
 //! « Filetage », et les mêmes champs libres (diamètre nominal, pas ou filets par pouce,
 //! angle, conicité, profondeur de filet `profile_depth`, entrées, limites, nom). Les
-//! raisons d'un « Valider » grisé sont rédigées ici, en français, depuis les paramètres
-//! du dialogue : elles s'affichent à côté des champs, avant l'aperçu du cœur.
+//! raisons d'un « Valider » grisé sont rédigées en français depuis les paramètres du
+//! dialogue (depuis le lot K3 : `dialogs_lot_k3.rs`, qui connaît les entrées cumulées) :
+//! elles s'affichent à côté des champs, avant l'aperçu du cœur.
 
 use super::*;
 use poncelet_core::threads::ThreadSpec;
@@ -354,53 +355,6 @@ pub(crate) fn tap_drill_note(ui: &mut Ui, doc: &Document, params: &mut Json) -> 
         return true;
     }
     false
-}
-
-/// Reasons why « Validate » stays greyed in the hole dialog, worded from the dialog's
-/// own values, next to the fields (revue doc 19, lot H2, R-1554): missing or too small
-/// counterbore or countersink, tapped hole without a size.
-pub(crate) fn hole_reasons(doc: &Document, params: &Json, kind: &str) -> Vec<String> {
-    let empty = |k: &str| text_of(params, k).trim().is_empty();
-    let len = |k: &str| base_value(doc, params, k).map(|v| v.0);
-    let screw = poncelet_core::hole_std::screw_holes(&text_of(params, "size"));
-    let mm = |v: f64| gustave_widgets::numfmt::mm(v, 2);
-    let mut out = Vec::new();
-    match kind {
-        "counterbore" => {
-            if empty("cbore_diameter") && screw.is_none() {
-                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldCboreDiameter.text()]));
-            }
-            if empty("cbore_depth") && screw.is_none() {
-                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldCboreDepth.text()]));
-            }
-            if let (Some(c), Some(d)) = (len("cbore_diameter"), len("diameter"))
-                && c <= d
-            {
-                out.push(Msg::HoleCboreTooSmall.fmt(&[&mm(c), &mm(d)]));
-            }
-        }
-        "countersink" => {
-            if empty("csink_diameter") && screw.and_then(|s| s.csink_diameter).is_none() {
-                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldCsinkDiameter.text()]));
-            }
-            if let (Some(c), Some(d)) = (len("csink_diameter"), len("diameter"))
-                && c <= d
-            {
-                out.push(Msg::HoleCsinkTooSmall.fmt(&[&mm(c), &mm(d)]));
-            }
-        }
-        "tapped" if is_custom_thread(params) => {
-            if empty("major_diameter") {
-                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldMajorDiameter.text()]));
-            }
-            if empty("pitch") && empty("tpi") {
-                out.push(Msg::HoleNeedsValue.fmt(&[&Msg::FieldPitch.text()]));
-            }
-        }
-        "tapped" if empty("size") => out.push(Msg::HoleNeedsDesignation.text().to_string()),
-        _ => {}
-    }
-    out
 }
 
 /// Reason, in the interface language, why a face cannot be threaded, from the English

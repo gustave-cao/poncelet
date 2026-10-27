@@ -102,18 +102,23 @@ fn a_hole_without_diameter_or_depth_cannot_be_validated() {
 
 #[test]
 fn a_hole_suggestion_fills_the_fields() {
-    use poncelet_core::hole_std::{Fit, screw_holes};
-    let m6 = screw_holes("M6").expect("M6");
-    // Suggestion facultative : elle remplit les champs, puis ne restreint plus rien.
-    let mut p = json!({"hole_type": "counterbore", "size": "M6", "depth": "10 mm"});
-    assert!(crate::dialogs::fill_hole_from_screw(&mut p, "counterbore", m6, Fit::Normal).is_none());
-    assert_eq!(p["diameter"], "6.6 mm", "{p}");
-    assert_eq!(p["cbore_diameter"], json!(format!("{} mm", crate::dialogs::fmt_mm(m6.cbore_diameter))));
-    assert!(p.get("size").is_none_or(|v| v.is_null()), "{p}");
-    assert_eq!(p["depth"], "10 mm");
-    let mut p = json!({"hole_type": "simple"});
-    crate::dialogs::fill_hole_from_screw(&mut p, "simple", m6, Fit::Close);
-    assert_eq!(p["diameter"], "6.4 mm", "{p}");
+    // Lot K3 du doc 19 : la suggestion (qui remplissait les champs puis oubliait la
+    // taille) devient la nature « Passage de vis » : la taille reste, les champs restent
+    // vides et montrent les valeurs proposées, que le cœur prend tant qu'ils sont vides.
+    use crate::dialogs::lot_k3;
+    use poncelet_core::hole_model::{Entry, Nature};
+    let p = json!({"hole_type": "clearance", "entry": "counterbore", "size": "M6",
+                   "depth": "10 mm"});
+    let m = lot_k3::shown_model(&p);
+    assert_eq!((m.entry, m.nature), (Entry::Counterbore, Nature::Clearance));
+    let doc = gustave_document::Document::new("t");
+    assert_eq!(lot_k3::drill_diameter(&doc, &p, m), Some(6.6));
+    assert_eq!(lot_k3::entry_depth(&doc, &p, m), Some(6.0));
+    let p = json!({"hole_type": "clearance", "size": "M6", "fit": "close"});
+    assert_eq!(
+        lot_k3::drill_diameter(&doc, &p, lot_k3::shown_model(&p)),
+        Some(6.4)
+    );
     // Le champ reste libre : une autre valeur est acceptée telle quelle par le cœur.
     let mut h = plate_host();
     h.execute(
