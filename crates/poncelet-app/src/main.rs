@@ -220,9 +220,9 @@ fn config(renderer: String) -> ShellConfig {
                 Key::C,
             ),
             mode(Icon::Arc, Msg::ToolArc, Some("arc"), "ui.tool.arc", Key::A),
-            // Revue doc 19, lot 1b (R-109) : arc 3 points, polygone, rainure, ajuster,
-            // prolonger, bascule Construction (X), accrochage à la grille.
-            mode_nokey(Icon::Arc, Msg::ToolArc3, Some("arc3"), "ui.tool.arc3"),
+            // Revue doc 19, lot 1b (R-109) : polygone, rainure, ajuster, prolonger, bascule
+            // Construction (X), accrochage à la grille. L'arc 3 points est un mode de l'outil
+            // Arc (lot I1, R-1701 : barre des modes, touche M).
             mode_nokey(
                 Icon::Polyline,
                 Msg::ToolPolygon,

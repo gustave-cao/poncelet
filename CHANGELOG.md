@@ -74,6 +74,21 @@ section et sous celle de la 1.0.0-rc.1.
   profil) et les faces que la fonction modifie (coque, congé, chanfrein, perçage,
   filetage) sont rayés de la couleur de sélection, aussi pendant l'aperçu ; une face de
   référence reste une sélection unie.
+### Revue doc 19, lot I, I1 (modes de construction, cotes nommées, R-1701 et R-1702)
+
+- **Modes de construction** (R-1701) : barre « Tracer par » au bas du canevas et touche M
+  pour passer au mode suivant, même au milieu d'une forme. Rectangle par le centre, par
+  3 points (incliné) ou centre et 2 points ; cercle par 2 ou 3 points (les points
+  existants cliqués restent sur le cercle) ; arc tangent au bout d'une ligne ou d'un arc ;
+  polygone circonscrit (coté sur plats) ou par un côté ; rainure hors tout ou en arc ;
+  ligne depuis le milieu. Chaque mode pose ses contraintes et reste une seule étape
+  d'annulation ; le dernier mode de chaque outil est retenu. L'arc 3 points devient un
+  mode de l'outil Arc.
+- **Cote reprise par une autre** (R-1702) : pendant la saisie d'une valeur, un clic sur
+  une autre cote insère son nom (`d1`, ou le nom saisi dans le champ « Nom ») ; la cote
+  suit ensuite sa source (`fx d1 / 2 = 40 mm`, `d1 = 80 mm`). Boucles, source de
+  référence et noms déjà pris sont refusés avec un message clair ; supprimer la source
+  garde la dernière valeur dans les cotes qui l'utilisaient.
 
 ### Revue doc 19, lot H3 (modélisation de pièce, R-1601 à R-1613)
 

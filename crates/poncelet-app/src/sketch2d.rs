@@ -43,10 +43,10 @@ use gustave_shell::{DocumentHost, PreviewKind, Selection, ViewportContext};
 use gustave_sketch::{Constraint, ConstraintId};
 use gustave_sketch_tools::ops::{DimensionKind, infer_dimension};
 use gustave_sketch_tools::{
-    ConstrainKind, ConstrainParams, DeleteParams, DimTool, DimensionParams, FinishedPreview, Ghost,
-    InputField, OpClient, PointRole, PreviewRequest, SetDrivenParams, SketchContext, Sketcher,
-    SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue, constraint_candidates,
-    constraints_for, dim_source, sketch_of,
+    ConstrainKind, ConstrainParams, DeleteParams, DimTool, DimensionParams, DrawMode,
+    FinishedPreview, Ghost, InputField, OpClient, PointRole, PreviewRequest, SetDrivenParams,
+    SketchContext, Sketcher, SnapKind, SnapSettings, ToolKind, ToolState, Typed, TypedValue,
+    constraint_candidates, constraints_for, dim_source, sketch_of,
 };
 use gustave_units::Dimension;
 use gustave_widgets::expr_field::ParsedInput;
@@ -58,6 +58,8 @@ use serde_json::json;
 /// Tool id of the smart dimension tool (toolbar mode entry).
 pub const DIMENSION_TOOL: &str = "dimension";
 
+mod dim_refs;
+mod modes;
 mod refs_tools;
 mod underlay;
 pub use refs_tools::{EXTEND_TOOL, TRIM_TOOL};
@@ -177,6 +179,8 @@ impl OpClient for HostClient<'_> {
 #[derive(Debug, Clone, PartialEq)]
 struct Script {
     tool: ToolKind,
+    /// Construction mode (`draw:rectangle@center:…`, revue doc 19, lot I1).
+    mode: Option<DrawMode>,
     points: Vec<Point2>,
     values: Vec<String>,
 }
@@ -189,7 +193,13 @@ impl Script {
             Some((p, v)) => (p, v.split('|').map(|s| s.trim().to_string()).collect()),
             None => (rest, Vec::new()),
         };
-        let tool = ToolKind::from_id(tool)?;
+        let (tool, mode) = match tool.split_once('@') {
+            Some((t, m)) => {
+                let kind = ToolKind::from_id(t)?;
+                (kind, Some(DrawMode::from_id(kind, m)?))
+            }
+            None => (ToolKind::from_id(tool)?, None),
+        };
         let points = pts
             .split(';')
             .map(|p| {
@@ -199,6 +209,7 @@ impl Script {
             .collect::<Option<Vec<_>>>()?;
         (!points.is_empty()).then_some(Script {
             tool,
+            mode,
             points,
             values,
         })
@@ -253,6 +264,12 @@ struct DimEditor {
     reference: bool,
     /// Text when the editor opened (Enter without change closes it).
     initial: String,
+    /// Focus the text on the next frame, cursor at the end (a dimension name was
+    /// inserted, revue doc 19, lot I1).
+    focus_end: bool,
+    /// Name of the edited dimension (other dimensions use it), and the name it had.
+    name: String,
+    initial_name: String,
 }
 
 /// State of the 2D sketch editor.
@@ -327,6 +344,11 @@ pub struct SketchEditor {
         (u64, String, Vec<u32>),
         Vec<(ConstrainKind, Msg, Option<String>)>,
     )>,
+    /// Names given by a click on a dimension while typing a value, not declared yet:
+    /// (sketch, constraint, name) (revue doc 19, lot I1, R-1702).
+    pending_refs: Vec<(String, u32, String)>,
+    /// Values of the dimension names of the sketch being typed in.
+    locals: dim_refs::Locals,
 }
 
 /// Extra panning button of the sketch view for the 3D navigation preference `nav`
@@ -532,13 +554,19 @@ fn pos(p: ScreenPt) -> egui::Pos2 {
 /// Evaluates a value typed in a field or in the dimension editor: plain numbers are read
 /// in mm (degrees for angles); quantities, expressions and parameter names are evaluated
 /// against the document. The source kept is the driving expression of the dimension.
-fn eval_typed(doc: &Document, text: &str, angular: bool) -> Result<TypedValue, String> {
+fn eval_typed(
+    doc: &Document,
+    locals: &dim_refs::Locals,
+    text: &str,
+    angular: bool,
+) -> Result<TypedValue, String> {
     use gustave_document::{Fault, codes};
     use gustave_shell::doc_view::fault_text;
     let src = dim_source(text, angular);
     // Messages rédigés à partir des codes (revue doc 19, R-402) : jamais « {dimension} ? »
     // ni la valeur nue.
-    let q = EvalContext::evaluate_detailed(doc, &src)
+    // Noms des cotes de l'esquisse d'abord (lot I1, ADR-0024), puis le document.
+    let q = EvalContext::evaluate_detailed_with(doc, &src, &|n| locals.get(n).copied())
         .map_err(|e| fault_text(&gustave_document::expr_fault(&e)))?;
     let expected = if angular {
         Dimension::ANGLE
@@ -571,25 +599,35 @@ fn eval_typed(doc: &Document, text: &str, angular: bool) -> Result<TypedValue, S
 
 /// Value line of a value field of the sketch (dynamic input, dimension editor): the
 /// evaluated length or angle, or why it does not evaluate.
-fn typed_preview(doc: &Document, p: &ParsedInput, angular: bool) -> Result<String, String> {
+fn typed_preview(
+    doc: &Document,
+    locals: &dim_refs::Locals,
+    p: &ParsedInput,
+    angular: bool,
+) -> Result<String, String> {
     let text = match p {
         ParsedInput::Number(n) => format!("{n}"),
         ParsedInput::Quantity(q) => q.to_string(),
         ParsedInput::Expression(e) => e.clone(),
         _ => return Err(String::new()),
     };
-    eval_typed(doc, &text, angular).map(|v| short(v.value, angular))
+    eval_typed(doc, locals, &text, angular).map(|v| short(v.value, angular))
 }
 
 /// Line under the value field of the dimension editor (R-1106): the computed value of an
 /// expression or a parameter, or why the text is refused (`true`).
-fn field_line(doc: &Document, text: &str, angular: bool) -> Option<(String, bool)> {
+fn field_line(
+    doc: &Document,
+    locals: &dim_refs::Locals,
+    text: &str,
+    angular: bool,
+) -> Option<(String, bool)> {
     let text = text.trim();
     let parsed = gustave_widgets::expr_field::classify(text);
     match &parsed {
         ParsedInput::Empty => None,
         ParsedInput::Invalid(m) => Some((Msg::ExprInvalid.fmt(&[m]), true)),
-        ParsedInput::Expression(_) => match typed_preview(doc, &parsed, angular) {
+        ParsedInput::Expression(_) => match typed_preview(doc, locals, &parsed, angular) {
             Ok(v) if v.trim() != text => Some((
                 format!("= {}", gustave_widgets::numfmt::localize(&v)),
                 false,
@@ -604,8 +642,31 @@ fn field_line(doc: &Document, text: &str, angular: bool) -> Option<(String, bool
 
 /// Value of a field measured from the cursor (shown greyed until a value is typed).
 fn live_value(t: &ToolState, f: InputField, at: Point2) -> Option<f64> {
+    use DrawMode as M;
     let p = t.placed();
     let (first, last) = (p.first()?.at, p.last()?.at);
+    // Valeurs mesurées selon le mode de construction (revue doc 19, lot I1) : le centre
+    // donne la moitié de la forme, le 3ᵉ point d'un rectangle sa hauteur.
+    match (f, t.mode()) {
+        (InputField::Length, M::LineMidpoint) => return Some(2.0 * last.distance(at)),
+        (InputField::Length, M::RectCenterThreePoints) => {
+            let u = (p.get(1)?.at - first).normalized()?;
+            return Some(2.0 * (at - first).dot(gustave_math::Vec2::new(-u.y, u.x)).abs());
+        }
+        (InputField::Height, M::RectThreePoints) => {
+            let d = p.get(1)?.at - first;
+            let v = at - first;
+            return Some((v.x * d.y - v.y * d.x).abs() / d.length().max(1e-12));
+        }
+        (InputField::Width, M::RectCenter) => return Some(2.0 * (at.x - first.x).abs()),
+        (InputField::Height, M::RectCenter) => return Some(2.0 * (at.y - first.y).abs()),
+        (InputField::Diameter, M::CircleTwoPoints) => return Some(first.distance(at)),
+        (InputField::SlotWidth, M::SlotArc) => {
+            let r = first.distance(p.get(1)?.at);
+            return Some(2.0 * (first.distance(at) - r).abs());
+        }
+        _ => {}
+    }
     Some(match f {
         InputField::Length => last.distance(at),
         InputField::Angle => (at.y - last.y).atan2(at.x - last.x),
@@ -740,8 +801,20 @@ impl SketchEditor {
 
     /// Runs one click of the active tool and reports the outcome.
     fn tool_click(&mut self, cx: &mut ViewportContext<'_>, sk: &SketchContext, at: Point2) {
+        let tangent_start = self
+            .sketcher
+            .tool_state()
+            .is_some_and(|t| t.mode().needs_curve_end() && t.is_idle());
         let mut client = HostClient(cx.host);
         let r = self.sketcher.clicked(&mut client, sk, at);
+        // Arc tangent (lot I1) : un premier clic hors d'un bout de courbe est refusé.
+        if tangent_start && r.is_ok() && self.sketcher.tool_state().is_some_and(ToolState::is_idle)
+        {
+            cx.toasts.push(
+                ToastKind::Info,
+                Msg::HintArcTangentRefused.text().to_string(),
+            );
+        }
         self.report_click(cx, r);
     }
 
@@ -976,7 +1049,10 @@ impl SketchEditor {
             .host
             .execute("sketch.delete", p.to_json(), ExecOptions::default())
         {
-            Ok(_) => self.clear_selection(cx, scenes),
+            Ok(res) => {
+                Self::report_unlinked(cx, &res.result);
+                self.clear_selection(cx, scenes);
+            }
             Err(e) => cx
                 .toasts
                 .push(ToastKind::Error, Msg::SkDeleteFailed.fmt(&[&e])),
@@ -1000,6 +1076,10 @@ impl SketchEditor {
         }
         let angular = c.is_angular();
         let driven = s.is_driven(ConstraintId(d.constraint));
+        let name = doc
+            .by_name(&scene.name)
+            .and_then(|o| gustave_features::sketch_refs::dimension_name(o, d.constraint))
+            .unwrap_or_default();
         let text = match doc
             .by_name(&scene.name)
             .and_then(|o| o.props.get(&format!("dim_{}", d.constraint)))
@@ -1041,6 +1121,9 @@ impl SketchEditor {
             focus: true,
             create: None,
             reference: driven,
+            focus_end: false,
+            initial_name: name.clone(),
+            name,
         });
     }
 
@@ -1115,7 +1198,7 @@ impl SketchEditor {
             && !(driven || ed.reference)
             && !text.is_empty()
             && !unchanged
-            && let Err(msg) = eval_typed(cx.host.doc(), &text, ed.angular)
+            && let Err(msg) = eval_typed(cx.host.doc(), &self.locals, &text, ed.angular)
         {
             if let Some(ed) = &mut self.editor {
                 ed.error = Some(msg);
@@ -1123,7 +1206,7 @@ impl SketchEditor {
             }
             return;
         }
-        let (op, params) = match &ed.target {
+        let main = match &ed.target {
             EditTarget::New(p) => {
                 // Case « cote de référence » cochée : cote mesurée (revue doc 19, R-116).
                 let driven = driven || ed.reference;
@@ -1131,15 +1214,12 @@ impl SketchEditor {
                 p.driven = driven;
                 // Texte inchangé : la mesure exacte, pas sa valeur arrondie (R-1126).
                 p.value = (!driven && !text.is_empty() && !unchanged).then(|| text.clone());
-                ("sketch.dimension", p.to_json())
+                Some(("sketch.dimension", p.to_json()))
             }
             // Rien de changé : Entrée referme simplement l'éditeur.
-            EditTarget::Existing { driven, .. } if unchanged && *driven == ed.reference => {
-                self.editor = None;
-                return;
-            }
+            EditTarget::Existing { driven, .. } if unchanged && *driven == ed.reference => None,
             // Bascule pilotante ↔ référence (R-116) : une seule étape d'annulation.
-            EditTarget::Existing { constraint, driven } if *driven != ed.reference => (
+            EditTarget::Existing { constraint, driven } if *driven != ed.reference => Some((
                 "sketch.set_driven",
                 serde_json::to_value(SetDrivenParams {
                     sketch: ed.sketch.clone(),
@@ -1148,19 +1228,56 @@ impl SketchEditor {
                     value: (!ed.reference && !text.is_empty() && !unchanged).then(|| text.clone()),
                 })
                 .unwrap_or_default(),
-            ),
+            )),
             // Cote de référence restée de référence : sa valeur est mesurée.
-            EditTarget::Existing { driven: true, .. } => {
-                self.editor = None;
-                return;
-            }
-            EditTarget::Existing { constraint, .. } => (
+            EditTarget::Existing { driven: true, .. } => None,
+            EditTarget::Existing { constraint, .. } => Some((
                 "sketch.set_dimension",
                 json!({"sketch": ed.sketch, "constraint": constraint,
                        "value": dim_source(&text, ed.angular)}),
+            )),
+        };
+        // Lot I1 (R-1702) : noms des cotes cliquées pendant la saisie et nouveau nom de la
+        // cote éditée, dans la même étape d'annulation que la valeur (`core.batch`).
+        let mut steps = Vec::new();
+        if main.is_some() {
+            steps.extend(self.name_steps(&ed.sketch, &text));
+        }
+        let new_name = ed.name.trim();
+        if let EditTarget::Existing { constraint, .. } = ed.target
+            && !new_name.is_empty()
+            && new_name != ed.initial_name
+        {
+            steps.push(json!({"op": "sketch.name_dimension",
+                "params": {"sketch": ed.sketch, "constraint": constraint, "name": new_name}}));
+        }
+        let op = main.as_ref().map_or("sketch.name_dimension", |(op, _)| *op);
+        if let Some((op, params)) = main {
+            steps.push(json!({"op": op, "params": params}));
+        }
+        let (exec_op, params) = match steps.len() {
+            0 => {
+                self.editor = None;
+                return;
+            }
+            1 => {
+                let mut st = steps.remove(0);
+                let op = match st.get("op").and_then(serde_json::Value::as_str) {
+                    Some(o) => o.to_string(),
+                    None => return,
+                };
+                (op, st["params"].take())
+            }
+            // Étape d'annulation nommée par l'opération principale (« Modifier une cote »).
+            _ => (
+                "core.batch".to_string(),
+                json!({
+                    "label": gustave_widgets::i18n::operation_title(op).unwrap_or(op),
+                    "steps": steps,
+                }),
             ),
         };
-        match cx.host.execute(op, params, ExecOptions::default()) {
+        match cx.host.execute(&exec_op, params, ExecOptions::default()) {
             Ok(_) => {
                 self.editor = None;
                 self.dim_tool.clear();
@@ -1186,6 +1303,7 @@ impl SketchEditor {
     /// Draws the value editor; returns `(validate, create driven, cancel)`. « Create a
     /// parameter from this value » is recorded in [`DimEditor::create`].
     fn editor_ui(&mut self, ui: &mut egui::Ui, doc: &Document) -> (bool, bool, bool) {
+        let locals = &self.locals;
         let Some(ed) = &mut self.editor else {
             return (false, false, false);
         };
@@ -1212,7 +1330,7 @@ impl SketchEditor {
                     let angular = ed.angular;
                     ui.horizontal(|ui| {
                         ui.label(Msg::SkDimValue.text());
-                        let eval = |p: &ParsedInput| typed_preview(doc, p, angular);
+                        let eval = |p: &ParsedInput| typed_preview(doc, locals, p, angular);
                         // Champ de valeur commun (E-20/E-21) : complétion des paramètres,
                         // `fx`, valeur calculée, création d'un paramètre.
                         let r = ValueField::new("sk-dim-editor", &ed.text)
@@ -1225,7 +1343,17 @@ impl SketchEditor {
                             .show(ui);
                         // Nom accessible : le libellé, pas la valeur (pilote P-17).
                         let _ = r.response.clone().accessible_name(Msg::SkDimValue.text());
-                        if std::mem::take(&mut ed.focus) {
+                        if std::mem::take(&mut ed.focus_end) {
+                            // Nom de cote inséré (lot I1) : curseur en fin de texte.
+                            r.response.request_focus();
+                            let id = ValueField::edit_id("sk-dim-editor");
+                            if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+                                let end = egui::text::CCursor::new(r.text.chars().count());
+                                st.cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                                st.store(ui.ctx(), id);
+                            }
+                        } else if std::mem::take(&mut ed.focus) {
                             r.response.request_focus();
                             // Valeur préremplie sélectionnée : la frappe la remplace (R-112).
                             let id = ValueField::edit_id("sk-dim-editor");
@@ -1256,7 +1384,7 @@ impl SketchEditor {
                     // Une seule erreur à la fois : celle du champ (« abc » n'est pas un
                     // paramètre connu) dit mieux pourquoi que l'échec de la validation.
                     let line = (!ed.over)
-                        .then(|| field_line(doc, &ed.text, angular))
+                        .then(|| field_line(doc, locals, &ed.text, angular))
                         .flatten();
                     let field_refused = line.as_ref().is_some_and(|(_, refused)| *refused);
                     if let Some((text, refused)) = line {
@@ -1265,6 +1393,26 @@ impl SketchEditor {
                         ui.add(
                             egui::Label::new(egui::RichText::new(text).small().color(color)).wrap(),
                         );
+                    }
+                    // Nom de la cote, repris par les autres cotes (lot I1, R-1702) : champ
+                    // libre, vide tant que la cote n'en a pas.
+                    if matches!(ed.target, EditTarget::Existing { .. }) {
+                        ui.horizontal(|ui| {
+                            ui.label(Msg::SkDimName.text())
+                                .on_hover_text(Msg::SkDimNameHint.text());
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut ed.name)
+                                    .id(egui::Id::unique("sk-dim-name"))
+                                    .desired_width(120.0),
+                            );
+                            let _ = r.clone().accessible_name(Msg::SkDimName.text());
+                            if r.changed() {
+                                ed.error = None;
+                            }
+                            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                ok = true;
+                            }
+                        });
                     }
                     // Bascule pilotante ↔ référence (revue doc 19, R-116).
                     if gustave_widgets::controls::checkbox(
@@ -1303,7 +1451,7 @@ impl SketchEditor {
                         );
                     } else {
                         ui.label(
-                            egui::RichText::new(Msg::SkDimValueHint.text())
+                            egui::RichText::new(Msg::SkDimValueHintRef.text())
                                 .small()
                                 .weak(),
                         );
@@ -1315,6 +1463,9 @@ impl SketchEditor {
         let field = ValueField::edit_id("sk-dim-editor");
         if !ok
             && !ui.ctx().memory(|m| m.has_focus(field))
+            && !ui
+                .ctx()
+                .memory(|m| m.has_focus(egui::Id::unique("sk-dim-name")))
             && ui.input(|i| i.key_pressed(Key::Enter))
         {
             ok = true;
@@ -1338,11 +1489,15 @@ impl SketchEditor {
         if fields.is_empty() {
             self.dyn_input.key = None;
             self.dyn_input.focus_last = None;
+            // Plus de champ (forme validée) : les textes de l'étape passée ne comptent
+            // plus (touche M, noms de cotes en attente, lot I1).
+            self.dyn_input.texts.clear();
             return false;
         }
         let key = format!(
-            "{:?}:{}:{:?}",
+            "{:?}:{:?}:{}:{:?}",
             t.kind(),
+            t.mode(),
             t.placed().len(),
             t.placed()
                 .last()
@@ -1441,7 +1596,8 @@ impl SketchEditor {
                             let live = live_value(&t, *f, cursor)
                                 .map(|v| short(v, angular))
                                 .unwrap_or_default();
-                            let eval = |p: &ParsedInput| typed_preview(doc, p, angular);
+                            let eval =
+                                |p: &ParsedInput| typed_preview(doc, &self.locals, p, angular);
                             // Champ de valeur commun (doc 17 E-20) : unité, expression,
                             // nom de paramètre complété, marque `fx`, « Créer un
                             // paramètre depuis cette valeur » (E-21).
@@ -1488,7 +1644,15 @@ impl SketchEditor {
                             );
                         }
                         None => {
-                            ui.label(egui::RichText::new(Msg::SkDynHint.text()).small().weak());
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} · {}",
+                                    Msg::SkDynHint.text(),
+                                    Msg::SkDimPickHint.text()
+                                ))
+                                .small()
+                                .weak(),
+                            );
                         }
                     }
                 });
@@ -1527,7 +1691,7 @@ impl SketchEditor {
                 }
                 continue;
             }
-            match eval_typed(doc, text, f.is_angular()) {
+            match eval_typed(doc, &self.locals, text, f.is_angular()) {
                 Ok(v) => typed.set(*f, Some(v)),
                 Err(e) => invalid[i] = Some(if e.is_empty() { text.to_string() } else { e }),
             }
@@ -1585,6 +1749,7 @@ impl SketchEditor {
             tool.map_or("none".to_string(), |t| format!("{:?}", t.kind()))
         ));
         if let Some(t) = tool {
+            out.push(format!("sketch.mode: {}", t.mode().id()));
             let fields: Vec<String> = t
                 .input_fields()
                 .iter()
@@ -1660,6 +1825,9 @@ impl SketchEditor {
             _ => None,
         };
         self.sync_tool(*cx.active_tool);
+        if let Some(m) = self.script.as_ref().and_then(|s| s.mode) {
+            self.choose_mode(m);
+        }
         if !dim_mode {
             if !self.dim_tool.picks().is_empty() || self.dim_preview.is_some() {
                 self.dim_tool.clear();
@@ -1741,6 +1909,15 @@ impl SketchEditor {
         self.view.glyphs = !self.hide_glyphs;
         let sketch = Self::active_sketch(&base, cx.selection, self.current.as_deref());
         self.current.clone_from(&sketch);
+        // Noms des cotes utilisables dans la valeur tapée (revue doc 19, lot I1, R-1702).
+        let typed_in = match &self.editor {
+            Some(ed) => Some(ed.sketch.clone()),
+            None if self.dyn_input.key.is_some() => sketch.clone(),
+            None => None,
+        };
+        self.locals = typed_in
+            .map(|n| dim_refs::sketch_locals(cx.host.doc(), &n, &self.pending_of(&n)))
+            .unwrap_or_default();
         // Références de l'esquisse éditée (R-102) ; seule elle est utilisable (R-103).
         self.sync_references(cx, sketch.as_deref());
         refs_tools::decorate(cx.host.doc(), &mut base, sketch.as_deref());
@@ -1755,7 +1932,7 @@ impl SketchEditor {
         // panoramique en esquisse (le bouton gauche reste au tracé).
         self.view.pan_button = sketch_pan_button(&cx.prefs.navigation);
         let frame = self.view.interact(ui, &base);
-        let r = frame.response.clone();
+        let mut r = frame.response.clone();
         let sk = SketchContext {
             sketch,
             snap: self.snap_for(ui, &opts),
@@ -1793,6 +1970,9 @@ impl SketchEditor {
         };
         let delete = delete || std::mem::take(&mut self.delete_requested);
         let mut esc = esc && !dialog_closing;
+        // Champ dynamique qui avait le focus (pris ci-dessous par Échap) : un clic sur
+        // une cote y insère son nom (lot I1).
+        let dyn_focus = self.dyn_input.focus_last;
         // Échap dans un champ de saisie dynamique : le vider (il garde le focus), sans
         // abandonner la forme (R-114) ; dans un champ vide, Échap abandonne la forme
         // (vague de contrôle, R-1117 : il en fallait un troisième).
@@ -1803,7 +1983,8 @@ impl SketchEditor {
             self.dyn_input.focus = Some(i);
             esc = false;
         }
-        if !typing {
+        // M : mode de construction suivant (lot I1), sinon frappe dans les champs.
+        if !typing && !self.mode_key(ui) {
             self.dyn_keyboard(ui);
         }
 
@@ -1888,6 +2069,20 @@ impl SketchEditor {
             self.scripted_cursor = None;
         }
         let cursor = self.scripted_cursor.or(r.cursor_world.map(p2));
+        // Clic sur une cote pendant la saisie d'une valeur : son nom va dans le champ
+        // (revue doc 19, lot I1, R-1702) ; le clic ne sert à rien d'autre.
+        let typing_value = self.editor.is_some()
+            || dyn_focus.is_some()
+            || self.dyn_input.texts.iter().any(|t| !t.is_empty());
+        if typing_value
+            && let Some(d) = r.clicked_dim
+            && self.reference_click(ui.ctx(), cx, &base, d, dyn_focus)
+        {
+            r.clicked = None;
+            r.clicked_dim = None;
+            r.drag_started = None;
+            r.double_clicked = false;
+        }
         // A click in the view closes the value editor (cancel).
         let editor_open = self.editor.is_some();
         if editor_open && (r.clicked.is_some() || r.drag_started.is_some()) {
@@ -1937,6 +2132,7 @@ impl SketchEditor {
             self.edit_dimension(cx.host.doc(), &base, d);
         }
 
+        self.sync_pending_refs();
         // Saisie dynamique (après les clics : l'étape affichée est l'étape courante).
         if let Some(values) = script_values {
             // Valeurs tapées par un script de capture : remplies dans les champs.
@@ -2062,17 +2258,24 @@ impl SketchEditor {
                 _ => Msg::SkHintDimTwoPlace,
             }
         } else if tool_active || hovering_point || !self.sel.is_empty() {
-            tool_hint(self.sketcher.tool(), self.sketcher.is_dragging())
+            self.mode_aware_hint()
         } else {
             Msg::ViewportHint
         };
         let overlay = ViewOverlay {
             chip: chip_scene.map(|i| status_chip(&scenes[i], cx.theme)),
             // Mode construction rappelé devant la consigne de l'outil (R-109).
-            hint: Some(if tool_active && self.sketcher.construction() {
-                format!("{} · {}", Msg::SkConstructionMode.text(), hint.text())
-            } else {
-                hint.text().into()
+            hint: Some({
+                let mut h = if tool_active && self.sketcher.construction() {
+                    format!("{} · {}", Msg::SkConstructionMode.text(), hint.text())
+                } else {
+                    hint.text().to_string()
+                };
+                // Rappel de la touche des modes (lot I1, R-1701).
+                if tool_active && !self.sketcher.is_dragging() && self.has_modes() {
+                    h = format!("{h} · {}", Msg::SkModeNext.text());
+                }
+                h
             }),
             empty: (scenes.is_empty() && !tool_active).then(|| {
                 (
@@ -2102,6 +2305,10 @@ impl SketchEditor {
         // Revue doc 19, lot 1a : type de cote, menus, symboles des contraintes.
         if dim_mode && self.editor.is_none() {
             self.kind_bar(ui, cx, frame.rect);
+        }
+        // Lot I1 (R-1701) : modes de construction de l'outil actif.
+        if self.sketcher.tool().is_some() && !self.sketcher.is_dragging() {
+            self.mode_bar(ui, frame.rect);
         }
         self.glyph_toggle(ui, frame.rect);
         self.dim_menu_ui(ui, cx, &scenes);
@@ -2253,6 +2460,9 @@ impl SketchEditor {
             focus: true,
             create: None,
             reference: false,
+            focus_end: false,
+            name: String::new(),
+            initial_name: String::new(),
         });
         true
     }
@@ -2874,7 +3084,10 @@ impl SketchEditor {
                     .host
                     .execute("sketch.delete", p.to_json(), ExecOptions::default())
                 {
-                    Ok(_) => self.sel_dims.retain(|x| *x != d),
+                    Ok(res) => {
+                        Self::report_unlinked(cx, &res.result);
+                        self.sel_dims.retain(|x| *x != d);
+                    }
                     Err(e) => cx
                         .toasts
                         .push(ToastKind::Error, Msg::SkDeleteFailed.fmt(&[&e])),
@@ -3180,6 +3393,10 @@ mod tests {
     // Tests de la revue doc 19, lot H3 (fichier propre au lot).
     mod lot_h3 {
         include!("sketch2d_lotH3_tests.rs");
+    }
+    // Tests de la revue doc 19, lot I1 (fichier propre au lot).
+    mod lot_i1 {
+        include!("sketch2d_lotI1_tests.rs");
     }
 
     fn kinds(s: &gustave_sketch::Sketch) -> Vec<String> {

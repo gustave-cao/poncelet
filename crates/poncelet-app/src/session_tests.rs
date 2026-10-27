@@ -2338,3 +2338,7 @@ mod lot_h3;
 // surface modifiée hachurée ; fichier propre au lot).
 #[path = "session_tests_lotI2.rs"]
 mod lot_i2;
+// Revue doc 19, lot I1 (avant publication : modes de construction, cotes nommées ;
+// fichier propre au lot).
+#[path = "session_tests_lotI1.rs"]
+mod lot_i1;

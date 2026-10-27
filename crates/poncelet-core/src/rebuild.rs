@@ -754,6 +754,7 @@ fn remove_in_place(
         }
         let skname = sko.name.clone();
         let mut sketch = load_sketch(sko).map_err(fail)?;
+        let original = sketch.clone();
         let gone = entity_closure(&sketch, ids).map_err(|e| fail(format!("{skname}: {e}")))?;
         // Contraintes choisies explicitement (avec les entités, R-121), puis celles des
         // entités supprimées.
@@ -784,6 +785,16 @@ fn remove_in_place(
                 inline(&mut rec, &mut to_disable, &skname, Some(&path));
             }
         }
+        // Cotes nommées supprimées (revue doc 19, lot I1, ADR-0024) : les autres cotes de
+        // l'esquisse qui les reprenaient gardent leur dernière valeur.
+        let removed_dims: BTreeSet<u32> = constraints.iter().copied().collect();
+        let (unlink, _) = gustave_features::sketch_refs::unlink_removed(
+            sko,
+            before.outputs(*sk),
+            &original,
+            &removed_dims,
+        );
+        edits.extend(unlink.into_iter().map(|(k, v)| (*sk, k, v)));
         rec.note(
             *sk,
             Outcome::Rebuilt,
