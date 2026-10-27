@@ -358,7 +358,7 @@ fn sketch_findings(doc: &Document, out: &mut Vec<Finding>, passed: &mut Vec<Pass
             _ => 0,
         };
         let (red, conf) = (conflicting("redundant"), conflicting("conflicting"));
-        if red + conf > 0 || status.starts_with("over") {
+        if red + conf > 0 || status == "over_constrained" {
             out.push(Finding {
                 severity: Severity::Warning,
                 code: codes::SKETCH_OVER_CONSTRAINED,

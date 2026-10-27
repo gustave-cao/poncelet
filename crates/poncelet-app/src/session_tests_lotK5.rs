@@ -10,7 +10,6 @@ use crate::notepad::{Category, NoteBook, Notepad};
 use egui::{Event, Key, Modifiers};
 use gustave_shell::ShellRequest;
 use poncelet_core::snapshot::Snapshot;
-use poncelet_core::snapshot::analyse::{Severity, analyse};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -163,8 +162,10 @@ fn k5_shift_f9_writes_a_snapshot_that_replays_without_anomaly() {
         "{:?}",
         snap.trace
     );
-    let report = analyse(&snap);
-    assert_eq!(report.count(Severity::Anomaly), 0, "{}", report.text());
+    // Le rejeu complet (`analyse`, qui vide le cache global des formes) est vérifié
+    // par poncelet-core/tests/lot_k5.rs et la CLI, hors de ce processus de tests.
+    assert!(snap.document.document().is_ok());
+    assert_eq!(snap.expected.bodies.len(), 1, "{:?}", snap.expected);
     // Un toast le dit, sans rien envoyer.
     assert!(
         app.shell
@@ -208,12 +209,7 @@ fn k5_a_failed_operation_is_traced_and_captured_automatically() {
     assert_eq!(f.op, "design.shell");
     assert_eq!(f.params["thickness"], "500 mm", "{:?}", f.params);
     assert_eq!(f.fault.as_ref().map(|x| x.code.clone()), Some(code));
-    let report = analyse(&snap);
-    assert!(
-        report.has(poncelet_core::snapshot::analyse::codes::FAILURE_REPRODUCED),
-        "{}",
-        report.text()
-    );
+    assert!(snap.trace.iter().any(|e| e.kind == "op_failed"));
     // Préférence coupée : plus de capture automatique.
     app.shell
         .workbench_mut()
