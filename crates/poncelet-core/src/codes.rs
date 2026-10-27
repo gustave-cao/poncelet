@@ -48,6 +48,14 @@ pub const HOLE_RECESS_TOO_SMALL: &str = "hole.recess_too_small";
 /// The counterbore or countersink is as deep as the hole or deeper. Params: `recess`,
 /// `recess_depth_mm`, `hole_depth_mm` (revue doc 19, lot H2, R-1554).
 pub const HOLE_RECESS_TOO_DEEP: &str = "hole.recess_too_deep";
+// Lot K3 du doc 19 (perçage aux modificateurs cumulables, ADR-0028).
+/// The threaded length of a tapped hole does not fit below its entry. Params:
+/// `thread_mm` (asked), `max_mm` (hole depth minus entry depth), `entry_mm`.
+pub const HOLE_THREAD_TOO_LONG: &str = "hole.thread_too_long";
+/// A hole « up to a face » cannot reach its face. Params: `issue` (`behind`: the face is
+/// not below the start face, `parallel_axis`: the face is parallel to the hole axis,
+/// `not_parallel`: several holes would get different depths).
+pub const HOLE_UP_TO_FACE: &str = "hole.up_to_face";
 
 /// The profile sketch is over-constrained. Params: `profile`.
 pub const PROFILE_OVER_CONSTRAINED: &str = "profile.over_constrained";
