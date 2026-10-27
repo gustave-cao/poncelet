@@ -30,6 +30,7 @@
 //! [`register_design_ops`] (see [`registry`]).
 
 pub mod assembly;
+pub mod auto_op;
 mod body;
 pub mod bodyops;
 mod cache;

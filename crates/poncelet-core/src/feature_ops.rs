@@ -334,7 +334,11 @@ pub(crate) fn extent_props(
             match (up_to, up_to_face) {
                 (Some(p), None) => o = o.with("up_to", plane_ref(s, p, "up_to")?),
                 (None, Some(f)) => {
-                    let op = crate::ops::parse_op(operation)?;
+                    let op = match crate::ops::parse_op(operation)? {
+                        // Face limite : `auto` vise d'emblée le corps qui la porte (lot K1).
+                        Operation::Auto => Operation::Join,
+                        op => op,
+                    };
                     let tip =
                         crate::ops::resolve_target(&s.doc, op, target, None)?.ok_or_else(|| {
                             fail("`up_to_face` needs a target body (operation join or cut)")

@@ -280,6 +280,23 @@ fn promotable(o: &gustave_document::Object) -> bool {
         && matches!(operation_of(o), Ok(Operation::Join | Operation::New))
 }
 
+/// Property edits making a feature start its own body: no target, operation `new` —
+/// or still `auto` (lot K1: without a target it starts a body, and its merged bodies
+/// are dropped), so that the choice of the user stays.
+fn promote_edits(o: &gustave_document::Object) -> Vec<(String, Option<Value>)> {
+    if crate::feature::requested_operation(o) == Ok(Operation::Auto) {
+        vec![
+            ("target".into(), None),
+            (crate::feature::MERGE_KEY.into(), None),
+        ]
+    } else {
+        vec![
+            ("target".into(), None),
+            ("operation".into(), Some(Value::Text("new".into()))),
+        ]
+    }
+}
+
 fn disable(t: &mut Transaction<'_>, id: ObjectId, reason: &Fault) -> Result<(), OpError> {
     t.set_suppressed(id, true)?;
     t.set(
@@ -404,10 +421,7 @@ fn decide(s: &mut Session, o: &gustave_document::Object, fault: &Fault) -> Resul
     if fault.is(codes::BASE_DISABLED) {
         if promotable(o) {
             return Ok(Fix::Set(
-                vec![
-                    ("target".into(), None),
-                    ("operation".into(), Some(Value::Text("new".into()))),
-                ],
+                promote_edits(o),
                 Outcome::Reconnected,
                 Fault::new(
                     codes::REMOVE_NEW_BODY,
@@ -569,7 +583,12 @@ fn remove_in_place(
                     } else if k == "target" && is_design_kind(&uo.kind) {
                         edits.push((*u, "target".into(), None));
                         if promotable(uo) {
-                            edits.push((*u, "operation".into(), Some(Value::Text("new".into()))));
+                            edits.extend(
+                                promote_edits(uo)
+                                    .into_iter()
+                                    .filter(|(k, _)| k != "target")
+                                    .map(|(k, v)| (*u, k, v)),
+                            );
                             rec.note(
                                 *u,
                                 Outcome::Reconnected,
@@ -604,6 +623,44 @@ fn remove_in_place(
                             .with("input", xname.as_str()),
                         ));
                     }
+                }
+                // Corps fusionnés d'une jointure (lot K1) : chacun suit la version d'avant
+                // de son corps ; sans version d'avant, il sort de la liste, et une liste
+                // vide est retirée sans désactiver la fonction (elle joint toujours sa
+                // cible).
+                Value::Refs(ids)
+                    if k == crate::feature::MERGE_KEY && ids.iter().any(|x| rset.contains(x)) =>
+                {
+                    let kept: Vec<ObjectId> = ids
+                        .iter()
+                        .filter_map(|x| {
+                            if rset.contains(x) {
+                                prev_live(*x)
+                            } else {
+                                Some(*x)
+                            }
+                        })
+                        .collect();
+                    let lost: Vec<String> = ids
+                        .iter()
+                        .filter(|x| rset.contains(x))
+                        .map(|x| format!("`{}`", rec.name(*x)))
+                        .collect();
+                    edits.push((
+                        *u,
+                        k.clone(),
+                        (!kept.is_empty()).then_some(Value::Refs(kept)),
+                    ));
+                    rec.note(
+                        *u,
+                        Outcome::ReferencesDropped,
+                        Fault::new(
+                            codes::REMOVE_REFERENCES_DROPPED,
+                            format!("`{k}` no longer includes {}", lost.join(", ")),
+                        )
+                        .with("key", k.as_str())
+                        .with("count", lost.len()),
+                    );
                 }
                 Value::Refs(_) | Value::List(_)
                     if v.referenced_ids().iter().any(|x| rset.contains(x)) =>

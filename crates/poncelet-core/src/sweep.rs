@@ -309,6 +309,7 @@ impl Engine {
     ) -> Result<Evaluated, Fault> {
         let operation = operation_of(o)?;
         let target = target_input(ctx, o, operation)?;
+        let merged = crate::feature::merge_inputs(ctx, o)?;
         let material = material_of(ctx, o, target.as_ref())?;
         let chord = self.kernel.approximation_tolerance();
         let mut h = StableHasher::new();
@@ -408,6 +409,7 @@ impl Engine {
             (Plan::Loft(sections), frame)
         };
         h.u64(target.as_ref().map_or(0, |t| t.key));
+        crate::auto_op::hash_merged(&mut h, &merged);
         let key = h.finish();
         let body = target
             .as_ref()
@@ -460,7 +462,9 @@ impl Engine {
                         boolean_fault(e, operation, &t.body, Some((&base.solid, &tool)))
                     })?;
                 history.extend(r.history);
-                (r.shape, Some(base))
+                let shape =
+                    self.merge_bodies(ctx, r.shape, &mut history, &merged, &o.name, depth)?;
+                (shape, Some(base))
             }
             _ => (tool, None),
         };
@@ -526,10 +530,11 @@ struct SweepParams {
     /// Regions of the profile sketch (names from design.profile.regions).
     #[serde(default)]
     regions: Option<Vec<String>>,
-    /// `new` (default), `join`, `cut` or `intersect`.
+    /// `auto` (default: joins every body the new volume touches or overlaps, else a
+    /// new body), `new`, `join`, `cut` or `intersect`.
     #[serde(default)]
     operation: Option<String>,
-    /// Body to combine with; default: the latest body.
+    /// Body to combine with; default: the latest body (not used by `auto`).
     #[serde(default)]
     target: Option<String>,
     /// Material of a new body.
@@ -546,10 +551,11 @@ struct LoftParams {
     /// Section sketches, in order (at least two), each one closed contour without
     /// holes, in different planes.
     sections: Vec<String>,
-    /// `new` (default), `join`, `cut` or `intersect`.
+    /// `auto` (default: joins every body the new volume touches or overlaps, else a
+    /// new body), `new`, `join`, `cut` or `intersect`.
     #[serde(default)]
     operation: Option<String>,
-    /// Body to combine with; default: the latest body.
+    /// Body to combine with; default: the latest body (not used by `auto`).
     #[serde(default)]
     target: Option<String>,
     /// Material of a new body.
