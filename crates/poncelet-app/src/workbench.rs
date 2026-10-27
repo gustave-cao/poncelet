@@ -4448,7 +4448,11 @@ impl Workbench for PonceletWorkbench {
         &self,
         result: &gustave_api::ExecResult,
     ) -> Option<Vec<gustave_shell::ResultToast>> {
-        (result.op == "design.export").then(|| crate::export_dialog::export_toasts(&result.result))
+        if result.op == "design.export" {
+            return Some(crate::export_dialog::export_toasts(&result.result));
+        }
+        // Opération « Automatique » (lot K1) : ce qu'elle a fait, fusion ou nouveau corps.
+        crate::present::auto_toasts(&result.result)
     }
 
     fn tree_panel(&mut self, ui: &mut egui::Ui, cx: &mut ViewportContext<'_>) -> bool {
@@ -4996,21 +5000,13 @@ impl Workbench for PonceletWorkbench {
                     });
                 // Enlèvement / ajout / intersection (R-001) : la cible est le corps qui
                 // porte la face d'esquisse.
-                // Extrusion d'une esquisse posée sur une face d'un corps (R-318) : « Ajouter »
-                // à ce corps par défaut, pas un corps séparé.
-                let face_support = sketch
-                    .as_deref()
-                    .and_then(|s| crate::model::sketch_face_support(doc, s));
-                if op == "design.extrude"
-                    && params.get("operation").is_none()
-                    && face_support.is_some()
-                {
-                    params["operation"] = json!("join");
-                }
+                // Esquisse posée sur une face (R-318) : l'opération « Automatique » (lot
+                // K1, valeur par défaut de la liste) fusionne avec ce corps — et avec tout
+                // autre corps touché — sans la forcer à « Ajouter ».
                 let combines = params
                     .get("operation")
                     .and_then(Json::as_str)
-                    .is_some_and(|o| o != "new");
+                    .is_some_and(|o| o != "new" && o != "auto");
                 if combines
                     && params.get("target").is_none()
                     && let Some((_, body)) = sketch

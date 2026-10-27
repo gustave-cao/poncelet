@@ -16,6 +16,8 @@ use gustave_widgets::property_grid::{PropRow, PropValue};
 pub fn field_label(key: &str) -> Option<Msg> {
     Some(match key {
         "target" => Msg::FieldTarget,
+        // Lot K1 : corps fusionnés par l'opération « Automatique ».
+        "merge" => Msg::FieldMergedBodies,
         "profile" => Msg::FieldProfile,
         "operation" => Msg::FieldOperation,
         "extent" => Msg::FieldExtent,
@@ -178,6 +180,14 @@ impl ObjectPresenter for PonceletPresenter {
                 }
                 Some(vec![row])
             }
+            // Opération « Automatique » (lot K1) : ce qu'elle a fait, en clair.
+            ("operation", Value::Text(t)) if t == "auto" => Some(vec![PropRow::read_only(
+                key,
+                label,
+                PropValue::Text(auto_text(doc, object)),
+            )]),
+            // Corps fusionnés : leurs noms de corps (pas ceux des fonctions).
+            ("merge", Value::Refs(_)) => Some(Vec::new()),
             (_, Value::Ref(id)) => {
                 let name = doc.get(*id).map(|o| o.name.clone()).unwrap_or_default();
                 Some(vec![PropRow::read_only(key, label, PropValue::Text(name))])
@@ -310,6 +320,40 @@ impl ObjectPresenter for PonceletPresenter {
             }
         }
     }
+}
+
+/// What the automatic operation of `object` did (lot K1): « Automatique : fusionné
+/// avec Plaque, Pied » or « Automatique : nouveau corps (ne touche aucun corps) ».
+pub fn auto_text(doc: &Document, object: &Object) -> String {
+    let report = poncelet_core::auto_op::report_of(doc, object);
+    if report.bodies.is_empty() {
+        Msg::OpAutoNewBody.text().to_string()
+    } else {
+        Msg::OpAutoMerged.fmt(&[&report.bodies.join(", ")])
+    }
+}
+
+/// Toast of a creation (or `design.set_operation`) whose operation was automatic (lot
+/// K1): « Extrude2 : fusionné avec Plaque » or « Extrude2 : nouveau corps, il ne touche
+/// aucun corps existant ». `None` for any other result.
+pub fn auto_toasts(result: &serde_json::Value) -> Option<Vec<gustave_shell::ResultToast>> {
+    let auto = result.get("auto")?;
+    let name = result.get("name").and_then(serde_json::Value::as_str)?;
+    let bodies: Vec<&str> = auto
+        .get("bodies")
+        .and_then(serde_json::Value::as_array)
+        .map(|l| l.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let text = if bodies.is_empty() {
+        Msg::AutoNewBodyToast.fmt(&[&name])
+    } else {
+        Msg::AutoMergedToast.fmt(&[&name, &bodies.join(", ")])
+    };
+    Some(vec![(
+        gustave_widgets::toast::ToastKind::Success,
+        text,
+        None,
+    )])
 }
 
 /// Readable text of one selected item: a persistent name, a stored face selection

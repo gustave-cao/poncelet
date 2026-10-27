@@ -130,17 +130,14 @@ pub fn apply_profile_click(
     if let Some((_, body)) = crate::model::sketch_face_support(doc, name) {
         obj.remove("plane");
         obj.remove("face");
-        // « Nouveau corps » est la valeur par défaut de la liste (elle est écrite dès son
-        // affichage, R-006) : sur une face, c'est « Ajouter » au corps porteur ; un
-        // enlèvement ou une intersection gardent leur opération.
+        // « Automatique » est la valeur par défaut de la liste (lot K1) : elle fusionne
+        // avec le corps porteur sans rien forcer ; « Nouveau corps » est un choix
+        // délibéré. Un ajout, un enlèvement ou une intersection visent le corps porteur.
         if obj
             .get("operation")
             .and_then(Json::as_str)
-            .is_none_or(|o| o == "new")
+            .is_some_and(|o| o != "new" && o != "auto")
         {
-            obj.insert("operation".into(), Json::String("join".into()));
-        }
-        if obj.get("operation").and_then(Json::as_str) != Some("new") {
             obj.insert("target".into(), Json::String(body));
         }
     }

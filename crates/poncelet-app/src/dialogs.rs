@@ -1119,13 +1119,18 @@ fn sketch_names(doc: &Document) -> Vec<String> {
         .collect()
 }
 
+/// Choices of the operation list, in order (lot K1: « Automatique » first, the
+/// default). Exposed for the icons of lot K4.
+pub(crate) const OPERATIONS: [(&str, Msg); 5] = [
+    ("auto", Msg::OpAuto),
+    ("new", Msg::OpNew),
+    ("join", Msg::OpJoin),
+    ("cut", Msg::OpCut),
+    ("intersect", Msg::OpIntersect),
+];
+
 fn operation_combo(ui: &mut Ui, id: &str, params: &mut Json, doc: &Document) -> bool {
-    let ops = [
-        ("new", Msg::OpNew.text()),
-        ("join", Msg::OpJoin.text()),
-        ("cut", Msg::OpCut.text()),
-        ("intersect", Msg::OpIntersect.text()),
-    ];
+    let ops: Vec<(&str, &str)> = OPERATIONS.iter().map(|(v, m)| (*v, m.text())).collect();
     let mut changed = combo(
         ui,
         &format!("{id}-op"),
@@ -1133,10 +1138,14 @@ fn operation_combo(ui: &mut Ui, id: &str, params: &mut Json, doc: &Document) -> 
         params,
         "operation",
         &ops,
-        "new",
+        "auto",
     );
     let operation = text_of(params, "operation");
-    if !operation.is_empty() && operation != "new" {
+    // « Automatique » choisit ses corps lui-même (au contact) : pas de corps cible à
+    // choisir ; un choix explicite garde sa liste.
+    if operation == "auto" {
+        controls::muted(ui, Msg::OpAutoHint.text());
+    } else if !operation.is_empty() && operation != "new" {
         changed |= body_combo(ui, &format!("{id}-target"), doc, params);
     }
     changed

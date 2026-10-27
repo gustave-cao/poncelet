@@ -131,15 +131,16 @@ fn validate_is_refused_while_the_preview_fails_and_commas_are_decimals() {
 
 #[test]
 fn extruding_a_sketch_on_a_face_adds_to_its_body() {
-    // R-318 : esquisse posée sur une face → « Ajouter » au corps porteur ; R-322 : pas de
-    // plan d'esquisse propre à la fonction.
+    // R-318 : esquisse posée sur une face → fusion avec le corps porteur, par l'opération
+    // « Automatique » depuis le lot K1 (elle choisit ses corps au contact, sans cible
+    // imposée) ; R-322 : pas de plan d'esquisse propre à la fonction.
     let mut app = App::new(plate_with_pocket_sketch());
     app.shell.select_by_name("Poche");
     app.frame(Vec::new());
     open(&mut app, "design.extrude");
     let p = app.shell.dialog().expect("dialog").draft_params();
-    assert_eq!(p["operation"], "join", "{p}");
-    assert_eq!(p["target"], "Plate", "{p}");
+    assert_eq!(p["operation"], "auto", "{p}");
+    assert!(p.get("target").is_none_or(|v| v.is_null()), "{p}");
     assert!(p.get("plane").is_none_or(|v| v.is_null()), "{p}");
     assert!(p.get("face").is_none_or(|v| v.is_null()), "{p}");
 }
