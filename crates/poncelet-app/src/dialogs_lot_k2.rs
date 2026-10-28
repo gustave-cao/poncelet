@@ -346,6 +346,7 @@ pub(super) fn extent_choice(
                 |ui| {
                     ui.set_width(w);
                     ui.spacing_mut().combo_width = w - 4.0;
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     controls::dropdown(ui, "thread-extent", shown, |ui| {
                         for (key, label) in &options {
                             if controls::choice_item(ui, current == *key, label) && current != *key
@@ -464,7 +465,9 @@ pub(super) fn class_and_hand(
         ("right", Msg::HandRight.text()),
         ("left", Msg::HandLeft.text()),
     ];
-    ui.horizontal_wrapped(|ui| {
+    // Une seule ligne, même étroite (barre de défilement) : les listes se tronquent.
+    ui.horizontal(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         let mut changed = false;
         if let Some((opts, default)) = classes {
             ui.spacing_mut().combo_width = 40.0;
@@ -478,7 +481,7 @@ pub(super) fn class_and_hand(
                 default,
                 Msg::ComboChoose,
             );
-            ui.add_space(8.0);
+            ui.add_space(4.0);
         }
         ui.spacing_mut().combo_width = 64.0;
         controls::muted(ui, Msg::FieldHand.text());

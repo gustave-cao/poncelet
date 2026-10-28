@@ -150,11 +150,7 @@ fn r2051_the_relief_groove_shows_the_table_and_is_cut() {
     settle(&mut app);
     // Cotes repliées tant qu'aucune n'est saisie (la table suffit).
     let t = texts(&mut app);
-    assert_eq!(
-        count(&t, "Cotes de la gorge (table, pas de 1,75 mm)"),
-        1,
-        "{t:?}"
-    );
+    assert_eq!(count(&t, "Cotes de la gorge (pas de 1,75 mm)"), 1, "{t:?}");
     assert_eq!(count(&t, "Largeur de la gorge"), 0, "{t:?}");
     app.shell
         .update_dialog(&json!({"relief_radius": "0.8 mm"}), true);
