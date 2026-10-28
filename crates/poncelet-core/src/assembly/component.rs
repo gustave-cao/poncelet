@@ -79,6 +79,75 @@ pub struct PartThread {
     pub thread: Thread,
 }
 
+/// A hole of the part, as an assembly screws into it (lot L2 of doc 19, ADR-0033).
+///
+/// Conception (français) : relevé dans la copie figée depuis la sortie `hole_info` du
+/// perçage. Les noms des références sont des repères de la pièce (`datums`) :
+/// `Hole1.hole_axes[k]` (axe, orienté vers la matière), `Hole1.seat[k]` (plan d'appui de
+/// la tête : fond du lamage, sinon la face percée ; normale sortante) et, pour un trou
+/// débouchant, `Hole1.exit[k]` (plan de sortie, normale vers l'extérieur de l'autre côté).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartHole {
+    /// Hole feature of the part (`Hole1`).
+    pub feature: String,
+    /// Index of the hole in the feature (from 0).
+    pub index: usize,
+    /// Entry (`simple`, `counterbore`, `countersink`, `counterbore_countersink`,
+    /// `chamfer`).
+    pub entry: String,
+    /// Nature (`simple`, `clearance`, `tapped`).
+    pub nature: String,
+    /// Screw size or thread designation, when given (`M6`, `M6x1`).
+    pub size: Option<String>,
+    /// Drill diameter (mm).
+    pub diameter: f64,
+    /// Depth of the head seat below the face (counterbore depth, else 0).
+    pub seat_depth: f64,
+    /// Depth of the entry (counterbore, countersink, chamfer) below the face: a tapping
+    /// starts there.
+    pub entry_depth: f64,
+    /// Diameter of the counterbore or countersink.
+    pub entry_diameter: Option<f64>,
+    /// Depth of the bore (blind holes), from the face.
+    pub depth: f64,
+    /// The hole opens on the other side.
+    pub open: bool,
+    /// Thickness of matter along the axis below the hole centre (first exit), when found.
+    pub exit: Option<f64>,
+    /// Axis datum.
+    pub axis: String,
+    /// Seat plane datum.
+    pub seat: String,
+    /// Exit plane datum (open holes).
+    pub exit_plane: Option<String>,
+    /// Centre of the hole on the face, part coordinates.
+    pub axis_point: Point3,
+    /// Direction of the axis (into the matter).
+    pub direction: Vec3,
+}
+
+/// A standard part generated from the Cuvier tables (lot L2 of doc 19, ADR-0033):
+/// what the bill of materials and the screwing need.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandardPart {
+    /// Family (`iso4762`, `iso4017`, `iso4032`, `iso7089`).
+    pub family: String,
+    /// Size (`M6`).
+    pub size: String,
+    /// Length under head (screws), mm.
+    pub length: Option<f64>,
+    /// Designation of the bill of materials (`Vis CHC M6x20 (type ISO 4762)`).
+    pub designation: String,
+    /// English designation.
+    pub designation_en: String,
+    /// Nominal diameter (mm).
+    pub d: f64,
+    /// Pitch (mm, coarse thread).
+    pub pitch: f64,
+    /// Height of the part along its axis (head height, nut height, washer thickness).
+    pub height: f64,
+}
+
 /// Parsed content of a component.
 #[derive(Debug, Clone)]
 pub struct ComponentData {
@@ -90,6 +159,10 @@ pub struct ComponentData {
     pub datums: Vec<PartDatum>,
     /// Recorded threads.
     pub threads: Vec<PartThread>,
+    /// Holes of the part (lot L2).
+    pub holes: Vec<PartHole>,
+    /// The standard part this component is (generated, no part file), lot L2.
+    pub standard: Option<StandardPart>,
     /// Bounding box in part coordinates.
     pub bbox: BBox3,
     /// Hash of the snapshot.
@@ -118,7 +191,7 @@ impl ComponentData {
 
 // ------------------------------------------------------------------ snapshot
 
-fn mesh_json(mesh: &Mesh) -> serde_json::Value {
+pub(crate) fn mesh_json(mesh: &Mesh) -> serde_json::Value {
     let mut v = crate::import::mesh_to_json(mesh);
     v["names"] = serde_json::Value::Array(
         mesh.faces
@@ -153,7 +226,7 @@ fn p3(p: Point3) -> serde_json::Value {
     serde_json::json!([p.x, p.y, p.z])
 }
 
-fn datum_json(name: &str, feature: &str, prim: &Primitive) -> serde_json::Value {
+pub(crate) fn datum_json(name: &str, feature: &str, prim: &Primitive) -> serde_json::Value {
     let mut v = prim.to_json();
     v["name"] = name.into();
     v["feature"] = feature.into();
@@ -267,6 +340,7 @@ pub fn snapshot_document(mut doc: Document) -> Result<serde_json::Value, String>
     }
     let mut datums = Vec::new();
     let mut threads = Vec::new();
+    let mut holes = Vec::new();
     for o in doc.objects() {
         if o.suppressed || doc.is_rolled_back(o.id) || doc.state(o.id) != ObjectState::Ok {
             continue;
@@ -313,6 +387,7 @@ pub fn snapshot_document(mut doc: Document) -> Result<serde_json::Value, String>
                     datums.push(datum_json(&format!("{}.frame", o.name), &o.name, &prim));
                 }
                 if let Some(serde_json::Value::Array(axes)) = json("hole_axes") {
+                    let info = json("hole_info");
                     for (k, a) in axes.iter().enumerate() {
                         let origin = a.get("origin").and_then(json_point);
                         let dir = a.get("direction").and_then(json_vec);
@@ -326,6 +401,15 @@ pub fn snapshot_document(mut doc: Document) -> Result<serde_json::Value, String>
                                 &o.name,
                                 &prim,
                             ));
+                            if let Some(info) = &info {
+                                let hole = HoleAt {
+                                    feature: &o.name,
+                                    k,
+                                    point,
+                                    down: d,
+                                };
+                                hole_snapshot(&hole, info, &mut datums, &mut holes);
+                            }
                         }
                     }
                 }
@@ -362,7 +446,96 @@ pub fn snapshot_document(mut doc: Document) -> Result<serde_json::Value, String>
         "bodies": out_bodies,
         "datums": datums,
         "threads": threads,
+        "holes": holes,
     }))
+}
+
+/// One hole of a hole feature, part coordinates.
+struct HoleAt<'a> {
+    feature: &'a str,
+    k: usize,
+    point: Point3,
+    down: Vec3,
+}
+
+/// Records one hole of a hole feature (`hole_info` output) in a snapshot: its seat and
+/// exit planes as datums, its description in `holes` (lot L2, ADR-0033).
+fn hole_snapshot(
+    h: &HoleAt<'_>,
+    info: &serde_json::Value,
+    datums: &mut Vec<serde_json::Value>,
+    holes: &mut Vec<serde_json::Value>,
+) {
+    let (feature, k, point, down) = (h.feature, h.k, h.point, h.down);
+    let num = |key: &str| info.get(key).and_then(serde_json::Value::as_f64);
+    let text = |key: &str| {
+        info.get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let entry = text("entry");
+    let entry_depth = num("entry_depth").unwrap_or(0.0);
+    // La tête s'appuie au fond d'un lamage ; sur la face pour une fraisure (pas de vis à
+    // tête fraisée dans les tables) ou un chanfrein.
+    let seat_depth = if entry.starts_with("counterbore") {
+        entry_depth
+    } else {
+        0.0
+    };
+    let open = info
+        .get("open")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let exit = info
+        .get("exits")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|l| l.get(k))
+        .and_then(serde_json::Value::as_f64);
+    let up = Vec3::new(0.0 - down.x, 0.0 - down.y, 0.0 - down.z);
+    let seat = format!("{feature}.seat[{k}]");
+    datums.push(datum_json(
+        &seat,
+        feature,
+        &Primitive::Plane {
+            point: point + down * seat_depth,
+            normal: up,
+        },
+    ));
+    let exit_plane = match (open, exit) {
+        (true, Some(t)) => {
+            let name = format!("{feature}.exit[{k}]");
+            datums.push(datum_json(
+                &name,
+                feature,
+                &Primitive::Plane {
+                    point: point + down * t,
+                    normal: down,
+                },
+            ));
+            Some(name)
+        }
+        _ => None,
+    };
+    holes.push(serde_json::json!({
+        "feature": feature,
+        "index": k,
+        "entry": entry,
+        "nature": text("nature"),
+        "size": info.get("size").cloned().unwrap_or(serde_json::Value::Null),
+        "diameter": num("diameter").unwrap_or(0.0),
+        "seat_depth": seat_depth,
+        "entry_depth": entry_depth,
+        "entry_diameter": info.get("entry_diameter").cloned().unwrap_or(serde_json::Value::Null),
+        "depth": num("depth").unwrap_or(0.0),
+        "open": open,
+        "exit": exit,
+        "axis": format!("{feature}.hole_axes[{k}]"),
+        "seat": seat,
+        "exit_plane": exit_plane,
+        "point": p3(point),
+        "direction": [down.x, down.y, down.z],
+    }));
 }
 
 /// Builds the frozen copy of the part file at `path` (see [`snapshot_document`]).
@@ -401,7 +574,7 @@ pub fn snapshot_key(snapshot: &serde_json::Value) -> u64 {
     h.finish()
 }
 
-fn parse_snapshot(v: &serde_json::Value, key: u64) -> Result<ComponentData, String> {
+pub(crate) fn parse_snapshot(v: &serde_json::Value, key: u64) -> Result<ComponentData, String> {
     let kernel = MeshKernel::new();
     let list = |k: &str| {
         v.get(k)
@@ -470,6 +643,8 @@ fn parse_snapshot(v: &serde_json::Value, key: u64) -> Result<ComponentData, Stri
             })
         })
         .collect();
+    let holes = list("holes").iter().filter_map(parse_hole).collect();
+    let standard = v.get("standard").and_then(parse_standard);
     Ok(ComponentData {
         title: v
             .get("title")
@@ -479,8 +654,60 @@ fn parse_snapshot(v: &serde_json::Value, key: u64) -> Result<ComponentData, Stri
         bodies,
         datums,
         threads,
+        holes,
+        standard,
         bbox,
         key,
+    })
+}
+
+fn parse_hole(h: &serde_json::Value) -> Option<PartHole> {
+    let num = |k: &str| h.get(k).and_then(serde_json::Value::as_f64);
+    let text = |k: &str| {
+        h.get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    Some(PartHole {
+        feature: text("feature")?,
+        index: usize::try_from(h.get("index")?.as_u64()?).ok()?,
+        entry: text("entry").unwrap_or_default(),
+        nature: text("nature").unwrap_or_default(),
+        size: text("size"),
+        diameter: num("diameter")?,
+        seat_depth: num("seat_depth").unwrap_or(0.0),
+        entry_depth: num("entry_depth").unwrap_or(0.0),
+        entry_diameter: num("entry_diameter"),
+        depth: num("depth").unwrap_or(0.0),
+        open: h
+            .get("open")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        exit: num("exit"),
+        axis: text("axis")?,
+        seat: text("seat")?,
+        exit_plane: text("exit_plane"),
+        axis_point: h.get("point").and_then(json_point)?,
+        direction: h.get("direction").and_then(json_vec)?,
+    })
+}
+
+fn parse_standard(s: &serde_json::Value) -> Option<StandardPart> {
+    let num = |k: &str| s.get(k).and_then(serde_json::Value::as_f64);
+    let text = |k: &str| {
+        s.get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    Some(StandardPart {
+        family: text("family")?,
+        size: text("size")?,
+        length: num("length"),
+        designation: text("designation")?,
+        designation_en: text("designation_en").unwrap_or_default(),
+        d: num("d")?,
+        pitch: num("pitch")?,
+        height: num("height").unwrap_or(0.0),
     })
 }
 
@@ -559,6 +786,12 @@ pub fn occurrence_pose(o: &Object) -> Result<Pose, String> {
             other.type_name()
         )),
     }
+}
+
+/// `true` for a component generated from the standard-part tables (property
+/// `standard`, no part file; lot L2, ADR-0033).
+pub fn is_standard_component(o: &Object) -> bool {
+    o.kind == COMPONENT_KIND && o.props.contains_key("standard")
 }
 
 /// `true` when the occurrence carries `fixed = true`.

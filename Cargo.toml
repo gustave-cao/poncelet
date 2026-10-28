@@ -25,6 +25,10 @@ kernel-api = { path = "../gustave-kernel/crates/kernel-api", version = "0.1" }
 kernel-mesh = { path = "../gustave-kernel/crates/kernel-mesh", version = "0.1" }
 kernel-step = { path = "../gustave-kernel/crates/kernel-step", version = "0.1" }
 poncelet-core = { path = "crates/poncelet-core", version = "0.1.0-alpha.1" }
+# Visserie normalisée générée depuis les tables de Cuvier (lot L2, ADR-0033 ; dépendance
+# partagée autorisée par le doc 09 §4, chemin + version). Sans la fonctionnalité `package` :
+# tables et géométrie seulement, ni format de paquet ni signature.
+cuvier-gen = { path = "../cuvier/crates/cuvier-gen", version = "0.1", default-features = false }
 # Crates d'interface partagées de gustave-ui (sens autorisé application → gustave-ui,
 # doc 09 §4 ; chemin + version, deviennent des dépendances Git à la séparation, voir
 # scripts/split-repos.sh).

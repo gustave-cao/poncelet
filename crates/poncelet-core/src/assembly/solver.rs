@@ -154,17 +154,22 @@ pub enum MateKind {
     Planar,
     /// Coaxial: coincident axis lines (rotation and translation along the axis left).
     Coaxial,
+    /// Screw (helical) joint: coincident axis lines, the translation along the axis
+    /// coupled to the rotation about it by the pitch (one degree of freedom left: screwing
+    /// in). ADR-0033.
+    Screw,
 }
 
 impl MateKind {
     /// All kinds.
-    pub const ALL: [MateKind; 6] = [
+    pub const ALL: [MateKind; 7] = [
         MateKind::Fixed,
         MateKind::Revolute,
         MateKind::Slider,
         MateKind::Ball,
         MateKind::Planar,
         MateKind::Coaxial,
+        MateKind::Screw,
     ];
 
     /// Identifier stored in the document (`fixed`, `revolute`…).
@@ -176,11 +181,12 @@ impl MateKind {
             MateKind::Ball => "ball",
             MateKind::Planar => "planar",
             MateKind::Coaxial => "coaxial",
+            MateKind::Screw => "screw",
         }
     }
 
     /// Parses an identifier (French names accepted: `fixe`, `pivot`, `glissiere`,
-    /// `rotule`, `plan`, `coaxial`).
+    /// `rotule`, `plan`, `coaxial`, `helicoidale`, `vis_ecrou`).
     pub fn parse(text: &str) -> Option<MateKind> {
         Some(match text.trim().to_ascii_lowercase().as_str() {
             "fixed" | "fixe" | "rigid" => MateKind::Fixed,
@@ -189,6 +195,8 @@ impl MateKind {
             "ball" | "rotule" | "spherical" => MateKind::Ball,
             "planar" | "plane" | "plan" | "plan_sur_plan" | "coincident" => MateKind::Planar,
             "coaxial" | "concentric" => MateKind::Coaxial,
+            "screw" | "helical" | "helicoidal" | "helicoidale" | "hélicoïdale" | "vis_ecrou"
+            | "vis-ecrou" | "vis-écrou" | "vis_écrou" => MateKind::Screw,
             _ => return None,
         })
     }
@@ -197,7 +205,7 @@ impl MateKind {
     pub fn nominal(self) -> usize {
         match self {
             MateKind::Fixed => 6,
-            MateKind::Revolute | MateKind::Slider => 5,
+            MateKind::Revolute | MateKind::Slider | MateKind::Screw => 5,
             MateKind::Coaxial => 4,
             MateKind::Ball | MateKind::Planar => 3,
         }
@@ -207,7 +215,9 @@ impl MateKind {
     pub fn needs(self) -> Option<&'static str> {
         match self {
             MateKind::Fixed => None,
-            MateKind::Revolute | MateKind::Slider | MateKind::Coaxial => Some("axis"),
+            MateKind::Revolute | MateKind::Slider | MateKind::Coaxial | MateKind::Screw => {
+                Some("axis")
+            }
             MateKind::Planar => Some("plane"),
             MateKind::Ball => Some("point"),
         }
@@ -215,12 +225,24 @@ impl MateKind {
 
     /// `true` when the mate uses the stored relative placement.
     pub fn uses_relative(self) -> bool {
-        matches!(self, MateKind::Fixed | MateKind::Slider)
+        matches!(self, MateKind::Fixed | MateKind::Slider | MateKind::Screw)
     }
 
-    /// `true` when the mate uses `offset`.
+    /// `true` when the mate uses `offset` (screw: axial position at the reference
+    /// angle, captured at creation).
     pub fn uses_offset(self) -> bool {
-        matches!(self, MateKind::Planar | MateKind::Revolute)
+        matches!(
+            self,
+            MateKind::Planar | MateKind::Revolute | MateKind::Screw
+        )
+    }
+
+    /// `true` for the mates whose two references are axes.
+    pub fn is_axial(self) -> bool {
+        matches!(
+            self,
+            MateKind::Coaxial | MateKind::Revolute | MateKind::Slider | MateKind::Screw
+        )
     }
 }
 
@@ -248,8 +270,10 @@ pub struct Constraint {
     pub offset: f64,
     /// Planar: aligned normals instead of opposed; axes: opposed directions.
     pub flip: bool,
-    /// Relative placement `T1⁻¹·T2` (fixed, slider).
+    /// Relative placement `T1⁻¹·T2` (fixed, slider, screw: reference angle).
     pub relative: Pose,
+    /// Screw: signed lead (mm per turn; negative for a left-hand thread). 0 elsewhere.
+    pub pitch: f64,
 }
 
 /// A positioning problem.
@@ -366,6 +390,27 @@ impl Ds {
     fn constant(v: f64) -> Self {
         Self { v, d: [0.0; NV] }
     }
+    fn scale(self, k: f64) -> Ds {
+        let mut d = self.d;
+        for a in &mut d {
+            *a *= k;
+        }
+        Ds { v: self.v * k, d }
+    }
+    /// `atan2(self, x)` (angle of the vector `(x, self)`).
+    fn atan2(self, x: Ds) -> Ds {
+        let r2 = x.v * x.v + self.v * self.v;
+        let mut d = [0.0; NV];
+        if r2 > 0.0 {
+            for (i, a) in d.iter_mut().enumerate() {
+                *a = (x.v * self.d[i] - self.v * x.d[i]) / r2;
+            }
+        }
+        Ds {
+            v: self.v.atan2(x.v),
+            d,
+        }
+    }
     fn sub(self, o: Ds) -> Ds {
         let mut d = self.d;
         for (a, b) in d.iter_mut().zip(o.d) {
@@ -412,6 +457,16 @@ impl Dv {
         }
         Ds {
             v: self.v.dot(o.v),
+            d,
+        }
+    }
+    fn cross(self, o: Dv) -> Dv {
+        let mut d = [Vec3::ZERO; NV];
+        for (i, a) in d.iter_mut().enumerate() {
+            *a = self.d[i].cross(o.v) + self.v.cross(o.d[i]);
+        }
+        Dv {
+            v: self.v.cross(o.v),
             d,
         }
     }
@@ -494,6 +549,32 @@ fn rows_of(c: &Constraint, bodies: &[SolverBody], length: f64) -> Vec<Ds> {
             } else {
                 rows.extend(u.sub(d1.scale(c.offset)).components());
             }
+        }
+        MateKind::Screw => {
+            // Axes confondus (comme la liaison coaxiale), puis le couplage : position
+            // axiale − décalage − pas × angle / 2π, ramenée à ± pas / 2 (toute position
+            // le long du filet qui respecte l'angle convient : visser d'un tour avance
+            // d'un pas). L'angle est celui du corps 2 autour de l'axe du corps 1, compté
+            // depuis la position de référence capturée à la création (`relative`).
+            let d1 = dir(b1, 0, &c.prims[0]);
+            let d2 = dir(b2, 1, &c.prims[1]);
+            let s = if c.flip { -1.0 } else { 1.0 };
+            rows.extend(d2.sub(d1.scale(s)).scale(l).components());
+            let u = p2.sub(p1);
+            rows.extend(u.sub(d1.mul(u.dot(d1))).components());
+            let e1 = super::pose::orthogonal(c.prims[0].direction().unwrap_or(Vec3::Z));
+            let r1 = world_vec(b1, 0, e1, l);
+            let r2 = world_vec(b2, 1, c.relative.inverse_vec(e1), l);
+            let theta = r1.cross(r2).dot(d1).atan2(r1.dot(r2));
+            let mut v = u
+                .dot(d1)
+                .sub(Ds::constant(c.offset))
+                .sub(theta.scale(c.pitch / std::f64::consts::TAU));
+            let lead = c.pitch.abs();
+            if lead > 0.0 {
+                v.v -= (v.v / lead).round() * lead;
+            }
+            rows.push(v);
         }
         MateKind::Slider => {
             rotation_lock(&mut rows);
@@ -982,7 +1063,7 @@ pub fn prealign(p: &mut Problem, k: usize) -> bool {
     let u = p2 - p1;
     let correction_u = match c.kind {
         MateKind::Planar => d1 * (c.offset - u.dot(d1)),
-        MateKind::Coaxial | MateKind::Slider => -(u - d1 * u.dot(d1)),
+        MateKind::Coaxial | MateKind::Slider | MateKind::Screw => -(u - d1 * u.dot(d1)),
         MateKind::Revolute => d1 * c.offset - u,
         MateKind::Ball => -u,
         MateKind::Fixed => Vec3::ZERO,
@@ -1032,6 +1113,7 @@ mod tests {
             offset: 0.0,
             flip: false,
             relative: Pose::IDENTITY,
+            pitch: 0.0,
         }
     }
 
@@ -1185,6 +1267,66 @@ mod tests {
         assert!(
             (pose.apply_vec(Vec3::Y) - Vec3::Y).length() < 1e-6,
             "turned: {pose:?}"
+        );
+    }
+
+    /// Lot L2 (ADR-0033) : liaison hélicoïdale — visser de 2,5 pas fait un demi-tour,
+    /// et l'appui sous tête supprime le dernier degré de liberté.
+    #[test]
+    fn screw_mate_couples_rotation_and_translation() {
+        let z = axis([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let mut screw = mate(MateKind::Screw, [z, z]);
+        screw.pitch = 1.0;
+        let mut p = problem(vec![screw], Pose::IDENTITY);
+        p.bodies[1].center = Point3::ORIGIN;
+        let an = analyze(&p);
+        assert_eq!(an.constraints[0].removed, 5);
+        assert_eq!(an.bodies[1].dof, 1, "screwing in is left");
+        // Appui : le plan du corps 2 en z = 0 vient sur le plan z = 2,5 du corps 1.
+        p.constraints.push(mate(
+            MateKind::Planar,
+            [
+                plane([0.0, 0.0, 2.5], [0.0, 0.0, 1.0]),
+                plane([0.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            ],
+        ));
+        let sol = solve(&p, None);
+        assert!(sol.converged, "{:?}", sol.residuals);
+        let pose = sol.poses[1];
+        assert!((pose.origin.z - 2.5).abs() < 1e-8, "{pose:?}");
+        // 2,5 tours modulo un tour : un demi-tour.
+        assert!((pose.x + Vec3::X).length() < 1e-6, "{pose:?}");
+        p.bodies[1].pose = pose;
+        assert_eq!(analyze(&p).bodies[1].dof, 0);
+        let again = solve(&p, None);
+        assert_eq!(
+            again.poses[1], pose,
+            "already solved: unchanged, bit for bit"
+        );
+        // Un quart de pas : un quart de tour, dans le sens de l'hélice.
+        let mut q = problem(vec![screw], Pose::IDENTITY);
+        q.bodies[1].center = Point3::ORIGIN;
+        q.constraints.push(mate(
+            MateKind::Planar,
+            [
+                plane([0.0, 0.0, 0.25], [0.0, 0.0, 1.0]),
+                plane([0.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            ],
+        ));
+        let sol = solve(&q, None);
+        assert!(sol.converged);
+        assert!(
+            (sol.poses[1].x - Vec3::Y).length() < 1e-6,
+            "{:?}",
+            sol.poses[1]
+        );
+        q.constraints[0].pitch = -1.0;
+        let sol = solve(&q, None);
+        assert!(sol.converged);
+        assert!(
+            (sol.poses[1].x + Vec3::Y).length() < 1e-6,
+            "left hand: {:?}",
+            sol.poses[1]
         );
     }
 

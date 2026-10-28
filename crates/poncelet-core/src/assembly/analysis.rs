@@ -83,6 +83,10 @@ pub fn doc_problem(doc: &Document) -> DocProblem {
         } else {
             Pose::IDENTITY
         };
+        let pitch = match doc.outputs(o.id).and_then(|out| out.get("pitch_mm")) {
+            Some(Value::Real(x)) if kind == MateKind::Screw => *x,
+            _ => 0.0,
+        };
         mates.push(o.id);
         constraints.push(Constraint {
             kind,
@@ -91,6 +95,7 @@ pub fn doc_problem(doc: &Document) -> DocProblem {
             offset,
             flip: bool_prop(o, "flip").unwrap_or(false),
             relative,
+            pitch,
         });
     }
     DocProblem {

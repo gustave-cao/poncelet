@@ -22,6 +22,8 @@ kernel-step = { workspace = true }
 # Lecture des pièces insérées dans un assemblage (`.gustave` et `.gustaveproj`).
 gustave-storage = { workspace = true }
 gustave-vcs = { workspace = true }
+# Visserie normalisée (vis, écrous, rondelles) des tables de Cuvier (lot L2, ADR-0033).
+cuvier-gen = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }

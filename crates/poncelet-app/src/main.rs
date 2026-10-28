@@ -418,6 +418,21 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             action(Icon::Mate, Msg::ToolMate, Msg::TipMate, "design.mate", None),
+            // Lot L2 du doc 19 : vissage et nomenclature (ADR-0033).
+            action(
+                Icon::Thread,
+                Msg::ToolFasten,
+                Msg::TipFasten,
+                "design.fasten",
+                None,
+            ),
+            action(
+                Icon::Report,
+                Msg::ToolBom,
+                Msg::TipBom,
+                "design.assembly.bom",
+                None,
+            ),
             action(
                 Icon::Interference,
                 Msg::ToolInterference,

@@ -2377,3 +2377,6 @@ mod lot_k2;
 // lot).
 #[path = "session_tests_lotK1.rs"]
 mod lot_k1;
+// Lot L2 du doc 19 (vissage en assemblage, nomenclature ; fichier propre au lot).
+#[path = "session_tests_lotL2.rs"]
+mod lot_l2;
