@@ -22,6 +22,8 @@ kernel-step = { workspace = true }
 # Lecture des pièces insérées dans un assemblage (`.gustave` et `.gustaveproj`).
 gustave-storage = { workspace = true }
 gustave-vcs = { workspace = true }
+# Manifeste `cuvpkg.toml` des éléments enregistrés (lot L1, ADR-0032).
+toml = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }

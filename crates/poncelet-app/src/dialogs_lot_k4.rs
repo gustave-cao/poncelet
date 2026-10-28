@@ -16,9 +16,9 @@
 //!   devient alors la valeur par défaut.
 
 use super::{body_combo, field_label, set, shown_push, text_of};
-use gustave_widgets::controls;
 use egui::Ui;
 use gustave_document::Document;
+use gustave_widgets::controls;
 use gustave_widgets::icon_choice::{IconOption, icon_choice};
 use gustave_widgets::{Icon, Msg};
 use serde_json::{Value as Json, json};

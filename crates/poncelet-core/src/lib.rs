@@ -7,6 +7,8 @@
 //!   body (`join`, `cut`, `intersect`) — see [`feature`] for the properties;
 //! - `design.import` objects hold a non-parametric body read from a STEP file (closed
 //!   mesh stored in the document, faces named `<object>/imported[i]`);
+//! - `design.element` objects insert a saved element (a reusable body frozen in the
+//!   document, with an optional part to remove and anchors), see [`element`];
 //! - `design.fillet` and `design.chamfer` objects round or bevel edges of a target body,
 //!   referenced by persistent names resolved at every recompute (see [`dressup`]); a
 //!   lost reference puts the feature in the "needs repair" state;
@@ -38,6 +40,8 @@ pub mod codes;
 pub mod datum;
 pub mod dressup;
 mod dressup_ops;
+// Éléments enregistrés : bibliothèque de corps réutilisables (lot L1, ADR-0032).
+pub mod element;
 pub mod feature;
 mod feature_ops;
 pub mod hole_model;
@@ -127,6 +131,7 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(ExtrudeFeature::default());
     f.register(RevolveFeature::default());
     f.register(ImportFeature::default());
+    f.register(element::ElementFeature::default());
     f.register(FilletFeature::default());
     f.register(ChamferFeature::default());
     for kind in [
