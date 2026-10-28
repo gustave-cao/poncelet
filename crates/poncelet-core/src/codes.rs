@@ -294,3 +294,21 @@ pub const NUT_NEEDS_THROUGH: &str = "assembly.nut_needs_through";
 /// countersunk screw in the tables yet): the head is placed on the face (lot L2).
 /// Params: `hole`.
 pub const COUNTERSINK_HEAD: &str = "assembly.countersink_head";
+// --- Lot L1 du doc 19 (éléments enregistrés, ADR-0032).
+
+/// An element of the same name already exists in the library folder (lot L1).
+/// Params: `name`, `path` (package folder). Choose another name or replace it
+/// (`overwrite`).
+pub const ELEMENT_EXISTS: &str = "element.exists";
+/// An element package cannot be read (lot L1). Params: `path`, `reason` (`missing`:
+/// folder or file absent; `invalid`: unreadable manifest or model, damaged geometry;
+/// `format`: not an element, or a newer format), `detail` (English text of the reader).
+pub const ELEMENT_UNREADABLE: &str = "element.unreadable";
+/// The body to save has no valid solid (absent, in error, invalid) (lot L1). Params:
+/// `body`.
+pub const ELEMENT_NO_BODY: &str = "element.no_body";
+/// The part to remove of an element is the body saved itself (lot L1). Params: `body`.
+pub const ELEMENT_SAME_BODY: &str = "element.same_body";
+/// The anchor asked is not one of the element (lot L1). Params: `anchor`, `anchors`
+/// (names of the element's anchors).
+pub const ELEMENT_ANCHOR_UNKNOWN: &str = "element.anchor_unknown";

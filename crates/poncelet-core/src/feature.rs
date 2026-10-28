@@ -57,6 +57,7 @@ pub fn is_design_kind(kind: &str) -> bool {
     kind == EXTRUDE_KIND
         || kind == REVOLVE_KIND
         || kind == crate::import::IMPORT_KIND
+        || kind == crate::element::ELEMENT_KIND
         || crate::sweep::is_sweep_kind(kind)
         || always_modifies(kind)
 }
@@ -1438,6 +1439,10 @@ impl Engine {
         }
         if o.kind == crate::import::IMPORT_KIND {
             return self.evaluate_import(ctx, o);
+        }
+        // Élément enregistré (lot L1, ADR-0032).
+        if o.kind == crate::element::ELEMENT_KIND {
+            return self.evaluate_element(ctx, o, depth);
         }
         if crate::dressup::is_dressup_kind(&o.kind) {
             return self.evaluate_dressup(ctx, o, depth);

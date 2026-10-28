@@ -352,6 +352,14 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             action(Icon::Loft, Msg::ToolLoft, Msg::TipLoft, "design.loft", None),
+            // Lot L1 du doc 19 : insérer un élément enregistré.
+            action(
+                Icon::ElementInsert,
+                Msg::ToolElement,
+                Msg::TipElement,
+                "design.element",
+                None,
+            ),
             section(Msg::SectionDressUp, PART),
             // Maj+F (revue doc 19, R-1401) : F seul est « Tout voir » partout (R-503) ; la
             // lettre reste celle du congé (« fillet »), Maj la distingue sans conflit.

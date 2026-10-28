@@ -91,6 +91,8 @@ pub enum TreeAction {
     OpenPart,
     /// Move an occurrence by a translation / rotation typed in a dialog.
     MoveOccurrence,
+    /// Save the body of this feature as a reusable element (lot L1).
+    SaveElement,
 }
 
 /// A parameter line (name, value).
@@ -173,6 +175,7 @@ fn icon_of(kind: &str) -> Icon {
         "design.mate" => Icon::Mate,
         "design.sweep" => Icon::Sweep,
         "design.loft" => Icon::Loft,
+        "design.element" => Icon::ElementInsert,
         "design.check" => Icon::Verify,
         "design.interference" => Icon::Interference,
         "design.measure" => Icon::Measure,
@@ -203,6 +206,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         // Revue doc 19, vague de contrôle, lot C (R-1127) : plus de « design.sweep ».
         "design.sweep" => Msg::ToolSweep,
         "design.loft" => Msg::ToolLoft,
+        "design.element" => Msg::KindElement,
         "design.check" => Msg::ToolCheck,
         "design.interference" => Msg::ToolInterference,
         "design.measure" => Msg::ToolMeasure,
@@ -951,6 +955,19 @@ impl FeatureTree {
                 && controls::menu_item(ui, Some(eye), eye_label, None, true).clicked()
             {
                 ev.action = Some((row.id, TreeAction::ToggleHidden));
+            }
+            // Lot L1 : un corps se garde comme élément réutilisable.
+            if poncelet_core::is_design_kind(&row.kind)
+                && controls::menu_item(
+                    ui,
+                    Some(Icon::ElementSave),
+                    Msg::MenuSaveElement.text(),
+                    None,
+                    true,
+                )
+                .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::SaveElement));
             }
             // La barre de reprise ne concerne que les fonctions (R-1141).
             if offers_roll_here(&row.kind)

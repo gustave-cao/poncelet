@@ -1370,6 +1370,8 @@ pub fn register_design_ops(r: &mut Registry) {
     crate::measure::register(r);
     crate::regions::register(r);
     crate::sweep::register(r);
+    // Éléments enregistrés (lot L1, ADR-0032).
+    crate::element::ops::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",

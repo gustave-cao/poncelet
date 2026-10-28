@@ -24,6 +24,8 @@ gustave-storage = { workspace = true }
 gustave-vcs = { workspace = true }
 # Visserie normalisée (vis, écrous, rondelles) des tables de Cuvier (lot L2, ADR-0033).
 cuvier-gen = { workspace = true }
+# Manifeste `cuvpkg.toml` des éléments enregistrés (lot L1, ADR-0032).
+toml = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
