@@ -466,7 +466,7 @@ fn expr_hinted(
     hint: Option<&str>,
 ) -> bool {
     field_label(ui, label.text());
-    expr_bare(ui, doc, op, key, label, params, None)
+    expr_bare(ui, doc, op, key, label, params, hint)
 }
 
 /// [`expr`] without its label (the caller lays it out, lot K2: label beside the field),

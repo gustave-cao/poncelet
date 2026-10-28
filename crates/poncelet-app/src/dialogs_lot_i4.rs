@@ -12,6 +12,8 @@
 //! défaut), appliquée à l'ouverture d'un nouveau filetage, jamais à l'édition.
 
 use super::*;
+use gustave_widgets::Icon;
+use gustave_widgets::icon_choice::{IconOption, icon_choice};
 use std::cell::Cell;
 
 /// Workspace key of the default thread representation (`modeled` / `cosmetic`).
@@ -534,21 +536,18 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     if choose {
         field_label(ui, Msg::FieldThreadKindI4.text());
         let male = is_male(params);
-        let mut pick = None;
-        ui.horizontal_wrapped(|ui| {
-            if controls::choice(ui, !male, Msg::ThreadKindFemaleChoice.text())
-                .on_hover_text(Msg::ThreadKindFemaleTip.text())
-                .clicked()
-            {
-                pick = Some(false);
-            }
-            if controls::choice(ui, male, Msg::ThreadKindMaleChoice.text())
-                .on_hover_text(Msg::ThreadKindMaleTip.text())
-                .clicked()
-            {
-                pick = Some(true);
-            }
-        });
+        // Tuiles à icônes (lot K4) : taraudage (femelle) ou tige filetée (mâle).
+        let tiles = [
+            IconOption::new(
+                false,
+                Icon::ThreadInternal,
+                Msg::ThreadKindFemaleChoice.text(),
+            )
+            .tip(Msg::ThreadKindFemaleTip.text()),
+            IconOption::new(true, Icon::ThreadExternal, Msg::ThreadKindMaleChoice.text())
+                .tip(Msg::ThreadKindMaleTip.text()),
+        ];
+        let pick = icon_choice(ui, "thread_kind", Some(male), &tiles);
         match pick {
             Some(true) if !male => {
                 set(params, "kind", json!("external"));
