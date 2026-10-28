@@ -111,21 +111,28 @@ fn the_thread_dialog_speaks_in_sections_without_jargon() {
     settle(&mut app);
     let t = texts(&mut app);
     for want in [
-        "OÙ",
-        "FILETAGE",
-        "DIMENSIONS",
-        "REPRÉSENTATION",
+        // Lot K2 (R-2056) : sélection, puis Type et taille → Longueur → Extrémités.
+        "TYPE ET TAILLE",
+        "LONGUEUR",
+        "EXTRÉMITÉS",
+        "Représentation",
         "Type",
         "Femelle (trou taraudé)",
         "Mâle (tige filetée)",
         "Longueur taraudée",
         "Profondeur du perçage",
         "Diamètre de perçage",
-        "Modélisé (filets dans le solide)",
-        "Dessiné (cosmétique)",
+        "Représentation",
     ] {
         assert!(t.iter().any(|s| s == want), "{want} missing: {t:?}");
     }
+    // Lot K2 (R-2058) : la représentation est une liste (libellés courts, explication en
+    // infobulle).
+    assert!(
+        t.iter()
+            .any(|s| s.starts_with("Modélisé") || s == "Dessiné"),
+        "{t:?}"
+    );
     // Plus de champs « (points) » ni de champs de face pour des points seuls.
     assert!(!t.iter().any(|s| s.contains("(points)")), "{t:?}");
     for face_only in ["Étendue", "Décalage du départ"] {
@@ -141,7 +148,8 @@ fn the_thread_dialog_speaks_in_sections_without_jargon() {
         "Longueur de la tige",
         "Longueur filetée",
         "Chanfrein d'entrée",
-        "Gorge de dégagement (largeur)",
+        // Lot K2 (R-2051) : une case « Gorge de dégagement », ses cotes une fois cochée.
+        "Gorge de dégagement",
     ] {
         assert!(t.iter().any(|s| s == want), "{want} missing: {t:?}");
     }
@@ -291,13 +299,10 @@ fn the_calibration_part_opens_as_a_new_document() {
         false,
     );
     settle(&mut app);
+    // Lot K2 (R-2055) : l'aide du jeu passe en infobulle, la limite de la taille est dite.
     let t = texts(&mut app);
-    assert!(
-        t.iter()
-            .any(|s| s.starts_with("Le jeu radial dépend de l'imprimante")),
-        "{t:?}"
-    );
-    click_text(&mut app, "Créer la pièce d'étalonnage…");
+    assert!(t.iter().any(|s| s.starts_with("Au plus 0,3")), "{t:?}");
+    click_text(&mut app, "Pièce d'étalonnage…");
     for _ in 0..5 {
         settle(&mut app);
     }

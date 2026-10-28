@@ -60,6 +60,10 @@ const EXPR_KEYS: &[(&str, &str)] = &[
     ("pitch_max", "mm"),
     ("minor_min", "mm"),
     ("minor_max", "mm"),
+    // Lot K2 du doc 19 (R-2051) : cotes de la gorge de dégagement.
+    ("relief_width", "mm"),
+    ("relief_diameter", "mm"),
+    ("relief_radius", "mm"),
 ];
 
 /// Properties holding persistent selections, and the kind of their elements for

@@ -373,13 +373,20 @@ fn the_custom_thread_is_one_click_away_with_every_field() {
     let mut app = App::new(shaft());
     settle(&mut app);
     thread_on_shaft(&mut app);
-    // « Personnalisé » est un bouton visible en tête des paramètres.
+    // « Personnalisé » est dans la liste des familles, en tête des paramètres (lot K2,
+    // R-2056 : plus de bascule « Normalisé / Personnalisé » à part, qui doublait la liste).
     let texts = painted(&mut app);
-    assert!(texts.iter().any(|t| t.0 == "Normalisé"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.0 == "Normalisé"), "{texts:?}");
+    let label = texts
+        .iter()
+        .position(|t| t.0 == gustave_widgets::Msg::FieldFamily.text())
+        .expect("family label");
+    let list = texts[label + 1].1;
+    app.click(list);
+    settle(&mut app);
     let custom = crate::dialogs::family_label(poncelet_core::threads::Family::Custom);
-    // Le bouton de la bascule (le premier « Personnalisé » peint, avant la liste des
-    // familles).
-    let at = texts.iter().find(|t| t.0 == custom).expect("custom button").1;
+    let texts = painted(&mut app);
+    let at = texts.iter().rev().find(|t| t.0 == custom).expect("custom item").1;
     app.click(at);
     settle(&mut app);
     let p = draft(&app);

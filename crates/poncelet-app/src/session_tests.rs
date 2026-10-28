@@ -2356,3 +2356,7 @@ mod lot_j3;
 // d'un formulaire incomplet ; fichier propre au lot).
 #[path = "session_tests_lotJ2.rs"]
 mod lot_j2;
+// Lot K2 du doc 19 (outil Filetage : gorge, longueurs, chanfrein, jeu d'impression,
+// dialogue en sections ; fichier propre au lot).
+#[path = "session_tests_lotK2.rs"]
+mod lot_k2;

@@ -89,7 +89,7 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "thread_depth" => Msg::FieldThreadDepth,
         "sizing" => Msg::FieldSizing,
         "start_offset" => Msg::FieldStartOffset,
-        "runout" => Msg::FieldRunout,
+        "runout" => Msg::FieldRunoutK2,
         "chamfer" => Msg::FieldChamfer,
         "clearance" => Msg::FieldClearance,
         "pitch" => Msg::FieldPitch,
@@ -123,6 +123,11 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "keep_cone" => Msg::FieldKeepCone,
         "hole_depth" => Msg::FieldDrillDepth,
         "hole_diameter" => Msg::FieldTapDrillDiameter,
+        // Lot K2 (R-2051) : gorge de dégagement DIN 76.
+        "relief" => Msg::FieldRelief,
+        "relief_width" => Msg::FieldReliefWidth,
+        "relief_diameter" => Msg::FieldReliefDiameter,
+        "relief_radius" => Msg::FieldReliefRadius,
         _ => return None,
     })
 }
