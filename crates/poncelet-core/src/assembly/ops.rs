@@ -98,7 +98,7 @@ fn write_placements(
 
 /// Solves the assembly of `doc` (recomputed) and writes the new placements; fails,
 /// naming the conflicting mates, when they cannot all be satisfied.
-fn solve_and_write(
+pub(super) fn solve_and_write(
     doc: &mut Document,
     features: &gustave_document::FeatureRegistry,
     drag: Option<(ObjectId, Vec3, Vec3)>,
@@ -277,6 +277,10 @@ struct MateParams {
     /// directions (default: chosen from the current placements).
     #[serde(default)]
     flip: Option<bool>,
+    /// Screw mate: lead per turn (mm, number or expression); default: read from the
+    /// threads of the two references (lot L2, ADR-0033).
+    #[serde(default)]
+    pitch: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -636,7 +640,8 @@ pub(crate) fn register(r: &mut Registry) {
             recompute(s);
             let kind = MateKind::parse(&p.mate).ok_or_else(|| {
                 fail(format!(
-                    "unknown mate `{}` (expected fixed, revolute, slider, ball, planar or coaxial)",
+                    "unknown mate `{}` (expected fixed, revolute, slider, ball, planar, coaxial \
+                     or screw)",
                     p.mate
                 ))
             })?;
@@ -679,12 +684,23 @@ pub(crate) fn register(r: &mut Registry) {
                 Some(v) if kind.uses_offset() => Some(expr_value(v, "offset", "mm")?),
                 Some(_) => {
                     return Err(fail(format!(
-                        "a {} mate has no `offset` (only planar and revolute mates)",
+                        "a {} mate has no `offset` (only planar, revolute and screw mates)",
                         kind.as_str()
                     )));
                 }
                 None => None,
             };
+            let pitch_value = match &p.pitch {
+                Some(v) if kind == MateKind::Screw => Some(expr_value(v, "pitch", "mm")?),
+                Some(_) => {
+                    return Err(fail(format!(
+                        "a {} mate has no `pitch` (only screw mates)",
+                        kind.as_str()
+                    )));
+                }
+                None => None,
+            };
+            let mut offset_value = offset_value;
             let offset = match &offset_value {
                 Some(v) => evaluate_offset(&s.doc, v)?,
                 None => 0.0,
@@ -694,7 +710,7 @@ pub(crate) fn register(r: &mut Registry) {
             let flip = match p.flip {
                 Some(f) => f,
                 None => match kind {
-                    MateKind::Coaxial | MateKind::Revolute | MateKind::Slider => {
+                    MateKind::Coaxial | MateKind::Revolute | MateKind::Slider | MateKind::Screw => {
                         let a = prims[0].placed(&p1).direction().unwrap_or(Vec3::Z);
                         let b = prims[1].placed(&p2).direction().unwrap_or(Vec3::Z);
                         a.dot(b) < 0.0
@@ -716,11 +732,24 @@ pub(crate) fn register(r: &mut Registry) {
                 offset,
                 flip,
                 relative: Pose::IDENTITY,
+                pitch: 0.0,
             });
             let k = dp.problem.constraints.len() - 1;
             prealign(&mut dp.problem, k);
             let (n1, n2) = (dp.problem.bodies[ia].pose, dp.problem.bodies[ib].pose);
             let relative = n1.inverse().compose(&n2);
+            // Liaison hélicoïdale : sans décalage donné, la position axiale du moment est
+            // la référence (angle 0) — créer la liaison ne fait pas tourner la pièce.
+            if kind == MateKind::Screw && offset_value.is_none() {
+                let w1 = prims[0].placed(&n1);
+                let w2 = prims[1].placed(&n2);
+                let d1 = w1.direction().unwrap_or(Vec3::Z);
+                let s = (w2.point() - w1.point()).dot(d1);
+                offset_value = Some(Value::Quantity(gustave_units::Quantity::from_base(
+                    s + 0.0,
+                    gustave_units::Dimension::LENGTH,
+                )));
+            }
             let name = new_name(s, p.name.clone(), "Mate")?;
             let mut mate = Object::new(MATE_KIND, name.clone())
                 .with("mate", Value::Text(kind.as_str().into()))
@@ -736,6 +765,9 @@ pub(crate) fn register(r: &mut Registry) {
             }
             if let Some(v) = offset_value {
                 mate = mate.with("offset", v);
+            }
+            if let Some(v) = pitch_value {
+                mate = mate.with("pitch", v);
             }
             if flip {
                 mate = mate.with("flip", Value::Bool(true));
@@ -1079,6 +1111,11 @@ pub(crate) fn register(r: &mut Registry) {
             let mut updates = Vec::new();
             let (mut reloaded, mut unchanged, mut errors) = (Vec::new(), Vec::new(), Vec::new());
             for o in &list {
+                // Visserie normalisée (lot L2) : pas de fichier, rien à relire.
+                if super::component::is_standard_component(o) {
+                    unchanged.push(o.name.clone());
+                    continue;
+                }
                 let Some(Value::Text(path)) = o.props.get("path") else {
                     errors.push((o.name.clone(), "no `path`".to_string()));
                     continue;
@@ -1167,6 +1204,8 @@ pub(crate) fn register(r: &mut Registry) {
             .map_err(fail)
         },
     ));
+
+    super::fasten::register(r);
 
     r.register(TypedOp::new(
         "design.occurrence.entities",

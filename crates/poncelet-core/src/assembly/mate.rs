@@ -242,9 +242,12 @@ pub fn mate_side<'a>(
 /// Mate kind of a `design.mate` object.
 pub fn mate_kind(o: &Object) -> Result<MateKind, String> {
     let t = text_prop(o, "mate")?
-        .ok_or("missing `mate` (fixed, revolute, slider, ball, planar, coaxial)")?;
+        .ok_or("missing `mate` (fixed, revolute, slider, ball, planar, coaxial, screw)")?;
     MateKind::parse(&t).ok_or_else(|| {
-        format!("unknown mate `{t}` (expected fixed, revolute, slider, ball, planar or coaxial)")
+        format!(
+            "unknown mate `{t}` (expected fixed, revolute, slider, ball, planar, coaxial or \
+             screw)"
+        )
     })
 }
 
@@ -262,22 +265,54 @@ pub fn relative_of(o: &Object) -> Result<Pose, String> {
     }
 }
 
+/// Thread carried by a resolved reference (thread feature, tapped hole, standard
+/// fastener), if any.
+fn thread_of(d: &ComponentData, e: &ResolvedEntity) -> Option<crate::threads::Thread> {
+    d.threads
+        .iter()
+        .find(|t| {
+            e.thread_features.contains(&t.feature)
+                || t.thread.faces.iter().any(|f| e.faces.contains(f))
+        })
+        .map(|t| t.thread.clone())
+}
+
+/// Signed lead of a thread (mm per turn: pitch × starts, negative for a left-hand
+/// thread).
+pub fn thread_lead(t: &crate::threads::Thread) -> Option<f64> {
+    let pitch = t
+        .pitch_mm
+        .or_else(|| t.tpi.filter(|n| *n > 0.0).map(|n| 25.4 / n))?;
+    let lead = pitch * f64::from(t.starts.max(1));
+    Some(if t.hand == crate::threads::Hand::Left {
+        -lead
+    } else {
+        lead
+    })
+}
+
+/// Lead of a screw mate read from the threads of its references: the external thread
+/// when both carry one, else the only one.
+fn screw_lead(
+    d1: &ComponentData,
+    e1: &ResolvedEntity,
+    d2: &ComponentData,
+    e2: &ResolvedEntity,
+) -> Option<f64> {
+    match (thread_of(d1, e1), thread_of(d2, e2)) {
+        (Some(a), Some(b)) => thread_lead(if a.is_internal() { &b } else { &a }),
+        (Some(t), None) | (None, Some(t)) => thread_lead(&t),
+        (None, None) => None,
+    }
+}
+
 fn thread_pairing(
     d1: &ComponentData,
     e1: &ResolvedEntity,
     d2: &ComponentData,
     e2: &ResolvedEntity,
 ) -> Option<serde_json::Value> {
-    let find = |d: &ComponentData, e: &ResolvedEntity| {
-        d.threads
-            .iter()
-            .find(|t| {
-                e.thread_features.contains(&t.feature)
-                    || t.thread.faces.iter().any(|f| e.faces.contains(f))
-            })
-            .map(|t| t.thread.clone())
-    };
-    let (a, b) = (find(d1, e1)?, find(d2, e2)?);
+    let (a, b) = (thread_of(d1, e1)?, thread_of(d2, e2)?);
     let p = crate::threads::pairing(&a, &b);
     let mut v = serde_json::to_value(&p).ok()?;
     let (ext, int) = if a.is_internal() { (&b, &a) } else { (&a, &b) };
@@ -333,6 +368,35 @@ impl Feature for MateFeature {
         } else {
             Pose::IDENTITY
         };
+        // Liaison hélicoïdale : pas donné (`pitch`), sinon lu sur les filetages des deux
+        // références (ADR-0033) ; le sens d'hélice d'un filet à gauche le rend négatif.
+        let pitch = if kind == MateKind::Screw {
+            let given = quantity_prop(ctx, o, "pitch", Dimension::LENGTH, "1 mm", true)?;
+            let from_threads = match (&resolved[0], &resolved[1]) {
+                (Some(e1), Some(e2)) => screw_lead(&d1, e1, &d2, e2),
+                _ => None,
+            };
+            let left = from_threads.is_some_and(|l| l < 0.0);
+            match (given, from_threads) {
+                (Some(p), _) if p != 0.0 => {
+                    if left {
+                        -p.abs()
+                    } else {
+                        p
+                    }
+                }
+                (_, Some(l)) => l,
+                _ => {
+                    return Err(Fault::new(
+                        crate::codes::SCREW_PITCH_MISSING,
+                        "a screw mate needs a `pitch` (or two threaded references: a thread, \
+                         a tapped hole or a standard fastener)",
+                    ));
+                }
+            }
+        } else {
+            0.0
+        };
         let origin = Primitive::Point {
             point: Point3::ORIGIN,
         };
@@ -344,6 +408,7 @@ impl Feature for MateFeature {
             offset,
             flip: bool_prop(o, "flip")?,
             relative,
+            pitch,
         };
         let body = |occ: &Object, data: &ComponentData| -> Result<SolverBody, String> {
             Ok(SolverBody {
@@ -375,10 +440,11 @@ impl Feature for MateFeature {
             Value::Bool(residual <= super::solver::SATISFIED_TOLERANCE),
         );
         out.insert("removes".into(), Value::Int(kind.nominal() as i64));
-        if matches!(
-            kind,
-            MateKind::Coaxial | MateKind::Revolute | MateKind::Slider
-        ) && let (Some(e1), Some(e2)) = (&resolved[0], &resolved[1])
+        if kind == MateKind::Screw {
+            out.insert("pitch_mm".into(), Value::Real(pitch));
+        }
+        if kind.is_axial()
+            && let (Some(e1), Some(e2)) = (&resolved[0], &resolved[1])
             && let Some(p) = thread_pairing(&d1, e1, &d2, e2)
         {
             out.insert("thread_pairing".into(), Value::Json(p));

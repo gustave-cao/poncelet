@@ -257,3 +257,40 @@ pub const THREAD_RELIEF_INVALID: &str = "thread.relief_invalid";
 /// `too_large`: the chamfer is longer than the face or deeper than the radius —
 /// `chamfer_mm`, `max_mm`; `negative`: a negative chamfer).
 pub const THREAD_CHAMFER_INVALID: &str = "thread.chamfer_invalid";
+
+// --- Lot L2 du doc 19 (vissage en assemblage, ADR-0033).
+
+/// A screw (helical) mate has no pitch: none given and its references carry no thread
+/// (lot L2). No params.
+pub const SCREW_PITCH_MISSING: &str = "assembly.screw_pitch_missing";
+/// A standard fastener cannot be generated from the Cuvier tables (lot L2). Params:
+/// `family` (`iso4762`, `iso4017`, `iso4032`, `iso7089`), `size`, `length_mm` (0
+/// without length), `issue` (`family`: unknown family; `size`: unknown size —
+/// `available`, the sizes of the table; `length`: length missing or out of range;
+/// `geometry`: the generator failed — `detail`).
+pub const FASTENER_UNKNOWN: &str = "assembly.fastener_unknown";
+/// The hole to screw into cannot be found on the occurrence (lot L2). Params:
+/// `occurrence`, `hole` (feature name asked, empty when none), `index` (hole number
+/// asked, from 1; 0 for every hole), `available` (hole features of the part, each
+/// `{hole, count}`).
+pub const FASTEN_NO_HOLE: &str = "assembly.fasten_no_hole";
+/// No standard screw size suits the hole (lot L2): a plain hole narrower than the
+/// smallest size of the tables. Params: `diameter_mm`.
+pub const FASTEN_NO_SIZE: &str = "assembly.fasten_no_size";
+/// Warning of `design.fasten`: the screw goes deeper than the blind hole (lot L2).
+/// Params: `occurrence` (the screw), `length_mm` (screw length), `room_mm` (length
+/// available from the seat to the bottom of the bore), `hole`.
+pub const SCREW_TOO_LONG: &str = "assembly.screw_too_long";
+/// Warning of `design.fasten`: the screw does not engage enough thread (lot L2).
+/// Params: `occurrence`, `engagement_mm` (threaded length the screw reaches, 0 when it
+/// does not reach the thread), `min_mm` (minimum engagement: 1 × d in a tapped hole,
+/// the nut height for a bolt), `hole`.
+pub const SCREW_TOO_SHORT: &str = "assembly.screw_too_short";
+/// Warning of `design.fasten`: a nut was asked on a hole that does not open on the
+/// other side, or that is tapped (lot L2): the screw is placed without nut. Params:
+/// `hole`.
+pub const NUT_NEEDS_THROUGH: &str = "assembly.nut_needs_through";
+/// Warning of `design.fasten`: a socket or hexagon head sits on a countersink (no
+/// countersunk screw in the tables yet): the head is placed on the face (lot L2).
+/// Params: `hole`.
+pub const COUNTERSINK_HEAD: &str = "assembly.countersink_head";

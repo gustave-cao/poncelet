@@ -352,6 +352,24 @@ pub(crate) struct HoleSpec {
     thread: Option<Thread>,
     /// Modelled tapping (`representation = modeled`, lot J3 of doc 19).
     tap: Option<crate::thread_feature::HoleTap>,
+    /// What an assembly needs to screw into the hole (lot L2 of doc 19, ADR-0033).
+    info: HoleInfo,
+}
+
+/// Description of a hole published for assemblies (`hole_info` output, lot L2 of doc
+/// 19, ADR-0033): where a screw head sits, how deep the hole goes, its screw size.
+#[derive(Debug, Clone, PartialEq)]
+struct HoleInfo {
+    entry: Entry,
+    nature: Nature,
+    /// Screw size or thread designation (`size`), when given.
+    size: Option<String>,
+    /// Depth from the face (blind) or length cut (open).
+    depth: f64,
+    /// The hole opens at the far end (through all, up to an exit face).
+    open: bool,
+    /// Diameter of the counterbore or countersink.
+    entry_diameter: Option<f64>,
 }
 
 /// Row of a tapped hole: a table row or a custom thread (doc 19 R-1202).
@@ -784,12 +802,36 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, reach: Reach) -> Result<HoleSpec
             }
         };
     }
+    let entry_diameter = sec
+        .iter()
+        .find(|(_, tag)| *tag == 2)
+        .map(|(p, _)| 2.0 * p.x)
+        .filter(|_| {
+            matches!(
+                model.entry,
+                Entry::Counterbore | Entry::CounterboreCountersink
+            )
+        })
+        .or_else(|| {
+            (model.entry == Entry::Countersink)
+                .then(|| sec.iter().find(|(_, tag)| *tag == 1).map(|(p, _)| p.x))
+                .flatten()
+                .map(|x| 2.0 * x)
+        });
     Ok(HoleSpec {
         section: sec,
         diameter,
         entry_depth,
         thread,
         tap,
+        info: HoleInfo {
+            entry: model.entry,
+            nature: model.nature,
+            size,
+            depth: length,
+            open,
+            entry_diameter,
+        },
     })
 }
 
@@ -1162,6 +1204,32 @@ impl Engine {
                     spec.diameter,
                     Dimension::LENGTH,
                 )),
+            ));
+            // Lot L2 (ADR-0033) : ce qu'un assemblage doit savoir pour visser dans ces
+            // trous — appui de la tête (profondeur de l'entrée), profondeur, débouchant ou
+            // non, taille de vis, épaisseur de matière traversée sous chaque trou.
+            let down = Vec3::new(-frame.normal.x, -frame.normal.y, -frame.normal.z);
+            let exits: Vec<serde_json::Value> = centres
+                .iter()
+                .map(|c| {
+                    exit_distance(base.solid.mesh(), *c, down)
+                        .map_or(serde_json::Value::Null, serde_json::Value::from)
+                })
+                .collect();
+            let info = &spec.info;
+            extra.push((
+                "hole_info".into(),
+                Value::Json(serde_json::json!({
+                    "entry": info.entry.as_str(),
+                    "nature": info.nature.as_str(),
+                    "size": info.size,
+                    "diameter": spec.diameter,
+                    "entry_depth": spec.entry_depth,
+                    "entry_diameter": info.entry_diameter,
+                    "depth": info.depth,
+                    "open": info.open,
+                    "exits": exits,
+                })),
             ));
             let threads: Vec<&Thread> = spec.thread.iter().collect();
             extra.push((
