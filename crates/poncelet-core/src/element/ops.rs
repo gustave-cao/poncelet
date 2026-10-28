@@ -106,7 +106,8 @@ struct ListResult {
 #[derive(Deserialize, JsonSchema)]
 struct InsertParams {
     /// Element package folder (`…/clip.cuvpkg`, see design.element.list).
-    element: String,
+    #[serde(default)]
+    element: Option<String>,
     /// Feature name (default: from the element name).
     #[serde(default)]
     name: Option<String>,
@@ -459,7 +460,15 @@ pub(crate) fn register(r: &mut Registry) {
             ),
         ],
         |s, p: InsertParams| {
-            let def = read_element(&p.element)?;
+            // Absent : valeur manquante désignée (code et clé), le dialogue le dit sans rouge.
+            let element = p
+                .element
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+                .ok_or_else(|| missing_value("element", "missing `element` (package folder)"))?
+                .to_string();
+            let def = read_element(&element)?;
             def.anchor(p.anchor.as_deref()).map_err(OpError::Failed)?;
             let name = match &p.name {
                 Some(n) => crate::ops::new_name(s, Some(n.clone()), "Element")?,
@@ -474,7 +483,7 @@ pub(crate) fn register(r: &mut Registry) {
                     FROZEN_KEY,
                     Value::Json(serde_json::to_value(&def).map_err(fail)?),
                 )
-                .with("source", Value::Text(p.element.clone()));
+                .with("source", Value::Text(element.clone()));
             if let Some(a) = p.anchor.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
                 o = o.with("anchor", Value::Text(a.into()));
             }

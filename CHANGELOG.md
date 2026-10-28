@@ -53,6 +53,33 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot L, L1 (éléments enregistrés : une bibliothèque de corps réutilisables, R-2251 à R-2258, ADR-0032)
+
+- **Enregistrer un corps comme élément** (R-2251, R-2252) : clic droit sur un corps, dans
+  l'arbre ou dans la vue 3D › « Enregistrer comme élément… ». On choisit le nom, une
+  description, des mots-clés, la bibliothèque (« Mes éléments » ou « Ce projet »), le
+  repère d'accroche (dessous au centre, origine de la pièce, ou une face du corps) et,
+  en option, une **partie à enlever** : un autre corps de la pièce (la fente d'un clip, le
+  logement d'une attache). La pièce n'est pas modifiée.
+- **Insérer un élément** (R-2253, R-2254) : outil « Élément » de la barre. La liste montre
+  les éléments avec leur vignette et se filtre par une recherche (nom, description,
+  mots-clés). Un clic sur une face plane y pose l'élément à l'endroit cliqué ; position,
+  décalage, rotation (avec quarts de tour) et « Retourner » s'ajustent ensuite. Par
+  défaut l'élément fusionne avec le corps qu'il touche ; la partie à enlever est creusée
+  dans le même geste, une seule étape d'annulation (R-2255).
+- **Une fonction comme les autres** (R-2256) : « Élément inséré » se modifie dans l'arbre
+  (position, rotation, opération).
+- **La pièce reste autonome** (R-2257) : l'élément est copié dans la pièce, qui s'ouvre et
+  se recalcule à l'identique même si la bibliothèque a disparu. Le panneau des propriétés
+  dit si la bibliothèque a une autre version et propose « Mettre à jour depuis la
+  bibliothèque ».
+- **Format** : un élément est un dossier `.cuvpkg` (disposition des paquets Cuvier :
+  manifeste, document, STEP, vignette PNG), privé par défaut. Opérations
+  `design.element.save`, `design.element.list`, `design.element`, `design.element.update`
+  (aussi en ligne de commande) ; codes d'erreur `element.*` (ADR-0021).
+- **Pour plus tard** (R-2258, doc 21 §9) : gabarits paramétriques, repères sur une arête ou
+  un point, partage par Cuvier.
+
 ### Lot K, K5 (bloc-notes rapide et instantanés d'état, R-2201 à R-2209, ADR-0030)
 
 - **Bloc-notes** (R-2201, R-2202) : F9 ou ☰ › « Bloc-notes » ouvre un panneau flottant

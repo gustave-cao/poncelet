@@ -2377,3 +2377,7 @@ mod lot_k2;
 // lot).
 #[path = "session_tests_lotK1.rs"]
 mod lot_k1;
+// Lot L1 du doc 19 (éléments enregistrés : enregistrer un corps, bibliothèque, insertion ;
+// fichier propre au lot).
+#[path = "session_tests_lotL1.rs"]
+mod lot_l1;

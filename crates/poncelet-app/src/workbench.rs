@@ -435,6 +435,8 @@ pub enum ViewAction {
     MoveOccurrence(String),
     /// Delete the selection (impact dialog, E-50).
     Delete,
+    /// Save the body as a reusable element (lot L1).
+    SaveElement(String),
     /// Clear the picks and the selection.
     Clear,
 }
@@ -693,6 +695,12 @@ impl PonceletWorkbench {
     /// Elements picked in the 3D view.
     pub fn picks(&self) -> &[Picked] {
         &self.picks
+    }
+
+    /// Replaces the 3D picks (session tests).
+    #[cfg(test)]
+    pub(crate) fn set_picks(&mut self, picks: Vec<Picked>) {
+        self.picks = picks;
     }
 
     /// Names retained by the open dialog (`None` without a dialog): the picks it did not
@@ -3962,6 +3970,11 @@ impl PonceletWorkbench {
             .and_then(|p| poncelet_core::find_body(doc, &p.body).ok());
         if let Some(b) = body {
             out.push((
+                Some(Icon::ElementSave),
+                Msg::MenuSaveElement.text().into(),
+                ViewAction::SaveElement(b.name.clone()),
+            ));
+            out.push((
                 Some(Icon::Hidden),
                 Msg::MenuHideBody.text().into(),
                 ViewAction::HideBody(b.name),
@@ -3999,6 +4012,11 @@ impl PonceletWorkbench {
                 params: visibility_params(&name, true),
             }),
             ViewAction::OpenPart(id) => self.open_part(cx, id),
+            ViewAction::SaveElement(body) => cx.requests.push(ShellRequest::Invoke {
+                op: "design.element.save".into(),
+                params: json!({"body": body}),
+                preview: false,
+            }),
             ViewAction::MoveOccurrence(name) => cx.requests.push(ShellRequest::Invoke {
                 op: "design.occurrence.move".into(),
                 params: json!({"occurrence": name}),
@@ -4493,6 +4511,13 @@ impl Workbench for PonceletWorkbench {
         if result.op == "design.export" {
             return Some(crate::export_dialog::export_toasts(&result.result));
         }
+        // Lot L1 : élément enregistré (et où), mis à jour.
+        let project = crate::dialogs::lot_l1::project_dir(self.doc_path.as_deref());
+        if let Some(t) =
+            crate::dialogs::lot_l1::toasts(&result.op, &result.result, project.as_deref())
+        {
+            return Some(t);
+        }
         // Opération « Automatique » (lot K1) : ce qu'elle a fait, fusion ou nouveau corps.
         crate::present::auto_toasts(&result.result)
     }
@@ -4686,6 +4711,17 @@ impl Workbench for PonceletWorkbench {
                     }
                 }
                 TreeAction::OpenPart => self.open_part(cx, id),
+                TreeAction::SaveElement => {
+                    select(cx, id);
+                    let body = poncelet_core::find_body(cx.host.doc(), &name)
+                        .map(|b| b.name)
+                        .unwrap_or(name);
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: "design.element.save".into(),
+                        params: json!({"body": body}),
+                        preview: false,
+                    });
+                }
                 TreeAction::MoveOccurrence => {
                     select(cx, id);
                     cx.requests.push(ShellRequest::Invoke {
@@ -4730,6 +4766,8 @@ impl Workbench for PonceletWorkbench {
                 requests.push(ShellRequest::Edit(o.name.clone()));
             }
         }
+        // Lot L1 : élément inséré, sa version et « Mettre à jour depuis la bibliothèque ».
+        crate::dialogs::lot_l1::element_properties(ui, doc, o, requests);
         if o.kind == "sketch.sketch" {
             ui.add_space(8.0);
             if Button::new(Msg::EditSketch.text())
@@ -5206,6 +5244,31 @@ impl Workbench for PonceletWorkbench {
                     _ => {}
                 }
             }
+            // Lot L1 : poser l'élément sur la face déjà choisie ; enregistrer le corps
+            // sélectionné.
+            "design.element" => {
+                if params.get("face").is_none()
+                    && params.get("plane").is_none()
+                    && let Some(f) = self.picks.iter().find(|p| p.kind == PickedKind::Face)
+                {
+                    params["face"] = json!(f.name);
+                    params["body"] = json!(f.body);
+                }
+            }
+            "design.element.save" => {
+                if params.get("body").is_none()
+                    && let Some(b) = self
+                        .picks
+                        .iter()
+                        .find(|p| !p.body.is_empty())
+                        .and_then(|p| poncelet_core::find_body(doc, &p.body).ok())
+                        .or_else(|| {
+                            selected.and_then(|o| poncelet_core::find_body(doc, &o.name).ok())
+                        })
+                {
+                    params["body"] = json!(b.name);
+                }
+            }
             "design.export" => {
                 // Nom et dossier du document, chemin absolu (R-604).
                 if params.get("path").is_none() {
@@ -5253,6 +5316,7 @@ impl Workbench for PonceletWorkbench {
         let mut active = self.active_field.as_ref().and_then(|a| a.1.clone());
         let mut pair = std::mem::take(&mut self.pair);
         let mut pending = std::mem::take(&mut self.pending);
+        let project = crate::dialogs::lot_l1::project_dir(self.doc_path.as_deref());
         let mut cx = FormCx {
             doc,
             datums: &datums,
@@ -5267,6 +5331,7 @@ impl Workbench for PonceletWorkbench {
             assembly: self.assembly.as_deref(),
             failing_edge: self.failing_edge.as_deref(),
             through_holes: self.through_holes,
+            project: project.as_deref(),
             failing_face: self
                 .failing_face
                 .as_ref()

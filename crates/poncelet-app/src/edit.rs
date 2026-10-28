@@ -98,6 +98,8 @@ pub fn editable(kind: &str) -> bool {
             | "design.axis"
             | "design.point"
             | "design.mate"
+            // Lot L1 : élément inséré (position, rotation, opération).
+            | "design.element"
     )
 }
 
@@ -174,7 +176,11 @@ pub fn prefill_of(doc: &Document, o: &Object) -> Json {
     for (k, v) in &o.props {
         // `merge` (lot K1) : les corps fusionnés, décidés par l'opération « Automatique »,
         // jamais saisis dans le formulaire.
-        if matches!(k.as_str(), "hidden" | "comment" | "mesh" | "merge") {
+        // `frozen` (lot L1) : la géométrie figée de l'élément, jamais montrée au formulaire.
+        if matches!(
+            k.as_str(),
+            "hidden" | "comment" | "mesh" | "merge" | "frozen"
+        ) {
             continue;
         }
         let mut value = prop_json(doc, v);
@@ -201,7 +207,7 @@ pub fn prefill_of(doc: &Document, o: &Object) -> Json {
 fn additive(kind: &str) -> bool {
     matches!(
         kind,
-        "design.extrude" | "design.revolve" | "design.sweep" | "design.loft"
+        "design.extrude" | "design.revolve" | "design.sweep" | "design.loft" | "design.element"
     )
 }
 
@@ -322,6 +328,16 @@ pub fn translate(
         let new = after.get(key).unwrap_or(&Json::Null);
         if old == new || (new.is_null() && !before.contains_key(key)) {
             continue;
+        }
+        // Propriétés que le formulaire ne montre pas (lot L1) : le paquet d'origine d'un
+        // élément (`source`) et le corps portant la face (`support`). Absentes du
+        // formulaire, elles restent ; `support` part avec la face qu'il porte.
+        if matches!(key.as_str(), "source" | "support") && !after.contains_key(key) {
+            let face_removed = after.get("face").is_some_and(Json::is_null)
+                || (before.contains_key("face") && !after.contains_key("face"));
+            if key != "support" || !face_removed {
+                continue;
+            }
         }
         // Clé absente du préremplissage que le formulaire écrit à sa valeur vide ou par
         // défaut (`faces = []`, `symmetric = false`) : ce n'est pas une modification (R-311).

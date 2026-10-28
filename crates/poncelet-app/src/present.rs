@@ -18,6 +18,9 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "target" => Msg::FieldTarget,
         // Lot K1 : corps fusionnés par l'opération « Automatique ».
         "merge" => Msg::FieldMergedBodies,
+        // Lot L1 : élément inséré (repère d'accroche, paquet d'origine).
+        "anchor" => Msg::FieldAnchor,
+        "source" => Msg::FieldElementSource,
         "profile" => Msg::FieldProfile,
         "operation" => Msg::FieldOperation,
         "extent" => Msg::FieldExtent,
@@ -164,6 +167,7 @@ impl ObjectPresenter for PonceletPresenter {
     ) -> Option<Vec<PropRow>> {
         let label = match (object.kind.as_str(), key) {
             ("design.mirror", "plane") => Msg::FieldMirrorPlane.text(),
+            ("design.element", "plane") => Msg::FieldPosePlane.text(),
             // Filetage : « base » est la désignation de départ, pas un plan (R-1128).
             ("design.thread", "base") => Msg::FieldDesignation.text(),
             // Filetage et perçage taraudé (revue doc 19, lot H2, R-1555) : « profile » est
@@ -196,6 +200,34 @@ impl ObjectPresenter for PonceletPresenter {
             )]),
             // Corps fusionnés : leurs noms de corps (pas ceux des fonctions).
             ("merge", Value::Refs(_)) => Some(Vec::new()),
+            // Lot L1 : la géométrie figée d'un élément n'est pas une propriété à lire ; son
+            // nom et sa version sont rappelés sous la liste. Le paquet d'origine et le
+            // repère se lisent sans se modifier ici (« Modifier… » pour le repère).
+            ("frozen", _) if object.kind == poncelet_core::element::ELEMENT_KIND => {
+                Some(Vec::new())
+            }
+            ("source", Value::Text(t)) if object.kind == poncelet_core::element::ELEMENT_KIND => {
+                Some(vec![
+                    PropRow::read_only(
+                        key,
+                        label,
+                        // Le dossier du paquet ; le chemin complet en infobulle.
+                        PropValue::Text(
+                            std::path::Path::new(t)
+                                .file_name()
+                                .map_or_else(|| t.clone(), |n| n.to_string_lossy().into_owned()),
+                        ),
+                    )
+                    .with_tooltip(t),
+                ])
+            }
+            ("anchor", Value::Text(t)) if object.kind == poncelet_core::element::ELEMENT_KIND => {
+                Some(vec![PropRow::read_only(
+                    key,
+                    label,
+                    PropValue::Text(crate::dialogs::lot_l1::anchor_label(t)),
+                )])
+            }
             (_, Value::Ref(id)) => {
                 let name = doc.get(*id).map(|o| o.name.clone()).unwrap_or_default();
                 Some(vec![PropRow::read_only(key, label, PropValue::Text(name))])
