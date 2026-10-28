@@ -551,9 +551,9 @@ struct ReliefPlan {
 
 /// Radial shift of the crests of a 3D printing profile (mm): the flanks moved by the
 /// clearance `c` lower the screw crest and raise the nut crest by `c / sin β` (lot K2;
-/// parallel threads only, 0 otherwise).
+/// parallel and taper threads, 0 for the other profiles).
 fn print_raise(spec: &ThreadSpec, mode: ProfileMode, clearance: f64) -> f64 {
-    if mode != ProfileMode::Print || spec.taper.is_some() {
+    if mode != ProfileMode::Print {
         return 0.0;
     }
     let beta = (0.5 * spec.angle_deg()).to_radians();
@@ -581,7 +581,7 @@ fn check_print_clearance(
     mode: ProfileMode,
     clearance: f64,
 ) -> Result<(), Fault> {
-    if mode != ProfileMode::Print || spec.taper.is_some() {
+    if mode != ProfileMode::Print {
         return Ok(());
     }
     let max = max_print_clearance(spec);
@@ -1807,10 +1807,19 @@ impl Engine {
         }
         let mut cone = None;
         if make_cone {
+            // Profil d'impression (lot K2) : le cône est taillé au niveau des crêtes
+            // décalées du jeu (plus la troncature d'un sommet arrondi), comme la face
+            // cylindrique d'un filetage parallèle ; taillé au sommet de base, les flancs
+            // écartés se rejoignaient au-dessus de lui.
+            let shrink = if modeled {
+                trunc + print_raise(spec, plan.mode, plan.clearance)
+            } else {
+                trunc
+            };
             cur = self
-                .cone_cut(&cur, &plan, spec, internal, gauge_t, trunc, &o.name)
+                .cone_cut(&cur, &plan, spec, internal, gauge_t, shrink, &o.name)
                 .map_err(fail)?;
-            cone = Some(trunc);
+            cone = Some(shrink);
             changed = true;
         }
         if let Some(rp) = plan.relief {
@@ -2375,8 +2384,10 @@ impl Engine {
         // les flancs écartés du jeu se rejoignent au-dessus de la face (« gorge aussi
         // large que le pas »).
         let raise = print_raise(spec, plan.mode, plan.clearance);
-        let shrink = trunc.max(raise);
-        let slack = if raise > trunc { 0.004 * p } else { 1e-9 };
+        // Sommet arrondi (Whitworth) : la troncature s'ajoute au relèvement, la crête
+        // décalée garde son arrondi sous la face.
+        let shrink = trunc + raise;
+        let slack = if raise > 0.0 { 0.004 * p } else { 1e-9 };
         if cone.is_none() && shrink > 0.0 && crest_gap(t0).min(crest_gap(t1)) < shrink - slack {
             cur = self.cone_cut(&cur, plan, spec, internal, gauge_t, shrink, feature)?;
             cone = Some(shrink);

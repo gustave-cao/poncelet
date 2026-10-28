@@ -597,6 +597,9 @@ fn explore_clearance_sweep() {
             }
         }
     }
+    // Au-delà de la limite de la taille (`max_print_clearance`) : refus codé attendu,
+    // jamais une géométrie cassée.
+    report.retain(|l| !l.contains("[\"thread.clearance_too_large\"]"));
     for l in &report {
         eprintln!("{l}");
     }
@@ -691,8 +694,138 @@ fn explore_ends() {
             }
         }
     }
+    // Trou borgne de 15 mm : 8 mm de filet plus la gorge femelle DIN 76 (7,8 mm en M10,
+    // 13 mm en M20) ne tiennent pas ; refus codé attendu.
+    report.retain(|l| {
+        !(l.starts_with("blind")
+            && l.contains("\"length\":\"8 mm\"")
+            && l.contains("[\"thread.too_long\"]"))
+    });
     for l in &report {
         eprintln!("{l}");
     }
     assert!(report.is_empty(), "{} failures", report.len());
+}
+
+/// Taper threads (cones made by `create_taper`) with the 3D printing profile, clearance
+/// 0 to 0.5 mm: male R 1/2 on a shaft, female Rc 1/2 in a hole.
+#[test]
+#[ignore]
+fn explore_cones() {
+    let mut report = Vec::new();
+    for k in 0..=10 {
+        let c = 0.05 * f64::from(k);
+        let cl = format!("{c:.2} mm");
+        let mut s = session();
+        let side = shaft(&mut s, 10.75, 25.0);
+        let r = exec(
+            &mut s,
+            "design.thread",
+            json!({"face": side, "designation": "R 1/2", "create_taper": true,
+                   "extent": "taper_useful", "representation": "modeled",
+                   "profile": "print", "clearance": cl}),
+        );
+        if let Err(e) = r {
+            report.push(format!("cone-M R 1/2 c={c:.2}: {e}"));
+        }
+        let mut s = session();
+        block(&mut s);
+        run(
+            &mut s,
+            "design.hole",
+            json!({"face": "Extrude1/end", "positions": [[20, 20]], "diameter": "18.6 mm",
+                   "depth": "18 mm"}),
+        );
+        let r = exec(
+            &mut s,
+            "design.thread",
+            json!({"face": "Hole1/rev[1:4]", "designation": "Rc 1/2", "create_taper": true,
+                   "extent": "taper_useful", "representation": "modeled",
+                   "profile": "print", "clearance": cl}),
+        );
+        if let Err(e) = r {
+            report.push(format!("cone-F Rc 1/2 c={c:.2}: {e}"));
+        }
+        // Whitworth cylindrique (G 1/2), mâle et femelle.
+        let mut s = session();
+        let side = shaft(&mut s, 0.5 * 20.955, 20.0);
+        if let Err(e) = exec(
+            &mut s,
+            "design.thread",
+            json!({"face": side, "designation": "G 1/2", "representation": "modeled",
+                   "profile": "print", "clearance": cl}),
+        ) {
+            report.push(format!("G-M c={c:.2}: {e}"));
+        }
+        let mut s = session();
+        block(&mut s);
+        run(
+            &mut s,
+            "design.hole",
+            json!({"face": "Extrude1/end", "positions": [[20, 20]], "diameter": "18.8 mm",
+                   "depth": "15 mm"}),
+        );
+        if let Err(e) = exec(
+            &mut s,
+            "design.thread",
+            json!({"face": "Hole1/rev[1:4]", "designation": "G 1/2",
+                   "representation": "modeled", "profile": "print", "clearance": cl}),
+        ) {
+            report.push(format!("G-F c={c:.2}: {e}"));
+        }
+    }
+    // Au-delà de la limite de la taille (0,41 mm pour un pas de 1,814 mm) : refus codé
+    // attendu, pas une géométrie cassée.
+    report.retain(|l| !l.contains("[\"thread.clearance_too_large\"]"));
+    for l in &report {
+        eprintln!("{l}");
+    }
+    assert!(report.is_empty(), "{} failures", report.len());
+}
+
+/// Taper threads (cone cut by `create_taper`) and Whitworth threads take the 3D printing
+/// clearance up to the limit of their size; beyond it, the coded refusal.
+#[test]
+fn taper_and_whitworth_threads_take_the_print_clearance_up_to_their_limit() {
+    let spec = poncelet_core::threads::parse_designation("R 1/2")
+        .expect("designation")
+        .spec;
+    let max = poncelet_core::threads::relief::max_print_clearance(spec);
+    assert!((max - 0.41).abs() < 1e-9, "{max}");
+    for c in ["0.1 mm", "0.4 mm"] {
+        let mut s = session();
+        let side = shaft(&mut s, 10.75, 25.0);
+        run(
+            &mut s,
+            "design.thread",
+            json!({"face": side, "designation": "R 1/2", "create_taper": true,
+                   "extent": "taper_useful", "representation": "modeled",
+                   "profile": "print", "clearance": c}),
+        );
+    }
+    let mut s = session();
+    block(&mut s);
+    run(
+        &mut s,
+        "design.hole",
+        json!({"face": "Extrude1/end", "positions": [[20, 20]], "diameter": "18.6 mm",
+               "depth": "18 mm"}),
+    );
+    run(
+        &mut s,
+        "design.thread",
+        json!({"face": "Hole1/rev[1:4]", "designation": "Rc 1/2", "create_taper": true,
+               "extent": "taper_useful", "representation": "modeled",
+               "profile": "print", "clearance": "0.3 mm"}),
+    );
+    let mut s = session();
+    let side = shaft(&mut s, 10.75, 25.0);
+    let f = fails(
+        &mut s,
+        "design.thread",
+        json!({"face": side, "designation": "R 1/2", "create_taper": true,
+               "extent": "taper_useful", "representation": "modeled",
+               "profile": "print", "clearance": "0.42 mm"}),
+    );
+    assert_eq!(f.code, codes::THREAD_CLEARANCE_TOO_LARGE, "{f}");
 }

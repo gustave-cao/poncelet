@@ -278,8 +278,16 @@ pub fn relief_flank_length(face_r: f64, dg: f64) -> f64 {
 /// pitch) stays engaged on each part.
 pub fn max_print_clearance(spec: &ThreadSpec) -> f64 {
     let beta = (0.5 * spec.angle_deg()).to_radians();
-    let h1 = 0.5 * spec.major_to_minor();
     let p = spec.pitch_mm;
+    // Sommet arrondi (Whitworth, BSP) : la face reste au-dessus de l'arrondi de sommet
+    // de l'écrou (`crest_clearance`, hors part de la corde), en plus du relèvement.
+    let form = spec.family.form();
+    let rounded = if form == super::Form::Whitworth55 {
+        form.round_radius(p) * (1.0 - beta.sin()) + 0.02 * p
+    } else {
+        0.0
+    };
+    let h1 = 0.5 * spec.major_to_minor() - rounded;
     let keep = (0.1 * h1).max(0.05 * p);
     // Largeur de l'outil : le plat de fond du creux mâle (P/8 au profil ISO) élargi de
     // c / cos β reste plus étroit que le pas.

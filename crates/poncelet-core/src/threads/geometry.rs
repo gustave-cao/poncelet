@@ -329,7 +329,12 @@ pub fn groove(
                 pts.push((x_at(tr, cap), cap, FlankPlus));
             } else {
                 let y_lim = tr.1 - (w_lim - tr.0) / tb;
-                if y_lim < -0.5 * form.major_to_minor(p) + crest_clearance(p, chord) {
+                // Les flancs se rejoignent au-dessus de la face (dans la matière) : plus
+                // de sommet d'écrou. La face est au-dessus de l'arrondi de sommet, plus
+                // haut encore au profil d'impression (`outer` = face − 0,05·P, lot K2).
+                let face = (-0.5 * form.major_to_minor(p) + crest_clearance(p, chord))
+                    .max(outer + 0.05 * p);
+                if y_lim > face - 0.005 * p {
                     return Err(too_wide(2.0 * x_at(tr, cap)));
                 }
                 pts.push((-w_lim, cap, Crest));
