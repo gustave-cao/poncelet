@@ -65,6 +65,10 @@ const EXPR_KEYS: &[(&str, &str)] = &[
     ("cbore_depth", "mm"),
     ("csink_diameter", "mm"),
     ("csink_angle", "deg"),
+    // Lot K2 du doc 19 (R-2051) : cotes de la gorge de dégagement.
+    ("relief_width", "mm"),
+    ("relief_diameter", "mm"),
+    ("relief_radius", "mm"),
 ];
 
 /// Properties holding persistent selections, and the kind of their elements for

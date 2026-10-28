@@ -74,6 +74,9 @@ pub(crate) mod lot_k3;
 // Lot K, K4 du doc 19 : choix à icônes des dialogues (fichier propre au lot).
 #[path = "dialogs_lot_k4.rs"]
 pub(crate) mod lot_k4;
+// Lot K2 du doc 19 : extrémités du filetage et jeu d'impression (fichier propre au lot).
+#[path = "dialogs_lot_k2.rs"]
+pub(crate) mod lot_k2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -463,7 +466,23 @@ fn expr_hinted(
     hint: Option<&str>,
 ) -> bool {
     field_label(ui, label.text());
+    expr_bare(ui, doc, op, key, label, params, None)
+}
+
+/// [`expr`] without its label (the caller lays it out, lot K2: label beside the field),
+/// with an optional placeholder `hint` (the value an empty field stands for; the main
+/// field then says « type the value » in its tooltip only).
+fn expr_bare(
+    ui: &mut Ui,
+    doc: &Document,
+    op: &str,
+    key: &str,
+    label: Msg,
+    params: &mut Json,
+    hint: Option<&str>,
+) -> bool {
     let src = text_of(params, key);
+    let primary = lot_i2::primary_field(op, params) == Some(key);
     let infos = param_infos(doc);
     let expected = expected_dimension(key);
     let eval = |p: &gustave_widgets::expr_field::ParsedInput| -> Result<String, String> {
@@ -485,7 +504,7 @@ fn expr_hinted(
         .create_parameter(label.text())
         // Lot I, I2 : la valeur tapée hors champ arrive au champ principal ; Tab passe
         // d'un champ de valeur au suivant.
-        .primary(lot_i2::primary_field(op, params) == Some(key))
+        .primary(primary)
         .tab_cycle(true);
     if let Some(h) = hint {
         field = field.hint(h);
@@ -595,6 +614,19 @@ fn combo_with(
     empty: Msg,
 ) -> bool {
     field_label(ui, label.text());
+    combo_bare(ui, id, params, key, options, default, empty)
+}
+
+/// [`combo_with`] without its label (lot K2: label beside the list).
+fn combo_bare(
+    ui: &mut Ui,
+    id: &str,
+    params: &mut Json,
+    key: &str,
+    options: &[(&str, &str)],
+    default: &str,
+    empty: Msg,
+) -> bool {
     let mut changed = false;
     if !default.is_empty() && params.get(key).is_none_or(Json::is_null) {
         set(params, key, json!(default));
@@ -1997,15 +2029,29 @@ fn family_and_size_with(
         return false;
     };
     let mut changed = false;
-    field_label(ui, Msg::FieldFamily.text());
     let mut chosen = None;
-    controls::dropdown(ui, &format!("{id}-family"), family_label(family), |ui| {
-        for f in &families {
-            if controls::choice_item(ui, *f == family, family_label(*f)) {
-                chosen = Some(*f);
+    let mut family_list = |ui: &mut Ui| {
+        controls::dropdown(ui, &format!("{id}-family"), family_label(family), |ui| {
+            for f in &families {
+                if controls::choice_item(ui, *f == family, family_label(*f)) {
+                    chosen = Some(*f);
+                }
             }
-        }
-    });
+        })
+    };
+    // Lot K2 (R-2058) : libellé à côté de la liste dans le dialogue Filetage.
+    if thread {
+        lot_k2::row_with(
+            ui,
+            lot_k2::SHORT_LABEL_SHARE,
+            Msg::FieldFamily.text(),
+            None,
+            family_list,
+        );
+    } else {
+        field_label(ui, Msg::FieldFamily.text());
+        family_list(ui);
+    }
     let family = match chosen.filter(|f| *f != family) {
         Some(Family::Custom) => {
             switch_to_custom(params, key, internal, face);
@@ -2040,32 +2086,48 @@ fn family_and_size_with(
     }
     let current = text_of(params, key);
     let current_row = row_of_designation(&current);
-    field_label(ui, Msg::FieldDesignation.text());
     let shown = if current.is_empty() {
         Msg::PickNone.text().to_string()
     } else {
         current.clone()
     };
     let mut picked = None;
-    controls::dropdown(ui, &format!("{id}-size"), &shown, |ui| {
-        egui::ScrollArea::vertical()
-            .max_height(260.0)
-            .show(ui, |ui| {
-                // Tailles courantes en tête (lot J3, ENV4-5).
-                for (title, group) in lot_j3::common_first(&rows) {
-                    if let Some(t) = title {
-                        controls::muted(ui, t.text());
-                    }
-                    for r in group {
-                        let label = format!("{} · Ø{}", r.row, shown_mm(r.major_mm));
-                        if controls::choice_item(ui, current_row.as_deref() == Some(&r.row), &label)
-                        {
-                            picked = Some(r.row.clone());
+    let mut size_list = |ui: &mut Ui| {
+        controls::dropdown(ui, &format!("{id}-size"), &shown, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    // Tailles courantes en tête (lot J3, ENV4-5).
+                    for (title, group) in lot_j3::common_first(&rows) {
+                        if let Some(t) = title {
+                            controls::muted(ui, t.text());
+                        }
+                        for r in group {
+                            let label = format!("{} · Ø{}", r.row, shown_mm(r.major_mm));
+                            if controls::choice_item(
+                                ui,
+                                current_row.as_deref() == Some(&r.row),
+                                &label,
+                            ) {
+                                picked = Some(r.row.clone());
+                            }
                         }
                     }
-                }
-            });
-    });
+                });
+        })
+    };
+    if thread {
+        lot_k2::row_with(
+            ui,
+            lot_k2::SHORT_LABEL_SHARE,
+            Msg::FieldDesignation.text(),
+            None,
+            size_list,
+        );
+    } else {
+        field_label(ui, Msg::FieldDesignation.text());
+        size_list(ui);
+    }
     if let Some(r) = picked
         && current_row.as_deref() != Some(r.as_str())
     {
@@ -2353,30 +2415,10 @@ fn thread_suggestions(
     }
     let after = snapshot(params);
     ui.ctx().data_mut(|d| d.insert_temp(id, after));
-    field_label(ui, Msg::FieldThreadSuggest.text());
-    if list.is_empty() {
-        controls::muted(ui, Msg::ThreadSuggestNone.text());
-        return changed;
-    }
-    let current = row_of_designation(&text_of(params, "designation"));
-    let shown = list
-        .iter()
-        .find(|c| current.as_deref() == Some(c.designation.as_str()))
-        .unwrap_or(&list[0]);
-    let mut picked = None;
-    controls::dropdown(ui, "thread-suggest", &suggestion_label(shown), |ui| {
-        for c in &list {
-            let selected = current.as_deref() == Some(c.designation.as_str());
-            if controls::choice_item(ui, selected, &suggestion_label(c)) {
-                picked = Some(c.clone());
-            }
-        }
-    });
-    if let Some(c) = picked {
-        set_designation(params, &c.designation, c.sizing.is_some());
-        ui.ctx().data_mut(|d| d.insert_temp(id, snapshot(params)));
-        changed = true;
-    }
+    // Lot K2 (R-2056) : plus de liste « Filetages proposés » à côté de la liste des
+    // tailles (deux contrôles pour la même valeur) ; la meilleure taille est choisie
+    // d'office, et la ligne sous la désignation dit ce qu'elle demande
+    // (`lot_k2::fit_note`).
     changed
 }
 
@@ -2534,6 +2576,23 @@ fn sizing_option(
     let (Some(f), Some(spec)) = (face, spec) else {
         return false;
     };
+    // Lot K2 (R-2058) : face déjà aux cotes et case décochée : la case ne ferait rien,
+    // elle n'est pas montrée (le dialogue tient sur 1000 px).
+    let tol = poncelet_core::face_tolerance(f.diameter_mm);
+    let modeled = text_of(params, "representation") == "modeled";
+    let needed = spec.taper.is_some()
+        || poncelet_core::threads::suggest::sizing_for_repr(
+            spec,
+            f.internal,
+            f.diameter_mm,
+            tol,
+            modeled,
+        )
+        .is_some();
+    let on = params.get("sizing").and_then(Json::as_bool) == Some(true);
+    if !needed && !on {
+        return false;
+    }
     let changed = checkbox(ui, Msg::FieldSizing, params, "sizing", false);
     if !params
         .get("sizing")

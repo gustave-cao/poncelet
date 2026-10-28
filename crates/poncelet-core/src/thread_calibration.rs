@@ -162,6 +162,26 @@ pub fn calibration_steps(c: &Calibration) -> Result<Vec<Json>, String> {
     if c.clearances.is_empty() || c.clearances.iter().any(|x| !(x.is_finite() && *x >= 0.0)) {
         return Err("give one clearance or more, each ≥ 0 mm".into());
     }
+    // Jeux au-delà de ce que la taille permet (lot K2) : écartés, la pièce garde ceux qui
+    // laissent un filet (M6 : 0,10 à 0,20 mm).
+    let max = crate::threads::relief::max_print_clearance(d.spec);
+    let kept: Vec<f64> = c
+        .clearances
+        .iter()
+        .copied()
+        .filter(|x| *x <= max + 1e-9)
+        .collect();
+    if kept.is_empty() {
+        return Err(format!(
+            "every clearance is too large for {} (at most {} mm)",
+            d.spec.row_name(),
+            fmt_num(max)
+        ));
+    }
+    let c = &Calibration {
+        clearances: kept,
+        ..c.clone()
+    };
     let n = &c.names;
     let major = d.spec.major_mm;
     let pitch = d.spec.pitch_mm;

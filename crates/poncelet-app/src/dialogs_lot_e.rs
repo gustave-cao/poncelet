@@ -226,7 +226,12 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         &texts,
         &faces,
         active,
-        Msg::ThreadFacesHint.text(),
+        // Lot K2 (R-2058) : faces déjà choisies, l'aide tient en une ligne.
+        if faces.is_empty() {
+            Msg::ThreadFacesHint.text()
+        } else {
+            Msg::ThreadFacesMoreHint.text()
+        },
     );
     if r.activated {
         *cx.active = Some(if faces.is_empty() { "face" } else { "faces" }.to_string());
@@ -271,6 +276,21 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
+    // Lot K2 (R-2058) : faces choisies, pas de point : la liste vide des points se réduit
+    // à un bouton (le dialogue tient sur 1000 px).
+    let picked_points = cx.picks.iter().any(|p| thread_point_of_pick(p).is_some());
+    if !faces.is_empty() && points.is_empty() && !active && !picked_points {
+        if Button::new(Msg::ThreadAddPoints.text())
+            .ghost()
+            .height(22.0)
+            .show(ui)
+            .on_hover_text(Msg::ThreadPointsHint.text())
+            .clicked()
+        {
+            *cx.active = Some("points".into());
+        }
+        return changed;
+    }
     let texts: Vec<String> = points
         .iter()
         .map(|it| super::lot_h2::point_text(cx.doc, it))
@@ -324,53 +344,6 @@ pub(crate) fn selection(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         changed = true;
     }
     changed
-}
-
-/// « Standard / Custom » switch at the top of the thread parameters (R-1204).
-pub(crate) fn mode_switch(
-    ui: &mut Ui,
-    params: &mut Json,
-    internal: Option<bool>,
-    face: Option<&ThreadFace>,
-) -> bool {
-    let custom = is_custom_thread(params);
-    field_label(ui, Msg::FieldThreadMode.text());
-    let mut pick = None;
-    ui.horizontal_wrapped(|ui| {
-        if controls::choice(ui, !custom, Msg::ThreadModeStandard.text())
-            .on_hover_text(Msg::ThreadModeStandardTip.text())
-            .clicked()
-            && custom
-        {
-            pick = Some(false);
-        }
-        if controls::choice(ui, custom, family_label(Family::Custom))
-            .on_hover_text(Msg::ThreadModeCustomTip.text())
-            .clicked()
-            && !custom
-        {
-            pick = Some(true);
-        }
-    });
-    match pick {
-        Some(true) => {
-            switch_to_custom(params, "designation", internal, face);
-            true
-        }
-        Some(false) => {
-            // Retour au normalisé : la taille de base si elle existe, sinon la proposition
-            // automatique (désignation vide).
-            let base = text_of(params, "base");
-            for k in CUSTOM_KEYS {
-                remove(params, k);
-            }
-            if !base.is_empty() {
-                set(params, "designation", json!(base));
-            }
-            true
-        }
-        None => false,
-    }
 }
 
 /// Custom thread fields besides the dimensions (R-1204, R-1205): starts, limits of the

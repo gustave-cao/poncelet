@@ -121,6 +121,26 @@ section et sous celle de la 1.0.0-rc.1.
   son « Profil » ; le menu des contraintes se ferme par « Fermer », à droite.
 - **Point sur un sommet** (R-2163) : le mode « Sommet » se choisit enfin (il retombait sur
   « Coordonnées »).
+### Lot K, K2 (filetage : gorges, longueurs, chanfrein, jeu d'impression, R-2051 à R-2058)
+
+- **Vraie gorge de dégagement** (R-2051) : case « Gorge de dégagement » pour tous les
+  filetages ; gorge DIN 76 / ISO 4755 (flanc à 30°, fond, raccord) en bout de filet d'un
+  arbre ou d'une tige, ou au fond d'un taraudage borgne. Cotes d'une table par pas (non
+  relue contre la norme, c'est dit) ou saisies librement. Le filet incomplet reste
+  proposé quand il n'y a pas de gorge. Les anciennes gorges de tige se reconstruisent.
+- **Longueurs justes** (R-2052, R-2053) : la longueur filetée part de l'extrémité libre,
+  chanfrein compris ; trop longue pour la face, elle est refusée avec le détail
+  (`thread.too_long`).
+- **Chanfrein** (R-2054) : s'applique aussi en dessiné et après un décalage du départ ;
+  une extrémité bloquée ou un chanfrein trop grand sont refusés clairement
+  (`thread.chamfer_invalid`).
+- **Jeu radial d'impression** (R-2055) : de 0 à la limite de la taille (M3 0,12 ; M12
+  0,42 ; M20 0,60 mm), mâle ou femelle, sur faces, points et cônes, la géométrie se
+  construit ; au-delà, refus avec le maximum (`thread.clearance_too_large`), dit aussi
+  dans le dialogue.
+- **Dialogue Filetage** (R-2056 à R-2058) : sections Type et taille, Longueur,
+  Extrémités, Impression 3D ; un seul champ par grandeur ; profil dans la liste
+  Représentation ; tient dans un écran de 1000 px.
 
 ### Lot J, J1 (saisie au clavier et esquisse, R-1901 à R-1912)
 

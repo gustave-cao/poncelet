@@ -138,18 +138,24 @@ pub(crate) fn calibration_batch(designation: &str) -> Option<Json> {
     Some(json!({"steps": steps, "label": Msg::NewThreadCalibration.text()}))
 }
 
-/// Value field with a tooltip over its label and input; `true` when the value changed.
+/// Value field with a tooltip over its label and input, the label beside the field (lot
+/// K2); `true` when the value changed.
 fn field(ui: &mut Ui, doc: &Document, key: &str, label: Msg, tip: Msg, params: &mut Json) -> bool {
-    let r = ui.scope(|ui| expr(ui, doc, "design.thread", key, label, params));
-    r.response.on_hover_text(tip.text());
-    r.inner
+    lot_k2::value_row(ui, doc, key, label, tip, params, None)
 }
 
-/// Muted « empty: value » line under an empty field.
-fn empty_default(ui: &mut Ui, params: &Json, key: &str, value: &str) {
-    if text_of(params, key).trim().is_empty() {
-        controls::muted(ui, Msg::ThreadEmptyDefault.fmt(&[&value]));
-    }
+/// [`field`] whose empty value stands for `value` (« vide : value » in the field).
+fn field_or(
+    ui: &mut Ui,
+    doc: &Document,
+    key: &str,
+    label: Msg,
+    tip: Msg,
+    params: &mut Json,
+    value: Option<&str>,
+) -> bool {
+    let hint = value.map(lot_k2::empty_is);
+    lot_k2::value_row(ui, doc, key, label, tip, params, hint.as_deref())
 }
 
 /// `true` when the thread is male (`kind` external, or a stud length).
@@ -218,46 +224,42 @@ fn tap_dimensions(
     });
     let mut changed = false;
     if text_of(params, "extent") != "length" {
-        changed |= field(
+        changed |= field_or(
             ui,
             doc,
             "length",
             Msg::FieldTapLength,
             Msg::TipTapLength,
             params,
+            depths.map(|(t, _)| mm(t)).as_deref(),
         );
-        if let Some((t, _)) = depths {
-            empty_default(ui, params, "length", &mm(t));
-        }
     }
-    changed |= field(
+    changed |= field_or(
         ui,
         doc,
         "hole_depth",
         Msg::FieldDrillDepth,
         Msg::TipDrillDepth,
         params,
+        depths.map(|(_, d)| mm(d)).as_deref(),
     );
-    if let Some((_, d)) = depths {
-        empty_default(ui, params, "hole_depth", &mm(d));
-    }
-    changed |= field(
+    let auto = spec.map(|s| {
+        let mut p = params.clone();
+        remove(&mut p, "hole_diameter");
+        drill_of(doc, &p, s)
+    });
+    changed |= field_or(
         ui,
         doc,
         "hole_diameter",
         Msg::FieldTapDrillDiameter,
         Msg::TipDrillDiameter,
         params,
+        auto.map(mm).as_deref(),
     );
-    let Some(s) = spec else {
+    let (Some(s), Some(auto)) = (spec, auto) else {
         return changed;
     };
-    let auto = {
-        let mut p = params.clone();
-        remove(&mut p, "hole_diameter");
-        drill_of(doc, &p, s)
-    };
-    empty_default(ui, params, "hole_diameter", &mm(auto));
     // Diamètre saisi hors des diamètres acceptés : dit, avec le retour au taraudage
     // (R-1854) ; le cœur le refuse aussi (`thread.size_mismatch`).
     if let Some((d, _)) = base_value(doc, params, "hole_diameter") {
@@ -314,51 +316,37 @@ fn tap_dimensions(
     changed
 }
 
-/// Male dimensions (studs at points or on a planar face): stud length, threaded length,
-/// entry chamfer, relief groove.
+/// Male dimensions (studs at points or on a planar face): stud length and threaded
+/// length (the latter only when no face is threaded too: one field for one value, lot
+/// K2). The chamfer and the groove are in « Ends ».
 fn stud_dimensions(
     ui: &mut Ui,
     doc: &Document,
     params: &mut Json,
     spec: Option<&poncelet_core::threads::ThreadSpec>,
+    with_length: bool,
 ) -> bool {
     let mm = |v: f64| gustave_widgets::numfmt::mm(v, 2);
     let stud = spec.map(|s| poncelet_core::thread_multi::default_stud_length(s.major_mm));
-    let mut changed = field(
+    let mut changed = field_or(
         ui,
         doc,
         "stud_length",
         Msg::FieldStudLength,
         Msg::TipStudLength,
         params,
+        stud.map(mm).as_deref(),
     );
-    if let Some(l) = stud {
-        empty_default(ui, params, "stud_length", &mm(l));
+    if with_length {
+        changed |= field(
+            ui,
+            doc,
+            "length",
+            Msg::FieldThreadedLength,
+            Msg::TipThreadedLengthK2,
+            params,
+        );
     }
-    changed |= field(
-        ui,
-        doc,
-        "length",
-        Msg::FieldThreadedLength,
-        Msg::TipThreadedLength,
-        params,
-    );
-    changed |= field(
-        ui,
-        doc,
-        "chamfer",
-        Msg::FieldStudChamfer,
-        Msg::TipStudChamfer,
-        params,
-    );
-    changed |= field(
-        ui,
-        doc,
-        "stud_relief",
-        Msg::FieldStudRelief,
-        Msg::TipStudRelief,
-        params,
-    );
     // Une tige garde la longueur saisie : l'étendue « Longueur » suit le champ.
     let wants_length = params.get("length").is_some_and(|v| !v.is_null());
     if wants_length && text_of(params, "extent") != "length" {
@@ -380,7 +368,8 @@ fn stud_dimensions(
     changed
 }
 
-/// Face dimensions: extent, start offset, runout, bring the face to size.
+/// Face dimensions: where the thread ends, start offset, bring the face to size (the
+/// runout is in « Ends », lot K2).
 fn face_dimensions(
     ui: &mut Ui,
     params: &mut Json,
@@ -390,86 +379,61 @@ fn face_dimensions(
     spec: Option<&poncelet_core::threads::ThreadSpec>,
 ) -> bool {
     let doc = cx.doc;
-    let mut extents = vec![
-        ("full", Msg::ThreadExtentFull.text()),
-        ("length", Msg::ThreadExtentLength.text()),
-        ("up_to", Msg::ThreadExtentUpTo.text()),
-    ];
-    if tapered {
-        extents.push(("taper_useful", Msg::ThreadExtentTaperUseful.text()));
-    }
-    let mut changed = ui
-        .scope(|ui| {
-            combo(
-                ui,
-                "thread-extent",
-                Msg::FieldExtent,
-                params,
-                "extent",
-                &extents,
-                "full",
-            )
-        })
-        .inner;
-    let extent = text_of(params, "extent");
-    // Lot J, J1 (R-1904) : la longueur filetée est le champ principal d'une face, aussi
-    // en « Toute la face » (vide, la face entière) ; une valeur tapée passe l'étendue en
-    // « Longueur », revenir à « Toute la face » l'efface.
-    if changed && matches!(extent.as_str(), "" | "full") {
-        remove(params, "length");
-    }
-    match params
+    // Lot K2 (R-2056) : un seul choix « Fin du filet » ; « À une longueur » couvre la
+    // face entière (champ vide) et la longueur tapée (lot J1, R-1904).
+    let extent = params
         .get("extent")
         .and_then(Json::as_str)
         .unwrap_or("full")
-    {
-        "length" => {
-            changed |= field(
-                ui,
-                doc,
-                "length",
-                Msg::FieldLength,
-                Msg::TipThreadExtent,
-                params,
-            )
-        }
-        "full" => {
-            changed |= field(
-                ui,
-                doc,
-                "length",
-                Msg::FieldLength,
-                Msg::TipThreadExtent,
-                params,
-            );
-            if text_of(params, "length").trim().is_empty() {
-                empty_default(ui, params, "length", Msg::ThreadExtentFull.text());
-            } else {
-                set(params, "extent", json!("length"));
-                changed = true;
+        .to_string();
+    let full = Msg::ThreadExtentFull.text();
+    let mut changed =
+        lot_k2::extent_choice(ui, params, tapered, |ui, params| match extent.as_str() {
+            "length" | "full" => {
+                let hint = (extent == "full").then(|| lot_k2::empty_is(full));
+                let r = ui.scope(|ui| {
+                    expr_bare(
+                        ui,
+                        doc,
+                        "design.thread",
+                        "length",
+                        Msg::FieldLength,
+                        params,
+                        hint.as_deref(),
+                    )
+                });
+                r.response.on_hover_text(Msg::TipThreadLengthK2.text());
+                r.inner
             }
-        }
-        "up_to" => {
-            changed |= element_picker(
-                ui,
-                cx,
-                Msg::FieldUpTo,
-                params,
-                "up_to_face",
-                PickedKind::Face,
-            )
-        }
-        _ => {}
+            "taper_useful" => {
+                controls::muted(ui, Msg::ThreadExtentTaperUseful.text());
+                false
+            }
+            _ => false,
+        });
+    if extent == "full" && !text_of(params, "length").trim().is_empty() {
+        set(params, "extent", json!("length"));
+        changed = true;
     }
-    changed |= field(
+    if extent == "up_to" {
+        changed |= element_picker(
+            ui,
+            cx,
+            Msg::FieldUpTo,
+            params,
+            "up_to_face",
+            PickedKind::Face,
+        );
+    }
+    changed |= field_or(
         ui,
         doc,
         "start_offset",
         Msg::FieldStartOffset,
         Msg::TipStartOffset,
         params,
+        Some(Msg::ThreadStartAtEnd.text()),
     );
-    changed |= field(ui, doc, "runout", Msg::FieldRunout, Msg::TipRunout, params);
     changed |= sizing_option(ui, params, spec, face);
     changed
 }
@@ -479,6 +443,8 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     let doc = cx.doc;
     let op = "design.thread";
     lot_h2::reset_on_open(ui, cx.editing);
+    // Lot K2 (R-2058) : lignes un peu plus serrées, pour tenir sur un écran de 1000 px.
+    ui.spacing_mut().item_spacing.y = 4.0;
     let mut changed = false;
     // Un filetage personnalisé n'a pas de classe de tolérance normalisée : une classe
     // restée de la taille précédente (écrite par sa liste) serait refusée par le cœur.
@@ -501,7 +467,9 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
         changed = true;
     }
     // ---------------------------------------------------------------- Où
-    group_title(ui, Msg::GroupThreadWhere.text());
+    lot_k2::mark(ui, "start");
+    // Lot K2 (R-2058) : la sélection ouvre le dialogue sans titre de section (les
+    // sections suivent : Type et taille, Longueur, Extrémités, Impression 3D).
     changed |= lot_e::selection(ui, params, cx);
     let face_name = text_of(params, "face");
     let planar = !face_name.is_empty()
@@ -520,9 +488,15 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
                     Msg::ThreadTapered.fmt(&[&gustave_widgets::numfmt::fixed(1.0 / f.taper, 1)])
                 );
             }
+            // Lot K2 (R-2058) : mesure et type en une ligne.
+            let kind = if f.internal {
+                Msg::ThreadKindFemaleWord
+            } else {
+                Msg::ThreadKindMaleWord
+            };
             controls::muted(
                 ui,
-                Msg::ThreadFaceMeasure.fmt(&[&shown_mm(f.diameter_mm), &what]),
+                Msg::ThreadFaceMeasureKind.fmt(&[&shown_mm(f.diameter_mm), &what, &kind.text()]),
             );
             Some(*f)
         }
@@ -581,7 +555,7 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
                 changed = true;
             }
             Some(false) if male => {
-                for k in ["kind", "stud_length", "stud_relief"] {
+                for k in ["kind", "stud_length", "stud_relief", "relief"] {
                     remove(params, k);
                 }
                 changed = true;
@@ -599,19 +573,15 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
                 );
             }
         }
-    } else if let Some(f) = face {
-        let what = if f.internal {
-            Msg::ThreadKindFemaleChoice
-        } else {
-            Msg::ThreadKindMaleChoice
-        };
-        controls::muted(ui, Msg::ThreadKindOfFace.fmt(&[&what.text()]));
     }
     let male = choose && is_male(params);
     let kind = face.map(|f| f.internal).or_else(|| choose.then_some(!male));
-    // ---------------------------------------------------------------- Filetage
-    group_title(ui, Msg::GroupThreadWhat.text());
-    changed |= lot_e::mode_switch(ui, params, kind, face.as_ref());
+    // ---------------------------------------------------------------- Type et taille
+    // Lot K2 (R-2056) : sections dans l'ordre Type et taille → Longueur → Extrémités →
+    // Profil et impression 3D ; « Normalisé / Personnalisé » n'est plus un choix à part,
+    // la liste des familles le propose déjà (un seul contrôle pour une même valeur).
+    lot_k2::mark(ui, "where");
+    group_title(ui, Msg::GroupThreadTypeSize.text());
     // Tailles normalisées proposées : sans objet en personnalisé (R-1560).
     if !is_custom_thread(params) {
         changed |= thread_suggestions(ui, doc, params, cx.editing, face.as_ref());
@@ -625,156 +595,28 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
         face.as_ref(),
         true,
     );
+    lot_k2::fit_note(ui, params, face.as_ref());
     let internal = kind.unwrap_or(false);
     let spec = dialog_spec(doc, params, internal);
     changed |= thread_dimensions(ui, doc, params, spec.as_ref(), internal);
     changed |= lot_e::custom_extras(ui, doc, params);
     let spec = dialog_spec(doc, params, internal);
     let family = family_of_designation(&text_of(params, "designation"));
-    if let Some(f) = family {
-        let classes: Vec<&str> = f
-            .classes(internal)
-            .iter()
-            .copied()
-            .filter(|c| !c.is_empty())
-            .collect();
-        if !classes.is_empty() {
-            let opts: Vec<(&str, &str)> = classes.iter().map(|c| (*c, *c)).collect();
-            changed |= combo(
-                ui,
-                "thread-class",
-                Msg::FieldClass,
-                params,
-                "tolerance_class",
-                &opts,
-                f.default_class(internal),
-            );
-        }
-    }
-    let hands = [
-        ("right", Msg::HandRight.text()),
-        ("left", Msg::HandLeft.text()),
-    ];
-    changed |= combo(
-        ui,
-        "thread-hand",
-        Msg::FieldHand,
-        params,
-        "hand",
-        &hands,
-        "right",
-    );
-    // ---------------------------------------------------------------- Dimensions
-    group_title(ui, Msg::GroupThreadDimensions.text());
-    changed |= hole_prefix(params);
-    let faces_threaded = face.is_some() || !lot_e::thread_extra_faces(params).is_empty();
-    if faces_threaded {
-        let tapered = family.is_some_and(Family::tapered);
-        changed |= face_dimensions(ui, params, cx, tapered, face.as_ref(), spec.as_ref());
-        changed |= lot_e::per_face_sizes(ui, params, cx, face.as_ref());
-    }
-    if male && (planar || has_points(params)) {
-        changed |= stud_dimensions(ui, doc, params, spec.as_ref());
-        if !has_points(params) {
-            lot_j3::stud_support_note(ui, doc, params, spec.as_ref());
-        }
-    } else if has_points(params) {
-        changed |= tap_dimensions(ui, doc, params, spec.as_ref());
-    }
-    lot_j3::thread_through_note(ui, cx.through_holes);
-    // ---------------------------------------------------------------- Représentation
-    group_title(ui, Msg::GroupThreadRepresentation.text());
-    let default = if cx.editing.is_some() {
-        "cosmetic"
-    } else if modeled_by_default() {
-        "modeled"
-    } else {
-        "cosmetic"
-    };
-    // Valeur montrée = valeur écrite (R-006) : la préférence s'écrit dès l'ouverture.
-    if params.get("representation").is_none_or(Json::is_null) {
-        set(params, "representation", json!(default));
-        changed = true;
-    }
-    let modeled = text_of(params, "representation") == "modeled";
-    let mut pick = None;
-    ui.horizontal_wrapped(|ui| {
-        if controls::choice(ui, modeled, Msg::ReprModeledLong.text())
-            .on_hover_text(Msg::TipReprModeled.text())
-            .clicked()
-        {
-            pick = Some("modeled");
-        }
-        if controls::choice(ui, !modeled, Msg::ReprCosmeticLong.text())
-            .on_hover_text(Msg::TipReprCosmetic.text())
-            .clicked()
-        {
-            pick = Some("cosmetic");
-        }
-    });
-    if let Some(r) = pick
-        && text_of(params, "representation") != r
-    {
-        set(params, "representation", json!(r));
-        changed = true;
-    }
-    if cx.editing.is_none() {
-        let shown = if modeled_by_default() {
-            Msg::PrefThreadModeled
-        } else {
-            Msg::PrefThreadCosmetic
-        };
-        controls::muted(
-            ui,
-            Msg::ThreadReprDefault.fmt(&[&shown.text().to_lowercase()]),
-        );
-    }
-    if text_of(params, "representation") == "modeled" {
-        if faces_threaded {
-            changed |= field(
-                ui,
-                doc,
-                "chamfer",
-                Msg::FieldChamfer,
-                Msg::TipFaceChamfer,
-                params,
-            );
-        }
-        let profiles = [
-            ("basic", Msg::ProfileBasic.text()),
-            ("mean", Msg::ProfileMean.text()),
-            ("print", Msg::ProfilePrint.text()),
-        ];
-        changed |= combo(
-            ui,
-            "thread-profile",
-            Msg::FieldThreadProfile,
-            params,
-            "profile",
-            &profiles,
-            "basic",
-        );
-        if text_of(params, "profile") == "print" {
-            changed |= expr(ui, doc, op, "clearance", Msg::FieldClearance, params);
-            // Bouton d'étalonnage juste sous le jeu, l'aide ensuite (lot J3, ENV4-4).
-            if Button::new(Msg::PrintCalibrate.text())
-                .ghost()
-                .height(22.0)
-                .show(ui)
-                .on_hover_text(Msg::TipPrintCalibrate.text())
-                .clicked()
-            {
-                let size = spec
-                    .as_ref()
-                    .filter(|s| s.taper.is_none() && s.family != Family::Custom)
-                    .map(|s| s.row_name());
-                CALIBRATION_SIZE.with(|c| *c.borrow_mut() = size);
-                cx.requests
-                    .push(ShellRequest::NewDocument(Some(NEW_THREAD_CALIBRATION)));
-            }
-            controls::muted(ui, Msg::PrintClearanceHelp.text());
-        }
-    }
+    let opts: Vec<(&str, &str)> = family
+        .map(|f| {
+            f.classes(internal)
+                .iter()
+                .copied()
+                .filter(|c| !c.is_empty())
+                .map(|c| (c, c))
+                .collect()
+        })
+        .unwrap_or_default();
+    let classes = family
+        .filter(|_| !opts.is_empty())
+        .map(|f| (opts.as_slice(), f.default_class(internal)));
+    changed |= lot_k2::class_and_hand(ui, params, classes);
+    changed |= representation_choice(ui, params, cx.editing.is_some());
     if spec.as_ref().is_some_and(|s| s.taper.is_some()) && !face.is_some_and(|f| f.tapered()) {
         changed |= checkbox(ui, Msg::FieldCreateTaper, params, "create_taper", false);
     }
@@ -799,9 +641,58 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
                 .inner;
         }
     }
+    // ---------------------------------------------------------------- Longueur
+    lot_k2::mark(ui, "type");
+    group_title(ui, Msg::GroupThreadLength.text());
+    changed |= hole_prefix(params);
+    let faces_threaded = face.is_some() || !lot_e::thread_extra_faces(params).is_empty();
+    if faces_threaded {
+        let tapered = family.is_some_and(Family::tapered);
+        changed |= face_dimensions(ui, params, cx, tapered, face.as_ref(), spec.as_ref());
+        changed |= lot_e::per_face_sizes(ui, params, cx, face.as_ref());
+    }
+    let studs = male && (planar || has_points(params));
+    if studs {
+        changed |= stud_dimensions(ui, doc, params, spec.as_ref(), !faces_threaded);
+        if !has_points(params) {
+            lot_j3::stud_support_note(ui, doc, params, spec.as_ref());
+        }
+    } else if has_points(params) {
+        changed |= tap_dimensions(ui, doc, params, spec.as_ref());
+    }
     if faces_threaded {
         changed |= checkbox(ui, Msg::FieldReverse, params, "reverse", false);
     }
+    lot_j3::thread_through_note(ui, cx.through_holes);
+    // ---------------------------------------------------------------- Extrémités
+    lot_k2::mark(ui, "length");
+    if faces_threaded || studs || has_points(params) {
+        let points_female = !faces_threaded && !studs;
+        changed |= lot_k2::ends_section(ui, doc, params, spec.as_ref(), internal, points_female);
+    }
+    // ---------------------------------------------------------------- Profil et impression 3D
+    lot_k2::mark(ui, "ends");
+    if text_of(params, "representation") == "modeled" {
+        // Le profil se choisit avec la représentation (« Modélisé, impression 3D ») ;
+        // la section ne porte que le jeu et la pièce d'étalonnage.
+        if text_of(params, "profile") == "print" {
+            group_title(ui, Msg::GroupThreadPrint.text());
+            // Bouton d'étalonnage juste sous le jeu (lot J3, ENV4-4), sur la ligne de la
+            // limite ; l'aide du jeu est dans l'infobulle du champ (lot K2, R-2058).
+            let mut calibrate = false;
+            changed |= lot_k2::clearance_field(ui, doc, params, spec.as_ref(), &mut calibrate);
+            if calibrate {
+                let size = spec
+                    .as_ref()
+                    .filter(|s| s.taper.is_none() && s.family != Family::Custom)
+                    .map(|s| s.row_name());
+                CALIBRATION_SIZE.with(|c| *c.borrow_mut() = size);
+                cx.requests
+                    .push(ShellRequest::NewDocument(Some(NEW_THREAD_CALIBRATION)));
+            }
+        }
+    }
+    lot_k2::mark(ui, "print");
     changed |= lot_e::pairing_section(
         ui,
         doc,
@@ -811,5 +702,32 @@ pub(super) fn thread_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
         spec.as_ref(),
         face.as_ref(),
     );
+    lot_k2::record_extent(ui);
+    changed
+}
+
+/// « Modelled / Drawn » choice (in « Type and size »); the default of new threads (a
+/// preference) is said in the tooltips.
+fn representation_choice(ui: &mut Ui, params: &mut Json, editing: bool) -> bool {
+    let default = if !editing && modeled_by_default() {
+        "modeled"
+    } else {
+        "cosmetic"
+    };
+    let mut changed = false;
+    let pref = if modeled_by_default() {
+        Msg::PrefThreadModeled
+    } else {
+        Msg::PrefThreadCosmetic
+    };
+    let note = Msg::ThreadReprDefault.fmt(&[&pref.text().to_lowercase()]);
+    let tip = format!(
+        "{} : {}\n{} : {}\n{note}",
+        Msg::ReprModeledShort.text(),
+        Msg::TipReprModeled.text(),
+        Msg::ReprDrawnShort.text(),
+        Msg::TipReprCosmetic.text()
+    );
+    changed |= lot_k2::representation_row(ui, params, default, &tip);
     changed
 }

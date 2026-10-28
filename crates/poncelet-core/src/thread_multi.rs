@@ -263,6 +263,24 @@ fn custom_props(p: &ThreadParams, mut o: Object, depth_key: &str) -> Result<Obje
     Ok(o)
 }
 
+/// Relief groove properties (lot K2): `relief` and the values typed instead of the
+/// table's.
+fn relief_props(p: &ThreadParams, mut o: Object) -> Result<Object, OpError> {
+    if p.relief {
+        o = o.with("relief", Value::Bool(true));
+    }
+    for (k, v) in [
+        ("relief_width", &p.relief_width),
+        ("relief_diameter", &p.relief_diameter),
+        ("relief_radius", &p.relief_radius),
+    ] {
+        if let Some(v) = v {
+            o = o.with(k, expr_value(v, k, "mm")?);
+        }
+    }
+    Ok(o)
+}
+
 /// One thread feature on `face` (`designation` / `sizing` of the face item override the
 /// operation's).
 fn thread_one(
@@ -347,6 +365,7 @@ fn thread_one(
             o = o.with(k, expr_value(v, k, "mm")?);
         }
     }
+    o = relief_props(p, o)?;
     if p.create_taper {
         o = o.with("create_taper", Value::Bool(true));
     }
@@ -621,6 +640,7 @@ fn stud_feature(
             o = o.with(k, expr_value(v, k, "mm")?);
         }
     }
+    o = relief_props(p, o)?;
     if let Some(v) = &p.length {
         o = o
             .with("extent", Value::Text("length".into()))

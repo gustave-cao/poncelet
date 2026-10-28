@@ -50,6 +50,10 @@ use crate::placement::{face_frame, resolve_faces, selections_at};
 use crate::thread_stud::Stud;
 use crate::threads::check::{FaceMeasure, accepted_diameters, candidates, check_thread};
 use crate::threads::geometry::{ProfileMode, extra_half_width, groove};
+use crate::threads::relief::{
+    ReliefDims, ReliefIssue, max_print_clearance, relief_flank_length, relief_section,
+    standard_relief,
+};
 use crate::threads::suggest::{FaceSizing, SizingAction, sizing_for_repr};
 use crate::threads::{
     CustomInput, Family, Hand, Representation, Thread, ThreadIssue, ThreadKind, ThreadSpec,
@@ -77,6 +81,9 @@ pub const THREAD_KIND: &str = "design.thread";
 /// Loop tag of the revolved tool that brings a face to size (`sizing`): its faces are
 /// named `Thread1/rev[90:k]`.
 pub const SIZING_LOOP: u32 = 90;
+
+/// Loop tag of the relief groove (lot K2): its faces are named `Thread1/rev[92:k]`.
+pub const RELIEF_LOOP: u32 = 92;
 
 /// Segment tag of the face of the sizing tool that carries the thread.
 fn sizing_segment(action: SizingAction) -> u32 {
@@ -524,6 +531,185 @@ struct Plan {
     far_free: bool,
     /// Threaded stud created by the feature (male thread at a point, lot I4).
     stud: Option<Stud>,
+    /// Relief groove after the thread (lot K2).
+    relief: Option<ReliefPlan>,
+}
+
+/// A relief groove placed after the thread (lot K2, ADR-0027).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ReliefPlan {
+    /// Start of the groove along the thread (mm from the thread start end of the face):
+    /// the end of the threaded length.
+    t_start: f64,
+    /// Dimensions.
+    dims: ReliefDims,
+    /// Every dimension comes from the table (none typed).
+    standard: bool,
+    /// Nothing beyond the groove (free end of the face): no fillet, no wall.
+    open_end: bool,
+}
+
+/// Radial shift of the crests of a 3D printing profile (mm): the flanks moved by the
+/// clearance `c` lower the screw crest and raise the nut crest by `c / sin β` (lot K2;
+/// parallel and taper threads, 0 for the other profiles).
+fn print_raise(spec: &ThreadSpec, mode: ProfileMode, clearance: f64) -> f64 {
+    if mode != ProfileMode::Print {
+        return 0.0;
+    }
+    let beta = (0.5 * spec.angle_deg()).to_radians();
+    clearance.max(0.0) / beta.sin().max(1e-3)
+}
+
+/// `true` when a hole face is too wide for a modelled thread: `gap` is the face radius
+/// minus the basic major radius. With the 3D printing profile (`raise` > 0) the hole may
+/// reach the raised nut crest, up to 0.05 × the pitch under the major diameter (lot K2).
+fn hole_too_wide(gap: f64, spec: &ThreadSpec, raise: f64) -> bool {
+    let p = spec.pitch_mm;
+    let base = 0.05 * p - 0.1 * spec.major_to_minor();
+    let limit = if raise > 0.0 {
+        (base + raise).min(-0.05 * p + 1e-6)
+    } else {
+        base
+    };
+    gap >= limit
+}
+
+/// The refusal `thread.clearance_too_large` when the clearance of the 3D printing
+/// profile leaves no thread (lot K2).
+fn check_print_clearance(
+    spec: &ThreadSpec,
+    mode: ProfileMode,
+    clearance: f64,
+) -> Result<(), Fault> {
+    if mode != ProfileMode::Print {
+        return Ok(());
+    }
+    let max = max_print_clearance(spec);
+    if clearance <= max + 1e-9 {
+        return Ok(());
+    }
+    Err(Fault::new(
+        crate::codes::THREAD_CLEARANCE_TOO_LARGE,
+        format!(
+            "the clearance ({} mm) leaves no thread on {} (pitch {} mm): at most {} mm",
+            fmt_num(crate::threads::family::round_to(clearance, 3)),
+            spec.row_name(),
+            fmt_num(spec.pitch_mm),
+            fmt_num(max)
+        ),
+    )
+    .with("designation", spec.row_name())
+    .with(
+        "clearance_mm",
+        crate::threads::family::round_to(clearance, 3),
+    )
+    .with("max_mm", max)
+    .with("pitch_mm", spec.pitch_mm))
+}
+
+/// Relief groove asked by the properties of `o` (`relief`, or the former `stud_relief`
+/// = width), its table dimensions replaced by `relief_width`, `relief_diameter`,
+/// `relief_radius` when given; the flag tells whether every value is the table's.
+fn relief_of(
+    ctx: &EvalContext<'_>,
+    o: &Object,
+    spec: &ThreadSpec,
+    internal: bool,
+) -> Result<Option<(ReliefDims, bool)>, Fault> {
+    let len = |k: &str, ex: &str| quantity_prop(ctx, o, k, Dimension::LENGTH, ex, true);
+    let legacy = len("stud_relief", "2 mm")?.filter(|w| *w > 0.0);
+    if !bool_prop(o, "relief")? && legacy.is_none() {
+        return Ok(None);
+    }
+    let fault = |issue: &str, message: String| {
+        Fault::new(crate::codes::THREAD_RELIEF_INVALID, message)
+            .with("feature", o.name.as_str())
+            .with("issue", issue)
+    };
+    if spec.taper.is_some() {
+        return Err(fault(
+            "taper",
+            format!(
+                "{} is a taper thread: it takes no relief groove",
+                spec.row_name()
+            ),
+        ));
+    }
+    let mut d = standard_relief(spec, internal);
+    let mut standard = true;
+    let width = len("relief_width", "3.5 mm")?.or(legacy);
+    let diameter = len("relief_diameter", "4.4 mm")?;
+    let radius = len("relief_radius", "0.6 mm")?;
+    for (key, v) in [
+        ("relief_width", width),
+        ("relief_diameter", diameter),
+        ("relief_radius", radius),
+    ] {
+        let Some(v) = v else { continue };
+        if v < 0.0 || (v <= 0.0 && key != "relief_radius") {
+            return Err(fault("negative", format!("`{key}` must be positive")).with("key", key));
+        }
+        standard = false;
+        match key {
+            "relief_width" => d.width = v,
+            "relief_diameter" => d.diameter = v,
+            _ => d.radius = v,
+        }
+    }
+    Ok(Some((d, standard)))
+}
+
+/// Groove of a document made before lot K2 (`stud_relief`, a width only, often narrower
+/// than the DIN 76 groove of the pitch): the fillet, then the depth, shrink so that the
+/// groove fits its width instead of refusing the rebuild.
+fn fit_legacy_relief(mut d: ReliefDims, face_r: f64) -> ReliefDims {
+    let a = relief_flank_length(face_r, d.diameter);
+    let depth = (face_r - 0.5 * d.diameter).abs();
+    d.radius = d.radius.clamp(0.0, depth).min((d.width - a).max(0.0));
+    if d.width < a {
+        let tan = crate::threads::relief::RELIEF_FLANK_DEG.to_radians().tan();
+        let shallow = 0.9 * d.width * tan;
+        d.diameter = 2.0 * (face_r - shallow.min(depth));
+        d.radius = 0.0;
+    }
+    d
+}
+
+/// The refusal `thread.relief_invalid` of a groove that cannot be cut.
+fn relief_fault(feature: &str, issue: ReliefIssue, internal: bool, dims: &ReliefDims) -> Fault {
+    let r3 = |v: f64| crate::threads::family::round_to(v, 3);
+    match issue {
+        ReliefIssue::Diameter { face_mm } => Fault::new(
+            crate::codes::THREAD_RELIEF_INVALID,
+            format!(
+                "the relief groove (Ø{}) must be {} the face (Ø{})",
+                fmt_num(r3(dims.diameter)),
+                if internal {
+                    "wider than"
+                } else {
+                    "narrower than"
+                },
+                fmt_num(r3(face_mm))
+            ),
+        )
+        .with("feature", feature)
+        .with("issue", "diameter")
+        .with("internal", internal)
+        .with("face_mm", r3(face_mm))
+        .with("diameter_mm", r3(dims.diameter)),
+        ReliefIssue::TooNarrow { min_mm } => Fault::new(
+            crate::codes::THREAD_RELIEF_INVALID,
+            format!(
+                "the relief groove ({} mm) is narrower than its flank and fillet ({} mm)",
+                fmt_num(r3(dims.width)),
+                fmt_num(min_mm)
+            ),
+        )
+        .with("feature", feature)
+        .with("issue", "too_narrow")
+        .with("width_mm", r3(dims.width))
+        .with("min_mm", min_mm),
+    }
 }
 
 fn len_or_zero(ctx: &EvalContext<'_>, o: &Object, key: &str, ex: &str) -> Result<f64, String> {
@@ -805,6 +991,16 @@ impl Engine {
         depth: usize,
     ) -> Result<(Plan, FaceGeom), Fault> {
         let (mut spec, mut class, hand, starts) = thread_spec(ctx, o)?;
+        // Jeu d'impression trop grand : refus clair, avec la limite (lot K2), avant toute
+        // géométrie (la tige amincie en dépend).
+        let mode = ProfileMode::parse(&text_prop(o, "profile")?.unwrap_or_default())?;
+        let clearance = len_or_zero(ctx, o, "clearance", "0.1 mm")?;
+        let clearance = if mode == ProfileMode::Print && !o.props.contains_key("clearance") {
+            0.1
+        } else {
+            clearance
+        };
+        check_print_clearance(&spec, mode, clearance)?;
         // Tige filetée (lot I4, R-1853) : la face filetée est le cylindre de la tige,
         // connu analytiquement ; `face` est sa face d'appui plane.
         let stud = Stud::of(self, ctx, o, &spec, base, target, depth)?;
@@ -886,9 +1082,10 @@ impl Engine {
             let p = g.origin + g.axis * q + radial * rr;
             !kernel_mesh::point_in_solid(base.solid.mesh(), p)
         };
-        // Tige : le bout est libre, le pied aussi quand une gorge de dégagement le suit.
+        // Tige : le bout est libre, le pied est posé sur la face (la gorge éventuelle y
+        // est taillée comme au pied d'un épaulement, lot K2).
         let (free_max, free_min) = match &stud {
-            Some(st) => (true, st.relief > 0.0),
+            Some(_) => (true, false),
             None => (probe(g.s_max, 1.0), probe(g.s_min, -1.0)),
         };
         let mut at_max = free_max || !free_min;
@@ -903,13 +1100,56 @@ impl Engine {
         let start = g.origin + g.axis * s0;
         let r_start = g.radius(s0);
         let offset = len_or_zero(ctx, o, "start_offset", "1 mm")?;
-        let runout = len_or_zero(ctx, o, "runout", "2 mm")?;
+        // Gorge de dégagement (lot K2) : elle suit le filet ; la sortie de filet
+        // (`runout`) n'a plus d'objet, le filet vient mourir dans la gorge.
+        let relief_dims = relief_of(ctx, o, &spec, internal)?;
+        let w = relief_dims.map_or(0.0, |(d, _)| d.width);
+        let runout = if relief_dims.is_some() {
+            0.0
+        } else {
+            len_or_zero(ctx, o, "runout", "2 mm")?
+        };
         // Le chanfrein d'une tige est dans son profil (cosmétique comme modélisé).
         let chamfer = if stud.is_some() {
             0.0
         } else {
             len_or_zero(ctx, o, "chamfer", "1 mm")?
         };
+        // Chanfrein d'entrée (lot K2) : à l'extrémité de départ de la face, qui doit être
+        // libre ; jamais ignoré sans le dire.
+        if chamfer > 0.0 {
+            let start_free = if at_max { free_max } else { free_min };
+            let chamfer_fault = |issue: &str, message: String| {
+                Fault::new(crate::codes::THREAD_CHAMFER_INVALID, message)
+                    .with("feature", o.name.as_str())
+                    .with("issue", issue)
+                    .with("chamfer_mm", chamfer)
+            };
+            if !start_free {
+                return Err(chamfer_fault(
+                    "not_free",
+                    "the thread starts at an end of the face that touches other matter: \
+                     no entry chamfer there (use `reverse`, or remove the chamfer)"
+                        .into(),
+                ));
+            }
+            let max = if g.internal {
+                len
+            } else {
+                (0.9 * r_start).min(len)
+            };
+            if chamfer >= max - 1e-9 {
+                return Err(chamfer_fault(
+                    "too_large",
+                    format!(
+                        "the entry chamfer ({} mm) is too large for the face (at most {} mm)",
+                        fmt_num(chamfer),
+                        fmt_num(crate::threads::family::round_to(max, 2))
+                    ),
+                )
+                .with("max_mm", crate::threads::family::round_to(max, 2)));
+            }
+        }
         let extent = text_prop(o, "extent")?
             .map(|t| t.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
             .unwrap_or_else(|| {
@@ -922,7 +1162,7 @@ impl Engine {
                 }
             });
         let length = match extent.as_str() {
-            "full" | "" => len - offset,
+            "full" | "" => len - offset - w,
             "length" | "blind" => {
                 quantity_prop(ctx, o, "length", Dimension::LENGTH, "12 mm", true)?
                     .ok_or("extent `length` needs `length` (e.g. `12 mm`)")?
@@ -948,18 +1188,34 @@ impl Engine {
                 .into());
             }
         };
+        let tol = self.kernel.approximation_tolerance().max(1e-3);
+        // Longueur limitée par la face (ou la tige), gorge comprise (lot K2) : refus codé.
+        if offset + length + w > len + 2.0 * tol || (length <= 1e-6 && w > 0.0) {
+            let r3 = |v: f64| crate::threads::family::round_to(v, 3);
+            return Err(Fault::new(
+                crate::codes::THREAD_TOO_LONG,
+                format!(
+                    "the thread ({} mm from {} mm{}) is longer than the {} ({} mm)",
+                    fmt_num(r3(length.max(0.0))),
+                    fmt_num(r3(offset)),
+                    if w > 0.0 {
+                        format!(", then a relief groove of {} mm", fmt_num(r3(w)))
+                    } else {
+                        String::new()
+                    },
+                    if stud.is_some() { "stud" } else { "face" },
+                    fmt_num(r3(len))
+                ),
+            )
+            .with("feature", o.name.as_str())
+            .with("kind", if stud.is_some() { "stud" } else { "face" })
+            .with("length_mm", r3(length.max(0.0)))
+            .with("offset_mm", r3(offset))
+            .with("relief_mm", r3(w))
+            .with("room_mm", r3(len)));
+        }
         if length <= 1e-6 {
             return Err("the thread has no length".into());
-        }
-        let tol = self.kernel.approximation_tolerance().max(1e-3);
-        if offset + length > len + 2.0 * tol {
-            return Err(format!(
-                "the thread ({} mm from {} mm) is longer than the face ({} mm)",
-                fmt_num(length),
-                fmt_num(offset),
-                fmt_num(len)
-            )
-            .into());
         }
         if runout > length {
             return Err("`runout` exceeds the thread length".into());
@@ -976,13 +1232,26 @@ impl Engine {
                 );
             }
         };
-        let mode = ProfileMode::parse(&text_prop(o, "profile")?.unwrap_or_default())?;
-        let clearance = len_or_zero(ctx, o, "clearance", "0.1 mm")?;
-        let clearance = if mode == ProfileMode::Print && !o.props.contains_key("clearance") {
-            0.1
-        } else {
-            clearance
-        };
+        let far_free = if at_max { free_min } else { free_max };
+        let legacy_only = relief_dims.is_some()
+            && o.props.contains_key("stud_relief")
+            && !["relief_width", "relief_diameter", "relief_radius"]
+                .iter()
+                .any(|k| o.props.contains_key(*k));
+        let relief = relief_dims.map(|(dims, standard)| {
+            let t_start = offset + length;
+            let dims = if legacy_only {
+                fit_legacy_relief(dims, r_start + k_dir * t_start)
+            } else {
+                dims
+            };
+            ReliefPlan {
+                t_start,
+                dims,
+                standard,
+                open_end: far_free && offset + length + w >= len - 2.0 * tol,
+            }
+        });
         Ok((
             Plan {
                 spec,
@@ -1004,8 +1273,9 @@ impl Engine {
                 clearance,
                 create_taper: bool_prop(o, "create_taper")?,
                 face_ids,
-                far_free: if at_max { free_min } else { free_max },
+                far_free,
                 stud,
+                relief,
             },
             g,
         ))
@@ -1250,9 +1520,10 @@ impl Engine {
             let r_face = |t: f64| plan.r_start + plan.k_dir * t;
             let r_spec = |t: f64| spec_radius(spec, internal, t, gauge_t);
             let (t0, t1) = (plan.offset, plan.offset + plan.length);
-            let outer =
-                (r_face(t0) - r_spec(t0)).min(r_face(t1) - r_spec(t1)) - 0.05 * spec.pitch_mm;
-            if outer >= -0.1 * spec.major_to_minor() {
+            let gap = (r_face(t0) - r_spec(t0)).min(r_face(t1) - r_spec(t1));
+            // Profil d'impression : le trou peut aller jusqu'au sommet relevé de l'écrou
+            // (lot K2).
+            if hole_too_wide(gap, spec, print_raise(spec, plan.mode, plan.clearance)) {
                 let d = crate::threads::family::round_to(2.0 * r_face(t0), 3);
                 return Err(Fault::new(
                     crate::codes::THREAD_SIZE_MISMATCH,
@@ -1323,6 +1594,14 @@ impl Engine {
         }
         if let Some(st) = &plan.stud {
             st.hash(&mut h);
+        }
+        if let Some(rp) = &plan.relief {
+            h.str("relief")
+                .f64(rp.t_start)
+                .f64(rp.dims.width)
+                .f64(rp.dims.diameter)
+                .f64(rp.dims.radius)
+                .u64(u64::from(rp.open_end));
         }
         if let Some(tp) = spec.taper.filter(|_| cone_kept.is_some()) {
             h.str("cone_kept").f64(tp.ratio).f64(tp.gauge_major_mm);
@@ -1437,6 +1716,32 @@ impl Engine {
                 })),
             ));
         }
+        if let Some(rp) = &plan.relief {
+            let face_r = plan.r_start + plan.k_dir * rp.t_start;
+            if let Err(issue) = relief_section(
+                face_r,
+                internal,
+                rp.t_start,
+                &rp.dims,
+                0.1,
+                rp.open_end,
+                tol,
+            ) {
+                return Err(relief_fault(&o.name, issue, internal, &rp.dims));
+            }
+            extra.push((
+                "thread_relief".into(),
+                Value::Json(json!({
+                    "width_mm": rp.dims.width,
+                    "diameter_mm": rp.dims.diameter,
+                    "radius_mm": rp.dims.radius,
+                    "start_mm": rp.t_start,
+                    "flank_deg": crate::threads::relief::RELIEF_FLANK_DEG,
+                    "standard": rp.standard,
+                    "table_pitch": crate::threads::relief::is_table_pitch(spec.pitch_mm),
+                })),
+            ));
+        }
         if let Some(z) = sizing {
             let l = plan.length;
             let (r_from, r_to) = (0.5 * z.from_diameter_mm, 0.5 * z.to_diameter_mm);
@@ -1502,10 +1807,34 @@ impl Engine {
         }
         let mut cone = None;
         if make_cone {
+            // Profil d'impression (lot K2) : le cône est taillé au niveau des crêtes
+            // décalées du jeu (plus la troncature d'un sommet arrondi), comme la face
+            // cylindrique d'un filetage parallèle ; taillé au sommet de base, les flancs
+            // écartés se rejoignaient au-dessus de lui.
+            let shrink = if modeled {
+                trunc + print_raise(spec, plan.mode, plan.clearance)
+            } else {
+                trunc
+            };
             cur = self
-                .cone_cut(&cur, &plan, spec, internal, gauge_t, trunc, &o.name)
+                .cone_cut(&cur, &plan, spec, internal, gauge_t, shrink, &o.name)
                 .map_err(fail)?;
-            cone = Some(trunc);
+            cone = Some(shrink);
+            changed = true;
+        }
+        if let Some(rp) = plan.relief {
+            let face_r = plan.r_start + plan.k_dir * rp.t_start;
+            cur = self
+                .relief_cut(&cur, &plan, &rp, face_r, internal, &o.name)
+                .map_err(fail)?;
+            changed = true;
+        }
+        if !modeled && plan.chamfer > 0.0 {
+            // Filetage dessiné : le chanfrein est une vraie géométrie (lot K2).
+            let r0 = plan.r_start;
+            cur = self
+                .entry_chamfer(&cur, &plan, r0, internal, &o.name)
+                .map_err(fail)?;
             changed = true;
         }
         if modeled {
@@ -1858,17 +2187,18 @@ impl Engine {
             )
             .into());
         }
+        check_print_clearance(spec, tap.mode, tap.clearance)?;
         let chord = self.kernel.approximation_tolerance();
         let trunc = if spec.family.form() == crate::threads::Form::Whitworth55 {
             crate::threads::geometry::crest_clearance(spec.pitch_mm, chord)
         } else {
             0.0
         };
+        let raise = print_raise(spec, tap.mode, tap.clearance);
         let mut cur = solid.clone();
         for w in walls {
             // Trou trop large pour le filet (diamètre saisi) : refus codé.
-            let outer = w.radius - 0.5 * spec.major_mm - 0.05 * spec.pitch_mm;
-            if outer >= -0.1 * spec.major_to_minor() {
+            if hole_too_wide(w.radius - 0.5 * spec.major_mm, spec, raise) {
                 let d = crate::threads::family::round_to(2.0 * w.radius, 3);
                 return Err(Fault::new(
                     crate::codes::THREAD_SIZE_MISMATCH,
@@ -1909,6 +2239,7 @@ impl Engine {
                 face_ids: vec![w.face.clone()],
                 far_free: w.through,
                 stud: None,
+                relief: None,
             };
             cur = self
                 .modeled_thread(
@@ -1917,6 +2248,104 @@ impl Engine {
                 .map_err(|e| format!("tapped hole `{feature}`: {e}"))?;
         }
         Ok(cur)
+    }
+
+    /// Cuts the relief groove `rp` after the thread (lot K2, ADR-0027): the revolved
+    /// section of [`relief_section`], subtracted from the body.
+    fn relief_cut(
+        &self,
+        solid: &MeshSolid,
+        plan: &Plan,
+        rp: &ReliefPlan,
+        face_r: f64,
+        internal: bool,
+        feature: &str,
+    ) -> Result<MeshSolid, String> {
+        let chord = self.kernel.approximation_tolerance();
+        let m = 0.05 * plan.spec.pitch_mm + 0.1;
+        let sec = relief_section(
+            face_r,
+            internal,
+            rp.t_start,
+            &rp.dims,
+            m,
+            rp.open_end,
+            chord,
+        )
+        .map_err(|e| format!("relief groove: {e:?}"))?;
+        let radial = plan
+            .dir
+            .any_orthogonal()
+            .normalized()
+            .ok_or("degenerate axis")?;
+        let frame =
+            Transform3::from_frame(plan.start, radial, plan.dir).ok_or("degenerate frame")?;
+        let n = sec.len();
+        let segs: Vec<ProfileSegment> = (0..n)
+            .map(|i| {
+                ProfileSegment::new(
+                    Curve2::Line(Line2 {
+                        start: sec[i],
+                        end: sec[(i + 1) % n],
+                    }),
+                    i as u32 + 1,
+                )
+            })
+            .collect();
+        let tol = Tolerance {
+            linear: 1e-7,
+            ..Tolerance::default()
+        };
+        let profile = Profile::new(frame, ProfileLoop::new(segs, RELIEF_LOOP), Vec::new(), &tol)
+            .map_err(kernel_error)?;
+        let op = self
+            .kernel
+            .revolve(
+                &profile,
+                &RevolveParams {
+                    feature: feature.to_string(),
+                    axis: Axis::new(plan.start, plan.dir),
+                    angle: std::f64::consts::TAU,
+                },
+            )
+            .map_err(kernel_error)?;
+        let r = self
+            .kernel
+            .boolean(solid, &op.shape, BooleanKind::Difference, feature)
+            .map_err(kernel_error)?;
+        unwrap_names(&r.shape, feature)
+    }
+
+    /// Cuts the 45° entry chamfer of `plan` at the start end of the face, of radius
+    /// `radius` there (lot K2: every representation).
+    fn entry_chamfer(
+        &self,
+        solid: &MeshSolid,
+        plan: &Plan,
+        radius: f64,
+        internal: bool,
+        feature: &str,
+    ) -> Result<MeshSolid, String> {
+        let ring = chamfer_ring(&ChamferRing {
+            feature: feature.to_string(),
+            origin: plan.start,
+            axis: plan.dir,
+            radius,
+            depth: if internal {
+                plan.chamfer
+            } else {
+                plan.chamfer.min(0.9 * radius)
+            },
+            length: plan.chamfer,
+            internal,
+            chord_tolerance: self.kernel.approximation_tolerance(),
+        })
+        .map_err(kernel_error)?;
+        let r = self
+            .kernel
+            .boolean(solid, &ring, BooleanKind::Difference, feature)
+            .map_err(kernel_error)?;
+        unwrap_names(&r.shape, feature)
     }
 
     /// Helical sweep of the thread groove and boolean with the body.
@@ -1949,9 +2378,19 @@ impl Engine {
         };
         let mut cur = solid.clone();
         let mut cone = cone;
-        if cone.is_none() && trunc > 0.0 && crest_gap(t0).min(crest_gap(t1)) < trunc - 1e-9 {
-            cur = self.cone_cut(&cur, plan, spec, internal, gauge_t, trunc, feature)?;
-            cone = Some(trunc);
+        // Profil d'impression (lot K2) : la crête de la vis descend, celle de l'écrou
+        // monte de c / sin β ; une face restée au nominal (arbre existant) ou au diamètre
+        // de taraudage (trou existant) est d'abord tournée ou alésée à ce niveau, sinon
+        // les flancs écartés du jeu se rejoignent au-dessus de la face (« gorge aussi
+        // large que le pas »).
+        let raise = print_raise(spec, plan.mode, plan.clearance);
+        // Sommet arrondi (Whitworth) : la troncature s'ajoute au relèvement, la crête
+        // décalée garde son arrondi sous la face.
+        let shrink = trunc + raise;
+        let slack = if raise > 0.0 { 0.004 * p } else { 1e-9 };
+        if cone.is_none() && shrink > 0.0 && crest_gap(t0).min(crest_gap(t1)) < shrink - slack {
+            cur = self.cone_cut(&cur, plan, spec, internal, gauge_t, shrink, feature)?;
+            cone = Some(shrink);
         }
         // Rayon de la face au point t (après le cône ou la troncature éventuels).
         let r_face = |t: f64| match cone {
@@ -1965,7 +2404,7 @@ impl Engine {
         } else {
             (r_face(t0) - r_spec(t0)).max(r_face(t1) - r_spec(t1)) + margin
         };
-        if internal && outer >= -0.1 * minor {
+        if internal && hole_too_wide(outer + margin, spec, raise) {
             return Err(format!(
                 "the hole (Ø{}) is too wide for a modelled {}: model it at the tap drill \
                  diameter (Ø{})",
@@ -2024,6 +2463,20 @@ impl Engine {
         let y0 = plan.dir.cross(x0);
         let per_turn = kernel_mesh::segments_per_turn(r_spec(0.0), chord, 24);
         let reaches_end = plan.far_free && t1 >= plan.face_length - 1e-6 && plan.runout <= 0.0;
+        // Gorge de dégagement (lot K2) : le filet vient mourir dans le fond de la gorge,
+        // déjà creusée ; l'extrémité de l'outil y est dans le vide.
+        let relief_end = plan.relief.map(|rp| {
+            let face_r = plan.r_start + plan.k_dir * rp.t_start;
+            let a = relief_flank_length(face_r, rp.dims.diameter);
+            let depth = (face_r - 0.5 * rp.dims.diameter).abs();
+            let fillet = if rp.open_end {
+                0.0
+            } else {
+                rp.dims.radius.clamp(0.0, depth)
+            };
+            let bottom = (rp.dims.width - a - fillet).max(0.0);
+            rp.t_start + a + (0.5 * p).min(0.5 * bottom)
+        });
         let sweep_at = |phase: f64, over: f64, fine: f64| HelicalSweep {
             feature: feature.to_string(),
             origin: plan.start,
@@ -2035,7 +2488,11 @@ impl Engine {
             // Départ (et fin, si le filet atteint une extrémité libre) hors matière
             // d'environ un pas.
             z_start: if z_start < 0.0 { -over * p } else { z_start },
-            z_end: if reaches_end { t1 + over * p } else { t1 },
+            z_end: match relief_end {
+                Some(z) => z,
+                None if reaches_end => t1 + over * p,
+                None => t1,
+            },
             pitch: p,
             starts: plan.starts,
             left_hand: plan.hand == Hand::Left,
@@ -2046,23 +2503,16 @@ impl Engine {
             chord_tolerance: chord * fine,
             min_segments_per_turn: 24,
         };
-        if plan.chamfer > 0.0 && plan.offset <= 1e-9 {
-            let ring = chamfer_ring(&ChamferRing {
-                feature: feature.to_string(),
-                origin: plan.start,
-                axis: plan.dir,
-                radius: r_face(0.0),
-                depth: plan.chamfer.min(0.9 * r_face(0.0)),
-                length: plan.chamfer,
-                internal,
-                chord_tolerance: chord,
-            })
-            .map_err(kernel_error)?;
-            let r = self
-                .kernel
-                .boolean(&cur, &ring, BooleanKind::Difference, feature)
-                .map_err(kernel_error)?;
-            cur = unwrap_names(&r.shape, feature)?;
+        if plan.chamfer > 0.0 {
+            // Chanfrein à l'extrémité de la face (lot K2 : aussi après un décalage du
+            // départ) ; rayon de la face tronquée quand la troncature couvre l'extrémité.
+            let m = 0.05 * p + 0.1;
+            let r0 = if cone.is_some() && t0 - m <= 0.0 {
+                r_face(0.0)
+            } else {
+                plan.r_start
+            };
+            cur = self.entry_chamfer(&cur, plan, r0, internal, feature)?;
         }
         // Le booléen BSP (à epsilon) échoue parfois sur des contacts presque
         // dégénérés : nouvel essai avec un autre décalage angulaire de l'hélice

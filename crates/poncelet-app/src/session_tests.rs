@@ -2368,3 +2368,7 @@ mod lot_k3;
 // propre au lot).
 #[path = "session_tests_lotK4.rs"]
 mod lot_k4;
+// Lot K2 du doc 19 (outil Filetage : gorge, longueurs, chanfrein, jeu d'impression,
+// dialogue en sections ; fichier propre au lot).
+#[path = "session_tests_lotK2.rs"]
+mod lot_k2;

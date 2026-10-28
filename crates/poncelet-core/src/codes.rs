@@ -233,3 +233,27 @@ pub const THREAD_SIZE_MISMATCH: &str = "thread.size_mismatch";
 /// (lot J3, FIL4-1). Params: `feature`, `at` (`centre`: stud at the centre of the face;
 /// `point`: stud at a point), `diameter_mm` (stud diameter).
 pub const THREAD_STUD_OFF_FACE: &str = "thread.stud_off_face";
+
+// --- Lot K2 du doc 19 (filetages : gorges de dégagement, longueurs, chanfreins, jeu
+// d'impression, ADR-0027).
+
+/// The radial clearance of the 3D printing profile leaves no thread (lot K2). Params:
+/// `designation`, `clearance_mm` (the clearance asked), `max_mm` (the largest clearance
+/// of this size, see `threads::relief::max_print_clearance`), `pitch_mm`.
+pub const THREAD_CLEARANCE_TOO_LARGE: &str = "thread.clearance_too_large";
+/// The thread (with its relief groove) is longer than its face or stud (lot K2).
+/// Params: `feature`, `kind` (`face`, `stud`), `length_mm` (threaded length asked),
+/// `offset_mm` (start offset), `relief_mm` (width of the relief groove, 0 without),
+/// `room_mm` (length of the face or stud available for the thread and its groove).
+pub const THREAD_TOO_LONG: &str = "thread.too_long";
+/// A relief groove that cannot be cut (lot K2). Params: `feature`, `issue` (`taper`: a
+/// taper thread takes no groove; `diameter`: the groove diameter is not below the face
+/// of a shaft / above the face of a hole — `face_mm`, `diameter_mm`, `internal`;
+/// `too_narrow`: the width is smaller than the flank and the fillet — `width_mm`,
+/// `min_mm`; `negative`: a negative value — `key`).
+pub const THREAD_RELIEF_INVALID: &str = "thread.relief_invalid";
+/// An entry chamfer that cannot be cut (lot K2). Params: `feature`, `issue`
+/// (`not_free`: the thread starts at an end of the face that touches other matter;
+/// `too_large`: the chamfer is longer than the face or deeper than the radius —
+/// `chamfer_mm`, `max_mm`; `negative`: a negative chamfer).
+pub const THREAD_CHAMFER_INVALID: &str = "thread.chamfer_invalid";
