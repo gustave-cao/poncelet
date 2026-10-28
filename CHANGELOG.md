@@ -45,6 +45,15 @@ section et sous celle de la 1.0.0-rc.1.
   rayées, lissage sans stries, outil Filetage mâle ou femelle modélisé par défaut (depuis
   des points ou des faces cylindriques et coniques) et pièce d'étalonnage du jeu
   d'impression 3D.
+- **Et aussi** (lot K) :
+  - une fonction qui ajoute de la matière (extrusion…) et touche un corps existant fusionne
+    avec lui (« Fusion automatique », opération par défaut) ;
+  - filetages : vraies gorges de dégagement (DIN 76), longueurs justes, chanfreins fiables, y
+    compris sur les filetages normalisés, et jeu d'impression borné ;
+  - perçages : lamage ou fraisure combinables avec un taraudage ;
+  - choix par pictogrammes dans les dialogues et passe d'ergonomie ;
+  - bloc-notes rapide (F9, export en `.txt`) et capture de l'état pour analyser un défaut
+    (Maj+F9, `poncelet-cli analyse`).
 - **Limites connues** : celles de la 1.0.0-rc.1 (journal) restent valables, sauf les
   paquets : l'AppImage, l'archive Windows et l'application macOS sont désormais fournies.
   Pas encore de Flatpak, d'installateur Windows ni d'association des fichiers `.gustave`.
