@@ -17,6 +17,8 @@ pub fn result_text(op: &str, result: &Value) -> Option<String> {
     match op {
         "design.check" => Some(check_text(result)),
         "design.interference" => Some(interference_text(result)),
+        // Lot L2 du doc 19 : nomenclature de l'assemblage.
+        "design.assembly.bom" => Some(crate::dialogs::lot_l2::bom_text(result)),
         _ => None,
     }
 }

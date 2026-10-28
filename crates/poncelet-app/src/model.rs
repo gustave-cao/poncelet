@@ -1373,7 +1373,9 @@ pub fn assembly_rows(rows: &mut [FeatureRow], view: &AssemblyView) {
 }
 
 /// Mate kinds of `design.mate`, with their label.
-pub const MATE_KINDS: [&str; 6] = ["planar", "coaxial", "revolute", "slider", "ball", "fixed"];
+pub const MATE_KINDS: [&str; 7] = [
+    "planar", "coaxial", "revolute", "slider", "ball", "fixed", "screw",
+];
 
 /// Label of a mate kind (`planar` → « Plan sur plan »).
 pub fn mate_label(kind: &str) -> &'static str {
@@ -1384,6 +1386,8 @@ pub fn mate_label(kind: &str) -> &'static str {
         "slider" => Msg::MateSlider,
         "ball" => Msg::MateBall,
         "planar" => Msg::MatePlanar,
+        // Lot L2 du doc 19 : liaison hélicoïdale (ADR-0033).
+        "screw" => Msg::MateScrew,
         _ => Msg::MateCoaxial,
     }
     .text()

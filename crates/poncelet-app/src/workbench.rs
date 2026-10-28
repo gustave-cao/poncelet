@@ -1465,6 +1465,13 @@ impl PonceletWorkbench {
             cx.toasts.push(ToastKind::Warning, why);
             return true;
         }
+        // Visser (lot L2) : seule la paroi d'un trou d'une pièce percée est acceptée.
+        if op == "design.fasten"
+            && let Some(why) = crate::dialogs::lot_l2::fasten_pick_refusal(cx.doc(), &field, ev)
+        {
+            cx.toasts.push(ToastKind::Warning, why);
+            return true;
+        }
         // Modification (R-1101) : une face produite par la fonction modifiée elle-même (la
         // face mise aux cotes d'un filetage) désigne sa face d'entrée, celle qui est
         // enregistrée ; elle ne devient jamais sa propre référence.
@@ -3178,9 +3185,13 @@ fn assembly_properties(
         }
     }
     let component = match o.props.get("component") {
-        Some(gustave_document::Value::Ref(c)) => doc.get(*c).map(|c| c.name.clone()),
-        _ => Some(o.name.clone()),
+        Some(gustave_document::Value::Ref(c)) => doc.get(*c),
+        _ => Some(o),
     };
+    // Visserie (lot L2) : générée depuis les tables, aucun fichier à recharger.
+    let component = component
+        .filter(|c| !poncelet_core::assembly::is_standard_component(c))
+        .map(|c| c.name.clone());
     if let Some(c) = component
         && Button::new(Msg::AssemblyReload.text())
             .icon(Icon::Import)

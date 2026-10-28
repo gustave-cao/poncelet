@@ -53,6 +53,34 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot L, L2 (vissage en assemblage, R-2301 à R-2310, ADR-0033)
+
+- **Visser** (R-2304, R-2309) : nouvelle commande de l'onglet Assemblage. Cliquer la
+  paroi d'un trou (ou choisir la pièce percée, le perçage et le trou dans les listes) :
+  Poncelet propose la vis d'après le perçage (taille du taraudage ou du trou de passage,
+  longueur dans la série usuelle), pose la tête sur la face ou au fond du lamage et lie la
+  vis au taraudage. « Tous les trous du perçage » visse chaque trou en une seule étape
+  d'annulation. Taille et longueur restent des champs libres : la proposition s'y affiche
+  en grisé.
+- **Rondelles et écrou** (R-2306) : cases « Rondelle sous la tête » et « Écrou de l'autre
+  côté » pour un trou qui traverse les pièces ; la longueur tient compte de l'empilage.
+- **Avertissements** (R-2305) : vis trop longue pour un trou borgne, trop courte pour
+  tenir, écrou impossible, trou fraisé sans vis à tête fraisée — dits en clair, sans
+  bloquer.
+- **Liaison hélicoïdale** (R-2301) : nouveau type de liaison « Hélicoïdale (vis dans
+  écrou) » : la pièce tourne et avance ensemble ; le pas est lu sur le filetage, ou donné.
+- **Visserie normalisée** (R-2303) : vis à tête cylindrique (ISO 4762) ou hexagonale
+  (ISO 4017), écrous (ISO 4032) et rondelles (ISO 7089) générés depuis les tables de
+  Cuvier, sans fichier de pièce ; `design.fastener.insert` en insère une seule.
+- **Nomenclature** (R-2308) : commande « Nomenclature » : chaque pièce et chaque vis, écrou
+  ou rondelle avec sa quantité et sa désignation normalisée (`design.assembly.bom`).
+- Une vis dans son taraudage ne compte plus comme une interférence (R-2307).
+- Format : liaison `screw`, composants `standard` sans fichier, liste `holes` des pièces
+  insérées et sortie `hole_info` des perçages. Une pièce insérée avant cette version doit
+  être rechargée (« Recharger les pièces ») pour qu'on puisse visser dans ses trous.
+- Limites (R-2310) : les trous d'une répétition ne sont pas encore suivis ; pas de vis à
+  tête fraisée.
+
 ### Lot K, K5 (bloc-notes rapide et instantanés d'état, R-2201 à R-2209, ADR-0030)
 
 - **Bloc-notes** (R-2201, R-2202) : F9 ou ☰ › « Bloc-notes » ouvre un panneau flottant

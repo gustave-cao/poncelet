@@ -228,6 +228,34 @@ impl ObjectPresenter for PonceletPresenter {
                 label,
                 PropValue::Text(placement_text(j)),
             )]),
+            // Lot L2 : visserie générée depuis les tables de Cuvier — sa désignation de
+            // nomenclature, pas la requête brute ; la copie n'a pas de fichier à relire.
+            ("standard", Value::Json(j)) => {
+                let designation = match object.props.get("snapshot") {
+                    Some(Value::Json(s)) => s["standard"]["designation"].as_str(),
+                    _ => None,
+                }
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    format!(
+                        "{} {}",
+                        j["family"].as_str().unwrap_or_default().to_uppercase(),
+                        j["size"].as_str().unwrap_or_default()
+                    )
+                });
+                Some(vec![PropRow::read_only(
+                    key,
+                    Msg::FieldDesignation.text(),
+                    PropValue::Text(designation),
+                )])
+            }
+            ("snapshot", Value::Json(_)) if object.props.contains_key("standard") => {
+                Some(vec![PropRow::read_only(
+                    key,
+                    label,
+                    PropValue::Text(Msg::StandardPartText.text().to_string()),
+                )])
+            }
             // Copie de la pièce insérée : un résumé (le contenu reste dans le fichier).
             ("snapshot", Value::Json(_)) => Some(vec![PropRow::read_only(
                 key,

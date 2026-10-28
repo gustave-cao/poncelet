@@ -77,6 +77,9 @@ pub(crate) mod lot_k4;
 // Lot K2 du doc 19 : extrémités du filetage et jeu d'impression (fichier propre au lot).
 #[path = "dialogs_lot_k2.rs"]
 pub(crate) mod lot_k2;
+// Lot L2 du doc 19 : vissage en assemblage et nomenclature (fichier propre au lot).
+#[path = "dialogs_lot_l2.rs"]
+pub(crate) mod lot_l2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -109,6 +112,9 @@ pub const DEDICATED: &[&str] = &[
     // Revue doc 19, lot 9 (R-903).
     "design.sweep",
     "design.loft",
+    // Lot L2 du doc 19 : vissage et nomenclature (ADR-0033).
+    "design.fasten",
+    "design.assembly.bom",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -209,6 +215,7 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
         // Axe de révolution : un clic sur une ligne de l'esquisse ou une arête (R-903).
         "design.revolve" => "axis",
         "design.point" if params.get("vertex").is_none() => "xyz",
+        "design.fasten" => lot_l2::HOLE_FIELD,
         "design.mate" => {
             if params["first"]["occurrence"].is_string() {
                 "second"
@@ -1097,6 +1104,8 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.occurrence.move" => changed |= move_form(ui, params, cx),
         "design.sweep" => changed |= sweep_form(ui, params, cx),
         "design.loft" => changed |= loft_form(ui, params, cx),
+        "design.fasten" => changed |= lot_l2::fasten_form(ui, params, cx),
+        "design.assembly.bom" => changed |= lot_l2::bom_form(ui, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1123,6 +1132,8 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.interference"
             | "design.export"
             | "design.occurrence.move"
+            | "design.fasten"
+            | "design.assembly.bom"
     ) {
         return false;
     }
@@ -3118,7 +3129,7 @@ fn mate_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
         .and_then(Json::as_str)
         .unwrap_or("planar")
         .to_string();
-    if matches!(kind.as_str(), "planar" | "revolute") {
+    if matches!(kind.as_str(), "planar" | "revolute" | "screw") {
         changed |= expr(
             ui,
             cx.doc,
@@ -3126,6 +3137,18 @@ fn mate_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             "offset",
             Msg::FieldOffset,
             params,
+        );
+    }
+    // Liaison hélicoïdale (lot L2) : pas libre, lu sur les filetages quand il est vide.
+    if kind == "screw" {
+        changed |= expr_hinted(
+            ui,
+            cx.doc,
+            "design.mate",
+            "pitch",
+            Msg::FieldMatePitch,
+            params,
+            Some(Msg::MatePitchHint.text()),
         );
     }
     if !matches!(kind.as_str(), "ball" | "fixed") {
@@ -3975,6 +3998,10 @@ pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> b
             }
         }
         ("reference_face", PickedKind::Face) => set(params, "reference_face", json!(p.name)),
+        // Visser (lot L2) : la paroi d'un trou d'une occurrence.
+        (lot_l2::HOLE_FIELD, PickedKind::Face) if op == "design.fasten" => {
+            return lot_l2::apply_hole_pick(ev, params);
+        }
         // Liaisons : une face d'une occurrence (clé d'affichage `<occurrence>/<corps>`).
         ("first" | "second", PickedKind::Face) => match p.body.split_once('/') {
             Some((occ, _)) => set(params, field, json!({"occurrence": occ, "face": p.name})),
