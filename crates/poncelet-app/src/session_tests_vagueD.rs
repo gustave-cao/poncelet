@@ -526,7 +526,9 @@ fn editing_the_distance_writes_no_phantom_default() {
         ),
         (
             "design.extrude",
-            json!({"profile": "S", "distance": "10 mm", "name": "E"}),
+            // « Nouveau corps » explicite : une fonction « Fusion automatique » refait sa
+            // décision quand on la modifie (lot K1), ce n'est pas l'objet de ce test.
+            json!({"profile": "S", "distance": "10 mm", "name": "E", "operation": "new"}),
         ),
     ] {
         host.execute(op, p, ExecOptions::default()).expect(op);

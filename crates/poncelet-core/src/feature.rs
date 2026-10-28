@@ -10,8 +10,11 @@
 //! Common properties:
 //! - `profile` (`ref`): the sketch;
 //! - `plane` (`text`, `XY` default, `XZ`, `YZ`) and `plane_offset` (length expression);
-//! - `operation` (`text`: `new` default, `join`, `cut`, `intersect`) and `target`
-//!   (`ref` to the previous feature of the body, required unless `new`);
+//! - `operation` (`text`: `new` when absent, `auto`, `join`, `cut`, `intersect`) and
+//!   `target` (`ref` to the previous feature of the body, required unless `new`);
+//!   `auto` (lot K1, ADR-0026) is resolved when the feature is created or edited (see
+//!   [`crate::auto_op`]): with a `target` it joins it — and the other bodies listed in
+//!   `merge` (`refs` to their tips) — otherwise it starts a new body;
 //! - `material` (`text`, see [`crate::MATERIALS`]) or `density` (density expression,
 //!   e.g. `7.9 g/cm^3`); inherited from the target when absent, steel by default.
 //!
@@ -66,13 +69,34 @@ pub fn always_modifies(kind: &str) -> bool {
 
 /// The previous version of the body that a design feature modifies (`target` of a
 /// join/cut/intersect, always for a fillet, chamfer, shell, hole, pattern or mirror).
-pub(crate) fn chain_target(o: &Object) -> Option<ObjectId> {
+pub fn chain_target(o: &Object) -> Option<ObjectId> {
     let modifies = always_modifies(&o.kind) || operation_of(o).is_ok_and(|op| op != Operation::New);
     match o.props.get("target") {
         Some(Value::Ref(id)) if modifies => Some(*id),
         _ => None,
     }
 }
+
+/// Tips of the other bodies a join merges into its target (`merge`, lot K1): empty
+/// unless the feature joins a target.
+///
+/// Conception (français) : une fonction « Automatique » qui touche plusieurs corps les
+/// fusionne tous ; le plus ancien est sa `target` (il garde son nom), les autres sont
+/// listés dans `merge` et cessent d'être des corps séparés (leurs pointes ne sont plus
+/// des pointes).
+pub fn merged_of(o: &Object) -> Vec<ObjectId> {
+    if chain_target(o).is_none() || operation_of(o) != Ok(Operation::Join) {
+        return Vec::new();
+    }
+    match o.props.get(MERGE_KEY) {
+        Some(Value::Refs(ids)) => ids.clone(),
+        Some(Value::Ref(id)) => vec![*id],
+        _ => Vec::new(),
+    }
+}
+
+/// Property listing the other bodies merged by a join (see [`merged_of`]).
+pub const MERGE_KEY: &str = "merge";
 
 /// What a feature does with its tool solid.
 #[derive(
@@ -83,6 +107,11 @@ pub enum Operation {
     /// Start a new body.
     #[default]
     New,
+    /// Join every body the new volume touches or overlaps, or start a new body when it
+    /// touches none (lot K1, ADR-0026). Resolved when the feature is created or edited:
+    /// the stored `target` (and `merge`) say what it does; [`operation_of`] reports the
+    /// resolved operation (`join` or `new`).
+    Auto,
     /// Add material to the target body (union).
     Join,
     /// Remove material from the target body (difference).
@@ -96,7 +125,7 @@ impl Operation {
     pub fn boolean(self) -> Option<BooleanKind> {
         match self {
             Operation::New => None,
-            Operation::Join => Some(BooleanKind::Union),
+            Operation::Join | Operation::Auto => Some(BooleanKind::Union),
             Operation::Cut => Some(BooleanKind::Difference),
             Operation::Intersect => Some(BooleanKind::Intersection),
         }
@@ -106,6 +135,7 @@ impl Operation {
     pub fn as_str(self) -> &'static str {
         match self {
             Operation::New => "new",
+            Operation::Auto => "auto",
             Operation::Join => "join",
             Operation::Cut => "cut",
             Operation::Intersect => "intersect",
@@ -118,11 +148,12 @@ impl FromStr for Operation {
     fn from_str(s: &str) -> Result<Self, String> {
         match s.trim().to_ascii_lowercase().as_str() {
             "new" | "" => Ok(Operation::New),
+            "auto" | "automatic" => Ok(Operation::Auto),
             "join" | "union" | "add" => Ok(Operation::Join),
             "cut" | "difference" | "subtract" => Ok(Operation::Cut),
             "intersect" | "intersection" => Ok(Operation::Intersect),
             other => Err(format!(
-                "unknown operation `{other}` (expected new, join, cut or intersect)"
+                "unknown operation `{other}` (expected auto, new, join, cut or intersect)"
             )),
         }
     }
@@ -163,8 +194,20 @@ pub(crate) fn bool_prop(o: &Object, key: &str) -> Result<bool, String> {
     }
 }
 
-/// Reads the `operation` property.
+/// Reads the `operation` property, resolved: `auto` (lot K1) is `join` when the
+/// feature has a `target`, `new` otherwise. See [`requested_operation`].
 pub fn operation_of(o: &Object) -> Result<Operation, String> {
+    match requested_operation(o)? {
+        Operation::Auto if matches!(o.props.get("target"), Some(Value::Ref(_))) => {
+            Ok(Operation::Join)
+        }
+        Operation::Auto => Ok(Operation::New),
+        op => Ok(op),
+    }
+}
+
+/// Reads the `operation` property as stored (`auto` kept; `new` when absent).
+pub fn requested_operation(o: &Object) -> Result<Operation, String> {
     text_prop(o, "operation")?.map_or(Ok(Operation::New), |t| t.parse::<Operation>())
 }
 
@@ -347,6 +390,20 @@ pub(crate) fn target_input(
             .into());
         }
     };
+    body_input(ctx, id).map(Some)
+}
+
+/// The bodies a join merges besides its target (`merge`, lot K1), each at its
+/// effective version (see [`effective_body_feature`]).
+pub(crate) fn merge_inputs(ctx: &EvalContext<'_>, o: &Object) -> Result<Vec<TargetInput>, Fault> {
+    merged_of(o)
+        .into_iter()
+        .map(|id| body_input(ctx, id))
+        .collect()
+}
+
+/// The body version a reference to the body feature `id` designates.
+fn body_input(ctx: &EvalContext<'_>, id: ObjectId) -> Result<TargetInput, Fault> {
     let (id, t) = effective_body_feature(ctx.doc(), id)?;
     let key = match ctx.output(id, "shape_key") {
         Some(Value::Text(k)) => key_from_text(k),
@@ -357,7 +414,7 @@ pub(crate) fn target_input(
         Some(Value::Text(s)) => Some(s.clone()),
         _ => None,
     };
-    Ok(Some(TargetInput {
+    Ok(TargetInput {
         id,
         name: t.name.clone(),
         key,
@@ -367,7 +424,7 @@ pub(crate) fn target_input(
             .output(id, "density")
             .and_then(Value::as_quantity)
             .map(|q| q.base_value()),
-    }))
+    })
 }
 
 /// The body feature a reference to `id` designates: `id` itself, or — when it is
@@ -462,7 +519,9 @@ pub(crate) fn passes_failed_body(
     o: &Object,
     input: ObjectId,
 ) -> bool {
-    let refers = chain_target(o) == Some(input) || crate::placement::support_of(o) == Some(input);
+    let refers = chain_target(o) == Some(input)
+        || merged_of(o).contains(&input)
+        || crate::placement::support_of(o) == Some(input);
     refers && effective_body_feature(doc, input).is_ok()
 }
 
@@ -969,6 +1028,8 @@ struct Prepared {
     sketch: SketchInput,
     tool: Tool,
     target: Option<TargetInput>,
+    /// Other bodies merged by a join (`merge`, lot K1).
+    merged: Vec<TargetInput>,
     material: (String, f64),
     key: u64,
     /// `contours = "closed"`: keep the closed loops of the profile and ignore its open
@@ -1216,6 +1277,7 @@ impl Engine {
         };
         let sketch = sketch_input(ctx, o)?;
         let target = target_input(ctx, o, operation)?;
+        let merged = merge_inputs(ctx, o)?;
         let tool = match o.kind.as_str() {
             EXTRUDE_KIND => extrude_tool(self, ctx, o, &frame, &sketch, target.as_ref(), depth)?,
             REVOLVE_KIND => {
@@ -1282,6 +1344,8 @@ impl Engine {
             }
         }
         h.u64(target.as_ref().map_or(0, |t| t.key));
+        // Corps fusionnés (lot K1) : seulement si présents, clés historiques inchangées.
+        crate::auto_op::hash_merged(&mut h, &merged);
         // Régions choisies (R-902) : seulement si présentes, clés historiques inchangées.
         let closed_only = crate::regions::contours_closed(o)?;
         let regions = crate::regions::regions_prop(o)?;
@@ -1297,6 +1361,7 @@ impl Engine {
             sketch,
             tool,
             target,
+            merged,
             material,
             key: h.finish(),
             closed_only,
@@ -1419,7 +1484,9 @@ impl Engine {
                         boolean_fault(e, operation, &t.body, Some((&base.solid, &tool_solid)))
                     })?;
                 history.extend(r.history);
-                Some((r.shape, base))
+                let shape =
+                    self.merge_bodies(ctx, r.shape, &mut history, &p.merged, &o.name, depth)?;
+                Some((shape, base))
             }
             _ => None,
         };
@@ -1457,6 +1524,15 @@ impl Engine {
             .or_else(|| crate::bodyops::operation_label(&o.kind))
             .unwrap_or(ev.operation.as_str());
         out.insert("operation".into(), Value::Text(operation.into()));
+        // Opération automatique (lot K1) : ce qu'elle a fait, pour le panneau.
+        if requested_operation(o) == Ok(Operation::Auto) {
+            let report = crate::auto_op::report_of(ctx.doc(), o);
+            out.insert("auto".into(), Value::Text(report.result));
+            out.insert(
+                "merged_bodies".into(),
+                Value::List(report.bodies.into_iter().map(Value::Text).collect()),
+            );
+        }
         crate::sketch_place::insert_bypassed(&mut out, ctx.doc(), o);
         for (k, v) in ev.extra.clone() {
             out.insert(k, v);

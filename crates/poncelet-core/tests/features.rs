@@ -269,7 +269,7 @@ fn sketch_on_a_face_and_extrusion_extents() {
     let e = fails(
         &mut s,
         "design.extrude",
-        json!({"profile": "Taper", "extent": "through_all"}),
+        json!({"profile": "Taper", "extent": "through_all", "operation": "new"}),
     );
     assert!(e.contains("needs a target body"), "{e}");
     let e = fails(&mut s, "design.extrude", json!({"profile": "Taper"}));

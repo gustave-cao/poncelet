@@ -337,7 +337,7 @@ fn revolve_rectangle_into_cylinder() {
     run(
         &mut s,
         "design.revolve",
-        json!({"profile": "Section", "axis": format!("E{left}"), "angle": 180}),
+        json!({"profile": "Section", "axis": format!("E{left}"), "angle": 180, "operation": "new"}),
     );
     check(&s, "Revolve2", 0.5);
     let faces = run(&mut s, "design.face.list", json!({"feature": "Revolve2"}));

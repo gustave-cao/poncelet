@@ -15,7 +15,7 @@
 //! lignée → géométrie), ou elle passe « à réparer ».
 
 use crate::cache::{BuiltShape, ShapeCache, key_from_text};
-use crate::feature::is_design_kind;
+use crate::feature::{is_design_kind, merged_of};
 use gustave_document::{Document, FeatureRegistry, Object, ObjectId, ObjectState, Value};
 use kernel_api::TopoId;
 use serde::Serialize;
@@ -66,25 +66,52 @@ fn target_of(o: &Object) -> Option<ObjectId> {
 
 /// Bodies of a document, in the order of their tips.
 pub fn bodies(doc: &Document) -> Vec<Body> {
+    bodies_where(doc, |o| !doc.is_rolled_back(o.id))
+}
+
+/// Bodies as they are just before the object at position `pos` of the document (the
+/// features from `pos` on are ignored): the candidates of an automatic operation
+/// (lot K1).
+pub(crate) fn bodies_before(doc: &Document, pos: usize) -> Vec<Body> {
+    bodies_where(doc, |o| {
+        !doc.is_rolled_back(o.id) && doc.position(o.id).is_some_and(|p| p < pos)
+    })
+}
+
+/// Bodies made of the design features kept by `keep`.
+///
+/// Conception (français) : une jointure peut fusionner d'autres corps (`merge`, lot
+/// K1) : leurs pointes ne sont plus des pointes, et leurs fonctions rejoignent la liste
+/// du corps fusionné (ordre du document) ; le nom reste celui du corps cible, le plus
+/// ancien.
+fn bodies_where(doc: &Document, keep: impl Fn(&Object) -> bool) -> Vec<Body> {
     let design: Vec<&Object> = doc
         .objects()
-        .filter(|o| is_design_kind(&o.kind) && !o.suppressed && !doc.is_rolled_back(o.id))
+        .filter(|o| is_design_kind(&o.kind) && !o.suppressed && keep(o))
         .collect();
-    let targeted: HashSet<ObjectId> = design.iter().filter_map(|o| target_of(o)).collect();
+    let targeted: HashSet<ObjectId> = design
+        .iter()
+        .flat_map(|o| target_of(o).into_iter().chain(merged_of(o)))
+        .collect();
     let mut out: Vec<Body> = Vec::new();
     for tip in design.iter().filter(|o| !targeted.contains(&o.id)) {
         let mut chain = vec![tip.name.clone()];
         let mut seen = HashSet::from([tip.id]);
         let mut cur: &Object = tip;
+        let mut absorbed: Vec<ObjectId> = merged_of(tip);
         while let Some(t) = target_of(cur).and_then(|id| doc.get(id)) {
             if !seen.insert(t.id) {
                 break;
             }
             chain.push(t.name.clone());
+            absorbed.extend(merged_of(t));
             cur = t;
         }
         chain.reverse();
         let root = chain[0].clone();
+        if !absorbed.is_empty() {
+            absorb(doc, &mut chain, &mut seen, absorbed);
+        }
         let name = if out.iter().any(|b| b.name == root) {
             tip.name.clone()
         } else {
@@ -100,6 +127,37 @@ pub fn bodies(doc: &Document) -> Vec<Body> {
         });
     }
     out
+}
+
+/// Adds the features of the bodies merged into a chain (`merge`, lot K1), keeping
+/// the document order (the first feature stays first: the target body is the oldest).
+fn absorb(
+    doc: &Document,
+    chain: &mut Vec<String>,
+    seen: &mut HashSet<ObjectId>,
+    mut todo: Vec<ObjectId>,
+) {
+    let mut ids: Vec<ObjectId> = chain
+        .iter()
+        .filter_map(|n| doc.by_name(n).map(|o| o.id))
+        .collect();
+    let mut hops = 0;
+    while let Some(id) = todo.pop() {
+        hops += 1;
+        if hops > 100_000 || !seen.insert(id) {
+            continue;
+        }
+        let Some(o) = doc.get(id) else { continue };
+        ids.push(id);
+        todo.extend(target_of(o));
+        todo.extend(merged_of(o));
+    }
+    let first = ids.first().copied();
+    ids.sort_by_key(|id| (Some(*id) != first, doc.position(*id).unwrap_or(usize::MAX)));
+    *chain = ids
+        .into_iter()
+        .filter_map(|id| doc.get(id).map(|o| o.name.clone()))
+        .collect();
 }
 
 /// Insertion hook (see [`gustave_document::FeatureRegistry::add_insert_hook`]): when a

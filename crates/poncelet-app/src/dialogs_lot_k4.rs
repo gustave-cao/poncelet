@@ -16,6 +16,7 @@
 //!   devient alors la valeur par défaut.
 
 use super::{body_combo, field_label, set, shown_push, text_of};
+use gustave_widgets::controls;
 use egui::Ui;
 use gustave_document::Document;
 use gustave_widgets::icon_choice::{IconOption, icon_choice};
@@ -102,7 +103,11 @@ pub(crate) fn operation_row(ui: &mut Ui, id: &str, params: &mut Json, doc: &Docu
         default,
     );
     let operation = text_of(params, "operation");
-    if matches!(operation.as_str(), "join" | "cut" | "intersect") {
+    // « Fusion automatique » choisit ses corps lui-même (au contact) : pas de corps
+    // cible à choisir (lot K1).
+    if operation == "auto" {
+        controls::muted(ui, Msg::OpAutoHint.text());
+    } else if matches!(operation.as_str(), "join" | "cut" | "intersect") {
         changed |= body_combo(ui, &format!("{id}-target"), doc, params);
     }
     changed

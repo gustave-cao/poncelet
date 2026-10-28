@@ -461,7 +461,7 @@ fn revolution_about_a_straight_body_edge_follows_the_edge() {
     run(
         &mut s,
         "design.revolve",
-        json!({"profile": "Sec", "axis_edge": along_x, "axis_body": "Bloc", "name": "Ring"}),
+        json!({"profile": "Sec", "axis_edge": along_x, "axis_body": "Bloc", "name": "Ring", "operation": "new"}),
     );
     let v = volume(&mut s, "Ring");
     let exact = std::f64::consts::PI * (900.0 - 400.0) * 10.0;
@@ -594,7 +594,7 @@ fn loft_between_two_squares_and_invalid_sections() {
     run(
         &mut s,
         "design.loft",
-        json!({"sections": ["Top", "Round"], "name": "Transition"}),
+        json!({"sections": ["Top", "Round"], "name": "Transition", "operation": "new"}),
     );
     let v = volume(&mut s, "Transition");
     assert!(

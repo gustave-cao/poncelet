@@ -208,8 +208,8 @@ fn r1752_a_click_on_a_sketch_lying_on_a_face_picks_its_region() {
     app.frame(Vec::new());
     let p = draft(&app);
     assert_eq!(p["profile"], "Poche", "{p}");
-    assert_eq!(p["operation"], "join", "{p}");
-    assert_eq!(p["target"], "Plate", "{p}");
+    // Lot K1 : « Automatique » fusionne avec le corps porteur (au contact).
+    assert_eq!(p["operation"], "auto", "{p}");
     assert_eq!(
         num(&p["distance"]),
         Some(12.0),

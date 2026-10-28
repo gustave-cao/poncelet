@@ -1960,11 +1960,12 @@ fn cut_action_opens_a_cut_into_the_body_of_the_sketch_face() {
     assert_eq!(p["operation"], "cut", "{p}");
     assert_eq!(p["profile"], "Poche", "{p}");
     assert_eq!(p["target"], "Plate", "{p}");
-    // L'extrusion d'une esquisse posée sur une face ajoute au corps (R-318).
+    // L'extrusion d'une esquisse posée sur une face ajoute au corps (R-318), par
+    // l'opération « Automatique » depuis le lot K1.
     app.shell.trigger_action(&app.ctx.clone(), "design.extrude");
     app.frame(Vec::new());
     let d = app.shell.dialog().expect("dialog");
-    assert_eq!(d.draft_params()["operation"], "join");
+    assert_eq!(d.draft_params()["operation"], "auto");
     assert_ne!(d.title(), gustave_widgets::Msg::ToolCut.text());
 }
 
@@ -2372,3 +2373,7 @@ mod lot_k4;
 // dialogue en sections ; fichier propre au lot).
 #[path = "session_tests_lotK2.rs"]
 mod lot_k2;
+// Lot K1 du doc 19 (opération « Automatique » des fonctions additives ; fichier propre au
+// lot).
+#[path = "session_tests_lotK1.rs"]
+mod lot_k1;

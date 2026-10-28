@@ -172,7 +172,9 @@ fn single_element_key(key: &str) -> bool {
 pub fn prefill_of(doc: &Document, o: &Object) -> Json {
     let mut m = Map::new();
     for (k, v) in &o.props {
-        if matches!(k.as_str(), "hidden" | "comment" | "mesh") {
+        // `merge` (lot K1) : les corps fusionnés, décidés par l'opération « Automatique »,
+        // jamais saisis dans le formulaire.
+        if matches!(k.as_str(), "hidden" | "comment" | "mesh" | "merge") {
             continue;
         }
         let mut value = prop_json(doc, v);
@@ -186,8 +188,21 @@ pub fn prefill_of(doc: &Document, o: &Object) -> Json {
         }
         m.insert(k.clone(), value);
     }
+    // Opération absente d'un ancien document : « Nouveau corps » (ce que fait le cœur),
+    // pas la valeur par défaut de la liste, « Automatique » (lot K1, ADR-0026).
+    if additive(&o.kind) && !m.contains_key("operation") {
+        m.insert("operation".into(), json!("new"));
+    }
     m.insert("name".into(), json!(o.name));
     Json::Object(m)
+}
+
+/// Feature kinds with an operation (`auto`, `new`, `join`, `cut`, `intersect`).
+fn additive(kind: &str) -> bool {
+    matches!(
+        kind,
+        "design.extrude" | "design.revolve" | "design.sweep" | "design.loft"
+    )
 }
 
 /// Edit dialog of the feature `object` (`None` when its kind cannot be edited so).
@@ -333,7 +348,7 @@ pub fn translate(
                 }
                 continue;
             }
-            "operation" | "target" if o.props.contains_key("operation") => {
+            "operation" | "target" if o.props.contains_key("operation") || additive(&o.kind) => {
                 let op = set_operation.get_or_insert_with(|| json!({"feature": object}));
                 op[key.as_str()] = new.clone();
                 continue;
@@ -376,6 +391,12 @@ pub fn translate(
         };
         steps.push(json!({"op": "core.property.set",
             "params": {"object": object, "key": key, "value": value}}));
+    }
+    // « Automatique » (lot K1) : modifier la fonction refait la décision au contact, avec
+    // ses nouveaux paramètres (après eux) ; une reconstruction seule ne la refait jamais.
+    let auto = after.get("operation").and_then(Json::as_str) == Some("auto");
+    if auto && (set_operation.is_some() || !steps.is_empty()) {
+        set_operation = Some(json!({"feature": object, "operation": "auto"}));
     }
     if let Some(p) = set_operation {
         steps.push(json!({"op": "design.set_operation", "params": p}));

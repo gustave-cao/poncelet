@@ -116,8 +116,11 @@ pub(crate) fn new_name(
     }
 }
 
+/// Operation given to a creation operation; `auto` when absent (lot K1, ADR-0026).
 pub(crate) fn parse_op(text: Option<&str>) -> Result<Operation, OpError> {
-    text.map_or(Ok(Operation::New), |t| t.parse::<Operation>().map_err(fail))
+    text.map_or(Ok(Operation::Auto), |t| {
+        t.parse::<Operation>().map_err(fail)
+    })
 }
 
 /// Resolves the target of a join/cut/intersect: a body or one of its features (its tip
@@ -128,7 +131,8 @@ pub(crate) fn resolve_target(
     target: Option<&str>,
     exclude: Option<ObjectId>,
 ) -> Result<Option<ObjectId>, OpError> {
-    if op == Operation::New {
+    // `auto` : la cible se décide après la création, au contact (lot K1).
+    if matches!(op, Operation::New | Operation::Auto) {
         return Ok(None);
     }
     let tip = match target {
@@ -203,7 +207,13 @@ fn common_props(
     let op = parse_op(operation)?;
     check_material(material_name)?;
     o = o.with("profile", Value::Ref(sketch_id(s, profile)?));
-    let target_id = resolve_target(&s.doc, op, target, None)?;
+    // Étendue liée à un corps : `auto` y vise d'emblée le corps choisi (lot K1).
+    let target_op = if op == Operation::Auto && crate::auto_op::needs_target(&o) {
+        Operation::Join
+    } else {
+        op
+    };
+    let target_id = resolve_target(&s.doc, target_op, target, None)?;
     o = crate::feature_ops::placement_props(s, o, place, target_id)?;
     o = o.with("operation", Value::Text(op.as_str().into()));
     if let Some(t) = target_id {
@@ -223,7 +233,7 @@ pub(crate) fn add_object(
     let name = o.name.clone();
     let created = vec![Created::object(&o)];
     let origin = s.origin.clone();
-    s.doc.transact(label, origin, |t| t.add(o))?;
+    let auto = crate::auto_op::add_resolved(&mut s.doc, &s.features, o, label, origin)?;
     let body = find_body(&s.doc, &name).map(|b| b.name).unwrap_or_default();
     let operation = s
         .doc
@@ -237,6 +247,7 @@ pub(crate) fn add_object(
         body,
         operation,
         created,
+        auto,
     })
 }
 
@@ -273,10 +284,12 @@ struct ExtrudeOpParams {
     /// `normal` (default, along the sketch normal) or `reverse`.
     #[serde(default)]
     direction: Option<String>,
-    /// `new` (default), `join`, `cut` or `intersect`.
+    /// `auto` (default: joins every body the new volume touches or overlaps, else a
+    /// new body), `new`, `join`, `cut` or `intersect`.
     #[serde(default)]
     operation: Option<String>,
-    /// Body (or one of its features) to join/cut/intersect; default: the latest body.
+    /// Body (or one of its features) to join/cut/intersect; default: the latest body
+    /// (not used by `auto`, which finds the bodies it touches).
     #[serde(default)]
     target: Option<String>,
     /// Sketch plane: `XY` (default), `XZ`, `YZ` or a construction plane name.
@@ -315,6 +328,10 @@ pub(crate) struct FeatureCreated {
     /// Objects created by the call (uniform form; empty when an existing feature was
     /// changed).
     pub(crate) created: Vec<Created>,
+    /// What the automatic operation did (operation `auto` only, lot K1): bodies merged,
+    /// or a new body because it touches none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) auto: Option<crate::auto_op::AutoReport>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -332,7 +349,8 @@ struct RevolveOpParams {
     /// Angle: a number (degrees) or an expression such as `"180 deg"`; default 360 deg.
     #[serde(default)]
     angle: Option<serde_json::Value>,
-    /// `new` (default), `join`, `cut` or `intersect`.
+    /// `auto` (default: joins every body the new volume touches or overlaps, else a
+    /// new body), `new`, `join`, `cut` or `intersect`.
     #[serde(default)]
     operation: Option<String>,
     /// Body (or one of its features) to combine with; default: the latest body.
@@ -1356,9 +1374,12 @@ pub fn register_design_ops(r: &mut Registry) {
         "design.extrude",
         "Extrude a sketch",
         "Creates a `design.extrude` feature: the closed loops of a sketch (circles inside \
-         a contour become holes) are swept along the sketch normal. `operation` = `new` \
-         starts a body; `join`, `cut` and `intersect` combine with a `target` body \
-         (default: the latest body). The distance can be a parameter expression, so the \
+         a contour become holes) are swept along the sketch normal. `operation` = \
+         `auto` (default) joins every body the new volume touches or overlaps (face \
+         contact included; the oldest keeps its name) and starts a new body when it \
+         touches none — the result says which (`auto`); `new` always starts a body; \
+         `join`, `cut` and `intersect` combine with a `target` body (default: the latest \
+         body). The distance can be a parameter expression, so the \
          solid follows parameter changes. Face names (`design.face.list`) are derived \
          from sketch entity ids and stay stable when dimensions change.",
         Risk::Write,
@@ -1486,9 +1507,10 @@ pub fn register_design_ops(r: &mut Registry) {
     r.register(TypedOp::new(
         "design.set_operation",
         "Change what a feature does",
-        "Sets the operation of an extrude/revolve feature (`new`, `join`, `cut`, \
+        "Sets the operation of an extrude/revolve feature (`auto`, `new`, `join`, `cut`, \
          `intersect`) and the body it combines with (default: the latest other body). \
-         Switching to `new` makes the feature start its own body.",
+         Switching to `new` makes the feature start its own body; `auto` decides again \
+         from the contact of its volume with the bodies before it.",
         Risk::Write,
         vec![(
             "Turn a boss into a pocket",
@@ -1510,20 +1532,38 @@ pub fn register_design_ops(r: &mut Registry) {
             }
             let id = o.id;
             let op = parse_op(Some(&p.operation))?;
-            let target = resolve_target(&s.doc, op, p.target.as_deref(), Some(id))?;
+            // Étendue liée à un corps : `auto` garde une cible (lot K1).
+            let target_op = if op == Operation::Auto && crate::auto_op::needs_target(o) {
+                Operation::Join
+            } else {
+                op
+            };
+            let target = resolve_target(&s.doc, target_op, p.target.as_deref(), Some(id))?;
             let origin = s.origin.clone();
-            s.doc
-                .transact(format!("Set operation of {}", p.feature), origin, |t| {
+            let label = format!("Set operation of {}", p.feature);
+            let features = &s.features;
+            let auto = s.doc.group(label.clone(), origin.clone(), |doc| {
+                doc.transact(label, origin.clone(), |t| {
                     t.set(id, "operation", Some(Value::Text(op.as_str().into())))?;
-                    t.set(id, "target", target.map(Value::Ref))
+                    t.set(id, "target", target.map(Value::Ref))?;
+                    // Un choix explicite ne fusionne que sa cible.
+                    t.set(id, crate::feature::MERGE_KEY, None)
                 })?;
+                crate::auto_op::resolve(doc, features, id, &origin)
+            })?;
+            let operation = s
+                .doc
+                .get(id)
+                .and_then(|o| operation_of(o).ok())
+                .unwrap_or(op);
             Ok(FeatureCreated {
                 name: p.feature.clone(),
                 body: find_body(&s.doc, &p.feature)
                     .map(|b| b.name)
                     .unwrap_or_default(),
-                operation: op.as_str().into(),
+                operation: operation.as_str().into(),
                 created: Vec::new(),
+                auto,
             })
         },
     ));
