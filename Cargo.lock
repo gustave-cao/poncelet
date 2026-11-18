@@ -1548,6 +1548,7 @@ dependencies = [
  "gustave-document",
  "gustave-features",
  "gustave-mcp",
+ "gustave-plugin",
  "gustave-storage",
  "gustave-vcs",
  "serde",
@@ -1623,6 +1624,17 @@ dependencies = [
  "gustave-document",
  "serde_json",
  "tiny_http",
+]
+
+[[package]]
+name = "gustave-plugin"
+version = "0.1.0"
+dependencies = [
+ "gustave-api",
+ "gustave-document",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -2866,6 +2878,7 @@ dependencies = [
  "gustave-document",
  "gustave-features",
  "gustave-math",
+ "gustave-plugin",
  "gustave-shell",
  "gustave-sketch",
  "gustave-sketch-tools",

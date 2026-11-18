@@ -22,14 +22,40 @@ fn run(h: &mut DocumentHost, op: &str, params: Value) -> Value {
     }
 }
 
+/// Operation registry of the application: `poncelet_core::registry()` and the operations
+/// of the installed plugins (ADR-0031, PL0), loaded once per run — the plugin processes
+/// are shared by every document. Failing plugins are reported on the error output and
+/// skipped. Tests use no plugin.
+pub fn registry() -> gustave_api::Registry {
+    static REGISTRY: std::sync::OnceLock<gustave_api::Registry> = std::sync::OnceLock::new();
+    REGISTRY
+        .get_or_init(|| {
+            let mut r = poncelet_core::registry();
+            if !cfg!(test) {
+                let report = gustave_plugin::load_installed(&mut r, "poncelet");
+                for (s, f) in report.failures() {
+                    eprintln!(
+                        "poncelet: plugin {} not loaded [{}]: {}",
+                        s.id.clone().unwrap_or_else(|| s.dir.display().to_string()),
+                        f.code,
+                        f.message
+                    );
+                }
+            }
+            r
+        })
+        .clone()
+}
+
 /// Hosts a document with the built-in operations (including `sketch.draw` and
 /// `sketch.drag_point`, the operations of the sketching tools) and Poncelet's
-/// `design.*` operations and features (`poncelet_core`).
+/// `design.*` operations and features (`poncelet_core`), plus the operations of the
+/// installed plugins ([`registry`]).
 pub fn new_host(doc: Document) -> DocumentHost {
     // Maillages d'affichage produits par le worker (jamais sur le thread de l'interface).
     DocumentHost::with_registry(
         poncelet_core::session(doc, gustave_shell::host::GUI_ORIGIN),
-        poncelet_core::registry(),
+        registry(),
     )
     .with_views(crate::model::view_builder())
     // Références des esquisses d'un fichier ancien ajoutées à l'ouverture, hors
