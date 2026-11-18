@@ -87,6 +87,9 @@ pub(crate) mod lot_l1;
 // Lot M1 du doc 19 : constructeur de plans complet (ADR-0034).
 #[path = "dialogs_lot_m1.rs"]
 pub(crate) mod lot_m1;
+// Lot L3 du doc 19 : éléments enregistrés, suite (gabarits, gestion, partage).
+#[path = "dialogs_lot_l3.rs"]
+pub(crate) mod lot_l3;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -125,6 +128,11 @@ pub const DEDICATED: &[&str] = &[
     // Lot L1 du doc 19 : éléments enregistrés.
     "design.element",
     "design.element.save",
+    // Lot L3 du doc 19 : gestion et partage des éléments.
+    "design.element.describe",
+    "design.element.share",
+    "design.element.install",
+    "design.element.delete",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -239,6 +247,8 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
         // Lot L1 : l'élément se pose d'un clic sur une face.
         "design.element" => "face",
         "design.element.save" if text_of(params, "anchor") == "face" => "anchor_face",
+        "design.element.save" if text_of(params, "anchor") == "edge" => "anchor_edge",
+        "design.element.save" if text_of(params, "anchor") == "point" => "anchor_point",
         _ => return None,
     })
 }
@@ -1120,6 +1130,10 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.assembly.bom" => changed |= lot_l2::bom_form(ui, cx),
         "design.element" => changed |= lot_l1::insert_form(ui, params, cx),
         "design.element.save" => changed |= lot_l1::save_form(ui, params, cx),
+        "design.element.describe" => changed |= lot_l3::describe_form(ui, params),
+        "design.element.share" => changed |= lot_l3::share_form(ui, params),
+        "design.element.install" => changed |= lot_l3::install_form(ui, params, cx),
+        "design.element.delete" => changed |= lot_l3::delete_form(ui, params),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1150,6 +1164,11 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.assembly.bom"
             // Lot L1 : le nom est celui de l'élément, dans le formulaire.
             | "design.element.save"
+            // Lot L3 : dialogues de la bibliothèque, sans nom de fonction.
+            | "design.element.describe"
+            | "design.element.share"
+            | "design.element.install"
+            | "design.element.delete"
     ) {
         return false;
     }

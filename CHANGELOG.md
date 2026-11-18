@@ -108,6 +108,49 @@ section et sous celle de la 1.0.0-rc.1.
 
 <!-- fin des notes de version -->
 
+### Lot L, L3 (éléments enregistrés, suite : gabarits, repères, gestion, partage, R-2401 à R-2410, ADR-0032)
+
+- **Gabarits paramétriques** (R-2401 à R-2403) : « Enregistrer comme élément… » propose
+  la nature « Gabarit paramétrique » et la liste des paramètres de la pièce à cocher :
+  l'élément garde les fonctions du corps (et de sa partie à enlever) au lieu de sa
+  seule forme. À l'insertion, chaque paramètre coché a son champ (un nombre, une
+  quantité ou une expression de la pièce hôte, comme `épaisseur * 2`) ; vide, la valeur
+  enregistrée s'applique ; les bornes données à l'enregistrement sont vérifiées. La
+  pièce reste autonome : le gabarit est copié dedans et rejoué à part à chaque recalcul.
+  La mise à jour depuis la bibliothèque garde les valeurs des paramètres qui existent
+  encore.
+- **Repères sur une arête ou un sommet** (R-2404, R-2405) : nouveaux choix « Une arête du
+  corps » (le bord d'un trou : au centre, selon son axe ; une arête droite : au milieu,
+  le long de l'arête, l'élément sur la bissectrice des faces) et « Un sommet du corps ».
+  En ligne de commande, `anchors` enregistre plusieurs repères nommés (et un point de
+  construction ou des coordonnées). Pour un gabarit, les repères suivent la forme
+  produite avec les valeurs de l'insertion.
+- **Bibliothèque** (R-2406, R-2407) : une catégorie par élément, filtre « Catégorie » à
+  côté de la recherche (qui cherche aussi dans les catégories) ; clic droit sur un
+  élément de la liste : « Renommer, décrire… », « Partager… », « Copier dans « Ce
+  projet » » (ou « Mes éléments »), « Supprimer de la bibliothèque ». Un élément renommé
+  ou déplacé est retrouvé par la mise à jour d'après son identifiant.
+- **Partage par Cuvier** (R-2408, R-2409) : « Partager… » écrit une archive `.cuvpkg`
+  avec la licence choisie (CC-BY-4.0, CC0-1.0…), les auteurs, l'espace de noms et, avec
+  une clé `cuvier keygen`, une signature ; le même élément donne la même archive. Une
+  licence privée ou inconnue est refusée : un élément privé ne quitte pas le poste.
+  « Installer un élément partagé… » vérifie les empreintes et la signature (clés de
+  confiance) avant d'ajouter l'élément à une bibliothèque.
+- **Opérations** : `design.element.describe`, `.copy`, `.delete`, `.share`, `.install` ;
+  `design.element.save` (`nature`, `parameters`, `anchors`, `anchor_edge`,
+  `anchor_point`, `category`), `design.element` (`parameters`), `design.element.list`
+  (`category`, `categories`), `design.element.update` (`dirs`). Codes
+  `element.anchor_lost`, `element.anchor_duplicate`, `element.param_unknown`,
+  `element.param_invalid`, `element.template_failed`, `element.license_invalid`,
+  `element.key_invalid`, `element.package_rejected`, `library.not_redistributable`.
+- **Format** : définition d'élément version 2 pour un gabarit (`template`), règle de
+  chaque repère, catégorie ; une forme figée reste au format 1. Le document natif du
+  paquet a des identifiants stables (archives reproductibles).
+- **Pour plus tard** (R-2410, doc 21 §9) : poser sur une face courbe, répéter un élément
+  sur des points d'esquisse, avertir à l'ouverture quand la bibliothèque a une version
+  plus récente, glisser un élément de la liste vers la vue, publier directement sur un
+  serveur Cuvier.
+
 ### Lot L, L2 (vissage en assemblage, R-2301 à R-2310, ADR-0033)
 
 - **Visser** (R-2304, R-2309) : nouvelle commande de l'onglet Assemblage. Cliquer la

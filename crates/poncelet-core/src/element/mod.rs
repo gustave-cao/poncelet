@@ -36,8 +36,11 @@
 //! `new` (ou `auto` sans contact), elle est ignorée et la sortie `removal` le dit
 //! (`ignored`).
 
+pub mod anchors;
 pub mod library;
 pub(crate) mod ops;
+pub(crate) mod share;
+pub mod template;
 pub mod thumbnail;
 
 use crate::cache::{BuiltShape, StableHasher};
@@ -60,8 +63,17 @@ pub const ELEMENT_KIND: &str = "design.element";
 /// Property holding the frozen definition of the element ([`ElementDef`] as JSON).
 pub const FROZEN_KEY: &str = "frozen";
 
-/// Version of the element definition format.
-pub const FORMAT: u32 = 1;
+/// Version of the element definition format: 1 for frozen shapes (lot L1), 2 for
+/// parametric templates (lot L3; a frozen element is still written as 1, so that its
+/// bytes do not change).
+pub const FORMAT: u32 = 2;
+/// Format written for a frozen element.
+pub const FORMAT_FROZEN: u32 = 1;
+
+/// `nature` of a frozen element.
+pub const NATURE_FROZEN: &str = "frozen";
+/// `nature` of a parametric template.
+pub const NATURE_TEMPLATE: &str = "template";
 
 /// Name of the default anchor (bottom of the body, at the centre of its bounding box).
 pub const ANCHOR_BASE: &str = "Base";
@@ -81,6 +93,10 @@ pub struct Anchor {
     /// Normal (unit), pointing into the element: posed on a face, it is aligned with
     /// the outward normal of the face, so that the element stands on it.
     pub normal: [f64; 3],
+    /// How the anchor was found (recomputed on the shape of a template); absent in the
+    /// elements of lot L1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<anchors::AnchorRule>,
 }
 
 impl Anchor {
@@ -134,9 +150,14 @@ pub struct ElementDef {
     /// Search keywords.
     #[serde(default)]
     pub keywords: Vec<String>,
-    /// `frozen`: exact shape (the parametric templates of doc 21 §5 are not built yet).
+    /// `frozen` (exact shape) or `template` (features replayed with parameters,
+    /// [`template::Template`]).
     pub nature: String,
-    /// Part to add (closed mesh, `crate::mesh_to_json` form).
+    /// Category chosen in the library (free text, e.g. `Attaches`), lot L3.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    /// Part to add (closed mesh, `crate::mesh_to_json` form); for a template, its shape
+    /// with the default values.
     #[schemars(with = "serde_json::Value")]
     pub add: serde_json::Value,
     /// Part to remove from the host body (closed mesh), if any.
@@ -145,6 +166,9 @@ pub struct ElementDef {
     pub remove: Option<serde_json::Value>,
     /// Anchors (at least one).
     pub anchors: Vec<Anchor>,
+    /// Features replayed with the parameters of the insertion (`nature = template`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<template::Template>,
     /// `b3:` hash of the geometry and anchors ([`ElementDef::geometry_hash`]).
     pub hash: String,
 }
@@ -152,11 +176,15 @@ pub struct ElementDef {
 impl ElementDef {
     /// Hash of what determines the inserted shape (parts and anchors), `b3:<hex>`.
     pub fn geometry_hash(&self) -> String {
-        let canon = serde_json::json!({
+        let mut canon = serde_json::json!({
             "add": self.add,
             "remove": self.remove,
             "anchors": self.anchors,
         });
+        // Un gabarit ajoute sa définition ; une forme figée garde l'empreinte du lot L1.
+        if let Some(t) = &self.template {
+            canon["template"] = serde_json::to_value(t).unwrap_or_default();
+        }
         // `serde_json::Map` est trié (pas de `preserve_order`) : sérialisation stable.
         gustave_storage::blob_hash(&serde_json::to_vec(&canon).unwrap_or_default())
     }
@@ -173,6 +201,9 @@ impl ElementDef {
         }
         if def.anchors.is_empty() {
             return Err("the element has no anchor".into());
+        }
+        if def.nature == NATURE_TEMPLATE && def.template.is_none() {
+            return Err("the template element has no features".into());
         }
         Ok(def)
     }
@@ -194,6 +225,11 @@ impl ElementDef {
                 .with("anchors", self.anchor_names())
             }),
         }
+    }
+
+    /// `true` for a parametric template.
+    pub fn is_template(&self) -> bool {
+        self.template.is_some()
     }
 
     /// Names of the anchors, in order.
@@ -218,20 +254,28 @@ pub fn element_def(o: &Object) -> Result<ElementDef, Fault> {
 /// Faces of the part to add are `<feature>/imported[i]`; those of the part to remove
 /// follow them (`imported[n + i]`), so that every face of the result has a stable name.
 fn named_mesh(v: &serde_json::Value, feature: &str, first: u32) -> Result<Mesh, Fault> {
-    let mut mesh = crate::mesh_from_json(v, feature).map_err(Fault::generic)?;
-    if first > 0 {
-        mesh.faces = (0..mesh.faces.len() as u32)
-            .map(|i| {
-                TopoId::new(
-                    feature,
-                    FaceRole::Imported {
-                        index: first.saturating_add(i),
-                    },
-                )
-            })
-            .collect();
-    }
-    Ok(mesh)
+    let mesh = crate::mesh_from_json(v, feature).map_err(Fault::generic)?;
+    Ok(if first > 0 {
+        renamed(mesh, feature, first)
+    } else {
+        mesh
+    })
+}
+
+/// The faces of `mesh` renamed `<feature>/imported[first + i]` (shape of a template:
+/// its faces carry the template's names).
+fn renamed(mut mesh: Mesh, feature: &str, first: u32) -> Mesh {
+    mesh.faces = (0..mesh.faces.len() as u32)
+        .map(|i| {
+            TopoId::new(
+                feature,
+                FaceRole::Imported {
+                    index: first.saturating_add(i),
+                },
+            )
+        })
+        .collect();
+    mesh
 }
 
 /// Where the anchor is posed: the plane or face frame (moved by `plane_offset`) and the
@@ -305,6 +349,12 @@ impl Engine {
         ];
         let angle =
             quantity_prop(ctx, o, "angle", Dimension::ANGLE, "90 deg", true)?.unwrap_or(0.0);
+        // Gabarit (lot L3) : valeurs des paramètres lues dans la pièce hôte ; le repère
+        // est recalculé sur la forme produite, la transformation vient donc après.
+        let values = match &def.template {
+            Some(t) => Some(template::values_of(ctx, o, t)?),
+            None => None,
+        };
         let transform = placement_transform(&frame, at, angle, &anchor.to_local(flip)?);
         let target = target_input(ctx, o, operation)?;
         let merged = merge_inputs(ctx, o)?;
@@ -320,7 +370,14 @@ impl Engine {
             .str(&o.name)
             .str(&def.hash)
             .str(&anchor.name);
-        hash_transform(&mut h, &transform);
+        match &values {
+            None => hash_transform(&mut h, &transform),
+            Some(v) => {
+                let place = placement_transform(&frame, at, angle, &Transform3::IDENTITY);
+                hash_transform(&mut h, &place);
+                h.u64(u64::from(flip)).u64(template::values_key(&def, v));
+            }
+        }
         h.str(operation.as_str())
             .str(removal)
             .f64(self.kernel.approximation_tolerance())
@@ -330,13 +387,20 @@ impl Engine {
         let body = target
             .as_ref()
             .map_or_else(|| o.name.clone(), |t| t.body.clone());
-        let extra = vec![
+        let mut extra = vec![
             ("element".to_string(), Value::Text(def.name.clone())),
             ("element_id".to_string(), Value::Text(def.id.clone())),
             ("anchor".to_string(), Value::Text(anchor.name.clone())),
             ("removal".to_string(), Value::Text(removal.into())),
             ("frame".to_string(), Value::Json(frame.to_json())),
         ];
+        if let Some(v) = &values {
+            let map: serde_json::Map<String, serde_json::Value> = v
+                .iter()
+                .map(|(n, l)| (n.clone(), serde_json::Value::String(l.clone())))
+                .collect();
+            extra.push(("parameters".to_string(), Value::Json(map.into())));
+        }
         if let Some(shape) = self.cache.get(o.id, key) {
             return Ok(Evaluated {
                 shape,
@@ -348,14 +412,33 @@ impl Engine {
                 extra,
             });
         }
-        let solid =
-            |v: &serde_json::Value, first: u32| -> Result<(MeshSolid, Vec<TopoId>), Fault> {
-                let mut mesh = named_mesh(v, &o.name, first)?;
-                mesh.transform(&transform);
-                let faces = mesh.faces.clone();
-                Ok((MeshSolid::from_mesh(mesh).map_err(kernel_error)?, faces))
-            };
-        let (add, add_faces) = solid(&def.add, 0)?;
+        let (add_mesh, remove_mesh, transform) = match &values {
+            None => (
+                named_mesh(&def.add, &o.name, 0)?,
+                def.remove.as_ref().map(|r| (r.clone(), None)),
+                transform,
+            ),
+            Some(v) => {
+                let g = template::generate(&def, v)?;
+                let a = g
+                    .anchors
+                    .iter()
+                    .find(|a| a.name == anchor.name)
+                    .ok_or_else(|| anchor_fault(&anchor.name))?;
+                let t = placement_transform(&frame, at, angle, &a.to_local(flip)?);
+                (
+                    renamed(g.add.clone(), &o.name, 0),
+                    g.remove.clone().map(|m| (serde_json::Value::Null, Some(m))),
+                    t,
+                )
+            }
+        };
+        let solid = |mut mesh: Mesh| -> Result<(MeshSolid, Vec<TopoId>), Fault> {
+            mesh.transform(&transform);
+            let faces = mesh.faces.clone();
+            Ok((MeshSolid::from_mesh(mesh).map_err(kernel_error)?, faces))
+        };
+        let (add, add_faces) = solid(add_mesh)?;
         let mut history = TopoHistory {
             generated: add_faces.clone(),
             ..TopoHistory::default()
@@ -365,9 +448,14 @@ impl Engine {
                 let base = self.target_shape(ctx, t, depth)?;
                 let mut current = base.solid.clone();
                 if removal == "applied"
-                    && let Some(r) = &def.remove
+                    && let Some((json, mesh)) = remove_mesh
                 {
-                    let (cutter, cut_faces) = solid(r, add_faces.len() as u32)?;
+                    let first = add_faces.len() as u32;
+                    let mesh = match mesh {
+                        Some(m) => renamed(m, &o.name, first),
+                        None => named_mesh(&json, &o.name, first)?,
+                    };
+                    let (cutter, cut_faces) = solid(mesh)?;
                     history.generated.extend(cut_faces);
                     let op = self
                         .kernel
