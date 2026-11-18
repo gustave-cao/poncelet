@@ -46,7 +46,9 @@ pub mod feature;
 mod feature_ops;
 pub mod hole_model;
 pub mod hole_std;
+// Bijouterie : pierres, estimations d'achat, sertis (doc 22, ADR-0034).
 mod import;
+pub mod jewelry;
 mod material;
 pub mod measure;
 mod ops;
