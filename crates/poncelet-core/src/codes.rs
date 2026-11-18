@@ -324,3 +324,6 @@ pub const SETTING_UNKNOWN_STYLE: &str = "setting.unknown_style";
 pub const SETTING_INVALID: &str = "setting.invalid";
 /// A bead, flush or seat setting has no body to be cut into. Params: `style`.
 pub const SETTING_NEEDS_TARGET: &str = "setting.needs_target";
+/// A ring definition is impossible (unknown size, system or profile, width or
+/// thickness out of range). Params: `key`.
+pub const RING_INVALID: &str = "ring.invalid";

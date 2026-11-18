@@ -18,7 +18,7 @@
 //! et leurs sources sont décrites dans `PROVENANCE.md` (même dossier) ; ce sont des
 //! valeurs de départ « bien taillées », modifiables par la fonction.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Construction family of a cut (how its facets are built).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -123,7 +123,7 @@ pub const CUTS: &[Cut] = &[
 
 /// Proportions of a cut (percent of the width, angles in degrees). Only the fields of
 /// the cut's family are used; the others keep their defaults.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Proportions {
     /// Table width (brilliants: corner to corner along the main axis), % of width.
     pub table_pct: f64,

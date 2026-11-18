@@ -42,6 +42,8 @@ use std::sync::Arc;
 pub const GEM_KIND: &str = "design.gem";
 /// Kind of settings.
 pub const SETTING_KIND: &str = "design.setting";
+/// Kind of ring shanks.
+pub const RING_KIND: &str = "design.ring";
 
 /// Default metal of a setting.
 pub const DEFAULT_METAL: &str = "gold-18k-yellow";
@@ -596,3 +598,136 @@ feature_type!(
     SETTING_KIND,
     "Evaluator of `design.setting` features."
 );
+feature_type!(
+    RingFeature,
+    RING_KIND,
+    "Evaluator of `design.ring` features."
+);
+
+/// Inside diameter (mm) of a `design.ring` feature: `diameter`, else `size` in
+/// `system` (default `fr`).
+pub fn ring_diameter(ctx: &EvalContext<'_>, o: &Object) -> Result<f64, Fault> {
+    if let Some(d) = quantity_prop(ctx, o, "diameter", Dimension::LENGTH, "17.3 mm", true)? {
+        return Ok(d);
+    }
+    let system_text = text_prop(o, "system")?.unwrap_or_else(|| "fr".into());
+    let system = super::ring::System::parse(&system_text).ok_or_else(|| {
+        Fault::new(
+            codes::RING_INVALID,
+            format!("unknown ring size system `{system_text}`"),
+        )
+        .with("key", "system")
+    })?;
+    let size = match o.props.get("size") {
+        Some(Value::Text(t)) => t.clone(),
+        Some(Value::Int(i)) => i.to_string(),
+        Some(Value::Real(r)) => r.to_string(),
+        Some(other) => other.to_string(),
+        None => {
+            return Err(Fault::new(
+                gustave_document::codes::OBJECT_MISSING_PROPERTY,
+                "missing `size` (ring size) or `diameter`",
+            )
+            .with("key", "size"));
+        }
+    };
+    super::ring::circumference(system, &size)
+        .map(|c| c / std::f64::consts::PI)
+        .ok_or_else(|| {
+            Fault::new(
+                codes::RING_INVALID,
+                format!("`{size}` is not a ring size of the `{system_text}` system"),
+            )
+            .with("key", "size")
+        })
+}
+
+impl Engine {
+    /// Evaluates a `design.ring` feature.
+    pub(crate) fn evaluate_ring(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+    ) -> Result<Evaluated, Fault> {
+        let operation = operation_of(o)?;
+        if operation != Operation::New {
+            return Err("a ring shank always starts its own body (operation `new`)".into());
+        }
+        let d = ring_diameter(ctx, o)?;
+        let len = |key: &str, default: f64| -> Result<f64, Fault> {
+            Ok(quantity_prop(ctx, o, key, Dimension::LENGTH, "2 mm", true)?.unwrap_or(default))
+        };
+        let width = len("width", 2.5)?;
+        let thickness = len("thickness", 1.8)?;
+        for (k, v, lo, hi) in [
+            ("width", width, 0.5, 40.0),
+            ("thickness", thickness, 0.5, 15.0),
+        ] {
+            if !(lo..=hi).contains(&v) {
+                return Err(Fault::new(
+                    codes::RING_INVALID,
+                    format!("`{k}` must be between {lo} and {hi} mm"),
+                )
+                .with("key", k));
+            }
+        }
+        let profile_text = text_prop(o, "profile")?.unwrap_or_else(|| "half_round".into());
+        let profile = super::ring::Profile::parse(&profile_text).ok_or_else(|| {
+            Fault::new(
+                codes::RING_INVALID,
+                format!("unknown ring profile `{profile_text}`"),
+            )
+            .with("key", "profile")
+        })?;
+        let material = material_of(ctx, o, None)?;
+        let mut h = StableHasher::new();
+        h.str(&o.kind)
+            .str(&o.id.to_string())
+            .str(&o.name)
+            .f64(d)
+            .f64(width)
+            .f64(thickness)
+            .str(profile.id());
+        let key = h.finish();
+        let sizes = super::ring::sizes(d * std::f64::consts::PI);
+        let extra = vec![
+            (
+                "sizes".to_string(),
+                Value::Json(serde_json::to_value(&sizes).unwrap_or_default()),
+            ),
+            ("inside_diameter".to_string(), Value::Real(d)),
+            // Dessus extérieur du corps de bague : là où poser un chaton (z).
+            ("top_z".to_string(), Value::Real(d / 2.0 + thickness)),
+        ];
+        if let Some(shape) = self.cache.get(o.id, key) {
+            return Ok(Evaluated {
+                shape,
+                key,
+                body: o.name.clone(),
+                operation,
+                material,
+                cached: true,
+                extra,
+            });
+        }
+        let mesh = super::ring::shank(d, width, thickness, profile)
+            .mesh(&o.name, 0)
+            .map_err(Fault::generic)?;
+        let history = TopoHistory {
+            generated: mesh.faces.clone(),
+            ..TopoHistory::default()
+        };
+        let solid = MeshSolid::from_mesh(mesh).map_err(kernel_error)?;
+        let built = Arc::new(BuiltShape::new(&self.kernel, solid, history)?);
+        self.cache.insert(o.id, key, built.clone());
+        Ok(Evaluated {
+            shape: built,
+            key,
+            body: o.name.clone(),
+            operation,
+            material,
+            cached: false,
+            extra,
+        })
+    }
+}

@@ -15,12 +15,14 @@ pub mod feature;
 pub mod gem;
 pub mod mesh;
 pub(crate) mod ops;
+pub mod ring;
+pub use ops::parse_number;
 pub mod setting;
 pub mod stones;
 
-pub use feature::{GEM_KIND, GemFeature, SETTING_KIND, SettingFeature};
+pub use feature::{GEM_KIND, GemFeature, RING_KIND, RingFeature, SETTING_KIND, SettingFeature};
 
 /// `true` for the jewellery feature kinds (stones and settings).
 pub fn is_jewelry_kind(kind: &str) -> bool {
-    kind == GEM_KIND || kind == SETTING_KIND
+    kind == GEM_KIND || kind == SETTING_KIND || kind == RING_KIND
 }

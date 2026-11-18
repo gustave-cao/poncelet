@@ -202,8 +202,27 @@ impl Style {
         STYLES
             .iter()
             .copied()
-            .find(|s| super::cut::normalise(s.id()) == k || super::cut::normalise(s.name_fr()) == k)
+            .find(|s| {
+                [s.id(), s.name_fr(), s.name_en()]
+                    .iter()
+                    .any(|n| super::cut::normalise(n) == k)
+            })
             .or_else(|| alias.iter().find(|(a, _)| *a == k).map(|(_, s)| *s))
+    }
+
+    /// English name.
+    pub fn name_en(self) -> &'static str {
+        match self {
+            Style::Prong => "Prong head",
+            Style::Bezel => "Bezel",
+            Style::HalfBezel => "Half bezel",
+            Style::Channel => "Channel",
+            Style::Tension => "Tension",
+            Style::Illusion => "Illusion",
+            Style::Bead => "Bead (pavé)",
+            Style::Flush => "Flush (gypsy)",
+            Style::Seat => "Stone seat",
+        }
     }
 
     /// `true` for styles that work in an existing body (`target` required).

@@ -2,7 +2,7 @@
 
 use super::cut::{Cut, CutInfo, catalogue, unknown_cut};
 use super::estimate::{Calibrated, Estimate, calibrated, estimate, size_for_carats};
-use super::feature::{DEFAULT_METAL, GEM_KIND, SETTING_KIND};
+use super::feature::{DEFAULT_METAL, GEM_KIND, RING_KIND, SETTING_KIND};
 use super::gem::GemSpec;
 use super::setting::{STYLES, Style};
 use super::stones::{DEFAULT_STONE, Stone, stone, stones};
@@ -16,38 +16,74 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+/// Reads a number written as text (`"6,5"`, `"6.5 mm"`, `"1 ct"`, `"34.5°"`).
+pub fn parse_number(text: &str) -> Option<f64> {
+    let t = text.trim();
+    let t = ["mm", "ct", "deg", "°", "%"]
+        .iter()
+        .fold(t, |t, u| t.strip_suffix(u).unwrap_or(t).trim_end());
+    t.replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|x| x.is_finite())
+}
+
+/// A number given as a JSON number or as text (dialog fields, command line).
+fn de_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    use serde::de::Error;
+    match Option::<serde_json::Value>::deserialize(d)? {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Number(n)) => Ok(n.as_f64()),
+        Some(serde_json::Value::String(s)) if s.trim().is_empty() => Ok(None),
+        Some(serde_json::Value::String(s)) => parse_number(&s)
+            .map(Some)
+            .ok_or_else(|| D::Error::custom(format!("`{s}` is not a number"))),
+        Some(other) => Err(D::Error::custom(format!("expected a number, got {other}"))),
+    }
+}
+
 /// Proportions given to an operation (absent: the defaults of the cut).
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 struct ProportionArgs {
     /// Table width, % of the width (brilliants: corner to corner).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     table_pct: Option<f64>,
     /// Crown angle of a brilliant (degrees).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     crown_angle: Option<f64>,
     /// Pavilion angle of a brilliant (degrees).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     pavilion_angle: Option<f64>,
     /// Crown height of a step cut, rose or cabochon dome, % of the width.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     crown_height_pct: Option<f64>,
     /// Pavilion depth of a step cut, % of the width.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     pavilion_depth_pct: Option<f64>,
     /// Girdle thickness, % of the width.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     girdle_pct: Option<f64>,
     /// Star length of a brilliant, %.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     star_pct: Option<f64>,
     /// Lower half length of a brilliant, %.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     lower_half_pct: Option<f64>,
     /// Culet (brilliant) or keel (step cut) width, % of the width.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     culet_pct: Option<f64>,
     /// Corner cut of an emerald, asscher or radiant, % of the width.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     corner_pct: Option<f64>,
     /// Crown steps (step cut) or rows above (briolette).
     #[serde(default)]
@@ -131,23 +167,29 @@ struct StoneArgs {
     #[serde(default)]
     cut: Option<String>,
     /// Diameter of a round stone (mm), same as `length`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     diameter: Option<f64>,
     /// Length (mm): along X; side of a trillion; total height of a briolette.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     length: Option<f64>,
     /// Width (mm); default from the usual ratio of the cut (= length when round or
     /// square).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     width: Option<f64>,
     /// Narrow end of a tapered baguette (mm).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     width2: Option<f64>,
     /// Weight (carats): without a length, the size is computed from it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     carats: Option<f64>,
     /// Length / width ratio used with `carats` (default: the usual ratio of the cut).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     ratio: Option<f64>,
     /// Stone material (default `diamond`; see design.gem.cuts, `stones`).
     #[serde(default)]
@@ -225,7 +267,8 @@ struct EstimateParams {
     stone: StoneArgs,
     /// Measured total depth (mm), if known: the estimate uses it instead of the
     /// default proportions.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     depth: Option<f64>,
 }
 
@@ -335,7 +378,8 @@ struct SettingOpParams {
     #[serde(default)]
     clearance: Option<serde_json::Value>,
     /// Light hole under the culet, % of the stone width.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
     hole_pct: Option<f64>,
     /// Openings (ajours) in a bezel wall.
     #[serde(default)]
@@ -617,6 +661,148 @@ pub(crate) fn register(r: &mut Registry) {
             add_object(s, o, label)
         },
     ));
+
+    r.register(TypedOp::new(
+        "design.ring.size",
+        "Convert a ring size",
+        "Converts a ring size between systems through the inside circumference (ISO \
+         8653): `fr` (circumference in mm, also ISO and most of Europe), `us` (US and \
+         Canada, quarter sizes), `uk` (UK and Australia letters, `N½`), `ch` \
+         (Switzerland, Italy, Spain: circumference − 40), `de` (inside diameter), `jp` \
+         (approximate). Give `size` with its `system`, or a `diameter` / \
+         `circumference` in mm. Nothing is changed.",
+        Risk::Read,
+        vec![
+            ("US 7 in every system", json!({"system": "us", "size": "7"})),
+            ("A UK N½", json!({"system": "uk", "size": "N½"})),
+            ("From a measured inside diameter", json!({"diameter": 17.3})),
+        ],
+        |_s, p: RingSizeParams| ring_sizes(&p),
+    ));
+
+    r.register(TypedOp::new(
+        "design.ring",
+        "Create a ring shank",
+        "Creates a `design.ring` feature: a ring band of axis Y centred at the origin, \
+         its top (where a head is posed) towards +Z, from the ring size (`size` in \
+         `system`, default `fr`, or `diameter`), its `width` (along the finger, default \
+         2.5 mm), its `thickness` (default 1.8 mm) and `profile` (`flat`, \
+         `half_round` default, `comfort`). Material: 18 kt yellow gold by default; its \
+         `mass` output is the metal weight. Output `top_z` is the height of the top of \
+         the band, to pose a stone and its setting.",
+        Risk::Write,
+        vec![
+            ("A French size 54 band", json!({"size": "54"})),
+            (
+                "A US 7 comfort band in platinum",
+                json!({"system": "us", "size": "7", "profile": "comfort", "material": "platinum-950"}),
+            ),
+        ],
+        |s, p: RingParams| {
+            let sizes = ring_sizes(&p.size)?;
+            check_material(&p.material)?;
+            let name = crate::ops::new_name(s, p.name.clone(), "Ring")?;
+            let label = format!("Ring FR {}", sizes.fr);
+            let mut o = Object::new(RING_KIND, name)
+                .with(
+                    "diameter",
+                    expr_value(&json!(round_mm(sizes.diameter_mm)), "diameter", "mm")?,
+                )
+                .with("operation", Value::Text(Operation::New.as_str().into()))
+                .with(
+                    "material",
+                    Value::Text(p.material.clone().unwrap_or_else(|| DEFAULT_METAL.into())),
+                );
+            for (key, v) in [("width", &p.width), ("thickness", &p.thickness)] {
+                if let Some(v) = v {
+                    o = o.with(key, expr_value(v, key, "mm")?);
+                }
+            }
+            if let Some(pr) = &p.profile {
+                let profile = super::ring::Profile::parse(pr).ok_or_else(|| {
+                    OpError::Failed(
+                        Fault::new(crate::codes::RING_INVALID, format!("unknown profile `{pr}`"))
+                            .with("key", "profile"),
+                    )
+                })?;
+                o = o.with("profile", Value::Text(profile.id().into()));
+            }
+            add_object(s, o, label)
+        },
+    ));
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RingSizeParams {
+    /// `fr` (default), `us`, `uk`, `ch`, `de`, `jp`.
+    #[serde(default)]
+    system: Option<String>,
+    /// Size in that system (`54`, `7.25`, `N½`).
+    #[serde(default)]
+    size: Option<String>,
+    /// Inside diameter (mm), instead of a size.
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
+    diameter: Option<f64>,
+    /// Inside circumference (mm), instead of a size.
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<f64>")]
+    circumference: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RingParams {
+    /// Feature name (default `Ring1`…).
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(flatten)]
+    size: RingSizeParams,
+    /// Width along the finger (mm or expression, default 2.5 mm).
+    #[serde(default)]
+    width: Option<serde_json::Value>,
+    /// Radial thickness (mm or expression, default 1.8 mm).
+    #[serde(default)]
+    thickness: Option<serde_json::Value>,
+    /// `flat`, `half_round` (default), `comfort`.
+    #[serde(default)]
+    profile: Option<String>,
+    /// Metal (default `gold-18k-yellow`).
+    #[serde(default)]
+    material: Option<String>,
+}
+
+fn ring_sizes(p: &RingSizeParams) -> Result<super::ring::RingSizes, OpError> {
+    let bad = |key: &str, m: String| {
+        OpError::Failed(Fault::new(crate::codes::RING_INVALID, m).with("key", key))
+    };
+    let c = match (p.circumference, p.diameter, &p.size) {
+        (Some(c), _, _) => c,
+        (None, Some(d), _) => d * std::f64::consts::PI,
+        (None, None, Some(size)) => {
+            let text = p.system.as_deref().unwrap_or("fr");
+            let system = super::ring::System::parse(text)
+                .ok_or_else(|| bad("system", format!("unknown ring size system `{text}`")))?;
+            super::ring::circumference(system, size).ok_or_else(|| {
+                bad(
+                    "size",
+                    format!("`{size}` is not a ring size of the `{text}` system"),
+                )
+            })?
+        }
+        (None, None, None) => {
+            return Err(missing_value(
+                "size",
+                "give `size` (with `system`) or `diameter`",
+            ));
+        }
+    };
+    if !(30.0..=100.0).contains(&c) {
+        return Err(bad(
+            "size",
+            format!("an inside circumference of {c:.1} mm is not a ring size"),
+        ));
+    }
+    Ok(super::ring::sizes(c))
 }
 
 /// Rounds a computed size to 0.01 mm for the feature properties.

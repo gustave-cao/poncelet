@@ -16,7 +16,7 @@
   - poids d'une autre pierre que le diamant : le facteur « diamant » est multiplié par
     `densité / 3,52` ;
   - poids du modèle : volume × densité, avec 1 ct = 0,2 g ;
-  - tailles de bague (doc 22 §6, quand l'outil existera), tirées de formules.
+  - tailles de bague (`ring.rs`, doc 22 §6), tirées de formules recoupées ; le Japon reste **brouillon** (pas de règle officielle).
 - Chaque valeur saisie a été **recoupée sur au moins deux sources**. Une valeur qui n'en a
   qu'une porte la mention **brouillon** ci-dessous.
 - Les statuts possibles sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Aucune

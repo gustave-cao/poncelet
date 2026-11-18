@@ -136,6 +136,7 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(element::ElementFeature::default());
     f.register(jewelry::GemFeature::default());
     f.register(jewelry::SettingFeature::default());
+    f.register(jewelry::RingFeature::default());
     f.register(FilletFeature::default());
     f.register(ChamferFeature::default());
     for kind in [

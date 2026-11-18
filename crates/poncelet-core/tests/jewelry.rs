@@ -313,3 +313,42 @@ fn every_cut_takes_every_setting_it_suits() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[test]
+fn a_solitaire_ring_from_its_size_its_stone_and_its_head() {
+    let mut s = session();
+    let sizes = run(
+        &mut s,
+        "design.ring.size",
+        json!({"system": "us", "size": "7"}),
+    );
+    assert_eq!(sizes["uk"], "N½");
+    assert_eq!(sizes["fr"], "54.5");
+    run(
+        &mut s,
+        "design.ring",
+        json!({"system": "fr", "size": "54", "material": "platinum-950"}),
+    );
+    let top = real(&s, "Ring1", "top_z");
+    let d = real(&s, "Ring1", "inside_diameter");
+    assert!((d - 54.0 / std::f64::consts::PI).abs() < 0.01);
+    // Masse du corps de bague en platine : quelques grammes.
+    let grams = real(&s, "Ring1", "mass") * 1000.0;
+    assert!((2.0..8.0).contains(&grams), "{grams} g");
+    // Pierre posée au-dessus du corps de bague, le fil de base du chaton noyé dans le
+    // corps de bague (pas de contact rasant), chaton fusionné avec lui.
+    run(
+        &mut s,
+        "design.gem",
+        json!({"cut": "round", "diameter": 6.5, "plane_offset": top + 2.6}),
+    );
+    run(
+        &mut s,
+        "design.setting",
+        json!({"gem": "Gem1", "style": "prong", "target": "Ring1"}),
+    );
+    assert_eq!(state(&s, "Setting1"), ObjectState::Ok);
+    assert_eq!(out(&s, "Setting1", "body"), Value::Text("Ring1".into()));
+    let e = exec(&mut s, "design.ring", json!({"system": "uk", "size": "?"})).expect_err("size");
+    assert!(e.is("ring.invalid"), "{e:?}");
+}

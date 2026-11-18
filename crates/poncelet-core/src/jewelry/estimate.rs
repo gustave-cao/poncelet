@@ -18,7 +18,7 @@
 use super::cut::{Cut, Family, Proportions};
 use super::gem::{GemDims, GemError, GemSpec};
 use super::stones::{DIAMOND_SG, Stone};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Grams per carat.
 pub const GRAMS_PER_CARAT: f64 = 0.2;
@@ -141,7 +141,7 @@ pub fn trade_carats(
 }
 
 /// A calibrated trade size.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Calibrated {
     /// Length (mm; diameter of a round, side of a trillion).
     pub length: f64,
@@ -292,7 +292,7 @@ pub fn calibrated(cut: Cut) -> Vec<Calibrated> {
 }
 
 /// A calibrated size near a stone.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Nearest {
     /// Trade label (`7×5`).
     pub label: String,
@@ -328,7 +328,7 @@ pub fn nearest_calibrated(cut: Cut, length: f64, width: f64, n: usize) -> Vec<Ne
 }
 
 /// Purchase estimate of a stone.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Estimate {
     /// Cut identifier.
     pub cut: String,

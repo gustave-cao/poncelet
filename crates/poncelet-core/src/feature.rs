@@ -1452,6 +1452,9 @@ impl Engine {
         if o.kind == crate::jewelry::SETTING_KIND {
             return self.evaluate_setting(ctx, o, depth);
         }
+        if o.kind == crate::jewelry::RING_KIND {
+            return self.evaluate_ring(ctx, o);
+        }
         if crate::dressup::is_dressup_kind(&o.kind) {
             return self.evaluate_dressup(ctx, o, depth);
         }

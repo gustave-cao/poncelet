@@ -1,0 +1,273 @@
+//! Ring sizes and ring shanks.
+//!
+//! Conception (français, doc 22 §6) : toutes les tailles passent par la **circonférence
+//! intérieure** en mm (ISO 8653, la taille française) :
+//! - France / ISO : la circonférence elle-même (taille 54 = 54 mm) ;
+//! - États-Unis / Canada : diamètre = 11,63 + 0,8128 × taille (pas d'un quart) ;
+//! - Royaume-Uni / Australie (BS 6820) : la lettre A vaut 37,5 mm, chaque lettre ajoute
+//!   1,25 mm, une demi-lettre 0,625 mm (C = 40 mm) ; après Z : Z+1, Z+2… ;
+//! - Suisse / Italie / Espagne : circonférence − 40 ;
+//! - Allemagne : diamètre intérieur en mm ;
+//! - Japon : circonférence ≈ 39,8 + 1,047 × taille (**brouillon** : pas de règle
+//!   officielle, ajustement sur deux tableaux publiés).
+//!
+//! Le corps de bague (`design.ring`) est un anneau d'axe Y (le doigt), centré à
+//! l'origine, dont le dessus (là où se pose le chaton) est vers +Z. Son profil est plat,
+//! demi-jonc (bombé dehors) ou confort (bombé dedans et dehors).
+
+use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
+
+/// A ring size system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum System {
+    /// France / ISO 8653: inside circumference (mm).
+    Fr,
+    /// United States / Canada.
+    Us,
+    /// United Kingdom / Australia (letters).
+    Uk,
+    /// Switzerland / Italy / Spain: circumference − 40.
+    Ch,
+    /// Germany: inside diameter (mm).
+    De,
+    /// Japan (approximate).
+    Jp,
+}
+
+impl System {
+    /// Looks a system up (`fr`, `iso`, `eu`, `us`, `ca`, `uk`, `au`, `ch`, `it`, `es`,
+    /// `de`, `jp`).
+    pub fn parse(text: &str) -> Option<System> {
+        Some(match text.trim().to_ascii_lowercase().as_str() {
+            "fr" | "iso" | "eu" | "france" | "iso8653" => System::Fr,
+            "us" | "usa" | "ca" | "canada" => System::Us,
+            "uk" | "gb" | "au" | "australia" => System::Uk,
+            "ch" | "it" | "es" | "swiss" | "italy" | "spain" => System::Ch,
+            "de" | "germany" | "allemagne" => System::De,
+            "jp" | "japan" | "japon" => System::Jp,
+            _ => return None,
+        })
+    }
+}
+
+/// Inside circumference (mm) of a size written in `system` (`None` when unreadable).
+pub fn circumference(system: System, size: &str) -> Option<f64> {
+    let t = size.trim();
+    let n = || {
+        t.replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite())
+    };
+    Some(match system {
+        System::Fr => n()?,
+        System::Us => PI * (11.63 + 0.8128 * n()?),
+        System::Ch => n()? + 40.0,
+        System::De => PI * n()?,
+        System::Jp => 39.8 + 1.047 * n()?,
+        System::Uk => {
+            let up = t.to_ascii_uppercase().replace(' ', "");
+            let (body, half) = match up.strip_suffix('½').or_else(|| up.strip_suffix("1/2")) {
+                Some(b) => (b.to_string(), 0.5),
+                None => (up.clone(), 0.0),
+            };
+            let mut chars = body.chars();
+            let letter = chars.next()?;
+            if !letter.is_ascii_uppercase() {
+                return None;
+            }
+            let rest: String = chars.collect();
+            let k = f64::from(letter as u8 - b'A' + 1)
+                + match rest.strip_prefix('+') {
+                    Some(extra) => extra.parse::<f64>().ok()?,
+                    None if rest.is_empty() => 0.0,
+                    None => return None,
+                };
+            37.5 + 1.25 * (k - 1.0 + half)
+        }
+    })
+    .filter(|c| (30.0..=100.0).contains(c))
+}
+
+/// The size of a circumference in every system (nearest trade step).
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct RingSizes {
+    /// Inside circumference (mm).
+    pub circumference_mm: f64,
+    /// Inside diameter (mm).
+    pub diameter_mm: f64,
+    /// France / ISO 8653 (half sizes).
+    pub fr: String,
+    /// United States / Canada (quarter sizes).
+    pub us: String,
+    /// United Kingdom / Australia (half letters).
+    pub uk: String,
+    /// Switzerland / Italy / Spain (half sizes).
+    pub ch: String,
+    /// Germany (inside diameter, 0.1 mm).
+    pub de: String,
+    /// Japan (whole sizes, approximate).
+    pub jp: String,
+}
+
+fn fmt(x: f64) -> String {
+    let t = format!("{x:.2}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Every system's size for an inside circumference (mm).
+pub fn sizes(c: f64) -> RingSizes {
+    let d = c / PI;
+    let half = |x: f64| (x * 2.0).round() / 2.0;
+    let quarter = |x: f64| (x * 4.0).round() / 4.0;
+    let uk = {
+        let k = half((c - 37.5) / 1.25 + 1.0).max(1.0);
+        let whole = k.floor();
+        let letter_index = whole as u32;
+        let mut s = if letter_index <= 26 {
+            char::from(b'A' + (letter_index - 1) as u8).to_string()
+        } else {
+            format!("Z+{}", letter_index - 26)
+        };
+        if k > whole {
+            s.push('½');
+        }
+        s
+    };
+    RingSizes {
+        circumference_mm: c,
+        diameter_mm: d,
+        fr: fmt(half(c)),
+        us: fmt(quarter((d - 11.63) / 0.8128).max(0.0)),
+        uk,
+        ch: fmt(half(c - 40.0)),
+        de: fmt((d * 10.0).round() / 10.0),
+        jp: fmt(((c - 39.8) / 1.047).round().max(1.0)),
+    }
+}
+
+/// Cross-section of a ring shank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    /// Flat band (rectangle).
+    Flat,
+    /// Half-round (domed outside, flat inside).
+    HalfRound,
+    /// Comfort fit (domed outside and slightly inside).
+    Comfort,
+}
+
+impl Profile {
+    /// Looks a profile up (`flat`, `half_round`, `comfort`, French names accepted).
+    pub fn parse(text: &str) -> Option<Profile> {
+        Some(match super::cut::normalise(text).as_str() {
+            "flat" | "plat" | "ruban" => Profile::Flat,
+            "half round" | "demi jonc" | "jonc" | "dome" => Profile::HalfRound,
+            "comfort" | "confort" => Profile::Comfort,
+            _ => return None,
+        })
+    }
+
+    /// Stable identifier.
+    pub fn id(self) -> &'static str {
+        match self {
+            Profile::Flat => "flat",
+            Profile::HalfRound => "half_round",
+            Profile::Comfort => "comfort",
+        }
+    }
+}
+
+/// Closed mesh of a ring shank (axis Y, top towards +Z): inside diameter, width (along
+/// Y) and thickness (radial), in mm.
+pub fn shank(diameter: f64, width: f64, thickness: f64, profile: Profile) -> super::mesh::Piece {
+    use kernel_api::gustave_math::Point3;
+    let r_in = diameter / 2.0;
+    // Profil dans le plan (r, y), parcouru dans le sens trigonométrique.
+    let n = 12;
+    let mut prof: Vec<(f64, f64)> = Vec::new();
+    let hw = width / 2.0;
+    match profile {
+        Profile::Flat => prof.extend([
+            (r_in, -hw),
+            (r_in + thickness, -hw),
+            (r_in + thickness, hw),
+            (r_in, hw),
+        ]),
+        Profile::HalfRound | Profile::Comfort => {
+            let inner_bulge = if profile == Profile::Comfort {
+                0.2 * thickness
+            } else {
+                0.0
+            };
+            let edge = 0.35 * thickness;
+            // Côté intérieur (de y = +hw à −hw), puis dôme extérieur (de −hw à +hw).
+            for i in 0..=n {
+                let t = i as f64 / n as f64;
+                let y = hw - 2.0 * hw * t;
+                let bulge = inner_bulge * (1.0 - (2.0 * t - 1.0).powi(2));
+                prof.push((r_in - bulge + inner_bulge, y));
+            }
+            for i in 1..n {
+                let t = i as f64 / n as f64;
+                let y = -hw + 2.0 * hw * t;
+                let dome = (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0).sqrt();
+                prof.push((r_in + inner_bulge + edge + (thickness - edge) * dome, y));
+            }
+        }
+    }
+    let segments = 96;
+    let rings: Vec<Vec<Point3>> = (0..segments)
+        .map(|k| {
+            let a = 2.0 * PI * k as f64 / segments as f64;
+            prof.iter()
+                .map(|&(r, y)| Point3::new(r * a.sin(), y, r * a.cos()))
+                .collect()
+        })
+        .collect();
+    super::mesh::loft(&rings, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_points_agree() {
+        // US 7 ≈ 17,3 mm ≈ 54,4 mm ≈ UK N½ ≈ FR 54,5 ≈ CH 14,5 ≈ DE 17,3.
+        let c = circumference(System::Us, "7").expect("us");
+        assert!((c - 54.41).abs() < 0.05, "{c}");
+        let s = sizes(c);
+        assert_eq!(s.us, "7");
+        assert_eq!(s.uk, "N½");
+        assert_eq!(s.fr, "54.5");
+        assert_eq!(s.de, "17.3");
+        assert_eq!(circumference(System::Uk, "C"), Some(40.0));
+        assert_eq!(circumference(System::Uk, "N 1/2"), Some(54.375));
+        assert_eq!(circumference(System::Fr, "54"), Some(54.0));
+        assert_eq!(circumference(System::Ch, "14"), Some(54.0));
+        assert!(circumference(System::Uk, "Z+2").is_some());
+        assert!(circumference(System::Fr, "abc").is_none());
+        assert!(circumference(System::Fr, "5").is_none());
+        assert_eq!(System::parse("ISO"), Some(System::Fr));
+    }
+
+    #[test]
+    fn shanks_are_closed_with_the_right_volume() {
+        for p in [Profile::Flat, Profile::HalfRound, Profile::Comfort] {
+            let s = shank(17.3, 2.5, 1.8, p);
+            let m = s.mesh("R", 0).expect("mesh");
+            assert!(m.edge_stats().is_closed_manifold(), "{p:?}");
+            let v = m.volume();
+            assert!(v > 0.0, "{p:?}");
+            if p == Profile::Flat {
+                // Anneau : π (R² − r²) × largeur.
+                let exact = PI * ((8.65f64 + 1.8).powi(2) - 8.65f64.powi(2)) * 2.5;
+                assert!((v / exact - 1.0).abs() < 0.01, "{v} vs {exact}");
+            }
+        }
+    }
+}
