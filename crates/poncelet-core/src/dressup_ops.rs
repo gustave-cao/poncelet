@@ -672,7 +672,7 @@ pub(crate) fn register(r: &mut Registry) {
             if p.add && p.remove {
                 return Err(fail("give either `add` or `remove`, not both"));
             }
-            if p.add && matches!(key, "face" | "edge" | "vertex" | "up_to_face") {
+            if p.add && matches!(key, "face" | "face2" | "edge" | "vertex" | "up_to_face") {
                 return Err(fail(format!(
                     "`{key}` holds a single reference: replace it instead of adding one"
                 )));
@@ -867,10 +867,23 @@ pub(crate) fn reference_keys(o: &Object) -> Vec<(&'static str, Option<ObjectId>)
     } else {
         support
     };
+    let own = |k: &str| match o.props.get(k) {
+        Some(Value::Ref(id)) => Some(*id),
+        _ => None,
+    };
     for key in ["face", "edge", "vertex"] {
         if o.props.contains_key(key) {
-            out.push((key, face_body));
+            // Arête d'un plan de construction (lot M1) : son corps propre.
+            let body = match key {
+                "edge" => own("edge_support").or(face_body),
+                _ => face_body,
+            };
+            out.push((key, body));
         }
+    }
+    // Seconde face d'un plan médian (lot M1).
+    if o.props.contains_key("face2") {
+        out.push(("face2", own("support2")));
     }
     if o.props.contains_key("up_to_face") {
         out.push(("up_to_face", target));
