@@ -101,7 +101,7 @@ fn an_opened_part_can_be_followed_in_the_same_window() {
     let at = row_center(&app, "Support2");
     double_click(&mut app, at);
     let path = dir.0.join("support.gustave");
-    assert_eq!(app.wb().opened_parts(), [path.clone()]);
+    assert_eq!(app.wb().opened_parts(), std::slice::from_ref(&path));
     let ctx = app.ctx.clone();
     let modified = app.shell.host().is_modified();
     app.shell
