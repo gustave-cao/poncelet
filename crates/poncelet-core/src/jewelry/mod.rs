@@ -1,6 +1,6 @@
 //! Jewellery tools: gemstones, purchase estimates, settings and rings.
 //!
-//! Conception (français, doc 22, ADR-0034) : la bijouterie est un ensemble de
+//! Conception (français, doc 22, ADR-0040) : la bijouterie est un ensemble de
 //! **fonctions métier de Poncelet**, comme la tôlerie (doc 04), regroupées dans ce module
 //! pour pouvoir en sortir le jour où les plugins de fonctions (doc 20, PL2) existeront.
 //! Le module est en deux couches :
@@ -11,5 +11,16 @@
 
 pub mod cut;
 pub mod estimate;
+pub mod feature;
 pub mod gem;
+pub mod mesh;
+pub(crate) mod ops;
+pub mod setting;
 pub mod stones;
+
+pub use feature::{GEM_KIND, GemFeature, SETTING_KIND, SettingFeature};
+
+/// `true` for the jewellery feature kinds (stones and settings).
+pub fn is_jewelry_kind(kind: &str) -> bool {
+    kind == GEM_KIND || kind == SETTING_KIND
+}

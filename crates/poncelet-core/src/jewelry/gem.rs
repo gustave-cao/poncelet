@@ -27,7 +27,7 @@
 use super::cut::{Cut, Family, Outline, Proportions};
 use kernel_api::gustave_math::Point3;
 use kernel_api::{FaceRole, Mesh, TopoId};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// Full definition of a stone to build.
@@ -47,7 +47,7 @@ pub struct GemSpec {
 }
 
 /// A suggested place for a prong: a point of the girdle outline.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Corner {
     /// Position on the girdle outline (mm, plan).
     pub at: [f64; 2],
@@ -58,7 +58,7 @@ pub struct Corner {
 }
 
 /// Main dimensions of a built stone (mm and percent of the width).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GemDims {
     /// Length (mm).
     pub length_mm: f64,
@@ -138,6 +138,70 @@ impl Gem {
             v += (a - Point3::ORIGIN).dot((b - Point3::ORIGIN).cross(c - Point3::ORIGIN));
         }
         v / 6.0
+    }
+
+    /// Largest radial fraction of the stone's horizontal section at height `z`: the
+    /// section fits in the girdle outline scaled by this factor (0 outside the stone).
+    pub fn section_scale(&self, z: f64) -> f64 {
+        let mut best: f64 = 0.0;
+        let mut test = |x: f64, y: f64| {
+            let r = (x * x + y * y).sqrt();
+            if r < 1e-12 {
+                return;
+            }
+            let reach = self.reach(y.atan2(x));
+            if reach > 1e-12 {
+                best = best.max(r / reach);
+            }
+        };
+        for t in &self.triangles {
+            let p = t.map(|i| self.positions[i as usize]);
+            for k in 0..3 {
+                let (a, b) = (p[k], p[(k + 1) % 3]);
+                if (a.z - z) * (b.z - z) <= 0.0 && (a.z - b.z).abs() > 1e-12 {
+                    let u = (z - a.z) / (b.z - a.z);
+                    test(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
+                } else if (a.z - z).abs() <= 1e-12 {
+                    test(a.x, a.y);
+                }
+            }
+        }
+        best
+    }
+
+    /// Envelope of the stone: `(z, scale)` from the culet to the table, the stone
+    /// fitting inside the girdle outline scaled by `scale` at every height between
+    /// consecutive levels (with a 2 % margin for curved profiles).
+    pub fn envelope(&self) -> Vec<[f64; 2]> {
+        let mut out = Vec::new();
+        let levels =
+            |z0: f64, z1: f64, n: usize| (0..=n).map(move |k| z0 + (z1 - z0) * k as f64 / n as f64);
+        let pav: Vec<f64> = levels(self.bottom, self.girdle_bottom, 12).collect();
+        let crown: Vec<f64> = levels(self.girdle_top, self.top, 8).collect();
+        for (i, &z) in pav.iter().enumerate() {
+            // Profil bombé : on prend le plus large des deux niveaux voisins.
+            let next = pav.get(i + 1).copied().unwrap_or(z);
+            let s = self
+                .section_scale(z)
+                .max(self.section_scale(next) * if i + 1 < pav.len() { 1.0 } else { 0.0 });
+            let s = if i + 1 == pav.len() {
+                1.0
+            } else {
+                (s * 1.02).min(1.0)
+            };
+            out.push([z, s.max(0.02)]);
+        }
+        if self.girdle_top > self.girdle_bottom + 1e-9 {
+            out.push([self.girdle_top, 1.0]);
+        }
+        for (i, &z) in crown.iter().enumerate().skip(1) {
+            let prev = crown[i - 1];
+            let s = self
+                .section_scale(prev - 1e-9)
+                .max(self.section_scale(z - 1e-9));
+            out.push([z, (s * 1.02).clamp(0.02, 1.0)]);
+        }
+        out
     }
 
     /// Half-extent of the girdle outline in direction `(cos a, sin a)` from the centre

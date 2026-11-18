@@ -1,0 +1,598 @@
+//! Tree features of the jewellery tools: `design.gem` (a stone, its own body) and
+//! `design.setting` (a setting built around a stone).
+//!
+//! Conception (français) :
+//! - `design.gem` : propriétés `cut`, `length`, `width`, `width2`, proportions
+//!   (`table_pct`, `crown_angle`, `pavilion_angle`, `crown_height_pct`,
+//!   `pavilion_depth_pct`, `girdle_pct`, `star_pct`, `lower_half_pct`, `culet_pct`,
+//!   `corner_pct`, `crown_steps`, `pavilion_steps` ; absentes : valeurs de la taille),
+//!   `material` (pierre, diamant par défaut), placement comme un élément enregistré
+//!   (`plane` ou `face` + `support`, `x`, `y`, `angle`, `flip`, `plane_offset`). La pierre
+//!   commence toujours un corps (`operation = new`). Sorties en plus des sorties
+//!   habituelles : `carats`, `cut`, `dimensions`, `facets` et `gem` (ce qu'un serti doit
+//!   savoir, [`GemInfo`]).
+//! - `design.setting` : `style`, `gem` (référence à la pierre), cotes facultatives
+//!   (`prongs`, `prong_diameter`, `wall`, `lip`, `clearance`, `hole_pct`, `openings`),
+//!   `operation` `new` (corps de métal à part) ou `join` avec `target` ; les sertis
+//!   `bead`, `flush` et `seat` exigent une cible (le corps où creuser). Le serti suit la
+//!   pierre : la changer de taille ou de dimensions le reconstruit ; si la nouvelle
+//!   pierre ne convient plus au serti (une briolette, un cabochon pour un serti grain…),
+//!   le serti passe « à réparer » (`feature.needs_repair`, `select = gem`) avec la
+//!   raison.
+
+use super::cut::{Cut, Family, unknown_cut};
+use super::gem::GemSpec;
+use super::setting::{GemInfo, SettingParams, Style, build, incompatibility, resolve};
+use crate::cache::{BuiltShape, StableHasher};
+use crate::codes;
+use crate::element::{hash_transform, placement_frame, placement_transform};
+use crate::feature::{
+    Engine, Evaluated, Operation, bool_prop, boolean_fault, kernel_error, material_of,
+    operation_of, quantity_prop, target_input, text_prop,
+};
+use crate::material::base_to_g_cm3;
+use gustave_document::{EvalContext, Fault, Object, ObjectId, Value};
+use gustave_math::{Point3, Transform3, Vec3};
+use gustave_units::Dimension;
+use kernel_api::{BooleanKind, Kernel, TopoHistory};
+use kernel_mesh::MeshSolid;
+use std::sync::Arc;
+
+/// Kind of stones.
+pub const GEM_KIND: &str = "design.gem";
+/// Kind of settings.
+pub const SETTING_KIND: &str = "design.setting";
+
+/// Default metal of a setting.
+pub const DEFAULT_METAL: &str = "gold-18k-yellow";
+
+/// Proportion properties that are plain numbers (percent of the width).
+pub const PERCENT_KEYS: &[&str] = &[
+    "table_pct",
+    "crown_height_pct",
+    "pavilion_depth_pct",
+    "girdle_pct",
+    "star_pct",
+    "lower_half_pct",
+    "culet_pct",
+    "corner_pct",
+];
+
+fn number_prop(ctx: &EvalContext<'_>, o: &Object, key: &str) -> Result<Option<f64>, Fault> {
+    let Some(raw) = o.props.get(key) else {
+        return Ok(None);
+    };
+    let v = ctx.eval_value_fault(raw).map_err(|f| f.with("key", key))?;
+    let x = match &v {
+        Value::Real(x) => *x,
+        Value::Int(i) => *i as f64,
+        Value::Quantity(q) if q.dimension().is_none() => q.base_value(),
+        other => {
+            return Err(Fault::from(format!(
+                "`{key}` must be a number, got {}",
+                other.type_name()
+            ))
+            .with("key", key));
+        }
+    };
+    if !x.is_finite() {
+        return Err(Fault::from(format!("`{key}` is not a finite number")).with("key", key));
+    }
+    Ok(Some(x))
+}
+
+fn count_prop(ctx: &EvalContext<'_>, o: &Object, key: &str) -> Result<Option<u32>, Fault> {
+    Ok(number_prop(ctx, o, key)?.map(|x| x.round().clamp(0.0, 1000.0) as u32))
+}
+
+fn invalid(key: &str, message: impl Into<String>) -> Fault {
+    Fault::new(codes::GEM_INVALID, message).with("key", key)
+}
+
+/// Reads the stone definition of a `design.gem` feature.
+pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
+    let cut_text = text_prop(o, "cut")?.ok_or_else(|| {
+        Fault::new(
+            gustave_document::codes::OBJECT_MISSING_PROPERTY,
+            "missing `cut` (round, oval, emerald…)",
+        )
+        .with("key", "cut")
+    })?;
+    let cut = Cut::parse(&cut_text).ok_or_else(|| {
+        Fault::new(codes::GEM_UNKNOWN_CUT, unknown_cut(&cut_text)).with("cut", cut_text.as_str())
+    })?;
+    let length = quantity_prop(ctx, o, "length", Dimension::LENGTH, "6.5 mm", true)?
+        .ok_or_else(|| invalid("length", "missing `length` (mm)"))?;
+    let width = quantity_prop(ctx, o, "width", Dimension::LENGTH, "5 mm", true)?;
+    let mut spec = GemSpec::new(cut, length, width);
+    if let Some(w2) = quantity_prop(ctx, o, "width2", Dimension::LENGTH, "1.5 mm", true)? {
+        spec.width2 = w2;
+    }
+    let p = &mut spec.proportions;
+    for key in PERCENT_KEYS {
+        if let Some(x) = number_prop(ctx, o, key)? {
+            *match *key {
+                "table_pct" => &mut p.table_pct,
+                "crown_height_pct" => &mut p.crown_height_pct,
+                "pavilion_depth_pct" => &mut p.pavilion_depth_pct,
+                "girdle_pct" => &mut p.girdle_pct,
+                "star_pct" => &mut p.star_pct,
+                "lower_half_pct" => &mut p.lower_half_pct,
+                "culet_pct" => &mut p.culet_pct,
+                _ => &mut p.corner_pct,
+            } = x;
+        }
+    }
+    if let Some(a) = quantity_prop(ctx, o, "crown_angle", Dimension::ANGLE, "34.5 deg", true)? {
+        p.crown_angle_deg = a.to_degrees();
+    }
+    if let Some(a) = quantity_prop(
+        ctx,
+        o,
+        "pavilion_angle",
+        Dimension::ANGLE,
+        "40.75 deg",
+        true,
+    )? {
+        p.pavilion_angle_deg = a.to_degrees();
+    }
+    if let Some(n) = count_prop(ctx, o, "crown_steps")? {
+        p.crown_steps = n;
+    }
+    if let Some(n) = count_prop(ctx, o, "pavilion_steps")? {
+        p.pavilion_steps = n;
+    }
+    spec.check().map_err(|e| invalid(e.key, e.message))?;
+    Ok(spec)
+}
+
+fn family_id(f: Family) -> &'static str {
+    match f {
+        Family::Brilliant => "brilliant",
+        Family::Step => "step",
+        Family::Cabochon => "cabochon",
+        Family::Briolette => "briolette",
+        Family::Rose => "rose",
+    }
+}
+
+fn hash_spec(h: &mut StableHasher, spec: &GemSpec) {
+    let p = &spec.proportions;
+    h.str(spec.cut.id())
+        .f64(spec.length)
+        .f64(spec.width)
+        .f64(spec.width2);
+    for x in [
+        p.table_pct,
+        p.crown_angle_deg,
+        p.pavilion_angle_deg,
+        p.crown_height_pct,
+        p.pavilion_depth_pct,
+        p.girdle_pct,
+        p.star_pct,
+        p.lower_half_pct,
+        p.culet_pct,
+        p.corner_pct,
+    ] {
+        h.f64(x);
+    }
+    h.u64(u64::from(p.crown_steps))
+        .u64(u64::from(p.pavilion_steps));
+}
+
+fn transform_of(m: &[[f64; 4]; 3]) -> Transform3 {
+    Transform3 { m: *m }
+}
+
+impl Engine {
+    /// Evaluates a `design.gem` feature.
+    pub(crate) fn evaluate_gem(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        depth: usize,
+    ) -> Result<Evaluated, Fault> {
+        let operation = operation_of(o)?;
+        if operation != Operation::New {
+            return Err("a stone always starts its own body (operation `new`)".into());
+        }
+        let spec = gem_spec(ctx, o)?;
+        let material = material_of(ctx, o, None)?;
+        let flip = bool_prop(o, "flip")?;
+        let (frame, centre) = placement_frame(self, ctx, o, depth)?;
+        let at = [
+            quantity_prop(ctx, o, "x", Dimension::LENGTH, "10 mm", true)?.unwrap_or(centre[0]),
+            quantity_prop(ctx, o, "y", Dimension::LENGTH, "10 mm", true)?.unwrap_or(centre[1]),
+        ];
+        let angle =
+            quantity_prop(ctx, o, "angle", Dimension::ANGLE, "90 deg", true)?.unwrap_or(0.0);
+        let local = if flip {
+            Transform3::from_frame(
+                Point3::ORIGIN,
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, -1.0, 0.0),
+            )
+            .unwrap_or(Transform3::IDENTITY)
+        } else {
+            Transform3::IDENTITY
+        };
+        let transform = placement_transform(&frame, at, angle, &local);
+        let gem = spec.build().map_err(|e| invalid(e.key, e.message))?;
+        let sg = base_to_g_cm3(material.1);
+        let info = GemInfo {
+            cut: spec.cut.id().into(),
+            family: family_id(spec.cut.family()).into(),
+            material: material.0.clone(),
+            envelope: gem.envelope(),
+            outline: gem.outline.clone(),
+            girdle_top: gem.girdle_top,
+            girdle_bottom: gem.girdle_bottom,
+            top: gem.top,
+            bottom: gem.bottom,
+            corners: gem.corners.clone(),
+            dims: gem.dims,
+            transform: transform.m,
+        };
+        let mut h = StableHasher::new();
+        h.str(&o.kind).str(&o.id.to_string()).str(&o.name);
+        hash_spec(&mut h, &spec);
+        hash_transform(&mut h, &transform);
+        let key = h.finish();
+        let extra = vec![
+            ("cut".to_string(), Value::Text(spec.cut.id().into())),
+            (
+                "carats".to_string(),
+                Value::Real(super::estimate::carats_of_volume(gem.volume(), sg)),
+            ),
+            (
+                "dimensions".to_string(),
+                Value::Json(serde_json::to_value(gem.dims).unwrap_or_default()),
+            ),
+            (
+                "facets".to_string(),
+                Value::List(gem.facets.iter().map(|f| Value::Text(f.clone())).collect()),
+            ),
+            (
+                "gem".to_string(),
+                Value::Json(serde_json::to_value(&info).unwrap_or_default()),
+            ),
+            ("frame".to_string(), Value::Json(frame.to_json())),
+        ];
+        if let Some(shape) = self.cache.get(o.id, key) {
+            return Ok(Evaluated {
+                shape,
+                key,
+                body: o.name.clone(),
+                operation,
+                material,
+                cached: true,
+                extra,
+            });
+        }
+        let mut mesh = gem.mesh(&o.name).map_err(Fault::generic)?;
+        mesh.transform(&transform);
+        let history = TopoHistory {
+            generated: mesh.faces.clone(),
+            ..TopoHistory::default()
+        };
+        let solid = MeshSolid::from_mesh(mesh).map_err(kernel_error)?;
+        let built = Arc::new(BuiltShape::new(&self.kernel, solid, history)?);
+        self.cache.insert(o.id, key, built.clone());
+        Ok(Evaluated {
+            shape: built,
+            key,
+            body: o.name.clone(),
+            operation,
+            material,
+            cached: false,
+            extra,
+        })
+    }
+
+    /// Evaluates a `design.setting` feature.
+    pub(crate) fn evaluate_setting(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        depth: usize,
+    ) -> Result<Evaluated, Fault> {
+        let style_text = text_prop(o, "style")?.unwrap_or_else(|| "prong".into());
+        let style = Style::parse(&style_text).ok_or_else(|| {
+            Fault::new(
+                codes::SETTING_UNKNOWN_STYLE,
+                format!("unknown setting style `{style_text}`"),
+            )
+            .with("style", style_text.as_str())
+        })?;
+        let gem_id: ObjectId = match o.props.get("gem") {
+            Some(Value::Ref(id)) => *id,
+            _ => {
+                return Err(Fault::new(
+                    gustave_document::codes::OBJECT_MISSING_PROPERTY,
+                    "missing `gem` (the stone to set)",
+                )
+                .with("key", "gem"));
+            }
+        };
+        let gem_name = ctx
+            .doc()
+            .get(gem_id)
+            .map(|g| g.name.clone())
+            .ok_or("the stone of this setting no longer exists")?;
+        let info: GemInfo = match ctx.output(gem_id, "gem") {
+            Some(Value::Json(j)) => serde_json::from_value(j.clone())
+                .map_err(|e| format!("stone `{gem_name}` is unreadable: {e}"))?,
+            _ => {
+                return Err(
+                    format!("`{gem_name}` is not a stone (design.gem) or has no geometry").into(),
+                );
+            }
+        };
+        if let Some(reason) = incompatibility(style, &info) {
+            return Err(Fault::new(
+                codes::NEEDS_REPAIR,
+                format!("needs repair: {reason}; choose another stone or setting style"),
+            )
+            .with("feature", o.name.as_str())
+            .with("key", "gem")
+            .with("select", "gem")
+            .with("id", gem_name.as_str())
+            .with("style", style.id())
+            .with("reason", reason));
+        }
+        let len = |key: &str| quantity_prop(ctx, o, key, Dimension::LENGTH, "0.8 mm", true);
+        let params = SettingParams {
+            prongs: count_prop(ctx, o, "prongs")?,
+            prong_diameter: len("prong_diameter")?,
+            wall: len("wall")?,
+            lip: len("lip")?,
+            clearance: len("clearance")?,
+            hole_pct: number_prop(ctx, o, "hole_pct")?,
+            openings: count_prop(ctx, o, "openings")?,
+        };
+        let resolved = resolve(style, &info, &params)
+            .map_err(|e| Fault::new(codes::SETTING_INVALID, e.message).with("key", e.key))?;
+        let operation = operation_of(o)?;
+        if style.on_target() && operation != Operation::Join {
+            return Err(Fault::new(
+                codes::SETTING_NEEDS_TARGET,
+                format!(
+                    "a {} setting is cut into a body: give the body (`target`)",
+                    style.id()
+                ),
+            )
+            .with("style", style.id()));
+        }
+        if !matches!(operation, Operation::New | Operation::Join) {
+            return Err("a setting is a new body (`new`) or joins a body (`join`)".into());
+        }
+        let target = target_input(ctx, o, operation)?;
+        let material = material_of(ctx, o, target.as_ref())?;
+        let gem_key = match ctx.output(gem_id, "shape_key") {
+            Some(Value::Text(t)) => t.clone(),
+            _ => String::new(),
+        };
+        let mut h = StableHasher::new();
+        h.str(&o.kind)
+            .str(&o.id.to_string())
+            .str(&o.name)
+            .str(&gem_key)
+            .str(&serde_json::to_string(&resolved).unwrap_or_default())
+            .str(operation.as_str())
+            .f64(self.kernel.approximation_tolerance())
+            .u64(target.as_ref().map_or(0, |t| t.key));
+        let key = h.finish();
+        let geometry = build(&info, &resolved);
+        let body = target
+            .as_ref()
+            .map_or_else(|| o.name.clone(), |t| t.body.clone());
+        let extra = vec![
+            ("style".to_string(), Value::Text(style.id().into())),
+            ("gem_name".to_string(), Value::Text(gem_name.clone())),
+            (
+                "setting".to_string(),
+                Value::Json(serde_json::to_value(resolved).unwrap_or_default()),
+            ),
+            (
+                "warnings".to_string(),
+                Value::List(
+                    geometry
+                        .warnings
+                        .iter()
+                        .map(|w| Value::Text(w.clone()))
+                        .collect(),
+                ),
+            ),
+        ];
+        if let Some(shape) = self.cache.get(o.id, key) {
+            return Ok(Evaluated {
+                shape,
+                key,
+                body,
+                operation,
+                material,
+                cached: true,
+                extra,
+            });
+        }
+        let transform = transform_of(&info.transform);
+        let mut history = TopoHistory::default();
+        let mut index = 0u32;
+        let mut solid = |p: &super::mesh::Piece| -> Result<MeshSolid, Fault> {
+            let mut m = p.mesh(&o.name, index).map_err(Fault::generic)?;
+            index += 1;
+            m.transform(&transform);
+            history.generated.extend(m.faces.iter().cloned());
+            MeshSolid::from_mesh(m).map_err(|e| Fault::generic(kernel_error(e)))
+        };
+        let adds: Vec<MeshSolid> = geometry
+            .add
+            .iter()
+            .map(&mut solid)
+            .collect::<Result<_, _>>()?;
+        let cuts: Vec<MeshSolid> = geometry
+            .cuts
+            .iter()
+            .map(&mut solid)
+            .collect::<Result<_, _>>()?;
+        let extras: Vec<MeshSolid> = geometry
+            .extra
+            .iter()
+            .map(&mut solid)
+            .collect::<Result<_, _>>()?;
+        let combine =
+            |a: &MeshSolid, b: &MeshSolid, kind: BooleanKind, history: &mut TopoHistory| {
+                let op = match kind {
+                    BooleanKind::Difference => Operation::Cut,
+                    _ => Operation::Join,
+                };
+                let mut result = self.kernel.boolean(a, b, kind, &o.name);
+                // Les pièces d'un serti sont symétriques : un contact exact entre deux
+                // pièces peut faire échouer le booléen polyédrique. On réessaie avec la
+                // pièce décalée de quelques micromètres (sans effet visible ni sur la masse).
+                for k in 1..=3 {
+                    if result.is_ok() {
+                        break;
+                    }
+                    let d = 2e-3 * k as f64;
+                    let shift = Transform3::translation(Vec3::new(1.3 * d, 0.7 * d, 1.1 * d));
+                    if let Ok(moved) = self.kernel.transform(b, &shift) {
+                        let retry = self.kernel.boolean(a, &moved.shape, kind, &o.name);
+                        if retry.is_ok() {
+                            result = retry;
+                        }
+                    }
+                }
+                result
+                    .map(|r| {
+                        history.extend(r.history);
+                        r.shape
+                    })
+                    .map_err(|e| boolean_fault(e, op, &body, Some((a, b))))
+            };
+        let base_target = match &target {
+            Some(t) => Some(self.target_shape(ctx, t, depth)?),
+            None => None,
+        };
+        let mut current = if style.on_target() {
+            base_target
+                .as_ref()
+                .map(|b| b.solid.clone())
+                .ok_or("this setting needs a target body")?
+        } else {
+            // Réunion des pièces ; si le noyau échoue dans un ordre, on essaie l'ordre
+            // inverse (le résultat est le même volume).
+            let union_all =
+                |order: &[usize], history: &mut TopoHistory| -> Result<MeshSolid, Fault> {
+                    let mut acc = adds
+                        .get(order[0])
+                        .cloned()
+                        .ok_or("the setting has no metal part")?;
+                    for &i in &order[1..] {
+                        acc = combine(&acc, &adds[i], BooleanKind::Union, history)?;
+                    }
+                    Ok(acc)
+                };
+            if adds.is_empty() {
+                return Err("the setting has no metal part".into());
+            }
+            let forward: Vec<usize> = (0..adds.len()).collect();
+            let backward: Vec<usize> = forward.iter().rev().copied().collect();
+            let mut h1 = TopoHistory::default();
+            match union_all(&forward, &mut h1) {
+                Ok(s) => {
+                    history.extend(h1);
+                    s
+                }
+                Err(first) => {
+                    let mut h2 = TopoHistory::default();
+                    match union_all(&backward, &mut h2) {
+                        Ok(s) => {
+                            history.extend(h2);
+                            s
+                        }
+                        Err(_) => return Err(first),
+                    }
+                }
+            }
+        };
+        for c in &cuts {
+            current = combine(&current, c, BooleanKind::Difference, &mut history)?;
+        }
+        for e in &extras {
+            current = combine(&current, e, BooleanKind::Union, &mut history)?;
+        }
+        if !style.on_target()
+            && let Some(b) = &base_target
+        {
+            current = combine(&b.solid, &current, BooleanKind::Union, &mut history)?;
+        }
+        let built = Arc::new(BuiltShape::new(&self.kernel, current, history)?);
+        self.cache.insert(o.id, key, built.clone());
+        Ok(Evaluated {
+            shape: built,
+            key,
+            body,
+            operation,
+            material,
+            cached: false,
+            extra,
+        })
+    }
+}
+
+macro_rules! feature_type {
+    ($name:ident, $kind:expr, $doc:literal) => {
+        #[doc = $doc]
+        #[derive(Debug, Clone)]
+        pub struct $name {
+            engine: Engine,
+        }
+
+        impl $name {
+            /// Feature using the given shape cache.
+            pub fn new(cache: crate::ShapeCache) -> Self {
+                Self {
+                    engine: Engine::with_cache(cache),
+                }
+            }
+        }
+
+        impl Default for $name {
+            /// Feature using [`crate::ShapeCache::global`].
+            fn default() -> Self {
+                Self::new(crate::ShapeCache::global().clone())
+            }
+        }
+
+        impl gustave_document::Feature for $name {
+            fn kind(&self) -> &'static str {
+                $kind
+            }
+
+            fn evaluate(
+                &self,
+                ctx: &EvalContext<'_>,
+                object: &Object,
+            ) -> Result<gustave_document::Outputs, Fault> {
+                self.engine.outputs(ctx, object)
+            }
+
+            fn passes_failed_input(
+                &self,
+                doc: &gustave_document::Document,
+                object: &Object,
+                input: ObjectId,
+            ) -> bool {
+                crate::feature::passes_failed_body(doc, object, input)
+            }
+        }
+    };
+}
+
+feature_type!(GemFeature, GEM_KIND, "Evaluator of `design.gem` features.");
+feature_type!(
+    SettingFeature,
+    SETTING_KIND,
+    "Evaluator of `design.setting` features."
+);

@@ -46,7 +46,7 @@ pub mod feature;
 mod feature_ops;
 pub mod hole_model;
 pub mod hole_std;
-// Bijouterie : pierres, estimations d'achat, sertis (doc 22, ADR-0034).
+// Bijouterie : pierres, estimations d'achat, sertis (doc 22, ADR-0040).
 mod import;
 pub mod jewelry;
 mod material;
@@ -134,6 +134,8 @@ pub fn features() -> gustave_document::FeatureRegistry {
     f.register(RevolveFeature::default());
     f.register(ImportFeature::default());
     f.register(element::ElementFeature::default());
+    f.register(jewelry::GemFeature::default());
+    f.register(jewelry::SettingFeature::default());
     f.register(FilletFeature::default());
     f.register(ChamferFeature::default());
     for kind in [

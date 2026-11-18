@@ -1,0 +1,625 @@
+//! `design.gem*` and `design.setting` operations.
+
+use super::cut::{Cut, CutInfo, catalogue, unknown_cut};
+use super::estimate::{Calibrated, Estimate, calibrated, estimate, size_for_carats};
+use super::feature::{DEFAULT_METAL, GEM_KIND, SETTING_KIND};
+use super::gem::GemSpec;
+use super::setting::{STYLES, Style};
+use super::stones::{DEFAULT_STONE, Stone, stone, stones};
+use crate::feature::Operation;
+use crate::ops::{
+    PlacementArgs, add_object, check_material, expr_value, fail, missing_value, resolve_target,
+};
+use gustave_api::{OpError, Registry, Risk, TypedOp};
+use gustave_document::{Fault, Object, Value};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// Proportions given to an operation (absent: the defaults of the cut).
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+struct ProportionArgs {
+    /// Table width, % of the width (brilliants: corner to corner).
+    #[serde(default)]
+    table_pct: Option<f64>,
+    /// Crown angle of a brilliant (degrees).
+    #[serde(default)]
+    crown_angle: Option<f64>,
+    /// Pavilion angle of a brilliant (degrees).
+    #[serde(default)]
+    pavilion_angle: Option<f64>,
+    /// Crown height of a step cut, rose or cabochon dome, % of the width.
+    #[serde(default)]
+    crown_height_pct: Option<f64>,
+    /// Pavilion depth of a step cut, % of the width.
+    #[serde(default)]
+    pavilion_depth_pct: Option<f64>,
+    /// Girdle thickness, % of the width.
+    #[serde(default)]
+    girdle_pct: Option<f64>,
+    /// Star length of a brilliant, %.
+    #[serde(default)]
+    star_pct: Option<f64>,
+    /// Lower half length of a brilliant, %.
+    #[serde(default)]
+    lower_half_pct: Option<f64>,
+    /// Culet (brilliant) or keel (step cut) width, % of the width.
+    #[serde(default)]
+    culet_pct: Option<f64>,
+    /// Corner cut of an emerald, asscher or radiant, % of the width.
+    #[serde(default)]
+    corner_pct: Option<f64>,
+    /// Crown steps (step cut) or rows above (briolette).
+    #[serde(default)]
+    crown_steps: Option<u32>,
+    /// Pavilion steps (step cut) or rows below (briolette).
+    #[serde(default)]
+    pavilion_steps: Option<u32>,
+}
+
+impl ProportionArgs {
+    fn apply(&self, spec: &mut GemSpec) {
+        let p = &mut spec.proportions;
+        let set = |dst: &mut f64, v: Option<f64>| {
+            if let Some(v) = v {
+                *dst = v;
+            }
+        };
+        set(&mut p.table_pct, self.table_pct);
+        set(&mut p.crown_angle_deg, self.crown_angle);
+        set(&mut p.pavilion_angle_deg, self.pavilion_angle);
+        set(&mut p.crown_height_pct, self.crown_height_pct);
+        set(&mut p.pavilion_depth_pct, self.pavilion_depth_pct);
+        set(&mut p.girdle_pct, self.girdle_pct);
+        set(&mut p.star_pct, self.star_pct);
+        set(&mut p.lower_half_pct, self.lower_half_pct);
+        set(&mut p.culet_pct, self.culet_pct);
+        set(&mut p.corner_pct, self.corner_pct);
+        if let Some(n) = self.crown_steps {
+            p.crown_steps = n;
+        }
+        if let Some(n) = self.pavilion_steps {
+            p.pavilion_steps = n;
+        }
+    }
+
+    /// Properties of the feature (only the given ones).
+    fn props(&self) -> Vec<(&'static str, Value)> {
+        let mut out = Vec::new();
+        let num = |k: &'static str, v: Option<f64>, out: &mut Vec<(&'static str, Value)>| {
+            if let Some(v) = v {
+                out.push((k, Value::Real(v)));
+            }
+        };
+        num("table_pct", self.table_pct, &mut out);
+        num("crown_height_pct", self.crown_height_pct, &mut out);
+        num("pavilion_depth_pct", self.pavilion_depth_pct, &mut out);
+        num("girdle_pct", self.girdle_pct, &mut out);
+        num("star_pct", self.star_pct, &mut out);
+        num("lower_half_pct", self.lower_half_pct, &mut out);
+        num("culet_pct", self.culet_pct, &mut out);
+        num("corner_pct", self.corner_pct, &mut out);
+        for (k, v) in [
+            ("crown_angle", self.crown_angle),
+            ("pavilion_angle", self.pavilion_angle),
+        ] {
+            if let Some(v) = v
+                && let Ok(q) = gustave_units::Quantity::new(v, "deg")
+            {
+                out.push((k, Value::Quantity(q)));
+            }
+        }
+        for (k, v) in [
+            ("crown_steps", self.crown_steps),
+            ("pavilion_steps", self.pavilion_steps),
+        ] {
+            if let Some(v) = v {
+                out.push((k, Value::Int(i64::from(v))));
+            }
+        }
+        out
+    }
+}
+
+/// How a stone is named by the caller.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct StoneArgs {
+    /// Cut: `round`, `oval`, `pear`, `marquise`, `heart`, `cushion`, `princess`,
+    /// `radiant`, `trillion`, `emerald`, `asscher`, `baguette`, `tapered_baguette`,
+    /// `cabochon_round`, `cabochon_oval`, `briolette`, `rose` (French names accepted:
+    /// « rond brillant », « navette », « cœur »…). See design.gem.cuts.
+    #[serde(default)]
+    cut: Option<String>,
+    /// Diameter of a round stone (mm), same as `length`.
+    #[serde(default)]
+    diameter: Option<f64>,
+    /// Length (mm): along X; side of a trillion; total height of a briolette.
+    #[serde(default)]
+    length: Option<f64>,
+    /// Width (mm); default from the usual ratio of the cut (= length when round or
+    /// square).
+    #[serde(default)]
+    width: Option<f64>,
+    /// Narrow end of a tapered baguette (mm).
+    #[serde(default)]
+    width2: Option<f64>,
+    /// Weight (carats): without a length, the size is computed from it.
+    #[serde(default)]
+    carats: Option<f64>,
+    /// Length / width ratio used with `carats` (default: the usual ratio of the cut).
+    #[serde(default)]
+    ratio: Option<f64>,
+    /// Stone material (default `diamond`; see design.gem.cuts, `stones`).
+    #[serde(default)]
+    material: Option<String>,
+    #[serde(flatten)]
+    proportions: ProportionArgs,
+}
+
+fn gem_fault(key: &str, message: impl Into<String>) -> OpError {
+    OpError::Failed(Fault::new(crate::codes::GEM_INVALID, message).with("key", key))
+}
+
+impl StoneArgs {
+    fn cut(&self) -> Result<Cut, OpError> {
+        let text = self
+            .cut
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .ok_or_else(|| missing_value("cut", "missing `cut` (round, oval, emerald…)"))?;
+        Cut::parse(text).ok_or_else(|| {
+            OpError::Failed(
+                Fault::new(crate::codes::GEM_UNKNOWN_CUT, unknown_cut(text)).with("cut", text),
+            )
+        })
+    }
+
+    fn stone(&self) -> Result<Stone, OpError> {
+        let name = self.material.as_deref().unwrap_or(DEFAULT_STONE);
+        stone(name).ok_or_else(|| fail(crate::material::unknown_material(name)))
+    }
+
+    /// The stone definition: from its plan size, or from its weight.
+    fn spec(&self) -> Result<(GemSpec, Stone, bool), OpError> {
+        let cut = self.cut()?;
+        let stone = self.stone()?;
+        let length = self.length.or(self.diameter);
+        let mut spec = match (length, self.carats) {
+            (Some(l), _) => GemSpec::new(cut, l, self.width),
+            (None, Some(_)) => {
+                let ratio = self.ratio.unwrap_or(cut.info().ratio);
+                if !(ratio.is_finite() && ratio > 0.0) {
+                    return Err(gem_fault("ratio", "the ratio must be positive"));
+                }
+                let mut s = GemSpec::new(cut, 1.0, None);
+                if self.ratio.is_some() {
+                    s.width = 1.0 / ratio;
+                    s.width2 = s.width * 0.6;
+                }
+                s
+            }
+            (None, None) => {
+                return Err(missing_value(
+                    "length",
+                    "give the size of the stone (`length`, `diameter`) or its weight (`carats`)",
+                ));
+            }
+        };
+        if let Some(w2) = self.width2 {
+            spec.width2 = w2;
+        }
+        self.proportions.apply(&mut spec);
+        spec.check().map_err(|e| gem_fault(e.key, e.message))?;
+        let from_weight = length.is_none();
+        if let (None, Some(ct)) = (length, self.carats) {
+            spec = size_for_carats(&spec, &stone, ct).map_err(|e| gem_fault(e.key, e.message))?;
+        }
+        Ok((spec, stone, from_weight))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EstimateParams {
+    #[serde(flatten)]
+    stone: StoneArgs,
+    /// Measured total depth (mm), if known: the estimate uses it instead of the
+    /// default proportions.
+    #[serde(default)]
+    depth: Option<f64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct EstimateResult {
+    /// `true` when the size was computed from the weight (`carats`).
+    from_weight: bool,
+    /// Length (mm).
+    length: f64,
+    /// Width (mm).
+    width: f64,
+    /// The estimate (dimensions, weight, calibrated sizes).
+    #[serde(flatten)]
+    estimate: Estimate,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CutEntry {
+    /// The cut.
+    #[serde(flatten)]
+    info: CutInfo,
+    /// Calibrated trade sizes.
+    calibrated: Vec<Calibrated>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct StyleEntry {
+    /// Identifier.
+    id: &'static str,
+    /// French name.
+    name_fr: &'static str,
+    /// Cut into an existing body (`target` required).
+    on_target: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CutsResult {
+    /// Cuts, with default proportions and calibrated sizes.
+    cuts: Vec<CutEntry>,
+    /// Gem materials (density, refractive index).
+    stones: Vec<Stone>,
+    /// Setting styles.
+    styles: Vec<StyleEntry>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Empty {}
+
+#[derive(Deserialize, JsonSchema)]
+struct GemParams {
+    /// Feature name (default `Gem1`, `Gem2`…).
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(flatten)]
+    stone: StoneArgs,
+    /// Plane: `XY` (default), `XZ`, `YZ` or a construction plane; the girdle centre is
+    /// posed on it, table along the normal.
+    #[serde(default)]
+    plane: Option<String>,
+    /// Planar face of a body to pose the stone on (persistent name).
+    #[serde(default)]
+    face: Option<String>,
+    /// Body holding `face`.
+    #[serde(default)]
+    body: Option<String>,
+    /// Position in the plane or face frame (mm or expression).
+    #[serde(default)]
+    x: Option<serde_json::Value>,
+    /// See `x`.
+    #[serde(default)]
+    y: Option<serde_json::Value>,
+    /// Distance of the girdle centre along the normal (mm or expression).
+    #[serde(default)]
+    plane_offset: Option<serde_json::Value>,
+    /// Rotation about the normal (degrees or expression).
+    #[serde(default)]
+    angle: Option<serde_json::Value>,
+    /// Table down.
+    #[serde(default)]
+    flip: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SettingOpParams {
+    /// Feature name (default `Setting1`…).
+    #[serde(default)]
+    name: Option<String>,
+    /// The stone to set (a design.gem feature).
+    gem: String,
+    /// `prong` (default), `bezel`, `half_bezel`, `channel`, `tension`, `illusion`,
+    /// `bead`, `flush`, `seat` (French names accepted: « griffes », « clos »…).
+    #[serde(default)]
+    style: Option<String>,
+    /// Number of prongs (prong head; default from the stone).
+    #[serde(default)]
+    prongs: Option<u32>,
+    /// Prong diameter (mm; default 13 % of the stone width, 0.6 to 1.3 mm).
+    #[serde(default)]
+    prong_diameter: Option<serde_json::Value>,
+    /// Wall thickness of a bezel, rails, plate or jaws (mm).
+    #[serde(default)]
+    wall: Option<serde_json::Value>,
+    /// Height of a bezel above the girdle, overlap of channel rails (mm).
+    #[serde(default)]
+    lip: Option<serde_json::Value>,
+    /// Clearance between stone and metal (mm, default 0.05).
+    #[serde(default)]
+    clearance: Option<serde_json::Value>,
+    /// Light hole under the culet, % of the stone width.
+    #[serde(default)]
+    hole_pct: Option<f64>,
+    /// Openings (ajours) in a bezel wall.
+    #[serde(default)]
+    openings: Option<u32>,
+    /// `new` (default for a head, bezel…: a separate metal body) or `join`; bead,
+    /// flush and seat settings always cut into `target`.
+    #[serde(default)]
+    operation: Option<String>,
+    /// Body to join or to cut the seat into.
+    #[serde(default)]
+    target: Option<String>,
+    /// Metal (default `gold-18k-yellow`; see design.material.list).
+    #[serde(default)]
+    material: Option<String>,
+}
+
+fn op_label(e: &Estimate) -> String {
+    match e.carats_trade {
+        Some(t) => format!("{:.2} ct", t),
+        None => format!("{:.2} ct", e.carats_model),
+    }
+}
+
+/// Registers the jewellery operations.
+pub(crate) fn register(r: &mut Registry) {
+    r.register(TypedOp::new(
+        "design.gem.cuts",
+        "List the gemstone cuts, gem materials and setting styles",
+        "Lists every cut that design.gem can build (identifier, French and English \
+         names, facet family, usual length / width ratio, default proportions, \
+         calibrated trade sizes), the gem materials (density, refractive index, \
+         critical angle) and the setting styles of design.setting.",
+        Risk::Read,
+        vec![("Everything", json!({}))],
+        |_s, _p: Empty| {
+            Ok(CutsResult {
+                cuts: catalogue()
+                    .iter()
+                    .map(|i| CutEntry {
+                        info: *i,
+                        calibrated: calibrated(i.cut),
+                    })
+                    .collect(),
+                stones: stones(),
+                styles: STYLES
+                    .iter()
+                    .map(|s| StyleEntry {
+                        id: s.id(),
+                        name_fr: s.name_fr(),
+                        on_target: s.on_target(),
+                    })
+                    .collect(),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.gem.estimate",
+        "Estimate a stone before buying it: dimensions, carats, calibrated sizes",
+        "From the cut and what is known of the stone — its plan size (`length` × \
+         `width`, or `diameter`) or its weight (`carats`, with an optional `ratio`) — \
+         gives its probable full dimensions (total depth, crown height, pavilion depth, \
+         table, girdle) from well-cut proportions (or the given ones), its weight by the \
+         usual trade formula of the cut and by the volume of the 3D model (density of \
+         `material`, diamond by default), and the closest calibrated trade sizes. A \
+         measured `depth` replaces the default depth. Nothing is changed.",
+        Risk::Read,
+        vec![
+            (
+                "A 6.5 mm round diamond",
+                json!({"cut": "round", "diameter": 6.5}),
+            ),
+            (
+                "An oval sapphire of 7 × 5 mm",
+                json!({"cut": "oval", "length": 7, "width": 5, "material": "sapphire"}),
+            ),
+            (
+                "Size of a 1 carat emerald-cut diamond",
+                json!({"cut": "emerald", "carats": 1}),
+            ),
+        ],
+        |_s, p: EstimateParams| {
+            let (spec, stone, from_weight) = p.stone.spec()?;
+            let e = estimate(&spec, &stone, p.depth).map_err(|e| gem_fault(e.key, e.message))?;
+            Ok(EstimateResult {
+                from_weight,
+                length: spec.length,
+                width: spec.width,
+                estimate: e,
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.gem",
+        "Create a cut gemstone",
+        "Creates a `design.gem` feature: the exact faceted shape of a cut stone (table, \
+         crown, girdle, pavilion, culet) from its cut and size (`length` × `width`, \
+         `diameter`, or `carats`), with well-cut default proportions (Tolkowsky for the \
+         round brilliant) that every proportion argument overrides. The stone is its \
+         own body (material: diamond by default), posed girdle centre on a plane or a \
+         face like a saved element (`x`, `y`, `angle`, `plane_offset`, `flip`). Its \
+         outputs give its weight (`carats`), dimensions and facet names; a \
+         design.setting built around it follows its changes.",
+        Risk::Write,
+        vec![
+            ("A 1 ct round brilliant", json!({"cut": "round", "diameter": 6.5})),
+            (
+                "An emerald-cut emerald 8 × 6 mm, 2 mm above the plane",
+                json!({"cut": "emerald", "length": 8, "width": 6, "material": "emerald", "plane_offset": 2}),
+            ),
+            (
+                "A 0.5 ct pear with a 60 % table",
+                json!({"cut": "pear", "carats": 0.5, "table_pct": 60}),
+            ),
+        ],
+        |s, p: GemParams| {
+            let (spec, stone, _) = p.stone.spec()?;
+            let e = estimate(&spec, &stone, None).map_err(|e| gem_fault(e.key, e.message))?;
+            let name = crate::ops::new_name(s, p.name.clone(), "Gem")?;
+            let label = format!("Gem {} {}", spec.cut.info().name_fr, op_label(&e));
+            let mut o = Object::new(GEM_KIND, name)
+                .with("cut", Value::Text(spec.cut.id().into()))
+                .with(
+                    "length",
+                    expr_value(&json!(round_mm(spec.length)), "length", "mm")?,
+                )
+                .with("material", Value::Text(stone.id.into()))
+                .with("operation", Value::Text(Operation::New.as_str().into()));
+            if !spec.cut.is_symmetric() || p.stone.width.is_some() {
+                o = o.with("width", expr_value(&json!(round_mm(spec.width)), "width", "mm")?);
+            }
+            if spec.cut == Cut::TaperedBaguette {
+                o = o.with("width2", expr_value(&json!(round_mm(spec.width2)), "width2", "mm")?);
+            }
+            for (k, v) in p.stone.proportions.props() {
+                o = o.with(k, v);
+            }
+            let place = PlacementArgs {
+                plane: &p.plane,
+                plane_offset: &p.plane_offset,
+                face: &p.face,
+                body: &p.body,
+            };
+            o = crate::feature_ops::placement_props(s, o, &place, None)?;
+            for (key, v, unit) in [("x", &p.x, "mm"), ("y", &p.y, "mm"), ("angle", &p.angle, "deg")] {
+                if let Some(v) = v {
+                    o = o.with(key, expr_value(v, key, unit)?);
+                }
+            }
+            if p.flip {
+                o = o.with("flip", Value::Bool(true));
+            }
+            add_object(s, o, label)
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.setting",
+        "Create a setting around a stone",
+        "Creates a `design.setting` feature around a design.gem stone: a prong head \
+         (`prong`: prongs and gallery rails, V prongs on the points of pears, marquises, \
+         hearts, princesses and trillions), a bezel (`bezel`, `half_bezel`, with \
+         optional `openings`), a `channel`, a `tension` setting, an `illusion` plate — \
+         a metal body of its own (`operation` `new`) or joined to `target` — or a seat \
+         cut into a body (`bead` with its beads, `flush`, `seat`; `target` required). \
+         Every dimension (prong diameter, wall, lip, clearance, light hole) defaults \
+         from the stone and can be given. The seat follows the pavilion angle. The \
+         setting follows its stone; a stone that no longer suits the style puts it in \
+         the \"needs repair\" state.",
+        Risk::Write,
+        vec![
+            (
+                "A 6-prong head",
+                json!({"gem": "Gem1", "style": "prong", "prongs": 6}),
+            ),
+            (
+                "A bezel in platinum",
+                json!({"gem": "Gem1", "style": "bezel", "material": "platinum-950"}),
+            ),
+            (
+                "A bead seat in a plate",
+                json!({"gem": "Gem1", "style": "bead", "target": "Plate"}),
+            ),
+        ],
+        |s, p: SettingOpParams| {
+            let gem = s.doc.resolve(&p.gem)?;
+            if gem.kind != GEM_KIND {
+                return Err(fail(format!(
+                    "`{}` is a {}, not a stone (create one with design.gem)",
+                    p.gem, gem.kind
+                )));
+            }
+            let gem_id = gem.id;
+            let style_text = p.style.clone().unwrap_or_else(|| "prong".into());
+            let style = Style::parse(&style_text).ok_or_else(|| {
+                OpError::Failed(
+                    Fault::new(
+                        crate::codes::SETTING_UNKNOWN_STYLE,
+                        format!("unknown setting style `{style_text}`"),
+                    )
+                    .with("style", style_text.as_str()),
+                )
+            })?;
+            let op = if style.on_target() {
+                Operation::Join
+            } else {
+                match p.operation.as_deref() {
+                    None => {
+                        if p.target.is_some() {
+                            Operation::Join
+                        } else {
+                            Operation::New
+                        }
+                    }
+                    Some(t) => t.parse::<Operation>().map_err(fail)?,
+                }
+            };
+            if !matches!(op, Operation::New | Operation::Join) {
+                return Err(fail(
+                    "a setting is a new body (`new`) or joins a body (`join`)",
+                ));
+            }
+            if style.on_target() && p.target.is_none() {
+                return Err(OpError::Failed(
+                    Fault::new(
+                        crate::codes::SETTING_NEEDS_TARGET,
+                        format!("a {} setting is cut into a body: give `target`", style.id()),
+                    )
+                    .with("style", style.id()),
+                ));
+            }
+            check_material(&p.material)?;
+            let target_id = resolve_target(&s.doc, op, p.target.as_deref(), None)?;
+            if target_id.is_some_and(|t| {
+                crate::body::find_body(&s.doc, &p.gem)
+                    .ok()
+                    .and_then(|b| b.tip_id())
+                    == Some(t)
+            }) {
+                return Err(fail("the setting cannot be joined to its own stone"));
+            }
+            let name = crate::ops::new_name(s, p.name.clone(), "Setting")?;
+            let label = format!("{} {}", style.name_fr(), p.gem);
+            let mut o = Object::new(SETTING_KIND, name)
+                .with("style", Value::Text(style.id().into()))
+                .with("gem", Value::Ref(gem_id))
+                .with("operation", Value::Text(op.as_str().into()));
+            if let Some(t) = target_id {
+                o = o.with("target", Value::Ref(t));
+            }
+            if !style.on_target() {
+                o = o.with(
+                    "material",
+                    Value::Text(p.material.clone().unwrap_or_else(|| DEFAULT_METAL.into())),
+                );
+            } else if let Some(m) = &p.material {
+                o = o.with("material", Value::Text(m.clone()));
+            }
+            if let Some(n) = p.prongs {
+                o = o.with("prongs", Value::Int(i64::from(n)));
+            }
+            if let Some(n) = p.openings {
+                o = o.with("openings", Value::Int(i64::from(n)));
+            }
+            if let Some(h) = p.hole_pct {
+                o = o.with("hole_pct", Value::Real(h));
+            }
+            for (key, v) in [
+                ("prong_diameter", &p.prong_diameter),
+                ("wall", &p.wall),
+                ("lip", &p.lip),
+                ("clearance", &p.clearance),
+            ] {
+                if let Some(v) = v {
+                    o = o.with(key, expr_value(v, key, "mm")?);
+                }
+            }
+            add_object(s, o, label)
+        },
+    ));
+}
+
+/// Rounds a computed size to 0.01 mm for the feature properties.
+fn round_mm(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}

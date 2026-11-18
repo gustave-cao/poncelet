@@ -58,6 +58,7 @@ pub fn is_design_kind(kind: &str) -> bool {
         || kind == REVOLVE_KIND
         || kind == crate::import::IMPORT_KIND
         || kind == crate::element::ELEMENT_KIND
+        || crate::jewelry::is_jewelry_kind(kind)
         || crate::sweep::is_sweep_kind(kind)
         || always_modifies(kind)
 }
@@ -1443,6 +1444,13 @@ impl Engine {
         // Élément enregistré (lot L1, ADR-0032).
         if o.kind == crate::element::ELEMENT_KIND {
             return self.evaluate_element(ctx, o, depth);
+        }
+        // Bijouterie : pierres et sertis (doc 22).
+        if o.kind == crate::jewelry::GEM_KIND {
+            return self.evaluate_gem(ctx, o, depth);
+        }
+        if o.kind == crate::jewelry::SETTING_KIND {
+            return self.evaluate_setting(ctx, o, depth);
         }
         if crate::dressup::is_dressup_kind(&o.kind) {
             return self.evaluate_dressup(ctx, o, depth);

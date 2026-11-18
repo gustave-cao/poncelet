@@ -1372,6 +1372,8 @@ pub fn register_design_ops(r: &mut Registry) {
     crate::sweep::register(r);
     // Éléments enregistrés (lot L1, ADR-0032).
     crate::element::ops::register(r);
+    // Bijouterie (doc 22, ADR-0040).
+    crate::jewelry::ops::register(r);
     r.register(TypedOp::new(
         "design.extrude",
         "Extrude a sketch",

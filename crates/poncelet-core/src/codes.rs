@@ -312,3 +312,15 @@ pub const ELEMENT_SAME_BODY: &str = "element.same_body";
 /// The anchor asked is not one of the element (lot L1). Params: `anchor`, `anchors`
 /// (names of the element's anchors).
 pub const ELEMENT_ANCHOR_UNKNOWN: &str = "element.anchor_unknown";
+
+// Bijouterie (doc 22, ADR-0040).
+/// A stone definition is impossible (size, proportion out of range). Params: `key`.
+pub const GEM_INVALID: &str = "gem.invalid";
+/// Unknown cut name. Params: `cut`.
+pub const GEM_UNKNOWN_CUT: &str = "gem.unknown_cut";
+/// Unknown setting style. Params: `style`.
+pub const SETTING_UNKNOWN_STYLE: &str = "setting.unknown_style";
+/// A setting dimension is impossible. Params: `key`.
+pub const SETTING_INVALID: &str = "setting.invalid";
+/// A bead, flush or seat setting has no body to be cut into. Params: `style`.
+pub const SETTING_NEEDS_TARGET: &str = "setting.needs_target";
