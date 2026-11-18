@@ -1146,6 +1146,14 @@ fn r1120_selected_constraint_symbol_has_a_properties_title() {
     h.click(egui::pos2(g[0].center.x, g[0].center.y), PointerButton::Primary);
     let (sketch, entities, dims) = h.wb.selection().expect("selection");
     assert_eq!((sketch.as_str(), entities.len(), dims.len()), ("S", 0, 1));
+    // Pilote P-20 : le vidage compte le symbole parmi les contraintes, pas les cotes.
+    assert!(
+        h.wb
+            .script_state()
+            .contains(&"sketch.selected: 0 entities, 0 dimensions, 1 constraints".to_string()),
+        "{:?}",
+        h.wb.script_state()
+    );
     let s = h.sketch_named("S");
     let c = s
         .constraint(gustave_sketch::ConstraintId(dims[0]))

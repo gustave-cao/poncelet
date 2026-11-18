@@ -1811,10 +1811,23 @@ impl SketchEditor {
                 out.push(format!("sketch.dynamic_input: {}", fields.join(", ")));
             }
         }
+        // Un symbole de contrainte sélectionné (R-1120) est rangé avec les cotes dans
+        // `sel_dims` : compté à part, d'après les annotations de cote de la scène (revue
+        // doc 19, P-20).
+        let scenes = self.cache.as_ref().map(|c| c.1.as_slice()).unwrap_or(&[]);
+        let dimensions = self
+            .sel_dims
+            .iter()
+            .filter(|d| {
+                scenes
+                    .get(d.sketch)
+                    .is_some_and(|s| s.dims.iter().any(|a| a.constraint == d.constraint))
+            })
+            .count();
         out.push(format!(
-            "sketch.selected: {} entities, {} dimensions",
+            "sketch.selected: {} entities, {dimensions} dimensions, {} constraints",
             self.sel.len(),
-            self.sel_dims.len()
+            self.sel_dims.len() - dimensions
         ));
         if let Some(ed) = &self.editor {
             out.push(format!(

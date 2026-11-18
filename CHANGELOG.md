@@ -7,6 +7,23 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
+
+- `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,
+  fenêtres surgissantes, menus) ; les correspondances partielles ignorent les widgets sans
+  rôle (`Unknown`) ; option `exact = true` (P-11).
+- Une étape vide (`[[step]]` seul, ou avec un `comment` seul) est ignorée au lieu de faire
+  échouer le scénario (P-14).
+- Les libellés de la colonne de gauche de Propriétés sont exposés à l'accessibilité, à
+  leur texte entier (P-15).
+- Le vidage donne les éléments surlignés de la vue 3D (`viewport.highlighted`) et
+  l'élément survolé avec son point (`viewport.hover_point`) (P-16), et compte à part les
+  symboles de contrainte sélectionnés en esquisse (`… dimensions, K constraints`, P-20).
+- Un bouton du ruban replié en icône garde son libellé entier comme nom accessible
+  (lecteurs d'écran et pilote, P-18).
+- Étape `follow_parts = true` : « Ouvrir la pièce » ouvre la pièce dans la même fenêtre,
+  pilotable, au lieu d'un nouveau processus (P-19).
+
 ## [0.1.0-alpha.1] — 2026-10-27
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version

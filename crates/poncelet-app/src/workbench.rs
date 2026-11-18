@@ -382,6 +382,11 @@ pub struct PonceletWorkbench {
     /// Face of the dialog's `faces` list bounded by the failing edge, with all its edges:
     /// « Remove this edge » replaces the face by its other edges (R-1145).
     failing_face: Option<(String, Vec<String>)>,
+    /// 3D view of the last frame as the scenario driver reads it (revue doc 19, P-16):
+    /// highlighted elements (persistent names, whole bodies by name) and the element under
+    /// the cursor with its point. Kept only when windows are not spawned (scripted
+    /// sessions, tests).
+    script_view: (Vec<String>, Option<(String, [f64; 3])>),
     /// Holes of the dialog preview that break through the part (revue doc 19, lot H2,
     /// R-1559).
     through_holes: usize,
@@ -641,6 +646,22 @@ impl OccurrenceDrag {
     }
 }
 
+/// Readable name of a highlighted or hovered element: `<body> · <persistent name>` (the
+/// body alone for a whole item), for the scenario driver (P-16).
+fn pick_label(scene: &Scene, p: &Pick) -> Option<String> {
+    let it = scene.items.get(p.item)?;
+    let name = match p.element {
+        Element::Face(f) => it.mesh.face_name(f).to_string(),
+        Element::Edge(e) => it.mesh.edges.get(e as usize)?.name.clone(),
+        Element::Vertex(v) => it.mesh.vertices.get(v as usize)?.name.clone(),
+    };
+    Some(if name.is_empty() {
+        it.key.clone()
+    } else {
+        format!("{} · {name}", it.key)
+    })
+}
+
 fn rgba(c: gustave_design_tokens::Rgba) -> [u8; 4] {
     [c.r, c.g, c.b, c.a]
 }
@@ -671,6 +692,21 @@ impl PonceletWorkbench {
         // pilote P-16).
         if let Some(e) = &self.failing_edge {
             out.push(format!("workbench.failing_edge: {e}"));
+        }
+        // Surlignage et survol de la vue 3D (P-16).
+        if self.mode != Mode::Sketch {
+            let (highlighted, hover) = &self.script_view;
+            out.push(format!(
+                "viewport.highlighted: [{}]",
+                highlighted.join("; ")
+            ));
+            out.push(match hover {
+                Some((name, p)) => format!(
+                    "viewport.hover_point: {name} at [{:.3}, {:.3}, {:.3}]",
+                    p[0], p[1], p[2]
+                ),
+                None => "viewport.hover_point: none".into(),
+            });
         }
         if self.mode == Mode::Sketch {
             out.extend(self.sketch.script_state());
@@ -2379,6 +2415,19 @@ impl PonceletWorkbench {
         // Barre de vue en haut : le cadrage se fait dessous (R-1111).
         self.view.fit_top_inset = VIEW_BAR_INSET;
         let out = self.view.show(ui, &scene, &style, &hl);
+        if !self.spawn_windows {
+            let highlighted = hl
+                .selected_items
+                .iter()
+                .filter_map(|i| scene.items.get(*i).map(|it| it.key.clone()))
+                .chain(hl.selected.iter().filter_map(|p| pick_label(&scene, p)))
+                .collect();
+            let hover = self.view.hovered().and_then(|h| {
+                let name = pick_label(&scene, &h.pick)?;
+                Some((name, [h.point.x, h.point.y, h.point.z]))
+            });
+            self.script_view = (highlighted, hover);
+        }
         self.last_highlight = hl;
         let rect = out.rect;
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));

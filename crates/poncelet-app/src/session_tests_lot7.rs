@@ -92,6 +92,37 @@ fn double_click(app: &mut App, at: egui::Pos2) {
     app.frame(Vec::new());
 }
 
+/// Pilote P-19: a scenario follows the part opened from an assembly in the same window
+/// (`follow_parts`), as « Open » does: the « save changes? » question first when the
+/// assembly is modified.
+#[test]
+fn an_opened_part_can_be_followed_in_the_same_window() {
+    let (mut app, dir) = demo_app("follow");
+    let at = row_center(&app, "Support2");
+    double_click(&mut app, at);
+    let path = dir.0.join("support.gustave");
+    assert_eq!(app.wb().opened_parts(), [path.clone()]);
+    let ctx = app.ctx.clone();
+    let modified = app.shell.host().is_modified();
+    app.shell
+        .guard_unsaved(&ctx, gustave_shell::GuardedAction::Open(path));
+    if modified {
+        assert!(app.shell.unsaved_prompt().is_some(), "question asked");
+        app.shell
+            .resolve_unsaved(&ctx, gustave_shell::UnsavedChoice::Discard);
+    }
+    for _ in 0..4 {
+        app.frame(Vec::new());
+        app.shell.wait_idle();
+    }
+    assert!(
+        app.shell.host().display_name("").contains("support"),
+        "{}",
+        app.shell.host().display_name("")
+    );
+    assert!(app.shell.host().doc().by_name("Support2").is_none());
+}
+
 /// R-701: a double click on an occurrence opens its part (no empty edit dialog in
 /// error); the context menu and the properties do the same through `OPEN_PART`.
 #[test]

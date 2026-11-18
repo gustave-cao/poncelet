@@ -351,6 +351,54 @@ fn the_ribbon_never_cuts_a_label() {
     }
 }
 
+/// Pilote P-18 : ruban replié en icônes seules (fenêtre étroite) : chaque bouton garde
+/// son libellé entier comme nom accessible.
+#[test]
+fn icon_only_ribbon_buttons_keep_their_accessible_names() {
+    let mut app = App::new(crate::demo::demo_host());
+    app.ctx.enable_accesskit();
+    let mut names = Vec::new();
+    let mut painted = Vec::new();
+    for _ in 0..16 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(300.0, 800.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        app.shell.wait_idle();
+        let shell = &mut app.shell;
+        let mut out = app.ctx.run_ui(input, |ui| shell.frame_ui(ui));
+        out.textures_delta.clear();
+        app.shell.wait_idle();
+        names = out
+            .platform_output
+            .accesskit_update
+            .map(|u| {
+                u.nodes
+                    .iter()
+                    .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
+                    .filter_map(|(_, n)| n.label().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        painted = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+    }
+    // Icônes seules : le libellé n'est pas peint, mais il est le nom du bouton.
+    assert!(!painted.iter().any(|s| s == "Extrusion"), "{painted:?}");
+    for t in ["Extrusion", "Enlèvement", "Filetage"] {
+        assert!(names.iter().any(|n| n == t), "{t} in {names:?}");
+    }
+}
+
 /// R-1149 : dans une liste de sélection étroite, un nom long est coupé à sa place et la
 /// croix de retrait ne le chevauche pas.
 #[test]
