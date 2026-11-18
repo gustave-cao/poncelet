@@ -1079,6 +1079,7 @@ impl PonceletWorkbench {
                 ("design.hole", "face" | "positions" | "points")
                     | ("design.thread", "face" | "faces" | "points")
                     | ("design.plane" | "design.axis", "points")
+                    | ("design.plane", "point")
                     | ("design.point", "xyz")
             ),
             _ => false,
@@ -3103,18 +3104,15 @@ impl PonceletWorkbench {
             cx.toasts.push_detailed(ToastKind::Info, opened, full);
             return;
         }
-        let spawned = std::env::current_exe()
-            .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
-        match spawned {
-            Ok(_) => cx.toasts.push_detailed(ToastKind::Info, opened, full),
-            Err(e) => cx
-                .toasts
-                .push(ToastKind::Error, Msg::PartOpenFailed.fmt(&[&e])),
-        }
+        // Lot M2 du doc 19 : la pièce s'ouvre dans un onglet de la même fenêtre (avant :
+        // un nouveau processus Poncelet).
+        let _ = (opened, full);
+        cx.requests.push(ShellRequest::OpenTab(path));
     }
 
-    /// « Ouvrir la pièce » starts a new window (the interactive application) instead of
-    /// only recording the path (scripted sessions, tests).
+    /// « Ouvrir la pièce » opens the part in a tab (the interactive application) instead
+    /// of only recording the path (scripted sessions, tests). Tabs of an interactive
+    /// session name new objects in French, as the first one (R-1130).
     pub fn spawning_windows(mut self, on: bool) -> PonceletWorkbench {
         self.spawn_windows = on;
         self
@@ -4400,6 +4398,26 @@ impl Workbench for PonceletWorkbench {
         result: &Result<gustave_api::ExecResult, gustave_api::OpError>,
     ) {
         self.diagnostics.executed(op, result);
+    }
+
+    // Lot M2 du doc 19 : plusieurs documents en onglets. Un onglet neuf a son plan de
+    // travail et son hôte (travailleur, historique) ; le bloc-notes et la boîte noire
+    // suivent l'onglet affiché.
+    fn new_tab(&self) -> Option<(Self, gustave_shell::DocumentHost)> {
+        let host = crate::demo::new_host(gustave_document::Document::new(""));
+        let host = if self.spawn_windows {
+            host.with_default_names(crate::default_names::default_name_prefix)
+        } else {
+            host
+        };
+        Some((
+            PonceletWorkbench::default().spawning_windows(self.spawn_windows),
+            host,
+        ))
+    }
+
+    fn transfer_session(&mut self, to: &mut Self) {
+        std::mem::swap(&mut self.diagnostics, &mut to.diagnostics);
     }
 
     fn context_label(&self, context: &str) -> Option<String> {
