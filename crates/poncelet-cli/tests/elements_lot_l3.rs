@@ -88,3 +88,65 @@ fn a_template_is_saved_and_inserted_with_its_parameters() {
         "{v}"
     );
 }
+
+#[test]
+fn an_element_is_classified_shared_and_installed_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let lib = dir.path().join("elements");
+    let other = dir.path().join("autre");
+    let archive = dir.path().join("partage").join("patte.cuvpkg");
+    let lib_s = lib.to_str().expect("utf8");
+    let (src, host) = parts(dir.path());
+    let saved = op(
+        &src,
+        "design.element.save",
+        json!({"body": "Patte", "name": "Patte", "dir": lib_s}),
+    );
+    let path = saved["result"]["path"].as_str().expect("path").to_string();
+    let d = op(
+        &host,
+        "design.element.describe",
+        json!({"element": path, "category": "Fixations"}),
+    );
+    assert_eq!(d["result"]["version"], "1.0.1");
+    let l = op(
+        &host,
+        "design.element.list",
+        json!({"dirs": [lib_s], "category": "fixations"}),
+    );
+    assert_eq!(l["result"]["categories"], json!(["Fixations"]));
+    let sh = op(
+        &host,
+        "design.element.share",
+        json!({"element": path, "license": "CC-BY-4.0", "authors": ["Camille"],
+               "output": archive}),
+    );
+    assert_eq!(sh["result"]["license"], "CC-BY-4.0");
+    let i = op(
+        &host,
+        "design.element.install",
+        json!({"archive": archive, "dir": other, "allow_unsigned": true}),
+    );
+    let installed = i["result"]["path"].as_str().expect("path").to_string();
+    op(
+        &host,
+        "design.element",
+        json!({"element": installed, "face": "Fond/end", "name": "Patte1"}),
+    );
+    let v = volume(&host);
+    assert!(
+        (v - (100.0 * 60.0 * 4.0 + 40.0 * 20.0 * 5.0)).abs() < 1.0,
+        "{v}"
+    );
+    // Supprimer est destructif : la ligne de commande demande `--yes`.
+    poncelet(&[
+        "run",
+        "design.element.delete",
+        "-d",
+        &host,
+        "--yes",
+        "-p",
+        &json!({"element": path}).to_string(),
+    ]);
+    assert!(!std::path::Path::new(&path).exists());
+}

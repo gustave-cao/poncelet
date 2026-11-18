@@ -672,6 +672,7 @@ fn read_element(path: &str) -> Result<ElementDef, OpError> {
 /// Registers the `design.element*` operations.
 pub(crate) fn register(r: &mut Registry) {
     register_manage(r);
+    super::share::register(r);
     r.register(TypedOp::new(
         "design.element.save",
         "Save a body as a reusable element",

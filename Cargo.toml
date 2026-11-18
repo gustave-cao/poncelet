@@ -29,6 +29,9 @@ poncelet-core = { path = "crates/poncelet-core", version = "0.1.0-alpha.1" }
 # partagée autorisée par le doc 09 §4, chemin + version). Sans la fonctionnalité `package` :
 # tables et géométrie seulement, ni format de paquet ni signature.
 cuvier-gen = { path = "../cuvier/crates/cuvier-gen", version = "0.1", default-features = false }
+# Partage des éléments enregistrés (lot L3, ADR-0032 §5 révisé) : archive `.cuvpkg`
+# déterministe, licence SPDX, signature ed25519 et vérification à l'installation.
+cuvpkg = { path = "../cuvier/crates/cuvpkg", version = "0.1" }
 # Crates d'interface partagées de gustave-ui (sens autorisé application → gustave-ui,
 # doc 09 §4 ; chemin + version, deviennent des dépendances Git à la séparation, voir
 # scripts/split-repos.sh).

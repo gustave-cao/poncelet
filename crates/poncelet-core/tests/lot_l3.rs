@@ -689,3 +689,149 @@ fn l3_the_library_is_managed_rename_describe_categories_copy_delete() {
     assert_eq!(e.code, "element.unreadable");
     assert!(near(volume(&s, "Pied1"), 500.0));
 }
+
+/// Signing key and public key files of a test author (fixed seed).
+fn keys(dir: &Path, seed: u8, name: &str) -> (String, String) {
+    let k = cuvpkg::SigningKey::from_seed(&[seed; 32]);
+    let key = dir.join(format!("{name}.key"));
+    let public = dir.join(format!("{name}.pub"));
+    std::fs::write(&key, k.to_text()).expect("key");
+    std::fs::write(&public, k.public_key().to_text()).expect("pub");
+    (key.display().to_string(), public.display().to_string())
+}
+
+#[test]
+fn l3_an_element_is_shared_as_a_signed_cuvpkg_and_installed_elsewhere() {
+    let lib = tempfile::tempdir().expect("tmp");
+    let out = tempfile::tempdir().expect("tmp");
+    let other = tempfile::tempdir().expect("tmp");
+    let (key, public) = keys(out.path(), 7, "camille");
+    let (_, stranger) = keys(out.path(), 9, "inconnu");
+    let pied = save_box(lib.path(), "Pied rond", "Pieds");
+    let mut s = session();
+
+    // Licences refusées : privée, inconnue, mal écrite.
+    for (license, code) in [
+        ("LicenseRef-proprietary", "library.not_redistributable"),
+        ("LicenseRef-maison", "library.not_redistributable"),
+        ("pas une licence (", "element.license_invalid"),
+    ] {
+        let e = fails(
+            &mut s,
+            "design.element.share",
+            json!({"element": pied, "license": license}),
+        );
+        assert_eq!(e.code, code, "{license}: {e:?}");
+    }
+    let e = fails(&mut s, "design.element.share", json!({"element": pied}));
+    assert_eq!(e.params["key"], "license", "{e:?}");
+
+    // Essai à blanc : rien n'est écrit.
+    let archive = out.path().join("pied.cuvpkg");
+    let p = json!({"element": pied, "license": "CC-BY-4.0", "authors": ["Camille"],
+                   "namespace": "library.example.org/camille", "key": key,
+                   "output": archive});
+    let r = exec(&mut s, "design.element.share", p.clone(), true).expect("dry");
+    assert_eq!(r.result["dry_run"], true);
+    assert!(!archive.exists());
+    let r = run(&mut s, "design.element.share", p.clone());
+    assert_eq!(r["id"], "library.example.org/camille/pied-rond");
+    assert!(r["signed_by"].is_string());
+    let bytes = std::fs::read(&archive).expect("archive");
+    run(&mut s, "design.element.share", p);
+    assert_eq!(
+        std::fs::read(&archive).expect("again"),
+        bytes,
+        "same element, same archive"
+    );
+    let pkg = cuvpkg::Package::read_zip(&archive).expect("zip");
+    let m = pkg.manifest();
+    assert_eq!(m.license.spdx, "CC-BY-4.0");
+    assert!(m.license.redistributable);
+    assert_eq!(m.provenance.authors, ["Camille"]);
+    assert!(
+        m.validate()
+            .iter()
+            .all(|p| p.severity != cuvpkg::manifest::Severity::Error),
+        "{:?}",
+        m.validate()
+    );
+    assert!(pkg.verify_integrity().is_ok());
+    // La bibliothèque d'origine reste privée (sans `update_library`).
+    let local = std::fs::read_to_string(Path::new(&pied).join("cuvpkg.toml")).expect("read");
+    assert!(local.contains("LicenseRef-proprietary"));
+
+    // Installer : clé inconnue, non signé, puis la bonne clé.
+    let e = fails(
+        &mut s,
+        "design.element.install",
+        json!({"archive": archive, "dir": other.path(), "trust": [stranger]}),
+    );
+    assert_eq!(e.code, "element.package_rejected");
+    assert_eq!(e.params["reason"], "signature");
+    let unsigned = out.path().join("brut.cuvpkg");
+    run(
+        &mut s,
+        "design.element.share",
+        json!({"element": pied, "license": "CC0-1.0", "output": unsigned}),
+    );
+    let e = fails(
+        &mut s,
+        "design.element.install",
+        json!({"archive": unsigned, "dir": other.path()}),
+    );
+    assert_eq!(e.params["reason"], "unsigned");
+    let i = run(
+        &mut s,
+        "design.element.install",
+        json!({"archive": archive, "dir": other.path(), "trust": [public]}),
+    );
+    assert_eq!(i["signed_by"], "camille");
+    assert_eq!(i["license"], "CC-BY-4.0");
+    let installed = i["path"].as_str().expect("path").to_string();
+    let l = run(
+        &mut s,
+        "design.element.list",
+        json!({"dirs": [other.path()]}),
+    );
+    assert_eq!(
+        l["elements"][0]["id"],
+        "library.example.org/camille/pied-rond"
+    );
+    // Déjà là : refusé sans `overwrite`.
+    let e = fails(
+        &mut s,
+        "design.element.install",
+        json!({"archive": archive, "dir": other.path(), "trust": [public]}),
+    );
+    assert_eq!(e.code, "element.exists");
+    // Décrire l'élément installé garde sa licence.
+    run(
+        &mut s,
+        "design.element.describe",
+        json!({"element": installed, "description": "Pied partagé"}),
+    );
+    let t = std::fs::read_to_string(Path::new(&installed).join("cuvpkg.toml")).expect("read");
+    assert!(t.contains("CC-BY-4.0") && t.contains("Camille"), "{t}");
+
+    // Un fichier modifié après coup : refusé (empreintes).
+    let damaged = out.path().join("abime.cuvpkg");
+    poncelet_core::element::library::copy_package(Path::new(&installed), &damaged).expect("copy");
+    std::fs::write(damaged.join("thumbnails/iso.png"), b"not a png").expect("write");
+    let e = fails(
+        &mut s,
+        "design.element.install",
+        json!({"archive": damaged, "dir": other.path(), "allow_unsigned": true,
+               "overwrite": true}),
+    );
+    assert_eq!(e.params["reason"], "integrity", "{e:?}");
+
+    // Inséré depuis la bibliothèque où il a été installé.
+    let mut host = plate();
+    run(
+        &mut host,
+        "design.element",
+        json!({"element": installed, "face": "Plate/end", "operation": "new"}),
+    );
+    assert!(near(volume(&host, "Pied_rond"), 500.0));
+}

@@ -39,6 +39,7 @@
 pub mod anchors;
 pub mod library;
 pub(crate) mod ops;
+pub(crate) mod share;
 pub mod template;
 pub mod thumbnail;
 

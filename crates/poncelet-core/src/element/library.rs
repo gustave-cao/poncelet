@@ -409,15 +409,46 @@ fn step_bytes(def: &ElementDef, add: &kernel_api::Mesh) -> Result<Vec<u8>, Fault
 /// The native model of a package: a document holding one `design.element` feature
 /// with the definition, posed on XY (opening it in Poncelet shows the element).
 fn model_document(def: &ElementDef) -> Result<Document, Fault> {
-    let mut doc = Document::new(def.name.clone());
-    let name = crate::import::object_name(&doc, &def.name, &[]);
+    let blank = Document::new(def.name.clone());
+    let name = crate::import::object_name(&blank, &def.name, &[]);
     let json = serde_json::to_value(def).map_err(|e| Fault::generic(e.to_string()))?;
-    let o = Object::new(super::ELEMENT_KIND, name)
+    let mut o = Object::new(super::ELEMENT_KIND, name)
         .with(super::FROZEN_KEY, Value::Json(json))
         .with("operation", Value::Text("new".into()));
-    doc.transact("Element", "poncelet", |t| t.add(o))
+    // Identifiants tirés de la définition (lot L3) : le même élément donne les mêmes
+    // octets, ce qu'exige une archive partagée reproductible.
+    o.id = stable_uuid(def, "object")
+        .parse::<gustave_document::ObjectId>()
         .map_err(|e| Fault::generic(e.to_string()))?;
-    Ok(doc)
+    let mut meta = blank.meta.clone();
+    meta.id = serde_json::from_value(serde_json::Value::String(stable_uuid(def, "document")))
+        .map_err(|e| Fault::generic(e.to_string()))?;
+    Document::from_parts(meta, vec![o]).map_err(|e| Fault::generic(e.to_string()))
+}
+
+/// A UUID text derived from the definition (its hash, id and version) and `salt`.
+fn stable_uuid(def: &ElementDef, salt: &str) -> String {
+    let h = gustave_storage::blob_hash(
+        format!(
+            "{}|{}|{}|{}|{salt}",
+            def.hash, def.id, def.version, def.name
+        )
+        .as_bytes(),
+    );
+    let hex: String = h
+        .trim_start_matches("b3:")
+        .chars()
+        .chain(std::iter::repeat('0'))
+        .take(32)
+        .collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
 }
 
 fn model_bytes(def: &ElementDef) -> Result<Vec<u8>, Fault> {
