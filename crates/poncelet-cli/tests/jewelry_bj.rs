@@ -50,7 +50,14 @@ fn estimate_create_set_and_export_a_stone_from_the_command_line() {
     let mm = inv["result"]["length"].as_f64().expect("mm");
     assert!((mm - 6.45).abs() < 0.15, "{mm}");
 
-    poncelet(&["run", "design.gem", "-d", d, "-p", r#"{"cut":"round","diameter":6.5}"#]);
+    poncelet(&[
+        "run",
+        "design.gem",
+        "-d",
+        d,
+        "-p",
+        r#"{"cut":"round","diameter":6.5}"#,
+    ]);
     let set = poncelet(&[
         "run",
         "design.setting",
@@ -81,7 +88,12 @@ fn estimate_create_set_and_export_a_stone_from_the_command_line() {
     assert!(std::fs::metadata(&stl).expect("stl").len() > 1000);
     let ops = poncelet(&["ops", "list"]);
     let text = ops.to_string();
-    for id in ["design.gem", "design.gem.estimate", "design.gem.cuts", "design.setting"] {
+    for id in [
+        "design.gem",
+        "design.gem.estimate",
+        "design.gem.cuts",
+        "design.setting",
+    ] {
         assert!(text.contains(id), "{id} missing from ops list");
     }
 }
