@@ -2384,3 +2384,9 @@ mod lot_l2;
 // fichier propre au lot).
 #[path = "session_tests_lotL1.rs"]
 mod lot_l1;
+// Lot M1 du doc 19 (constructeur de plans complet, ADR-0034 ; fichier propre au lot).
+#[path = "session_tests_lotM1.rs"]
+mod lot_m1;
+// Lot M2 du doc 19 (plusieurs projets en onglets, ADR-0035 ; fichier propre au lot).
+#[path = "session_tests_lotM2.rs"]
+mod lot_m2;

@@ -379,7 +379,7 @@ pub(crate) fn add_checked(s: &mut Session, o: Object, label: String) -> Result<O
 }
 
 #[derive(Serialize, JsonSchema)]
-struct DatumCreated {
+pub(crate) struct DatumCreated {
     /// Name of the construction object.
     name: String,
     /// `design.plane`, `design.axis` or `design.point`.
@@ -391,7 +391,7 @@ struct DatumCreated {
     created: Vec<Created>,
 }
 
-fn datum_created(s: &Session, id: ObjectId) -> DatumCreated {
+pub(crate) fn datum_created(s: &Session, id: ObjectId) -> DatumCreated {
     let o = s.doc.get(id);
     let geometry = s
         .doc
@@ -535,41 +535,6 @@ pub(crate) fn target_tip(
 }
 
 // ------------------------------------------------------------------- parameters
-
-#[derive(Deserialize, JsonSchema)]
-struct PlaneParams {
-    /// Name (generated when omitted: `Plane1`…).
-    #[serde(default)]
-    name: Option<String>,
-    /// `offset` (default: from `base` or `face`, by `distance`), `three_points`
-    /// (`points`) or `angle` (contains `axis`, at `angle` from `base`).
-    #[serde(default)]
-    method: Option<String>,
-    /// Base plane: `XY`, `XZ`, `YZ` or a construction plane name.
-    #[serde(default)]
-    base: Option<String>,
-    /// Planar face to offset from (persistent name) instead of `base`.
-    #[serde(default)]
-    face: Option<String>,
-    /// Body holding `face` (default: the body that has it).
-    #[serde(default)]
-    body: Option<String>,
-    /// Offset distance along the normal: number (mm) or expression; default 0.
-    #[serde(default)]
-    distance: Option<serde_json::Value>,
-    /// Three points (`three_points`): each `[x, y, z]` in mm or a construction point.
-    #[serde(default)]
-    points: Vec<serde_json::Value>,
-    /// Axis lying in the base plane (`angle`): `X`, `Y`, `Z` or a construction axis.
-    #[serde(default)]
-    axis: Option<String>,
-    /// Angle from the base plane (`angle`): number (degrees) or expression.
-    #[serde(default)]
-    angle: Option<serde_json::Value>,
-    /// Reverse the normal.
-    #[serde(default)]
-    flip: bool,
-}
 
 #[derive(Deserialize, JsonSchema)]
 struct AxisParams {
@@ -929,11 +894,16 @@ pub(crate) fn register(r: &mut Registry) {
         "design.plane",
         "Construction plane",
         "Creates a construction plane (`design.plane`): offset from XY/XZ/YZ, another \
-         construction plane or a planar face of a body; through three points; or \
-         containing an axis at an angle from a base plane. Sketches, extrusions and \
+         construction plane or a planar face of a body; through three points (fixed \
+         coordinates, construction points, sketch points or vertices); containing an axis \
+         or a straight edge at an angle from a base plane or a planar face; tangent to a \
+         cylindrical or conical face or to a sketch arc or circle (at a reference point or \
+         angle); containing an edge and a point; halfway between two faces or planes; or \
+         perpendicular to an edge or sketch curve at a point. Sketches, extrusions and \
          revolutions can be placed on it (`plane`), mirrors use it, extrusions can stop \
-         at it (`up_to`). Its geometry follows parameter changes; a lost face reference \
-         puts it in the \"needs repair\" state.",
+         at it (`up_to`). Its geometry follows parameter changes; a lost reference puts \
+         it in the \"needs repair\" state. `replace` redefines an existing plane in place \
+         (one undo step), keeping what is built on it.",
         Risk::Write,
         vec![
             ("10 mm above XY", json!({"base": "XY", "distance": "10 mm"})),
@@ -946,59 +916,36 @@ pub(crate) fn register(r: &mut Registry) {
                 "Tilted 30° about X",
                 json!({"method": "angle", "base": "XY", "axis": "X", "angle": "30 deg"}),
             ),
+            (
+                "Tangent to a cylinder, through a sketch point",
+                json!({"method": "tangent", "face": "Extrude1/side[1:1]", "point": "Sketch2/P1"}),
+            ),
+            (
+                "Tangent to a sketch arc, 45° from the sketch x axis",
+                json!({"method": "tangent", "sketch": "Sketch1", "curve": "E4", "angle": "45 deg"}),
+            ),
+            (
+                "Through an edge and a point",
+                json!({"method": "edge_point", "edge": "Extrude1/end & Extrude1/side[1:1]", "point": [0, 40, 0]}),
+            ),
+            (
+                "Halfway between two faces",
+                json!({"method": "midplane", "face": "Extrude1/start", "face2": "Extrude1/end"}),
+            ),
+            (
+                "Perpendicular to a sketch curve, at its middle",
+                json!({"method": "normal_to_curve", "sketch": "Path", "curve": "E2", "ratio": 0.5}),
+            ),
+            (
+                "20° from a face about one of its edges",
+                json!({"method": "angle", "face": "Extrude1/end", "edge": "Extrude1/end & Extrude1/side[1:1]", "angle": "20 deg"}),
+            ),
+            (
+                "Redefine Plane1 (keeps what is built on it)",
+                json!({"replace": "Plane1", "base": "XY", "distance": "15 mm"}),
+            ),
         ],
-        |s, p: PlaneParams| {
-            recompute(s);
-            let name = new_name(s, p.name.clone(), "Plane")?;
-            let method = p.method.clone().unwrap_or_else(|| "offset".into());
-            let mut o = Object::new(PLANE_KIND, name.clone())
-                .with("method", Value::Text(method.trim().to_ascii_lowercase()));
-            match method.trim().to_ascii_lowercase().as_str() {
-                "offset" => {
-                    if let Some(f) = &p.face {
-                        let (support, sel) = capture_face(s, p.body.as_deref(), None, f)?;
-                        o = o
-                            .with("face", selection_json(&[sel])?)
-                            .with("support", Value::Ref(support));
-                    } else {
-                        let b = p.base.clone().unwrap_or_else(|| "XY".into());
-                        o = o.with("base", plane_ref(s, &b, "base")?);
-                    }
-                    if let Some(d) = &p.distance {
-                        o = o.with("distance", expr_value(d, "distance", "mm")?);
-                    }
-                }
-                "three_points" => {
-                    if p.points.len() != 3 {
-                        return Err(fail("`three_points` needs exactly 3 `points`"));
-                    }
-                    let pts = p
-                        .points
-                        .iter()
-                        .map(|v| point_ref(s, v, "points"))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    o = o.with("points", Value::List(pts));
-                }
-                "angle" => {
-                    let b = p.base.clone().unwrap_or_else(|| "XY".into());
-                    o = o.with("base", plane_ref(s, &b, "base")?);
-                    let a = p.axis.as_deref().ok_or_else(|| fail("missing `axis`"))?;
-                    o = o.with("axis", axis_ref(s, a, "axis")?);
-                    let ang = p.angle.as_ref().ok_or_else(|| fail("missing `angle`"))?;
-                    o = o.with("angle", expr_value(ang, "angle", "deg")?);
-                }
-                other => {
-                    return Err(fail(format!(
-                        "unknown plane method `{other}` (expected offset, three_points or angle)"
-                    )));
-                }
-            }
-            if p.flip {
-                o = o.with("flip", Value::Bool(true));
-            }
-            let id = add_checked(s, o, format!("Plane {name}"))?;
-            Ok(datum_created(s, id))
-        },
+        |s, p: crate::datum_plane_ops::PlaneParams| crate::datum_plane_ops::run(s, p),
     ));
 
     r.register(TypedOp::new(

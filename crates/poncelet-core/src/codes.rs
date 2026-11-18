@@ -312,3 +312,13 @@ pub const ELEMENT_SAME_BODY: &str = "element.same_body";
 /// The anchor asked is not one of the element (lot L1). Params: `anchor`, `anchors`
 /// (names of the element's anchors).
 pub const ELEMENT_ANCHOR_UNKNOWN: &str = "element.anchor_unknown";
+/// The references of a construction plane do not define a plane (lot M1, ADR-0034).
+/// Params: `feature`, `method` (`three_points`, `angle`, `tangent`, `edge_point`,
+/// `midplane`, `normal_to_curve`), `reason` (`aligned`: three aligned points; `on_line`:
+/// point on the edge or axis; `on_axis`: reference point on the axis of the round face
+/// or arc; `curved_edge`: the edge is not straight; `not_parallel`: hinge not parallel
+/// to the starting plane; `not_round_face`: face neither cylindrical nor conical, with
+/// `face`; `not_round_curve`: sketch line instead of an arc or circle; `not_a_curve`:
+/// sketch point instead of a curve; `zero_length`: curve without length; `ratio`:
+/// `ratio` outside 0..1, with `key`).
+pub const PLANE_INVALID_REFERENCE: &str = "plane.invalid_reference";
