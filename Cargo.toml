@@ -21,6 +21,7 @@ gustave-features = { path = "../gustave-core/crates/gustave-features", version =
 gustave-vcs = { path = "../gustave-core/crates/gustave-vcs", version = "0.1" }
 gustave-storage = { path = "../gustave-core/crates/gustave-storage", version = "0.1" }
 gustave-cli = { path = "../gustave-core/crates/gustave-cli", version = "0.1" }
+gustave-plugin = { path = "../gustave-core/crates/gustave-plugin", version = "0.1" }
 kernel-api = { path = "../gustave-kernel/crates/kernel-api", version = "0.1" }
 kernel-mesh = { path = "../gustave-kernel/crates/kernel-mesh", version = "0.1" }
 kernel-step = { path = "../gustave-kernel/crates/kernel-step", version = "0.1" }

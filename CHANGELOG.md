@@ -24,6 +24,15 @@ une version mineure peut rompre la compatibilité.
 - Étape `follow_parts = true` : « Ouvrir la pièce » ouvre la pièce dans la même fenêtre,
   pilotable, au lieu d'un nouveau processus (P-19).
 
+### Plugins (jalon PL0, ADR-0031)
+
+- **Modules complémentaires en processus externe.** Les plugins installés (dossier de
+  l'utilisateur ou `GUSTAVE_PLUGIN_PATH`) ajoutent leurs commandes à la palette (dialogue
+  généré depuis leur schéma) et à `poncelet-cli` (`ops list`, `run`, `mcp serve`,
+  `plugin list|install|remove|dirs`). Une commande de plugin est une seule étape
+  d'annulation, prévisualisable ; un plugin en panne est signalé et n'arrête jamais
+  Poncelet. SDK Python, gabarit et exemples : dépôt `gustave-plugin-sdk`.
+
 ## [0.1.0-alpha.1] — 2026-10-27
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version

@@ -26,6 +26,7 @@ gustave-math = { workspace = true }
 gustave-units = { workspace = true }
 gustave-viewport = { workspace = true }
 poncelet-core = { workspace = true }
+gustave-plugin = { workspace = true }
 egui = { workspace = true }
 serde_json = { workspace = true }
 # UX scenarios (`--script`): TOML steps.
