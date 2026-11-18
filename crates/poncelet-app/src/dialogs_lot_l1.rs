@@ -214,7 +214,7 @@ fn search_id() -> egui::Id {
 
 /// Library list: search field, then one row per element (thumbnail, name, what it
 /// does); a click chooses it.
-fn library_list(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> (bool, Option<Listed>) {
+fn library_list(ui: &mut Ui, cx: &mut FormCx<'_>, params: &mut Json) -> (bool, Option<Listed>) {
     let mut changed = false;
     let mut query = ui
         .ctx()
@@ -225,6 +225,8 @@ fn library_list(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> (bool, Optio
             .data_mut(|d| d.insert_temp(search_id(), query.clone()));
     }
     let all = listed(cx.project);
+    // Lot L3 : filtre de catégorie, à côté de la recherche.
+    let category = super::lot_l3::category_filter(ui, &all);
     let current = text_of(params, "element");
     let chosen = all.iter().find(|l| l.entry.path == current).cloned();
     if all.is_empty() {
@@ -233,7 +235,7 @@ fn library_list(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> (bool, Optio
     }
     let shown: Vec<&Listed> = all
         .iter()
-        .filter(|l| library::matches(&l.entry, &query))
+        .filter(|l| library::matches(&l.entry, &query) && library::in_category(&l.entry, &category))
         .collect();
     if shown.is_empty() {
         controls::muted(ui, Msg::ElementNoMatch.fmt(&[&query.trim()]));
@@ -269,6 +271,9 @@ fn library_list(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> (bool, Optio
                             }
                             if item.entry.removal {
                                 notes.push(Msg::ElementRemoves.text().into());
+                            }
+                            if item.entry.nature == poncelet_core::element::NATURE_TEMPLATE {
+                                notes.push(Msg::ElementTemplateNote.text().into());
                             }
                             if item.project {
                                 notes.push(Msg::ElementFromProject.text().into());
@@ -313,6 +318,9 @@ fn library_list(ui: &mut Ui, cx: &FormCx<'_>, params: &mut Json) -> (bool, Optio
                         egui::StrokeKind::Outside,
                     );
                 }
+                // Lot L3 : clic droit, gestion de la bibliothèque.
+                let r = r.on_hover_text(Msg::TipElementRow.text());
+                super::lot_l3::row_menu(&r, item, cx);
                 if r.clicked() && !selected {
                     set(params, "element", json!(item.entry.path));
                     let anchor = text_of(params, "anchor");
@@ -384,6 +392,7 @@ pub(crate) fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     let op = "design.element";
     let mut changed = false;
     group_title(ui, Msg::GroupElementChoice.text());
+    let mut chosen_params = Vec::new();
     let anchors: Vec<String> = match edited_def(cx) {
         Some(def) => {
             controls::muted(ui, Msg::ElementFrozenNote.fmt(&[&def.name, &def.version]));
@@ -392,6 +401,11 @@ pub(crate) fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
         None => {
             let (c, chosen) = library_list(ui, cx, params);
             changed |= c;
+            super::lot_l3::install_button(ui, cx);
+            chosen_params = chosen
+                .as_ref()
+                .map(|l| l.entry.parameters.clone())
+                .unwrap_or_default();
             chosen.map(|l| l.entry.anchors).unwrap_or_default()
         }
     };
@@ -443,6 +457,12 @@ pub(crate) fn insert_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     changed |= expr(ui, doc, op, "plane_offset", Msg::FieldNormalOffset, params);
     changed |= rotation_row(ui, cx, params);
     changed |= checkbox(ui, Msg::FieldFlipElement, params, "flip", false);
+    // Lot L3 : valeurs des paramètres d'un gabarit.
+    let template_params = match edited_def(cx) {
+        Some(def) => def.template.map(|t| t.parameters).unwrap_or_default(),
+        None => chosen_params,
+    };
+    changed |= super::lot_l3::params_section(ui, doc, params, &template_params);
     changed |= super::lot_k4::operation_row(ui, "element", params, doc);
     changed
 }
@@ -587,6 +607,9 @@ pub(crate) fn save_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         ("base", Msg::AnchorBase.text()),
         ("origin", Msg::AnchorOrigin.text()),
         ("face", Msg::AnchorFace.text()),
+        // Lot L3 : arête (bord d'un trou, arête droite) ou sommet du corps.
+        ("edge", Msg::AnchorEdge.text()),
+        ("point", Msg::AnchorVertex.text()),
     ];
     if combo(
         ui,
@@ -597,10 +620,20 @@ pub(crate) fn save_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         &anchor_opts,
         "base",
     ) {
-        if text_of(params, "anchor") == "face" {
-            *cx.active = Some("anchor_face".into());
-        } else {
-            remove(params, "anchor_face");
+        match text_of(params, "anchor").as_str() {
+            "face" => *cx.active = Some("anchor_face".into()),
+            "edge" => *cx.active = Some("anchor_edge".into()),
+            "point" => *cx.active = Some("anchor_point".into()),
+            _ => {}
+        }
+        for (kind, key) in [
+            ("face", "anchor_face"),
+            ("edge", "anchor_edge"),
+            ("point", "anchor_point"),
+        ] {
+            if text_of(params, "anchor") != kind {
+                remove(params, key);
+            }
         }
         changed = true;
     }
@@ -615,6 +648,30 @@ pub(crate) fn save_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         );
         controls::muted(ui, Msg::TipAnchorFace.text());
     }
+    if text_of(params, "anchor") == "edge" {
+        changed |= element_picker(
+            ui,
+            cx,
+            Msg::FieldAnchorEdge,
+            params,
+            "anchor_edge",
+            PickedKind::Edge,
+        );
+        controls::muted(ui, Msg::TipAnchorEdge.text());
+    }
+    if text_of(params, "anchor") == "point" {
+        changed |= element_picker(
+            ui,
+            cx,
+            Msg::FieldAnchorVertex,
+            params,
+            "anchor_point",
+            PickedKind::Vertex,
+        );
+        controls::muted(ui, Msg::TipAnchorVertex.text());
+    }
+    // Lot L3 : catégorie, nature (forme figée ou gabarit) et paramètres exposés.
+    changed |= super::lot_l3::save_extras(ui, params, cx);
     changed |= checkbox(ui, Msg::FieldOverwrite, params, "overwrite", false);
     controls::muted(ui, Msg::SaveElementHint.text());
     changed
@@ -646,6 +703,21 @@ pub(crate) fn apply_pick(
             }
             Some(true)
         }
+        // Lot L3 : arête ou sommet d'accroche.
+        ("design.element.save", "anchor_edge", PickedKind::Edge)
+        | ("design.element.save", "anchor_point", PickedKind::Vertex) => {
+            set(params, field, json!(p.name));
+            let kind = if field == "anchor_edge" {
+                "edge"
+            } else {
+                "point"
+            };
+            set(params, "anchor", json!(kind));
+            if text_of(params, "body").is_empty() {
+                set(params, "body", json!(p.body));
+            }
+            Some(true)
+        }
         ("design.element.save", "anchor_face", PickedKind::Face) => {
             set(params, "anchor_face", json!(p.name));
             set(params, "anchor", json!("face"));
@@ -671,7 +743,7 @@ pub(crate) fn missing(op: &str, params: &Json, doc: &Document) -> Option<Msg> {
         "design.element.save" if text_of(params, "name").trim().is_empty() => {
             Some(Msg::MissingElementName)
         }
-        _ => None,
+        _ => super::lot_l3::missing(op, params),
     }
 }
 
@@ -800,6 +872,6 @@ pub(crate) fn toasts(
             };
             Some(vec![(ok, text, None)])
         }
-        _ => None,
+        _ => super::lot_l3::toasts(op, result, project),
     }
 }

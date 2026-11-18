@@ -82,6 +82,10 @@ pub(crate) fn missing(op: &str, params: &Json, doc: &Document) -> Option<String>
         },
         // Lot L1 : élément à choisir, nom de l'élément à enregistrer.
         "design.element" | "design.element.save" => super::lot_l1::missing(op, params, doc)?,
+        // Lot L3 : licence à choisir, archive à installer, nom à garder.
+        "design.element.share" | "design.element.install" | "design.element.describe" => {
+            super::lot_l3::missing(op, params)?
+        }
         _ => return None,
     };
     Some(msg.text().to_string())
