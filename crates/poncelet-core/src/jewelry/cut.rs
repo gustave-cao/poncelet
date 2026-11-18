@@ -334,7 +334,7 @@ const CATALOGUE: &[CutInfo] = &[
         Outline::Rectangle,
         1.0,
         8,
-        Proportions::brilliant(68.0, 34.0, 41.0, 3.0),
+        Proportions::brilliant(68.0, 35.0, 45.0, 3.0),
         &["princesse", "carre brillant", "square brilliant"],
     ),
     info(
@@ -348,7 +348,7 @@ const CATALOGUE: &[CutInfo] = &[
         8,
         Proportions {
             corner_pct: 12.0,
-            ..Proportions::brilliant(65.0, 34.0, 41.0, 3.0)
+            ..Proportions::brilliant(65.0, 35.0, 43.0, 3.0)
         },
         &["radiant cut"],
     ),

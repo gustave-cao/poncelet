@@ -10,4 +10,6 @@
 //!   `jewelry.*` qui s'appuient dessus.
 
 pub mod cut;
+pub mod estimate;
 pub mod gem;
+pub mod stones;
