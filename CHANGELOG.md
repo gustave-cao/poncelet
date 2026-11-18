@@ -7,6 +7,26 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Ajouté
+
+- **Constructeur de plans complet** (lot M1 du doc 19, ADR-0034) : le plan de
+  construction gagne quatre méthodes — **tangent** à une face cylindrique ou conique, ou à
+  un arc ou un cercle d'esquisse (repéré par un point ou un angle), **arête et point**,
+  **médian** entre deux faces ou plans (bissecteur s'ils se coupent), **normal à une
+  courbe** (arête ou courbe d'esquisse) en un point ou à une position le long d'elle ; la
+  méthode « Incliné » tourne aussi une face autour d'une de ses arêtes. Les plans suivent
+  leurs références et passent « à réparer » quand elles disparaissent.
+- Plan par trois points : un point d'esquisse ou un sommet cliqué reste une **référence**
+  (le plan suit l'esquisse ou la pièce) au lieu de coordonnées figées.
+- **Modifier un plan** le redéfinit en place, méthode comprise, en une étape
+  d'annulation : ce qui est posé dessus suit (`design.plane` avec `replace`).
+- **Plusieurs documents en onglets** (lot M2, ADR-0035) : « Ouvrir », les fichiers
+  récents et « Ouvrir la pièce » d'un assemblage ouvrent un onglet dans la même fenêtre
+  (avant : un second Poncelet) ; chaque onglet garde son historique, sa sélection et sa
+  vue ; Ctrl+Tab / Ctrl+Maj+Tab pour passer de l'un à l'autre, Ctrl+W ou × pour fermer
+  (question « Enregistrer ? » pour cet onglet seul) ; quitter pose la question pour
+  chaque document modifié.
+
 ## [0.1.0-alpha.1] — 2026-10-27
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
