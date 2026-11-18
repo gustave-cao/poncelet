@@ -69,6 +69,22 @@ const EXPR_KEYS: &[(&str, &str)] = &[
     ("relief_width", "mm"),
     ("relief_diameter", "mm"),
     ("relief_radius", "mm"),
+    // Lot BJ : pierres et sertis.
+    ("width", "mm"),
+    ("width2", "mm"),
+    ("crown_angle", "deg"),
+    ("pavilion_angle", "deg"),
+    ("table_pct", ""),
+    ("girdle_pct", ""),
+    ("crown_height_pct", ""),
+    ("pavilion_depth_pct", ""),
+    ("corner_pct", ""),
+    ("prongs", ""),
+    ("prong_diameter", "mm"),
+    ("wall", "mm"),
+    ("lip", "mm"),
+    ("hole_pct", ""),
+    ("openings", ""),
 ];
 
 /// Properties holding persistent selections, and the kind of their elements for
@@ -100,6 +116,9 @@ pub fn editable(kind: &str) -> bool {
             | "design.mate"
             // Lot L1 : élément inséré (position, rotation, opération).
             | "design.element"
+            // Lot BJ : pierre et serti.
+            | "design.gem"
+            | "design.setting"
     )
 }
 

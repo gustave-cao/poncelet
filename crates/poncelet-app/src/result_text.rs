@@ -19,6 +19,7 @@ pub fn result_text(op: &str, result: &Value) -> Option<String> {
         "design.interference" => Some(interference_text(result)),
         // Lot L2 du doc 19 : nomenclature de l'assemblage.
         "design.assembly.bom" => Some(crate::dialogs::lot_l2::bom_text(result)),
+        "design.gem.estimate" => crate::dialogs::lot_bj::estimate_text(result),
         _ => None,
     }
 }

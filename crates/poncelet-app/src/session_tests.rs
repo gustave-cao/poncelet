@@ -2384,3 +2384,6 @@ mod lot_l2;
 // fichier propre au lot).
 #[path = "session_tests_lotL1.rs"]
 mod lot_l1;
+// Lot BJ (bijouterie, doc 22 : pierre, estimation, serti ; fichier propre au lot).
+#[path = "session_tests_lotBJ.rs"]
+mod lot_bj;

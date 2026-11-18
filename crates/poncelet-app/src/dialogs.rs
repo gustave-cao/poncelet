@@ -84,6 +84,9 @@ pub(crate) mod lot_l2;
 // Lot L1 du doc 19 : éléments enregistrés (ADR-0032, doc 21).
 #[path = "dialogs_lot_l1.rs"]
 pub(crate) mod lot_l1;
+// Lot BJ (bijouterie, doc 22, ADR-0040) : pierre, estimation, serti.
+#[path = "dialogs_lot_bj.rs"]
+pub(crate) mod lot_bj;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -122,6 +125,10 @@ pub const DEDICATED: &[&str] = &[
     // Lot L1 du doc 19 : éléments enregistrés.
     "design.element",
     "design.element.save",
+    // Lot BJ : bijouterie.
+    "design.gem",
+    "design.gem.estimate",
+    "design.setting",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -238,6 +245,8 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
         },
         // Lot L1 : l'élément se pose d'un clic sur une face.
         "design.element" => "face",
+        // Lot BJ : la pierre se pose d'un clic sur une face.
+        "design.gem" => "face",
         "design.element.save" if text_of(params, "anchor") == "face" => "anchor_face",
         _ => return None,
     })
@@ -1120,6 +1129,9 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.assembly.bom" => changed |= lot_l2::bom_form(ui, cx),
         "design.element" => changed |= lot_l1::insert_form(ui, params, cx),
         "design.element.save" => changed |= lot_l1::save_form(ui, params, cx),
+        "design.gem" => changed |= lot_bj::gem_form(ui, params, cx),
+        "design.gem.estimate" => changed |= lot_bj::estimate_form(ui, params, cx),
+        "design.setting" => changed |= lot_bj::setting_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1150,6 +1162,8 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.assembly.bom"
             // Lot L1 : le nom est celui de l'élément, dans le formulaire.
             | "design.element.save"
+            // Lot BJ : une estimation ne crée rien.
+            | "design.gem.estimate"
     ) {
         return false;
     }
