@@ -7,6 +7,32 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Bijouterie (lot BJ, doc 22, ADR-0040)
+
+- **Section « Bijouterie » du ruban** (repliée en bouton à menu « Bijouterie ▾ » quand la
+  fenêtre est étroite, aussi dans la palette Ctrl+K) : Pierre, Serti, **Bague**, Estimer
+  une pierre, **Tailles de bague**. Pierre et Serti quittent la section Fonctions.
+- **Dialogue « Bague »** (`design.ring`) : système de taille (France = tour de doigt,
+  États-Unis, Royaume-Uni, Suisse/Italie/Espagne, Allemagne = diamètre, Japon) et taille
+  (54 proposé), conversion de la taille au changement de système, équivalences et
+  diamètre intérieur en direct ; profil, largeur, épaisseur, métal ; **poids du métal**
+  et hauteur du dessus de l'anneau en direct.
+- **Dialogue « Tailles de bague »** (`design.ring.size`) : conversion entre tous les
+  systèmes, sans rien créer ; résultat rédigé (plus de JSON).
+- **Modifier… une bague** : la taille est montrée en tour de doigt et rendue en diamètre
+  intérieur à la validation (une étape d'annulation). La modification d'une pierre et
+  d'un serti est vérifiée par des tests : les cotes stockées (« 6.5 mm ») et les valeurs
+  avec unité (« 7 mm ») passent désormais dans les champs de la pierre, et l'opération
+  d'une fonction que le dialogue ne montre pas n'est plus « retirée ».
+- **« Poser sur la bague »** dans le dialogue « Pierre » : la pierre se place au centre,
+  au-dessus de l'anneau, assez bas pour qu'un chaton fusionné s'y ancre.
+- **Menu de l'arbre** : « Sertir cette pierre… » sur une pierre ; « Exporter pour la fonte
+  (STL)… » sur une bague ou un serti (dialogue d'export en STL sur ce corps). Le dialogue
+  d'export rappelle d'exporter le métal sans les pierres.
+- Le serti s'ouvre sur la pierre sélectionnée.
+- Scénario `tools/scenarios/bijouterie.toml` (pierre → serti → bague → pose → tailles →
+  export), rejoué par le test `script_mode_builds_a_jewel`.
+
 ### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
 
 - `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,
