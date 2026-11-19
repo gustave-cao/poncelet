@@ -299,6 +299,51 @@ fn outer_edges_are_picked_and_retained_edges_highlighted() {
     }
 }
 
+// Pilote P-16 : le vidage du pilote liste les arêtes surlignées et l'élément survolé, avec
+// son point 3D.
+#[test]
+fn script_state_lists_highlighted_and_hovered_elements() {
+    let mut host = plate_host();
+    let edges = vertical_edges(&mut host);
+    let mut app = App::new(host);
+    invoke(&mut app, "design.chamfer", json!({}));
+    app.shell
+        .update_dialog(&json!({"target": "Plate", "edges": edges}), false);
+    for _ in 0..3 {
+        app.frame(Vec::new());
+    }
+    let state = app.wb().script_state();
+    let line = state
+        .iter()
+        .find(|l| l.starts_with("viewport.highlighted: "))
+        .expect("highlighted line");
+    for e in &edges {
+        assert!(line.contains(&format!("Plate · {e}")), "{e}: {line}");
+    }
+    // Survol du milieu d'une arête retenue : son nom et un point proche.
+    let mesh = app.wb().bodies()[0].mesh.clone();
+    let mid = edges.iter().find_map(|e| {
+        let i = mesh.edge_index(e)?;
+        let p: Vec<Vec3> = mesh.edges[i as usize]
+            .points
+            .iter()
+            .map(|q| Vec3::from_f32(*q))
+            .collect();
+        Some(p.first()?.lerp(*p.last()?, 0.5))
+    });
+    let mid = mid.expect("an edge");
+    let at = app.screen_of(mid);
+    app.frame(vec![Event::PointerMoved(at)]);
+    app.frame(Vec::new());
+    let state = app.wb().script_state();
+    let hover = state
+        .iter()
+        .find(|l| l.starts_with("viewport.hover_point: "))
+        .expect("hover line");
+    assert!(hover.contains(" at ["), "{hover}");
+    assert!(hover.contains("Plate"), "{hover}");
+}
+
 /// Shaft Ø11 threaded M10 brought to size (`Thread1`) through the dialog.
 fn sized_thread_app() -> App {
     let mut app = thread_dialog_on_side(shaft_host_r(5.5), 5.5);

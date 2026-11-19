@@ -71,11 +71,18 @@ struct StepSpec {
     dump: Option<PathBuf>,
     /// Asks the window to close, as its close button (revue doc 19, P-3).
     close_window: Option<bool>,
+    /// From this step on, a part opened by « Ouvrir la pièce » is opened in this window
+    /// instead of a new process the driver cannot reach (revue doc 19, P-19); `false`
+    /// stops following.
+    follow_parts: Option<bool>,
     // Options.
     button: Option<String>,
     mods: Option<Vec<String>>,
     nth: Option<usize>,
     role: Option<String>,
+    /// Label targets: exact name only (ignoring case), no substring nor tooltip match
+    /// (revue doc 19, P-11).
+    exact: Option<bool>,
     timeout: Option<f64>,
     /// Free text, ignored (documents the scenario).
     #[allow(dead_code)]
@@ -108,6 +115,8 @@ enum Target {
         text: String,
         nth: usize,
         role: Option<String>,
+        /// Exact name only (P-11).
+        exact: bool,
     },
 }
 
@@ -137,6 +146,7 @@ enum Action {
     Capture(PathBuf),
     Dump(PathBuf),
     CloseWindow,
+    FollowParts(bool),
 }
 
 /// A parsed step.
@@ -165,6 +175,7 @@ impl Step {
             Action::Capture(p) => format!("capture {}", p.display()),
             Action::Dump(p) => format!("dump {}", p.display()),
             Action::CloseWindow => "close_window".into(),
+            Action::FollowParts(on) => format!("follow_parts {on}"),
         }
     }
 }
@@ -172,13 +183,21 @@ impl Step {
 fn target_text(t: &Target) -> String {
     match t {
         Target::At(p) => format!("[{}, {}]", p.x, p.y),
-        Target::Label { text, nth, role } => {
+        Target::Label {
+            text,
+            nth,
+            role,
+            exact,
+        } => {
             let mut s = format!("label {text:?}");
             if *nth > 0 {
                 let _ = write!(s, " nth={nth}");
             }
             if let Some(r) = role {
                 let _ = write!(s, " role={r}");
+            }
+            if *exact {
+                s.push_str(" exact");
             }
             s
         }
@@ -246,6 +265,59 @@ fn pos(p: [f32; 2]) -> Pos2 {
 }
 
 impl StepSpec {
+    /// Is the step empty (no action, no option; a `comment` alone is allowed)? An empty
+    /// `[[step]]` (left at the end of a file, or used as a section title with a comment)
+    /// is skipped instead of failing the scenario (revue doc 19, P-14).
+    fn is_empty(&self) -> bool {
+        let StepSpec {
+            move_to,
+            click,
+            double_click,
+            drag,
+            scroll,
+            key,
+            text,
+            click_label,
+            double_click_label,
+            hover_label,
+            wait_frames,
+            wait_idle,
+            capture,
+            dump,
+            close_window,
+            follow_parts,
+            button,
+            mods,
+            nth,
+            role,
+            exact,
+            timeout,
+            comment: _,
+        } = self;
+        move_to.is_none()
+            && click.is_none()
+            && double_click.is_none()
+            && drag.is_none()
+            && scroll.is_none()
+            && key.is_none()
+            && text.is_none()
+            && click_label.is_none()
+            && double_click_label.is_none()
+            && hover_label.is_none()
+            && wait_frames.is_none()
+            && wait_idle.is_none()
+            && capture.is_none()
+            && dump.is_none()
+            && close_window.is_none()
+            && follow_parts.is_none()
+            && button.is_none()
+            && mods.is_none()
+            && nth.is_none()
+            && role.is_none()
+            && exact.is_none()
+            && timeout.is_none()
+    }
+
     fn into_step(self, number: usize) -> Result<Step, String> {
         let mods = parse_mods(self.mods.as_deref())?;
         let button = parse_button(self.button.as_deref())?;
@@ -253,6 +325,7 @@ impl StepSpec {
             text,
             nth: self.nth.unwrap_or(0),
             role: self.role.clone(),
+            exact: self.exact == Some(true),
         };
         let timeout = Duration::from_secs_f64(self.timeout.unwrap_or(DEFAULT_TIMEOUT).max(0.1));
         let mut actions = Vec::new();
@@ -325,6 +398,9 @@ impl StepSpec {
         if self.close_window == Some(true) {
             actions.push(Action::CloseWindow);
         }
+        if let Some(on) = self.follow_parts {
+            actions.push(Action::FollowParts(on));
+        }
         match actions.len() {
             1 => Ok(Step {
                 number,
@@ -334,7 +410,7 @@ impl StepSpec {
             0 => Err(
                 "no action (move, click, double_click, drag, scroll, key, text, \
                       click_label, double_click_label, hover_label, wait_frames, wait_idle, \
-                      capture, dump, close_window)"
+                      capture, dump, close_window, follow_parts)"
                     .into(),
             ),
             _ => Err("several actions in one step: use one [[step]] per action".into()),
@@ -345,17 +421,21 @@ impl StepSpec {
 /// Parses a scenario (TOML text).
 pub fn parse(text: &str) -> Result<Vec<Step>, String> {
     let file: ScenarioFile = toml::from_str(text).map_err(|e| e.to_string())?;
-    if file.step.is_empty() {
-        return Err("the scenario has no [[step]]".into());
-    }
-    file.step
+    // Étapes vides ignorées (P-14) ; les numéros restent ceux du fichier.
+    let steps = file
+        .step
         .into_iter()
         .enumerate()
+        .filter(|(_, s)| !s.is_empty())
         .map(|(i, s)| {
             s.into_step(i + 1)
                 .map_err(|e| format!("step {}: {e}", i + 1))
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    if steps.is_empty() {
+        return Err("the scenario has no [[step]] with an action".into());
+    }
+    Ok(steps)
 }
 
 /// Reads and parses a scenario file.
@@ -400,6 +480,9 @@ struct Widget {
     disabled: bool,
     toggled: Option<bool>,
     focused: bool,
+    /// Inside a floating container (window, popup, menu) drawn over the panels: searched
+    /// first by label targets (revue doc 19, P-11).
+    floating: bool,
 }
 
 impl Widget {
@@ -432,6 +515,9 @@ impl Widget {
         if self.focused {
             s.push_str(" FOCUSED");
         }
+        if self.floating {
+            s.push_str(" FLOATING");
+        }
         if !screen.contains(c) {
             s.push_str(" OFFSCREEN");
         }
@@ -457,15 +543,27 @@ fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
     let starts = std::iter::once(root).chain(update.nodes.iter().map(|(id, _)| *id));
     let mut stack = Vec::new();
     for start in starts {
-        stack.push(start);
-        while let Some(id) = stack.pop() {
+        stack.push((start, false));
+        while let Some((id, floating)) = stack.pop() {
             if !seen.insert(id) {
                 continue;
             }
             let Some(node) = nodes.get(&id) else {
                 continue;
             };
-            stack.extend(node.children().iter().rev().copied());
+            // Fenêtre, fenêtre surgissante ou menu (sauf la fenêtre racine) : ses enfants
+            // sont dessinés par-dessus les panneaux (P-11).
+            let opens_float = id != root
+                && matches!(
+                    node.role(),
+                    accesskit::Role::Window
+                        | accesskit::Role::Dialog
+                        | accesskit::Role::AlertDialog
+                        | accesskit::Role::Menu
+                        | accesskit::Role::MenuListPopup
+                );
+            let inner = floating || opens_float;
+            stack.extend(node.children().iter().rev().map(|c| (*c, inner)));
             // Les fragments de texte répètent le libellé de leur parent.
             if node.is_hidden() || node.role() == accesskit::Role::TextRun {
                 continue;
@@ -514,6 +612,7 @@ fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
                 disabled: node.is_disabled(),
                 toggled: node.toggled().map(|t| t != accesskit::Toggled::False),
                 focused: update.focus == id,
+                floating,
             });
         }
     }
@@ -522,12 +621,16 @@ fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
 
 /// Finds the widget a label target designates. Exact name (first line of the accessible
 /// name) first, then the same name ignoring case, then names containing the text, then
-/// tooltip texts containing it (both ignoring case).
+/// tooltip texts containing it (both ignoring case). The last two tiers skip widgets of
+/// role `Unknown` (rows without a role of their own), and are skipped with `exact`.
+/// Within a tier, widgets of floating containers (windows, popups, menus) come first: they
+/// are drawn over the panels (revue doc 19, P-11).
 fn find<'a>(
     list: &'a [Widget],
     text: &str,
     nth: usize,
     role: Option<&str>,
+    exact: bool,
     screen: egui::Rect,
 ) -> Result<&'a Widget, String> {
     let wanted = text.trim();
@@ -540,18 +643,22 @@ fn find<'a>(
     let matches = |w: &Widget, tier: u8| match tier {
         0 => w.name == wanted,
         1 => w.name.to_lowercase() == lower,
+        _ if w.role == "Unknown" => false,
         2 => w.name.to_lowercase().contains(&lower),
         _ => w
             .tip
             .as_ref()
             .is_some_and(|t| t.to_lowercase().contains(&lower)),
     };
-    for tier in 0..4 {
-        let hits: Vec<&Widget> = usable
+    let tiers = if exact { 2 } else { 4 };
+    for tier in 0..tiers {
+        let mut hits: Vec<&Widget> = usable
             .iter()
             .copied()
             .filter(|w| matches(w, tier))
             .collect();
+        // Tri stable : l'ordre du parcours est gardé dans chaque groupe.
+        hits.sort_by_key(|w| !w.floating);
         if hits.is_empty() {
             continue;
         }
@@ -610,6 +717,8 @@ enum Op {
     Dump(PathBuf),
     /// Close request of the window (its close button).
     Close,
+    /// Starts (`true`) or stops following the parts opened from an assembly (P-19).
+    Follow(bool),
 }
 
 /// State of a requested capture.
@@ -633,6 +742,9 @@ struct Driver {
     capture: Option<CaptureSlot>,
     outcome: ScriptOutcome,
     finished: bool,
+    /// Parts opened by « Ouvrir la pièce » are opened in this window (P-19): number of
+    /// opened parts already handled.
+    follow_parts: Option<usize>,
 }
 
 impl Driver {
@@ -668,9 +780,14 @@ impl Driver {
     fn resolve(&self, target: &Target) -> Result<Pos2, String> {
         match target {
             Target::At(p) => Ok(*p),
-            Target::Label { text, nth, role } => {
+            Target::Label {
+                text,
+                nth,
+                role,
+                exact,
+            } => {
                 let list = self.widgets();
-                let w = find(&list, text, *nth, role.as_deref(), self.screen)?;
+                let w = find(&list, text, *nth, role.as_deref(), *exact, self.screen)?;
                 if w.disabled {
                     eprintln!(
                         "poncelet: script: warning: {:?} ({}) is disabled",
@@ -772,6 +889,10 @@ impl Driver {
                 input = false;
             }
             Action::CloseWindow => q.push_back(Op::Close),
+            Action::FollowParts(on) => {
+                q.push_back(Op::Follow(*on));
+                input = false;
+            }
             Action::Dump(path) => {
                 q.push_back(Op::Dump(path.clone()));
                 input = false;
@@ -893,6 +1014,11 @@ impl Driver {
                         self.fail(format!("{}: {e}", path.display()));
                         return;
                     }
+                    self.queue.pop_front();
+                }
+                Op::Follow(on) => {
+                    let on = *on;
+                    self.follow_parts = on.then(|| shell.workbench().opened_parts().len());
                     self.queue.pop_front();
                 }
                 Op::Close => {
@@ -1114,6 +1240,7 @@ impl ScriptedApp {
                 capture: None,
                 outcome,
                 finished: false,
+                follow_parts: None,
             },
         }
     }
@@ -1130,6 +1257,18 @@ impl eframe::App for ScriptedApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.shell.ui(ui, frame);
+        // « Ouvrir la pièce » suivi dans cette fenêtre (P-19) : la pièce remplace
+        // l'assemblage, après la question des modifications s'il est modifié.
+        if let Some(seen) = self.driver.follow_parts {
+            let parts = self.shell.workbench().opened_parts();
+            let now = parts.len();
+            let next = (now > seen).then(|| parts.last().cloned()).flatten();
+            self.driver.follow_parts = Some(now);
+            if let Some(path) = next {
+                self.shell
+                    .guard_unsaved(ui.ctx(), gustave_shell::GuardedAction::Open(path));
+            }
+        }
         if self.driver.finished {
             // Fin du scénario : la fenêtre se ferme sans la question des modifications.
             self.shell.allow_close();
@@ -1167,11 +1306,14 @@ mod tests {
             comment = "first capture"
             [[step]]
             close_window = true
+            [[step]]
+            follow_parts = true
             "#,
         )
         .expect("valid");
-        assert_eq!(steps.len(), 8);
+        assert_eq!(steps.len(), 9);
         assert_eq!(steps[7].action, Action::CloseWindow);
+        assert_eq!(steps[8].action, Action::FollowParts(true));
         assert_eq!(
             steps[0].action,
             Action::Click {
@@ -1187,7 +1329,8 @@ mod tests {
                 target: Target::Label {
                     text: "Esquisse".into(),
                     nth: 1,
-                    role: None
+                    role: None,
+                    exact: false,
                 },
                 button: PointerButton::Primary,
                 count: 1
@@ -1219,6 +1362,7 @@ mod tests {
             disabled: false,
             toggled: None,
             focused: false,
+            floating: false,
         }
     }
 
@@ -1231,15 +1375,62 @@ mod tests {
             widget("Label", "esquisse", 200.0),
             widget("Button", "Esquisse", 900.0),
         ];
-        let w = find(&list, "Esquisse", 0, None, screen).expect("found");
+        let w = find(&list, "Esquisse", 0, None, false, screen).expect("found");
         assert_eq!(w.rect.min.x, 100.0);
         // Hors écran : ignoré, d'où une seule correspondance exacte.
-        assert!(find(&list, "Esquisse", 1, None, screen).is_err());
-        let w = find(&list, "esquisse", 0, Some("label"), screen).expect("found");
+        assert!(find(&list, "Esquisse", 1, None, false, screen).is_err());
+        let w = find(&list, "esquisse", 0, Some("label"), false, screen).expect("found");
         assert_eq!(w.rect.min.x, 200.0);
-        let w = find(&list, "nouvelle", 0, None, screen).expect("substring");
+        let w = find(&list, "nouvelle", 0, None, false, screen).expect("substring");
         assert_eq!(w.name, "Nouvelle esquisse");
-        let err = find(&list, "Extrusion", 0, None, screen).expect_err("absent");
+        let err = find(&list, "Extrusion", 0, None, false, screen).expect_err("absent");
         assert!(err.contains("not found"), "{err}");
+    }
+
+    // P-11 : fenêtres flottantes d'abord, pas de correspondance partielle sur un rôle
+    // `Unknown`, `exact = true`.
+    #[test]
+    fn labels_prefer_floating_windows_and_skip_unknown_roles() {
+        let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(500.0, 500.0));
+        let mut dialog = widget("Button", "Exporter", 300.0);
+        dialog.floating = true;
+        let list = [
+            widget("Button", "Exporter", 0.0),
+            dialog,
+            widget("Unknown", "Profil (Esquisse)", 100.0),
+            widget("Button", "Esquisse", 200.0),
+        ];
+        let w = find(&list, "Exporter", 0, None, false, screen).expect("found");
+        assert_eq!(w.rect.min.x, 300.0, "the dialog button comes first");
+        let w = find(&list, "Exporter", 1, None, false, screen).expect("found");
+        assert_eq!(w.rect.min.x, 0.0, "then the ribbon one");
+        // « Profil » : seule une ligne `Unknown` le contient : ignorée.
+        assert!(find(&list, "Profil", 0, None, false, screen).is_err());
+        // `exact` : pas de correspondance partielle.
+        assert!(find(&list, "Export", 0, None, true, screen).is_err());
+        let w = find(&list, "esquisse", 0, None, true, screen).expect("same name");
+        assert_eq!(w.rect.min.x, 200.0);
+        let steps = parse("[[step]]\nclick_label = \"Exporter\"\nexact = true\n").expect("valid");
+        assert!(matches!(
+            &steps[0].action,
+            Action::Click {
+                target: Target::Label { exact: true, .. },
+                ..
+            }
+        ));
+    }
+
+    // P-14 : une étape vide (en fin de fichier, ou avec un commentaire seul) est ignorée ;
+    // une option sans action reste une erreur.
+    #[test]
+    fn empty_steps_are_skipped() {
+        let steps = parse("[[step]]\ncomment = \"Section\"\n[[step]]\nkey = \"A\"\n[[step]]\n")
+            .expect("empty steps skipped");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].number, 2, "numbers stay those of the file");
+        let err = parse("[[step]]\nkey = \"A\"\n[[step]]\nmods = [\"ctrl\"]\n")
+            .expect_err("option without action");
+        assert!(err.starts_with("step 2:"), "{err}");
+        assert!(parse("[[step]]\n").is_err(), "nothing to do");
     }
 }

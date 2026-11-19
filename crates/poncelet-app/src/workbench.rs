@@ -382,6 +382,11 @@ pub struct PonceletWorkbench {
     /// Face of the dialog's `faces` list bounded by the failing edge, with all its edges:
     /// « Remove this edge » replaces the face by its other edges (R-1145).
     failing_face: Option<(String, Vec<String>)>,
+    /// 3D view of the last frame as the scenario driver reads it (revue doc 19, P-16):
+    /// highlighted elements (persistent names, whole bodies by name) and the element under
+    /// the cursor with its point. Kept only when windows are not spawned (scripted
+    /// sessions, tests).
+    script_view: (Vec<String>, Option<(String, [f64; 3])>),
     /// Holes of the dialog preview that break through the part (revue doc 19, lot H2,
     /// R-1559).
     through_holes: usize,
@@ -641,6 +646,22 @@ impl OccurrenceDrag {
     }
 }
 
+/// Readable name of a highlighted or hovered element: `<body> · <persistent name>` (the
+/// body alone for a whole item), for the scenario driver (P-16).
+fn pick_label(scene: &Scene, p: &Pick) -> Option<String> {
+    let it = scene.items.get(p.item)?;
+    let name = match p.element {
+        Element::Face(f) => it.mesh.face_name(f).to_string(),
+        Element::Edge(e) => it.mesh.edges.get(e as usize)?.name.clone(),
+        Element::Vertex(v) => it.mesh.vertices.get(v as usize)?.name.clone(),
+    };
+    Some(if name.is_empty() {
+        it.key.clone()
+    } else {
+        format!("{} · {name}", it.key)
+    })
+}
+
 fn rgba(c: gustave_design_tokens::Rgba) -> [u8; 4] {
     [c.r, c.g, c.b, c.a]
 }
@@ -671,6 +692,21 @@ impl PonceletWorkbench {
         // pilote P-16).
         if let Some(e) = &self.failing_edge {
             out.push(format!("workbench.failing_edge: {e}"));
+        }
+        // Surlignage et survol de la vue 3D (P-16).
+        if self.mode != Mode::Sketch {
+            let (highlighted, hover) = &self.script_view;
+            out.push(format!(
+                "viewport.highlighted: [{}]",
+                highlighted.join("; ")
+            ));
+            out.push(match hover {
+                Some((name, p)) => format!(
+                    "viewport.hover_point: {name} at [{:.3}, {:.3}, {:.3}]",
+                    p[0], p[1], p[2]
+                ),
+                None => "viewport.hover_point: none".into(),
+            });
         }
         if self.mode == Mode::Sketch {
             out.extend(self.sketch.script_state());
@@ -1079,6 +1115,7 @@ impl PonceletWorkbench {
                 ("design.hole", "face" | "positions" | "points")
                     | ("design.thread", "face" | "faces" | "points")
                     | ("design.plane" | "design.axis", "points")
+                    | ("design.plane", "point")
                     | ("design.point", "xyz")
             ),
             _ => false,
@@ -2379,6 +2416,19 @@ impl PonceletWorkbench {
         // Barre de vue en haut : le cadrage se fait dessous (R-1111).
         self.view.fit_top_inset = VIEW_BAR_INSET;
         let out = self.view.show(ui, &scene, &style, &hl);
+        if !self.spawn_windows {
+            let highlighted = hl
+                .selected_items
+                .iter()
+                .filter_map(|i| scene.items.get(*i).map(|it| it.key.clone()))
+                .chain(hl.selected.iter().filter_map(|p| pick_label(&scene, p)))
+                .collect();
+            let hover = self.view.hovered().and_then(|h| {
+                let name = pick_label(&scene, &h.pick)?;
+                Some((name, [h.point.x, h.point.y, h.point.z]))
+            });
+            self.script_view = (highlighted, hover);
+        }
         self.last_highlight = hl;
         let rect = out.rect;
         let local = |p: egui::Pos2| (f64::from(p.x - rect.left()), f64::from(p.y - rect.top()));
@@ -3103,18 +3153,15 @@ impl PonceletWorkbench {
             cx.toasts.push_detailed(ToastKind::Info, opened, full);
             return;
         }
-        let spawned = std::env::current_exe()
-            .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
-        match spawned {
-            Ok(_) => cx.toasts.push_detailed(ToastKind::Info, opened, full),
-            Err(e) => cx
-                .toasts
-                .push(ToastKind::Error, Msg::PartOpenFailed.fmt(&[&e])),
-        }
+        // Lot M2 du doc 19 : la pièce s'ouvre dans un onglet de la même fenêtre (avant :
+        // un nouveau processus Poncelet).
+        let _ = (opened, full);
+        cx.requests.push(ShellRequest::OpenTab(path));
     }
 
-    /// « Ouvrir la pièce » starts a new window (the interactive application) instead of
-    /// only recording the path (scripted sessions, tests).
+    /// « Ouvrir la pièce » opens the part in a tab (the interactive application) instead
+    /// of only recording the path (scripted sessions, tests). Tabs of an interactive
+    /// session name new objects in French, as the first one (R-1130).
     pub fn spawning_windows(mut self, on: bool) -> PonceletWorkbench {
         self.spawn_windows = on;
         self
@@ -4400,6 +4447,26 @@ impl Workbench for PonceletWorkbench {
         result: &Result<gustave_api::ExecResult, gustave_api::OpError>,
     ) {
         self.diagnostics.executed(op, result);
+    }
+
+    // Lot M2 du doc 19 : plusieurs documents en onglets. Un onglet neuf a son plan de
+    // travail et son hôte (travailleur, historique) ; le bloc-notes et la boîte noire
+    // suivent l'onglet affiché.
+    fn new_tab(&self) -> Option<(Self, gustave_shell::DocumentHost)> {
+        let host = crate::demo::new_host(gustave_document::Document::new(""));
+        let host = if self.spawn_windows {
+            host.with_default_names(crate::default_names::default_name_prefix)
+        } else {
+            host
+        };
+        Some((
+            PonceletWorkbench::default().spawning_windows(self.spawn_windows),
+            host,
+        ))
+    }
+
+    fn transfer_session(&mut self, to: &mut Self) {
+        std::mem::swap(&mut self.diagnostics, &mut to.diagnostics);
     }
 
     fn context_label(&self, context: &str) -> Option<String> {

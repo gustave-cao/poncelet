@@ -7,6 +7,52 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
+
+- `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,
+  fenêtres surgissantes, menus) ; les correspondances partielles ignorent les widgets sans
+  rôle (`Unknown`) ; option `exact = true` (P-11).
+- Une étape vide (`[[step]]` seul, ou avec un `comment` seul) est ignorée au lieu de faire
+  échouer le scénario (P-14).
+- Les libellés de la colonne de gauche de Propriétés sont exposés à l'accessibilité, à
+  leur texte entier (P-15).
+- Le vidage donne les éléments surlignés de la vue 3D (`viewport.highlighted`) et
+  l'élément survolé avec son point (`viewport.hover_point`) (P-16), et compte à part les
+  symboles de contrainte sélectionnés en esquisse (`… dimensions, K constraints`, P-20).
+- Un bouton du ruban replié en icône garde son libellé entier comme nom accessible
+  (lecteurs d'écran et pilote, P-18).
+- Étape `follow_parts = true` : « Ouvrir la pièce » ouvre la pièce dans la même fenêtre,
+  pilotable, au lieu d'un nouveau processus (P-19).
+
+### Plugins (jalon PL0, ADR-0031)
+
+- **Modules complémentaires en processus externe.** Les plugins installés (dossier de
+  l'utilisateur ou `GUSTAVE_PLUGIN_PATH`) ajoutent leurs commandes à la palette (dialogue
+  généré depuis leur schéma) et à `poncelet-cli` (`ops list`, `run`, `mcp serve`,
+  `plugin list|install|remove|dirs`). Une commande de plugin est une seule étape
+  d'annulation, prévisualisable ; un plugin en panne est signalé et n'arrête jamais
+  Poncelet. SDK Python, gabarit et exemples : dépôt `gustave-plugin-sdk`.
+
+### Ajouté
+
+- **Constructeur de plans complet** (lot M1 du doc 19, ADR-0034) : le plan de
+  construction gagne quatre méthodes — **tangent** à une face cylindrique ou conique, ou à
+  un arc ou un cercle d'esquisse (repéré par un point ou un angle), **arête et point**,
+  **médian** entre deux faces ou plans (bissecteur s'ils se coupent), **normal à une
+  courbe** (arête ou courbe d'esquisse) en un point ou à une position le long d'elle ; la
+  méthode « Incliné » tourne aussi une face autour d'une de ses arêtes. Les plans suivent
+  leurs références et passent « à réparer » quand elles disparaissent.
+- Plan par trois points : un point d'esquisse ou un sommet cliqué reste une **référence**
+  (le plan suit l'esquisse ou la pièce) au lieu de coordonnées figées.
+- **Modifier un plan** le redéfinit en place, méthode comprise, en une étape
+  d'annulation : ce qui est posé dessus suit (`design.plane` avec `replace`).
+- **Plusieurs documents en onglets** (lot M2, ADR-0035) : « Ouvrir », les fichiers
+  récents et « Ouvrir la pièce » d'un assemblage ouvrent un onglet dans la même fenêtre
+  (avant : un second Poncelet) ; chaque onglet garde son historique, sa sélection et sa
+  vue ; Ctrl+Tab / Ctrl+Maj+Tab pour passer de l'un à l'autre, Ctrl+W ou × pour fermer
+  (question « Enregistrer ? » pour cet onglet seul) ; quitter pose la question pour
+  chaque document modifié.
+
 ## [0.1.0-alpha.1] — 2026-10-27
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
@@ -61,6 +107,49 @@ section et sous celle de la 1.0.0-rc.1.
   tests d'interface tournent sous Linux.
 
 <!-- fin des notes de version -->
+
+### Lot L, L3 (éléments enregistrés, suite : gabarits, repères, gestion, partage, R-2401 à R-2410, ADR-0032)
+
+- **Gabarits paramétriques** (R-2401 à R-2403) : « Enregistrer comme élément… » propose
+  la nature « Gabarit paramétrique » et la liste des paramètres de la pièce à cocher :
+  l'élément garde les fonctions du corps (et de sa partie à enlever) au lieu de sa
+  seule forme. À l'insertion, chaque paramètre coché a son champ (un nombre, une
+  quantité ou une expression de la pièce hôte, comme `épaisseur * 2`) ; vide, la valeur
+  enregistrée s'applique ; les bornes données à l'enregistrement sont vérifiées. La
+  pièce reste autonome : le gabarit est copié dedans et rejoué à part à chaque recalcul.
+  La mise à jour depuis la bibliothèque garde les valeurs des paramètres qui existent
+  encore.
+- **Repères sur une arête ou un sommet** (R-2404, R-2405) : nouveaux choix « Une arête du
+  corps » (le bord d'un trou : au centre, selon son axe ; une arête droite : au milieu,
+  le long de l'arête, l'élément sur la bissectrice des faces) et « Un sommet du corps ».
+  En ligne de commande, `anchors` enregistre plusieurs repères nommés (et un point de
+  construction ou des coordonnées). Pour un gabarit, les repères suivent la forme
+  produite avec les valeurs de l'insertion.
+- **Bibliothèque** (R-2406, R-2407) : une catégorie par élément, filtre « Catégorie » à
+  côté de la recherche (qui cherche aussi dans les catégories) ; clic droit sur un
+  élément de la liste : « Renommer, décrire… », « Partager… », « Copier dans « Ce
+  projet » » (ou « Mes éléments »), « Supprimer de la bibliothèque ». Un élément renommé
+  ou déplacé est retrouvé par la mise à jour d'après son identifiant.
+- **Partage par Cuvier** (R-2408, R-2409) : « Partager… » écrit une archive `.cuvpkg`
+  avec la licence choisie (CC-BY-4.0, CC0-1.0…), les auteurs, l'espace de noms et, avec
+  une clé `cuvier keygen`, une signature ; le même élément donne la même archive. Une
+  licence privée ou inconnue est refusée : un élément privé ne quitte pas le poste.
+  « Installer un élément partagé… » vérifie les empreintes et la signature (clés de
+  confiance) avant d'ajouter l'élément à une bibliothèque.
+- **Opérations** : `design.element.describe`, `.copy`, `.delete`, `.share`, `.install` ;
+  `design.element.save` (`nature`, `parameters`, `anchors`, `anchor_edge`,
+  `anchor_point`, `category`), `design.element` (`parameters`), `design.element.list`
+  (`category`, `categories`), `design.element.update` (`dirs`). Codes
+  `element.anchor_lost`, `element.anchor_duplicate`, `element.param_unknown`,
+  `element.param_invalid`, `element.template_failed`, `element.license_invalid`,
+  `element.key_invalid`, `element.package_rejected`, `library.not_redistributable`.
+- **Format** : définition d'élément version 2 pour un gabarit (`template`), règle de
+  chaque repère, catégorie ; une forme figée reste au format 1. Le document natif du
+  paquet a des identifiants stables (archives reproductibles).
+- **Pour plus tard** (R-2410, doc 21 §9) : poser sur une face courbe, répéter un élément
+  sur des points d'esquisse, avertir à l'ouverture quand la bibliothèque a une version
+  plus récente, glisser un élément de la liste vers la vue, publier directement sur un
+  serveur Cuvier.
 
 ### Lot L, L2 (vissage en assemblage, R-2301 à R-2310, ADR-0033)
 

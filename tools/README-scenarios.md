@@ -25,8 +25,11 @@ scénarios peuvent tourner en parallèle), retire `WAYLAND_DISPLAY` pour forcer 
 
 **Codes de sortie** : `0` scénario terminé ; `1` échec d'une étape (message sur stderr :
 `poncelet: script: step 9 (click label "Lissage"): label "Lissage" not found…`) ou fenêtre
-fermée avant la fin ; `2` scénario illisible (syntaxe, action inconnue) ou arguments
-invalides. Les captures et vidages déjà écrits restent sur le disque.
+fermée avant la fin ; `2` scénario illisible (syntaxe, action inconnue, option sans
+action : le message nomme l'étape) ou arguments invalides. Les captures et vidages déjà
+écrits restent sur le disque. Une étape vide (`[[step]]` seul, ou avec un `comment` seul,
+par exemple en fin de fichier ou comme titre de section) est ignorée ; les numéros
+d'étape restent ceux du fichier.
 
 Les préférences de l'utilisateur ne sont ni lues ni écrites (comme `--screenshot`) : un
 scénario se rejoue à l'identique.
@@ -55,13 +58,15 @@ capture), origine en haut à gauche de la fenêtre.
 | `capture = "sortie/etape.png"` | capture PNG de la fenêtre |
 | `dump = "sortie/etape.txt"` | vidage texte de l'état de l'interface (voir plus bas) |
 | `close_window = true` | demande de fermeture de la fenêtre, comme sa croix : document modifié → la question « Enregistrer / Ne pas enregistrer / Annuler » s'affiche (capturable) ; document non modifié → la fenêtre se ferme et le scénario s'arrête avant son terme |
+| `follow_parts = true` | à partir de cette étape, « Ouvrir la pièce » (assemblage) ouvre la pièce **dans cette fenêtre**, comme Ouvrir (question des modifications si l'assemblage est modifié), au lieu d'un nouveau processus que le pilote ne voit pas ; `false` arrête de suivre. Sans cette étape, l'ouverture n'est que notée (toast) |
 
 | Option | Valeurs |
 |---|---|
 | `button` | `"left"` (défaut), `"right"`, `"middle"` (clics et glisser) |
 | `mods` | liste parmi `"ctrl"`, `"shift"`, `"alt"` ; tenus pendant toute l'étape (`click` avec `mods = ["shift"]` : Maj+clic ; `key = "Z"` avec `mods = ["ctrl"]` : Ctrl+Z). Toujours au niveau de l'étape, jamais dans la table `drag` : `drag = { … }` puis `mods = ["shift"]` sur la même étape |
 | `nth` | rang de la correspondance pour `*_label` (0 par défaut) |
-| `role` | restreint `*_label` à un rôle AccessKit (`"Button"`, `"TextInput"`, `"CheckBox"`, `"ComboBox"`, `"Label"`…) |
+| `role` | restreint `*_label` à un rôle AccessKit (`"Button"`, `"TextInput"`, `"CheckBox"`, `"ComboBox"`, `"Label"`, `"TreeItem"`…) |
+| `exact` | `true` : `*_label` ne retient que le nom exact (niveaux 1 et 2 ci-dessous), jamais une sous-chaîne ni une infobulle |
 | `timeout` | délai maximal de `wait_idle`, en secondes |
 | `comment` | texte libre, ignoré |
 
@@ -79,9 +84,13 @@ de l'arbre d'accessibilité (AccessKit) produit par egui, dans cet ordre :
 3. nom contenant le texte (sans casse) ;
 4. infobulle contenant le texte (sans casse), par exemple `"Raccourci : F"`.
 
-Le premier niveau qui trouve quelque chose l'emporte ; `nth` choisit parmi ses
-correspondances, dans l'ordre du vidage (barre de titre, barre d'outils, panneaux, vue,
-dialogues). Un widget hors de la fenêtre est ignoré ; un widget désactivé est cliqué quand
+Les niveaux 3 et 4 ignorent les widgets au rôle `Unknown` (conteneurs sans rôle propre) et
+sont sautés avec `exact = true`. Le premier niveau qui trouve quelque chose l'emporte ;
+`nth` choisit parmi ses correspondances : d'abord celles des fenêtres flottantes
+(dialogues, fenêtres surgissantes, menus ouverts, marquées `FLOATING` dans le vidage),
+dessinées par-dessus les panneaux, puis les autres dans l'ordre du vidage (barre de titre,
+barre d'outils, panneaux, vue). Ainsi `click_label = "Exporter"` atteint le bouton du
+dialogue ouvert plutôt que celui du ruban. Un widget hors de la fenêtre est ignoré ; un widget désactivé est cliqué quand
 même, avec un avertissement sur stderr. Un champ de saisie sans libellé propre porte son
 texte d'aide (`"valeur avec unité ou = expression"`).
 
@@ -97,8 +106,11 @@ selection: Conge1 (id …)
 workbench.mode: Model
 workbench.picks: [Face Plaque/end]         ← faces/arêtes cliquées dans la vue 3D
 workbench.active_field: design.fillet Some("edges")
+viewport.highlighted: [Plaque · Plaque/end]   ← éléments surlignés dans la vue 3D
+viewport.hover_point: Plaque · Plaque/side[0] at [12.000, 0.000, 4.500]
 sketch.tool: Rectangle                     ← en esquisse seulement
 sketch.dynamic_input: Width="80", Height="50"
+sketch.selected: 2 entities, 1 dimensions, 0 constraints   ← symboles de contrainte à part
 dialog: design.fillet computing=false needs_confirmation=false
 dialog.params: {"target":"Plaque","edges":[],"faces":[]}
 dialog.preview_error: …                    ← erreur de l'aperçu à blanc
@@ -122,7 +134,7 @@ dialog.preview_changes: + Extrude1 (design.extrude) added
 Chaque widget indique son rôle, son nom, son rectangle `[x, y, largeur, hauteur]`, son
 centre (le point à cliquer), et selon le cas `tip=` (infobulle), `value=` (contenu d'un
 champ), `checked=` (bouton enfoncé, case cochée, section dépliée), `DISABLED`, `FOCUSED`,
-`OFFSCREEN`.
+`OFFSCREEN`, `FLOATING` (dans une fenêtre flottante).
 
 ## Conseils
 
@@ -155,9 +167,15 @@ champ), `checked=` (bouton enfoncé, case cochée, section dépliée), `DISABLED
   `gustave-widgets` en ont. Les lignes de l'arbre ont le rôle `TreeItem` et le nom de
   l'objet (`checked=true` : ligne sélectionnée) ; les points de la frise de l'historique
   sont des boutons « Historique : <étape> » (`click_label = "Profil"` atteint l'arbre, pas
-  la frise). Le champ de l'éditeur de cote s'appelle « Valeur de la cote ».
+  la frise). Le champ de l'éditeur de cote s'appelle « Valeur de la cote ». Les
+  libellés de la colonne de gauche de Propriétés (« Plan de base », « Première entité »…)
+  sont des `Label` à leur texte entier, même coupé à l'écran. Un bouton du ruban replié
+  en icône garde son libellé entier comme nom (`click_label = "Paramètres"`).
 - Le vidage écrit `workbench.failing_edge: …` quand un congé ou un chanfrein est refusé :
-  c'est l'arête tracée en rouge dans la vue.
+  c'est l'arête tracée en rouge dans la vue. Hors esquisse, `viewport.highlighted` liste
+  les éléments surlignés (sélection, éléments retenus par le dialogue ; `corps · nom
+  persistant`, ou le corps seul) et `viewport.hover_point` l'élément sous le curseur et son
+  point 3D (ou `none`).
 - L'arbre d'accessibilité et l'état sont ceux de l'image précédente : après une action qui
   ouvre une fenêtre animée, laisser passer quelques images (`wait_frames`) avant de
   chercher ses widgets.

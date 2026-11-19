@@ -152,39 +152,6 @@ pub(crate) fn extent_row(ui: &mut Ui, params: &mut Json) -> bool {
     )
 }
 
-/// Method of a construction plane.
-pub(crate) fn plane_method_row(ui: &mut Ui, params: &mut Json) -> bool {
-    let tiles: [Tile; 3] = [
-        (
-            "offset",
-            Icon::PlaneOffset,
-            Msg::MethodOffset,
-            Msg::TipPlaneOffset,
-        ),
-        (
-            "three_points",
-            Icon::PlaneThreePoints,
-            Msg::MethodThreePoints,
-            Msg::TipPlaneThreePoints,
-        ),
-        (
-            "angle",
-            Icon::PlaneAngle,
-            Msg::MethodAngle,
-            Msg::TipPlaneAngle,
-        ),
-    ];
-    choice_row(
-        ui,
-        "plane-method",
-        Msg::FieldMethod,
-        params,
-        "method",
-        &tiles,
-        "offset",
-    )
-}
-
 /// Method of a construction axis.
 pub(crate) fn axis_method_row(ui: &mut Ui, params: &mut Json) -> bool {
     let tiles: [Tile; 4] = [

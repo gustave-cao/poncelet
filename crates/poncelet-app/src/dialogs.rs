@@ -84,6 +84,12 @@ pub(crate) mod lot_l2;
 // Lot L1 du doc 19 : éléments enregistrés (ADR-0032, doc 21).
 #[path = "dialogs_lot_l1.rs"]
 pub(crate) mod lot_l1;
+// Lot M1 du doc 19 : constructeur de plans complet (ADR-0034).
+#[path = "dialogs_lot_m1.rs"]
+pub(crate) mod lot_m1;
+// Lot L3 du doc 19 : éléments enregistrés, suite (gabarits, gestion, partage).
+#[path = "dialogs_lot_l3.rs"]
+pub(crate) mod lot_l3;
 // Lot BJ (bijouterie, doc 22, ADR-0040) : pierre, estimation, serti.
 #[path = "dialogs_lot_bj.rs"]
 pub(crate) mod lot_bj;
@@ -125,6 +131,11 @@ pub const DEDICATED: &[&str] = &[
     // Lot L1 du doc 19 : éléments enregistrés.
     "design.element",
     "design.element.save",
+    // Lot L3 du doc 19 : gestion et partage des éléments.
+    "design.element.describe",
+    "design.element.share",
+    "design.element.install",
+    "design.element.delete",
     // Lot BJ : bijouterie.
     "design.gem",
     "design.gem.estimate",
@@ -201,10 +212,7 @@ pub struct FormCx<'a> {
 pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
     let method = params.get("method").and_then(Json::as_str).unwrap_or("");
     Some(match op {
-        "design.plane" => match method {
-            "three_points" => "points",
-            _ => "base",
-        },
+        "design.plane" => lot_m1::default_active(method),
         "design.axis" => match method {
             "edge" => "edge",
             "cylinder" => "face",
@@ -248,6 +256,8 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
         // Lot BJ : la pierre se pose d'un clic sur une face.
         "design.gem" => "face",
         "design.element.save" if text_of(params, "anchor") == "face" => "anchor_face",
+        "design.element.save" if text_of(params, "anchor") == "edge" => "anchor_edge",
+        "design.element.save" if text_of(params, "anchor") == "point" => "anchor_point",
         _ => return None,
     })
 }
@@ -1034,7 +1044,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.revolve" => changed |= revolve_form(ui, params, cx),
         "design.fillet" => changed |= fillet_form(ui, params, cx),
         "design.chamfer" => changed |= chamfer_form(ui, params, cx),
-        "design.plane" => changed |= plane_form(ui, params, cx),
+        "design.plane" => changed |= lot_m1::plane_form(ui, params, cx),
         "design.axis" => changed |= axis_form(ui, params, cx),
         "design.point" => {
             // Le mode « Sommet » se retient hors des paramètres (lot K, K4, R-2163) : un
@@ -1129,6 +1139,10 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.assembly.bom" => changed |= lot_l2::bom_form(ui, cx),
         "design.element" => changed |= lot_l1::insert_form(ui, params, cx),
         "design.element.save" => changed |= lot_l1::save_form(ui, params, cx),
+        "design.element.describe" => changed |= lot_l3::describe_form(ui, params),
+        "design.element.share" => changed |= lot_l3::share_form(ui, params),
+        "design.element.install" => changed |= lot_l3::install_form(ui, params, cx),
+        "design.element.delete" => changed |= lot_l3::delete_form(ui, params),
         "design.gem" => changed |= lot_bj::gem_form(ui, params, cx),
         "design.gem.estimate" => changed |= lot_bj::estimate_form(ui, params, cx),
         "design.setting" => changed |= lot_bj::setting_form(ui, params, cx),
@@ -1162,6 +1176,11 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.assembly.bom"
             // Lot L1 : le nom est celui de l'élément, dans le formulaire.
             | "design.element.save"
+            // Lot L3 : dialogues de la bibliothèque, sans nom de fonction.
+            | "design.element.describe"
+            | "design.element.share"
+            | "design.element.install"
+            | "design.element.delete"
             // Lot BJ : une estimation ne crée rien.
             | "design.gem.estimate"
     ) {
@@ -1537,70 +1556,6 @@ fn chamfer_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
             PickedKind::Face,
         );
     }
-    changed
-}
-
-fn plane_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
-    let doc = cx.doc;
-    let op = "design.plane";
-    let mut changed = lot_k4::plane_method_row(ui, params);
-    if changed {
-        *cx.active = default_active(op, params).map(String::from);
-    }
-    let method = params
-        .get("method")
-        .and_then(Json::as_str)
-        .unwrap_or("offset")
-        .to_string();
-    match method.as_str() {
-        "three_points" => {
-            changed |= list_picker(ui, cx, Msg::FieldPoints, params, "points");
-        }
-        "angle" => {
-            let planes = plane_options(cx);
-            changed |= ref_combo(
-                ui,
-                cx,
-                "plane-base",
-                Msg::FieldBase,
-                params,
-                "base",
-                &planes,
-                "XY",
-            );
-            let axes = axis_options(cx, false);
-            changed |= ref_combo(
-                ui,
-                cx,
-                "plane-axis",
-                Msg::FieldAxis,
-                params,
-                "axis",
-                &axes,
-                "X",
-            );
-            changed |= expr(ui, doc, op, "angle", Msg::FieldAngle, params);
-        }
-        _ => {
-            if text_of(params, "face").is_empty() {
-                let planes = plane_options(cx);
-                changed |= ref_combo(
-                    ui,
-                    cx,
-                    "plane-base",
-                    Msg::FieldBase,
-                    params,
-                    "base",
-                    &planes,
-                    "XY",
-                );
-            } else {
-                changed |= element_picker(ui, cx, Msg::FieldFace, params, "face", PickedKind::Face);
-            }
-            changed |= expr(ui, doc, op, "distance", Msg::FieldDistance, params);
-        }
-    }
-    changed |= checkbox(ui, Msg::FieldFlip, params, "flip", false);
     changed
 }
 
@@ -3919,6 +3874,9 @@ pub fn apply_pick(op: &str, field: &str, ev: &PickEvent, params: &mut Json) -> b
     if let Some(changed) = lot_l1::apply_pick(op, field, ev, params) {
         return changed;
     }
+    if let Some(changed) = lot_m1::apply_pick(op, field, ev, params) {
+        return changed;
+    }
     let p = &ev.picked;
     let push = |params: &mut Json, v: Json, max: usize| {
         let mut l = params
@@ -4160,7 +4118,7 @@ mod tests {
         assert_eq!(p["points"], json!(["Trous/P2"]));
         assert!(apply_pick("design.hole", "points", &sp("Autre/P0"), &mut p));
         assert_eq!(p["points"], json!(["Autre/P0"]));
-        // Plan par trois points, point 3D : la position du point d'esquisse.
+        // Plan par trois points (lot M1) : le point d'esquisse en référence, qui le suit.
         let mut q = json!({"method": "three_points"});
         assert!(apply_pick(
             "design.plane",
@@ -4168,7 +4126,7 @@ mod tests {
             &sp("Trous/P1"),
             &mut q
         ));
-        assert_eq!(q["points"], json!([[1.0, 2.0, 8.0]]));
+        assert_eq!(q["points"], json!(["Trous/P1"]));
         let mut r = json!({});
         assert!(apply_pick("design.point", "xyz", &sp("Trous/P1"), &mut r));
         assert_eq!((r["x"].clone(), r["z"].clone()), (json!(1.0), json!(8.0)));

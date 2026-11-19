@@ -236,6 +236,18 @@ pub fn edit_dialog(doc: &Document, object: &str) -> Option<EditDialog> {
     if !editable(&o.kind) {
         return None;
     }
+    // Lot M1 (ADR-0034) : un plan se redéfinit en place par `design.plane` + `replace`
+    // (une étape d'annulation, la méthode peut changer), depuis ses paramètres de
+    // création rendus par le cœur.
+    if o.kind == poncelet_core::PLANE_KIND {
+        let name = o.name.clone();
+        return Some(EditDialog {
+            op: o.kind.clone(),
+            object: name.clone(),
+            params: poncelet_core::plane_params(doc, &name)?,
+            translate: Arc::new(move |params, _doc| Ok(plane_redefinition(&name, params))),
+        });
+    }
     let original = prefill_of(doc, o);
     let name = o.name.clone();
     let base = original.clone();
@@ -256,6 +268,22 @@ pub fn edit_dialog(doc: &Document, object: &str) -> Option<EditDialog> {
             }
         }),
     })
+}
+
+/// `design.plane` call redefining the plane `object` with the edited `params` (empty
+/// fields dropped).
+pub fn plane_redefinition(object: &str, params: &Json) -> (String, Json) {
+    let mut m: Map<String, Json> = params
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    m.insert("replace".into(), json!(object));
+    ("design.plane".into(), Json::Object(m))
 }
 
 /// Hole made at chosen sketch points (`sketch` + `sketch_points = [3, 7]`, as a thread

@@ -48,8 +48,10 @@ pub fn primary_field(op: &str, params: &Json) -> Option<&'static str> {
         "design.fillet" => "radius",
         "design.chamfer" => "distance",
         "design.plane" => match text("method") {
-            "three_points" => return None,
-            "angle" => "angle",
+            "three_points" | "edge_point" | "midplane" => return None,
+            // Lot M1 : angle de référence d'un plan tangent, position sur la courbe.
+            "angle" | "tangent" => "angle",
+            "normal_to_curve" => "ratio",
             _ => "distance",
         },
         "design.shell" => "thickness",

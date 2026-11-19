@@ -38,6 +38,9 @@ pub mod bodyops;
 mod cache;
 pub mod codes;
 pub mod datum;
+// Constructeur de plans complet (lot M1, ADR-0034).
+pub mod datum_plane;
+mod datum_plane_ops;
 pub mod dressup;
 mod dressup_ops;
 // Éléments enregistrés : bibliothèque de corps réutilisables (lot L1, ADR-0032).
@@ -79,6 +82,7 @@ pub use bodyops::{
 };
 pub use cache::{BuiltShape, CacheStats, ShapeCache, key_from_text, key_to_text};
 pub use datum::DatumFeature;
+pub use datum_plane_ops::{plane_params, point_json as plane_point_json};
 pub use dressup::{
     CHAMFER_KIND, ChamferFeature, EdgeSelection, FILLET_KIND, FilletFeature, SelectKind,
     is_dressup_kind,

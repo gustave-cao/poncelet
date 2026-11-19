@@ -312,6 +312,48 @@ pub const ELEMENT_SAME_BODY: &str = "element.same_body";
 /// The anchor asked is not one of the element (lot L1). Params: `anchor`, `anchors`
 /// (names of the element's anchors).
 pub const ELEMENT_ANCHOR_UNKNOWN: &str = "element.anchor_unknown";
+/// The references of a construction plane do not define a plane (lot M1, ADR-0034).
+/// Params: `feature`, `method` (`three_points`, `angle`, `tangent`, `edge_point`,
+/// `midplane`, `normal_to_curve`), `reason` (`aligned`: three aligned points; `on_line`:
+/// point on the edge or axis; `on_axis`: reference point on the axis of the round face
+/// or arc; `curved_edge`: the edge is not straight; `not_parallel`: hinge not parallel
+/// to the starting plane; `not_round_face`: face neither cylindrical nor conical, with
+/// `face`; `not_round_curve`: sketch line instead of an arc or circle; `not_a_curve`:
+/// sketch point instead of a curve; `zero_length`: curve without length; `ratio`:
+/// `ratio` outside 0..1, with `key`).
+pub const PLANE_INVALID_REFERENCE: &str = "plane.invalid_reference";
+// --- Lot L3 du doc 19 (éléments enregistrés, suite : gabarits, repères, gestion, partage).
+
+/// An anchor rule of a template no longer finds its face, edge or vertex on the shape
+/// rebuilt with the given parameters, or an anchor asked when saving is not on the body
+/// (lot L3). Params: `anchor`, `detail` (English text).
+pub const ELEMENT_ANCHOR_LOST: &str = "element.anchor_lost";
+/// Two anchors of an element have the same name (lot L3). Params: `anchor`.
+pub const ELEMENT_ANCHOR_DUPLICATE: &str = "element.anchor_duplicate";
+/// The parameter named is not exposed by the template (or, when saving, is not a
+/// parameter the saved bodies depend on) (lot L3). Params: `parameter`, `parameters`
+/// (the names available).
+pub const ELEMENT_PARAM_UNKNOWN: &str = "element.param_unknown";
+/// The value of a template parameter is refused (lot L3). Params: `parameter`, `reason`
+/// (`unit`: wrong dimension; `range`: outside `min`/`max`), `unit`, `min`, `max`.
+pub const ELEMENT_PARAM_INVALID: &str = "element.param_invalid";
+/// A template cannot be rebuilt with the given parameters (one of its features fails)
+/// (lot L3). Params: `element`, `detail` (English text of the failing feature).
+pub const ELEMENT_TEMPLATE_FAILED: &str = "element.template_failed";
+/// The licence chosen to share an element is not a valid SPDX expression (lot L3).
+/// Params: `license`, `detail`.
+pub const ELEMENT_LICENSE_INVALID: &str = "element.license_invalid";
+/// A signing key cannot be read (lot L3). Params: `path`, `detail`.
+pub const ELEMENT_KEY_INVALID: &str = "element.key_invalid";
+/// A shared package (`.cuvpkg` archive) is refused when installed: damaged, files that
+/// do not match their hashes, bad or untrusted signature, not an element (lot L3).
+/// Params: `path`, `reason` (`archive`, `integrity`, `signature`, `unsigned`,
+/// `not_element`), `detail`.
+pub const ELEMENT_PACKAGE_REJECTED: &str = "element.package_rejected";
+/// A component that may not leave the user's computer would be shared (licence that
+/// forbids redistribution, `redistributable = false`; doc 05 §3, ADR-0021). Params:
+/// `license`, `packages` (ids).
+pub const LIBRARY_NOT_REDISTRIBUTABLE: &str = "library.not_redistributable";
 
 // Bijouterie (doc 22, ADR-0040).
 /// A stone definition is impossible (size, proportion out of range). Params: `key`.

@@ -26,13 +26,13 @@ use crate::cache::ShapeCache;
 use crate::dressup::{EdgeSelection, LostReference, SelectKind, SelectionError};
 use crate::feature::{Engine, quantity_prop, text_prop};
 use crate::placement::{
-    AXIS_KIND, Frame, PLANE_KIND, POINT_KIND, WorldAxis, axis_value, face_frame, plane_value,
-    point_value, resolve_edge, resolve_faces, selections_at, support_of,
+    AXIS_KIND, Frame, PLANE_KIND, POINT_KIND, WorldAxis, face_frame, plane_value, point_value,
+    resolve_edge, resolve_faces, selections_at, support_of,
 };
 use gustave_document::Fault;
 use gustave_document::{EvalContext, Feature, Object, Outputs, Value};
 use gustave_units::Dimension;
-use kernel_api::gustave_math::{Point3, Transform3, Vec3};
+use kernel_api::gustave_math::{Point3, Vec3};
 use kernel_api::{Resolver, VertexId, VertexReference};
 
 fn parr(p: Point3) -> serde_json::Value {
@@ -83,41 +83,16 @@ fn plane_of(engine: &Engine, ctx: &EvalContext<'_>, o: &Object) -> Result<Frame,
             };
             base.offset(d)
         }
-        "three_points" => {
-            let pts = list_prop(o, "points", 3, "points")?;
-            let p: Vec<Point3> = pts
-                .iter()
-                .map(|v| point_value(ctx, "points", v))
-                .collect::<Result<_, _>>()?;
-            let n = (p[1] - p[0]).cross(p[2] - p[0]);
-            if n.length() < 1e-9 * (1.0 + (p[1] - p[0]).length() * (p[2] - p[0]).length()) {
-                return Err("the three points are aligned: they do not define a plane".into());
+        other => match crate::datum_plane::plane_of_method(engine, ctx, o, other) {
+            Some(f) => f?,
+            None => {
+                return Err(format!(
+                    "unknown plane method `{other}` (expected {})",
+                    crate::datum_plane::PLANE_METHODS.join(", ")
+                )
+                .into());
             }
-            Frame::canonical(p[0], n).ok_or("the three points do not define a plane")?
-        }
-        "angle" => {
-            let base = match o.props.get("base") {
-                Some(v) => plane_value(ctx, "base", v)?,
-                None => return Err("missing `base` plane".into()),
-            };
-            let axis = match o.props.get("axis") {
-                Some(v) => axis_value(ctx, "axis", v)?,
-                None => return Err("missing `axis` (an axis lying in the base plane)".into()),
-            };
-            if axis.direction.dot(base.normal).abs() > 1e-6 {
-                return Err("the axis must be parallel to the base plane".into());
-            }
-            let angle = quantity_prop(ctx, o, "angle", Dimension::ANGLE, "30 deg", false)?
-                .ok_or("missing `angle` (e.g. `30 deg`)")?;
-            let n = Transform3::rotation(axis.direction, angle).apply_vec(base.normal);
-            Frame::canonical(axis.origin, n).ok_or("degenerate plane")?
-        }
-        other => {
-            return Err(format!(
-                "unknown plane method `{other}` (expected offset, three_points or angle)"
-            )
-            .into());
-        }
+        },
     };
     Ok(if flip {
         Frame::canonical(frame.origin, -frame.normal).unwrap_or(frame)
@@ -157,7 +132,7 @@ fn solve3(mut m: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
 
 /// Axis of a faceted cylindrical face (facet normals all perpendicular to the axis and
 /// all passing through it).
-fn cylinder_axis(
+pub(crate) fn cylinder_axis(
     shape: &crate::BuiltShape,
     ids: &[kernel_api::TopoId],
 ) -> Result<WorldAxis, Fault> {
@@ -412,6 +387,19 @@ fn sketch_point(ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, Fault> {
         Some(Value::Int(i)) if *i >= 0 => u32::try_from(*i).map_err(|e| e.to_string())?,
         _ => return Err("missing `point` (a point id of the sketch)".into()),
     };
+    sketch_point_at(ctx, o, "point", *sk, id)
+}
+
+/// Position of point `id` of sketch `sk` in the part, for the property `key` of `o`
+/// (a lost point puts `o` in the "needs repair" state).
+pub(crate) fn sketch_point_at(
+    ctx: &EvalContext<'_>,
+    o: &Object,
+    key: &str,
+    sk: gustave_document::ObjectId,
+    id: u32,
+) -> Result<Point3, Fault> {
+    let sk = &sk;
     let sk_name = ctx
         .doc()
         .get(*sk)
@@ -431,15 +419,12 @@ fn sketch_point(ctx: &EvalContext<'_>, o: &Object) -> Result<Point3, Fault> {
                 format!("needs repair: point P{id} of sketch `{sk_name}` no longer exists"),
             )
             .with("feature", o.name.as_str())
-            .with("key", "point")
+            .with("key", key)
             .with("select", "point")
             .with("id", format!("P{id}"))
             .with("sketch", sk_name.as_str())
         })?;
-    let frame = match ctx.output(*sk, "frame") {
-        Some(Value::Json(j)) => Frame::from_json(j).ok_or("unreadable sketch frame")?,
-        _ => Frame::base(crate::profile::SketchPlane::XY, 0.0),
-    };
+    let frame = crate::datum_plane::sketch_frame_of(ctx, *sk)?;
     Ok(frame.transform().apply_point(Point3::new(p.x, p.y, 0.0)))
 }
 

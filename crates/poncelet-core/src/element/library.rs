@@ -61,6 +61,12 @@ pub struct ElementEntry {
     pub anchors: Vec<String>,
     /// The element has a part to remove.
     pub removal: bool,
+    /// `frozen` or `template` (lot L3).
+    pub nature: String,
+    /// Category (free text, empty: none), lot L3.
+    pub category: String,
+    /// Parameters of a template, asked at insertion (lot L3).
+    pub parameters: Vec<super::template::TemplateParam>,
     /// Thumbnail file, if present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail: Option<String>,
@@ -71,10 +77,26 @@ struct Manifest {
     package: PackageSection,
     license: LicenseSection,
     provenance: Provenance,
+    /// Parameters of a template that have bounds (Cuvier `[parameters]`: a parameter
+    /// without `range` nor `values` is refused by `cuvier check`), lot L3.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parameters: BTreeMap<String, ManifestParam>,
     #[serde(default)]
     quality: Quality,
     #[serde(default)]
     files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ManifestParam {
+    #[serde(rename = "type")]
+    ty: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    range: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -178,14 +200,15 @@ fn folded(text: &str) -> String {
         .collect()
 }
 
-/// `true` when every word of `query` appears in the name, the description or a keyword
-/// of the element (case and accents ignored). An empty query matches everything.
+/// `true` when every word of `query` appears in the name, the description, a keyword
+/// or the category of the element (case and accents ignored). An empty query matches everything.
 pub fn matches(entry: &ElementEntry, query: &str) -> bool {
     let hay = folded(&format!(
-        "{} {} {}",
+        "{} {} {} {}",
         entry.name,
         entry.description,
-        entry.keywords.join(" ")
+        entry.keywords.join(" "),
+        entry.category
     ));
     folded(query).split_whitespace().all(|w| hay.contains(w))
 }
@@ -217,6 +240,54 @@ fn io_fault(path: &Path, e: &std::io::Error) -> Fault {
 
 /// Bytes of the files of a package (relative path → content), in a fixed order.
 pub fn package_files(def: &ElementDef) -> Result<Vec<(String, Vec<u8>)>, Fault> {
+    package_files_with(def, &Sharing::private())
+}
+
+/// Licence and authors written in a manifest (lot L3): private by default, chosen when
+/// the element is shared, kept when the package is renamed or described again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sharing {
+    /// SPDX expression.
+    pub spdx: String,
+    /// May be redistributed.
+    pub redistributable: bool,
+    /// Attribution text.
+    pub attribution: String,
+    /// Authors.
+    pub authors: Vec<String>,
+}
+
+impl Sharing {
+    /// The private licence of a new element (`LicenseRef-proprietary`, not
+    /// redistributable).
+    pub fn private() -> Self {
+        Self {
+            spdx: "LicenseRef-proprietary".into(),
+            redistributable: false,
+            attribution: String::new(),
+            authors: Vec::new(),
+        }
+    }
+}
+
+/// Licence and authors of the package `path` (private when unreadable).
+pub fn read_sharing(path: &Path) -> Sharing {
+    std::fs::read_to_string(path.join(MANIFEST_FILE))
+        .ok()
+        .and_then(|t| toml::from_str::<Manifest>(&t).ok())
+        .map_or_else(Sharing::private, |m| Sharing {
+            spdx: m.license.spdx,
+            redistributable: m.license.redistributable,
+            attribution: m.license.attribution,
+            authors: m.provenance.authors,
+        })
+}
+
+/// [`package_files`] with a chosen licence.
+pub fn package_files_with(
+    def: &ElementDef,
+    sharing: &Sharing,
+) -> Result<Vec<(String, Vec<u8>)>, Fault> {
     let model = model_bytes(def)?;
     let add = crate::mesh_from_json(&def.add, "E").map_err(Fault::generic)?;
     let mut parts: Vec<(&kernel_api::Mesh, [u8; 3])> = vec![(&add, [150, 170, 200])];
@@ -250,18 +321,19 @@ pub fn package_files(def: &ElementDef) -> Result<Vec<(String, Vec<u8>)>, Fault> 
             kind: "part".into(),
             name,
             description,
-            classification: Vec::new(),
+            classification: classification(&def.category),
             tags: def.keywords.clone(),
         },
         license: LicenseSection {
-            spdx: "LicenseRef-proprietary".into(),
-            redistributable: false,
-            attribution: String::new(),
+            spdx: sharing.spdx.clone(),
+            redistributable: sharing.redistributable,
+            attribution: sharing.attribution.clone(),
         },
         provenance: Provenance {
             source: "contributed".into(),
-            authors: Vec::new(),
+            authors: sharing.authors.clone(),
         },
+        parameters: manifest_params(def),
         quality: Quality {
             score: 0,
             tier: unrated(),
@@ -276,6 +348,43 @@ pub fn package_files(def: &ElementDef) -> Result<Vec<(String, Vec<u8>)>, Fault> 
         (STEP_FILE.to_string(), step),
         (THUMBNAIL_FILE.to_string(), png),
     ])
+}
+
+/// Cuvier classification of a category: `elements/<slug>` (none without category).
+fn classification(category: &str) -> Vec<String> {
+    if category.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![format!("elements/{}", slug(category))]
+    }
+}
+
+/// Bounded parameters of a template, in the Cuvier `[parameters]` form.
+fn manifest_params(def: &ElementDef) -> BTreeMap<String, ManifestParam> {
+    let Some(t) = &def.template else {
+        return BTreeMap::new();
+    };
+    t.parameters
+        .iter()
+        .filter_map(|p| {
+            let (min, max) = (p.min.clone()?, p.max.clone()?);
+            let ty = match p.unit.as_str() {
+                "mm" => "length",
+                "deg" => "angle",
+                "" => "number",
+                _ => return None,
+            };
+            Some((
+                p.name.clone(),
+                ManifestParam {
+                    ty: ty.into(),
+                    default: Some(p.default.clone()),
+                    range: vec![min, max],
+                    description: p.description.clone(),
+                },
+            ))
+        })
+        .collect()
 }
 
 /// STEP text of the part to add (fixed time stamp: same element, same bytes).
@@ -300,15 +409,46 @@ fn step_bytes(def: &ElementDef, add: &kernel_api::Mesh) -> Result<Vec<u8>, Fault
 /// The native model of a package: a document holding one `design.element` feature
 /// with the definition, posed on XY (opening it in Poncelet shows the element).
 fn model_document(def: &ElementDef) -> Result<Document, Fault> {
-    let mut doc = Document::new(def.name.clone());
-    let name = crate::import::object_name(&doc, &def.name, &[]);
+    let blank = Document::new(def.name.clone());
+    let name = crate::import::object_name(&blank, &def.name, &[]);
     let json = serde_json::to_value(def).map_err(|e| Fault::generic(e.to_string()))?;
-    let o = Object::new(super::ELEMENT_KIND, name)
+    let mut o = Object::new(super::ELEMENT_KIND, name)
         .with(super::FROZEN_KEY, Value::Json(json))
         .with("operation", Value::Text("new".into()));
-    doc.transact("Element", "poncelet", |t| t.add(o))
+    // Identifiants tirés de la définition (lot L3) : le même élément donne les mêmes
+    // octets, ce qu'exige une archive partagée reproductible.
+    o.id = stable_uuid(def, "object")
+        .parse::<gustave_document::ObjectId>()
         .map_err(|e| Fault::generic(e.to_string()))?;
-    Ok(doc)
+    let mut meta = blank.meta.clone();
+    meta.id = serde_json::from_value(serde_json::Value::String(stable_uuid(def, "document")))
+        .map_err(|e| Fault::generic(e.to_string()))?;
+    Document::from_parts(meta, vec![o]).map_err(|e| Fault::generic(e.to_string()))
+}
+
+/// A UUID text derived from the definition (its hash, id and version) and `salt`.
+fn stable_uuid(def: &ElementDef, salt: &str) -> String {
+    let h = gustave_storage::blob_hash(
+        format!(
+            "{}|{}|{}|{}|{salt}",
+            def.hash, def.id, def.version, def.name
+        )
+        .as_bytes(),
+    );
+    let hex: String = h
+        .trim_start_matches("b3:")
+        .chars()
+        .chain(std::iter::repeat('0'))
+        .take(32)
+        .collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
 }
 
 fn model_bytes(def: &ElementDef) -> Result<Vec<u8>, Fault> {
@@ -332,11 +472,21 @@ fn model_bytes(def: &ElementDef) -> Result<Vec<u8>, Fault> {
 /// returns its folder. Refuses an existing package unless `overwrite`
 /// ([`crate::codes::ELEMENT_EXISTS`]).
 pub fn write_package(dir: &Path, def: &ElementDef, overwrite: bool) -> Result<PathBuf, Fault> {
+    write_package_with(dir, def, overwrite, &Sharing::private())
+}
+
+/// [`write_package`] with a chosen licence (lot L3).
+pub fn write_package_with(
+    dir: &Path,
+    def: &ElementDef,
+    overwrite: bool,
+    sharing: &Sharing,
+) -> Result<PathBuf, Fault> {
     let path = package_dir(dir, &def.name);
     if path.exists() && !overwrite {
         return Err(exists_fault(&def.name, &path));
     }
-    let files = package_files(def)?;
+    let files = package_files_with(def, sharing)?;
     let write = |rel: &str, bytes: &[u8]| -> Result<(), Fault> {
         let p = path.join(rel);
         if let Some(parent) = p.parent() {
@@ -422,6 +572,13 @@ pub fn read_entry(path: &Path) -> Result<ElementEntry, Fault> {
         keywords: m.package.tags,
         anchors: def.anchor_names(),
         removal: def.remove.is_some(),
+        nature: def.nature.clone(),
+        category: def.category.clone(),
+        parameters: def
+            .template
+            .as_ref()
+            .map(|t| t.parameters.clone())
+            .unwrap_or_default(),
         thumbnail: thumb.is_file().then(|| thumb.display().to_string()),
     })
 }
@@ -461,6 +618,113 @@ pub fn list(dirs: &[PathBuf], query: &str) -> (Vec<ElementEntry>, Vec<(String, F
     (found, problems)
 }
 
+// --- Lot L3 : gestion de la bibliothèque (renommer, décrire, classer, copier, supprimer).
+
+/// Next patch version (`1.1.0` → `1.1.1`): what a change of description gives.
+pub fn bump_patch(version: &str) -> String {
+    let mut parts = version.split('.').map(|x| x.parse::<u64>().ok());
+    match (
+        parts.next().flatten(),
+        parts.next().flatten(),
+        parts.next().flatten(),
+    ) {
+        (Some(a), Some(b), Some(c)) => format!("{a}.{b}.{}", c + 1),
+        _ => "1.0.1".into(),
+    }
+}
+
+/// `true` when `path` is a package folder (it holds a manifest).
+pub fn is_package(path: &Path) -> bool {
+    path.join(MANIFEST_FILE).is_file()
+}
+
+/// Package folders of the library folders `dirs`, sorted per folder.
+fn package_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = rd
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_dir()
+                    && p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case(PACKAGE_EXTENSION))
+            })
+            .collect();
+        paths.sort();
+        out.extend(paths);
+    }
+    out
+}
+
+/// The package of id `id` in the library folders `dirs` (first found), e.g. an element
+/// renamed or moved since it was inserted.
+pub fn find_by_id(dirs: &[PathBuf], id: &str) -> Option<PathBuf> {
+    package_dirs(dirs)
+        .into_iter()
+        .find(|p| read_package(p).is_ok_and(|d| d.id == id))
+}
+
+/// Distinct categories of some elements, sorted (case and accents ignored).
+pub fn categories(entries: &[ElementEntry]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in entries {
+        let c = e.category.trim();
+        if !c.is_empty() && !out.iter().any(|x| folded(x) == folded(c)) {
+            out.push(c.to_string());
+        }
+    }
+    out.sort_by_key(|c| folded(c));
+    out
+}
+
+/// `true` when the element is in the category `category` (case and accents ignored;
+/// empty: every element).
+pub fn in_category(entry: &ElementEntry, category: &str) -> bool {
+    let c = category.trim();
+    c.is_empty() || folded(&entry.category) == folded(c)
+}
+
+/// Removes the package folder `path` (it must hold a manifest).
+pub fn remove_package(path: &Path) -> Result<(), Fault> {
+    if !is_package(path) {
+        let e = std::io::Error::new(std::io::ErrorKind::NotFound, "no package here");
+        return Err(io_fault(path, &e));
+    }
+    std::fs::remove_dir_all(path).map_err(|e| Fault::generic(e.to_string()))
+}
+/// Copies the package folder `src` into `dst` file by file (bytes kept: licence,
+/// signature and hashes stay as they are). `dst` is emptied first.
+pub fn copy_package(src: &Path, dst: &Path) -> Result<(), Fault> {
+    fn walk(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        let mut entries: Vec<_> = std::fs::read_dir(from)?.filter_map(Result::ok).collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for e in entries {
+            let ty = e.file_type()?;
+            let target = to.join(e.file_name());
+            if ty.is_dir() {
+                walk(&e.path(), &target)?;
+            } else if ty.is_file() {
+                std::fs::copy(e.path(), &target)?;
+            }
+            // Les liens symboliques ne sont pas suivis (un paquet n'en contient pas).
+        }
+        Ok(())
+    }
+    if !is_package(src) {
+        let e = std::io::Error::new(std::io::ErrorKind::NotFound, "no package here");
+        return Err(io_fault(src, &e));
+    }
+    if dst.exists() {
+        std::fs::remove_dir_all(dst).map_err(|e| Fault::generic(e.to_string()))?;
+    }
+    walk(src, dst).map_err(|e| Fault::generic(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,6 +747,9 @@ mod tests {
             keywords: vec!["attache".into()],
             anchors: vec![],
             removal: false,
+            nature: "frozen".into(),
+            category: String::new(),
+            parameters: vec![],
             thumbnail: None,
         };
         assert!(matches(&e, "ELASTIQUE facade"));
