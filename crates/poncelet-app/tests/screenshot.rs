@@ -276,3 +276,55 @@ fn script_mode_drives_the_interface() {
     assert!(!never.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Lot BJ (doc 22) : le scénario livré `tools/scenarios/bijouterie.toml` fait un bijou
+/// entier à la souris — pierre, serti, bague, pose de la pierre sur la bague, conversion
+/// de taille, dialogue d'export pour la fonte. Les captures restent dans
+/// `target/tmp/bijouterie/` pour relecture.
+#[test]
+fn script_mode_builds_a_jewel() {
+    if skip() {
+        return;
+    }
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bijouterie");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).expect("dir");
+    let shipped =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scenarios/bijouterie.toml");
+    let text = std::fs::read_to_string(&shipped).expect("shipped scenario");
+    let scenario = out.join("scenario.toml");
+    let prefix = format!("{}/", out.display());
+    std::fs::write(&scenario, text.replace("ux-out/", &prefix)).expect("scenario");
+
+    let display = VirtualDisplay::start();
+    let output = Command::new(env!("CARGO_BIN_EXE_poncelet"))
+        .env("DISPLAY", &display.display)
+        .env_remove("WAYLAND_DISPLAY")
+        .args(["--lang", "fr", "--size", "1280x800", "--script"])
+        .arg(&scenario)
+        .output()
+        .expect("run poncelet");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    for shot in [
+        "bijou-1-pierre.png",
+        "bijou-2-serti.png",
+        "bijou-3-bague.png",
+        "bijou-4-pierre-sur-bague.png",
+        "bijou-5-tailles.png",
+        "bijou-6-export-fonte.png",
+        "bijou-7-final.png",
+    ] {
+        let img = image::open(out.join(shot)).expect(shot).to_rgba8();
+        assert_eq!(img.dimensions(), (1280, 800), "{shot}");
+    }
+    let dump = std::fs::read_to_string(out.join("bijou-final.txt")).expect("dump");
+    for line in [
+        "Gem1 — design.gem",
+        "Setting1 — design.setting",
+        "Ring1 — design.ring",
+        "dialog: none",
+    ] {
+        assert!(dump.contains(line), "{line}\n{dump}");
+    }
+}

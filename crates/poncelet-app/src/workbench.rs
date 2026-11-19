@@ -4789,6 +4789,30 @@ impl Workbench for PonceletWorkbench {
                     }
                 }
                 TreeAction::OpenPart => self.open_part(cx, id),
+                // Lot BJ : sertir la pierre ; exporter le métal du bijou pour la fonte.
+                TreeAction::SetGem => {
+                    select(cx, id);
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: "design.setting".into(),
+                        params: json!({"gem": name}),
+                        preview: true,
+                    });
+                }
+                TreeAction::ExportCasting => {
+                    select(cx, id);
+                    let body = poncelet_core::find_body(cx.host.doc(), &name)
+                        .map(|b| b.name)
+                        .unwrap_or(name);
+                    let stem =
+                        crate::export_dialog::export_stem(cx.host.doc(), self.doc_path.as_deref());
+                    let path = self.export_dir().join(format!("{stem}-{body}.stl"));
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: "design.export".into(),
+                        params: json!({"body": body, "format": "stl",
+                                       "path": path.display().to_string()}),
+                        preview: false,
+                    });
+                }
                 TreeAction::SaveElement => {
                     select(cx, id);
                     let body = poncelet_core::find_body(cx.host.doc(), &name)
@@ -5345,6 +5369,14 @@ impl Workbench for PonceletWorkbench {
                         })
                 {
                     params["body"] = json!(b.name);
+                }
+            }
+            // Lot BJ : le serti s'ouvre sur la pierre sélectionnée.
+            "design.setting" => {
+                if params.get("gem").is_none()
+                    && let Some(o) = selected.filter(|o| o.kind == poncelet_core::jewelry::GEM_KIND)
+                {
+                    params["gem"] = json!(o.name);
                 }
             }
             "design.export" => {

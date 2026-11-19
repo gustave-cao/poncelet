@@ -1,11 +1,14 @@
 //! Sessions du lot BJ (bijouterie, doc 22, ADR-0040) : le dialogue « Pierre » montre
 //! l'estimation en direct et crée la pierre ; le dialogue « Serti » propose les pierres
 //! de la pièce, dit les cotes automatiques et crée le chaton ; l'estimation seule ne crée
-//! rien. Fichier propre au lot (inclus depuis session_tests.rs).
+//! rien ; le dialogue « Bague » convertit la taille, montre le poids du métal, crée le
+//! corps de bague et le modifie après coup ; « Tailles de bague » ne crée rien ; la pierre
+//! se pose sur la bague d'un bouton. Fichier propre au lot (inclus depuis
+//! session_tests.rs).
 
 use super::App;
 use super::vague_c::shown_texts;
-use gustave_shell::DocumentHost;
+use gustave_shell::{DocumentHost, ShellRequest};
 use gustave_widgets::Msg;
 use serde_json::json;
 
@@ -84,4 +87,164 @@ fn bj_the_estimate_dialog_creates_nothing() {
         .unwrap_or("");
     assert!(texts.iter().any(|t| t.starts_with(prefix)), "{texts:?}");
     assert_eq!(app.shell.host().doc().objects().count(), 0);
+}
+
+fn prefix(m: Msg) -> String {
+    m.text().split("{0}").next().unwrap_or("").to_string()
+}
+
+fn ring(app: &App) -> gustave_document::Object {
+    app.shell
+        .host()
+        .doc()
+        .objects()
+        .find(|o| o.kind == poncelet_core::jewelry::RING_KIND)
+        .cloned()
+        .expect("ring")
+}
+
+fn inside_diameter(app: &App) -> f64 {
+    let doc = app.shell.host().doc();
+    let r = ring(app);
+    match doc.outputs(r.id).and_then(|o| o.get("inside_diameter")) {
+        Some(gustave_document::Value::Real(d)) => *d,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn bj_the_ring_dialog_converts_the_size_and_creates_the_ring() {
+    let mut app = App::new(empty_part());
+    open(&mut app, "design.ring");
+    app.shell
+        .update_dialog(&json!({"system": "us", "size": "7"}), true);
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    // Équivalences de tous les systèmes et poids du métal, en direct.
+    assert!(texts.iter().any(|t| t.contains("UK N½")), "{texts:?}");
+    let weight = prefix(Msg::RingMetalWeight);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with(&weight) && t.ends_with(" g")),
+        "{texts:?}"
+    );
+    apply(&mut app);
+    let r = ring(&app);
+    assert!(matches!(
+        app.shell.host().doc().state(r.id),
+        gustave_document::ObjectState::Ok
+    ));
+    assert!((inside_diameter(&app) - 17.32).abs() < 0.02);
+}
+
+#[test]
+fn bj_the_ring_size_dialog_creates_nothing() {
+    let mut app = App::new(empty_part());
+    open(&mut app, "design.ring.size");
+    app.shell
+        .update_dialog(&json!({"system": "uk", "size": "N½"}), true);
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    assert!(texts.iter().any(|t| t.contains("US 7")), "{texts:?}");
+    assert_eq!(app.shell.host().doc().objects().count(), 0);
+}
+
+#[test]
+fn bj_a_ring_is_edited_by_its_size_after_creation() {
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.ring".into(),
+        params: json!({"size": "54"}),
+    });
+    settle(&mut app);
+    let name = ring(&app).name;
+    // Le dialogue montre la taille française, pas le diamètre stocké.
+    let dialog = crate::edit::edit_dialog(app.shell.host().doc(), &name).expect("editable");
+    assert_eq!(dialog.params["size"], json!("54"), "{}", dialog.params);
+    assert_eq!(dialog.params["system"], json!("fr"));
+    // Sans modification : aucune étape.
+    let (_, unchanged) = (dialog.translate)(&dialog.params, app.shell.host().doc()).expect("t");
+    assert_eq!(unchanged["steps"], json!([]), "{unchanged}");
+    app.shell.request(ShellRequest::Edit(name.clone()));
+    settle(&mut app);
+    app.shell
+        .update_dialog(&json!({"size": "60", "profile": "comfort"}), true);
+    settle(&mut app);
+    apply(&mut app);
+    assert!((inside_diameter(&app) - 60.0 / std::f64::consts::PI).abs() < 0.01);
+    assert_eq!(
+        ring(&app).props.get("profile"),
+        Some(&gustave_document::Value::Text("comfort".into()))
+    );
+}
+
+#[test]
+fn bj_the_stone_is_posed_on_the_ring_then_set_and_joined() {
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.ring".into(),
+        params: json!({"size": "54"}),
+    });
+    settle(&mut app);
+    open(&mut app, "design.gem");
+    app.shell
+        .update_dialog(&json!({"cut": "round", "length": 6.5}), true);
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    let pose = Msg::GemOnRing.fmt(&[&"Ring1"]);
+    assert!(texts.iter().any(|t| t == &pose), "{texts:?}");
+    // Le bouton écrit la position que le dialogue montre ensuite.
+    let top = 54.0 / std::f64::consts::PI / 2.0 + 1.8;
+    let z = crate::dialogs::lot_bj::girdle_height_on_ring(top, 6.5);
+    app.shell.update_dialog(
+        &json!({"plane": "XY", "x": 0, "y": 0, "plane_offset": format!("{z:.2} mm")}),
+        true,
+    );
+    settle(&mut app);
+    apply(&mut app);
+    open(&mut app, "design.setting");
+    app.shell
+        .update_dialog(&json!({"gem": "Gem1", "target": "Ring1"}), true);
+    settle(&mut app);
+    apply(&mut app);
+    let doc = app.shell.host().doc();
+    let s = doc
+        .objects()
+        .find(|o| o.kind == poncelet_core::jewelry::SETTING_KIND)
+        .expect("setting");
+    assert!(
+        matches!(doc.state(s.id), gustave_document::ObjectState::Ok),
+        "{:?}",
+        doc.state(s.id)
+    );
+}
+
+#[test]
+fn bj_a_stone_edited_after_creation_carries_its_setting() {
+    let mut app = App::new(empty_part());
+    for (op, params) in [
+        ("design.gem", json!({"cut": "round", "diameter": 6.5})),
+        ("design.setting", json!({"gem": "Gem1"})),
+    ] {
+        app.shell.request(ShellRequest::Execute {
+            op: op.into(),
+            params,
+        });
+        settle(&mut app);
+    }
+    app.shell.request(ShellRequest::Edit("Gem1".into()));
+    settle(&mut app);
+    app.shell.update_dialog(&json!({"length": "7 mm"}), true);
+    settle(&mut app);
+    apply(&mut app);
+    let doc = app.shell.host().doc();
+    let gem = doc.by_name("Gem1").expect("gem");
+    let carats = match doc.outputs(gem.id).and_then(|o| o.get("carats")) {
+        Some(gustave_document::Value::Real(c)) => *c,
+        other => panic!("{other:?}"),
+    };
+    assert!(carats > 1.1, "{carats}");
+    let s = doc.by_name("Setting1").expect("setting");
+    assert!(matches!(doc.state(s.id), gustave_document::ObjectState::Ok));
 }

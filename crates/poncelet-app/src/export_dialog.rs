@@ -283,6 +283,13 @@ pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
             changed = true;
         }
         controls::colored(ui, Msg::ExportMeshNote.text(), warning);
+        // Lot BJ : un bijou se fond sans ses pierres.
+        if doc
+            .objects()
+            .any(|o| poncelet_core::jewelry::is_jewelry_kind(&o.kind))
+        {
+            controls::muted(ui, Msg::ExportCastingHint.text());
+        }
     }
     changed
 }

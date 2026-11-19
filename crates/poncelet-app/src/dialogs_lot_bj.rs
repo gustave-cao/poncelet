@@ -1,5 +1,6 @@
 //! Lot BJ (bijouterie, doc 22, ADR-0040) : dialogues « Pierre » (`design.gem`),
-//! « Estimer une pierre » (`design.gem.estimate`) et « Serti » (`design.setting`).
+//! « Estimer une pierre » (`design.gem.estimate`), « Serti » (`design.setting`),
+//! « Bague » (`design.ring`) et « Tailles de bague » (`design.ring.size`).
 //!
 //! Conception (français) :
 //! - le dialogue de la pierre et celui de l'estimation partagent leurs champs : taille,
@@ -12,7 +13,18 @@
 //!   le métal et les cotes. Chaque cote vide affiche la valeur que le cœur prendra
 //!   (« auto : 0,85 »), calculée par la même fonction que lui
 //!   (`poncelet_core::jewelry::setting::resolve`) ; une pierre qui ne convient pas au
-//!   type de serti est dite avant la validation.
+//!   type de serti est dite avant la validation ;
+//! - la bague et le convertisseur partagent le groupe « Taille du doigt » : un système
+//!   (France = tour de doigt en mm, Allemagne = diamètre intérieur…) et une taille en
+//!   texte (« N½ » n'est pas un nombre). Changer de système **convertit** la taille tapée,
+//!   les équivalences de tous les systèmes s'affichent en direct, calculées par
+//!   `poncelet_core::jewelry::ring` comme le cœur. La bague ajoute l'anneau (profil,
+//!   largeur, épaisseur, métal) et affiche le poids du métal (volume du maillage de
+//!   l'anneau × densité de l'alliage) et la hauteur de son dessus ;
+//! - le dialogue de la pierre propose « Poser sur la bague » pour chaque corps de bague de
+//!   la pièce : centre au-dessus de l'anneau, rondiste à 0,4 × la largeur de la pierre
+//!   au-dessus du dessus de l'anneau (doc 22 §6 : le fil de base d'un chaton fusionné
+//!   avec la bague est alors noyé dans le métal).
 
 use super::{
     FormCx, checkbox, combo, combo_with, element_picker, expr, expr_hinted, plane_options,
@@ -29,11 +41,12 @@ use gustave_widgets::numfmt::number;
 use poncelet_core::jewelry::cut::{Cut, Family, catalogue};
 use poncelet_core::jewelry::estimate::{Estimate, estimate, size_for_carats};
 use poncelet_core::jewelry::gem::GemSpec;
+use poncelet_core::jewelry::ring::{Profile, System, circumference, shank, sizes};
 use poncelet_core::jewelry::setting::{
     GemInfo, STYLES, SettingParams, Style, incompatibility, resolve,
 };
 use poncelet_core::jewelry::stones::{DEFAULT_STONE, stone};
-use poncelet_core::jewelry::{GEM_KIND, parse_number};
+use poncelet_core::jewelry::{GEM_KIND, RING_KIND, parse_number};
 use serde_json::Value as Json;
 #[cfg(test)]
 use serde_json::json;
@@ -317,6 +330,8 @@ pub(crate) fn gem_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> b
             "XY",
         );
     }
+    changed |= pose_on_ring(ui, doc, params);
+    let on_face = !text_of(params, "face").is_empty();
     let centre = on_face.then(|| Msg::PoseCentreHint.text());
     changed |= expr_hinted(ui, doc, op, "x", Msg::FieldPoseX, params, centre);
     changed |= expr_hinted(ui, doc, op, "y", Msg::FieldPoseY, params, centre);
@@ -469,6 +484,313 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
     changed
 }
 
+/// Rings of the part with the height of their top (`top_z` output).
+fn rings_of(doc: &Document) -> Vec<(String, f64)> {
+    doc.objects()
+        .filter(|o| o.kind == RING_KIND)
+        .filter_map(|o| match doc.outputs(o.id)?.get("top_z")? {
+            Value::Real(z) => Some((o.name.clone(), *z)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Height of the girdle centre of a stone `width` wide posed on a ring whose top is at
+/// `top_z` (doc 22 §6: 2.6 mm above the top for a 6.5 mm round).
+pub(crate) fn girdle_height_on_ring(top_z: f64, width: f64) -> f64 {
+    top_z + 0.4 * width
+}
+
+/// « Poser sur la bague » buttons of the stone dialog (one per ring of the part).
+fn pose_on_ring(ui: &mut Ui, doc: &Document, params: &mut Json) -> bool {
+    let rings = rings_of(doc);
+    let Some((spec, _)) = spec_of(params) else {
+        return false;
+    };
+    let mut changed = false;
+    for (name, top) in rings {
+        let label = Msg::GemOnRing.fmt(&[&name]);
+        if controls::Button::new(&label)
+            .ghost()
+            .tooltip(Msg::TipGemOnRing.text())
+            .show(ui)
+            .clicked()
+        {
+            remove(params, "face");
+            remove(params, "body");
+            super::set(params, "plane", Json::from("XY"));
+            super::set(params, "x", Json::from(0));
+            super::set(params, "y", Json::from(0));
+            let z = (girdle_height_on_ring(top, spec.width) * 100.0).round() / 100.0;
+            super::set(params, "plane_offset", Json::from(format!("{} mm", z)));
+            remove(params, "flip");
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Size systems of the ring dialogs, in the order of the list.
+const SYSTEMS: &[(&str, Msg)] = &[
+    ("fr", Msg::RingSystemFr),
+    ("us", Msg::RingSystemUs),
+    ("uk", Msg::RingSystemUk),
+    ("ch", Msg::RingSystemCh),
+    ("de", Msg::RingSystemDe),
+    ("jp", Msg::RingSystemJp),
+];
+
+/// Decimal separator of the interface language.
+fn local(text: &str) -> String {
+    if lang() == Lang::En {
+        text.to_string()
+    } else {
+        text.replace('.', ",")
+    }
+}
+
+/// Size of the inside circumference `c` (mm) written in `system`: exact (0.01 mm) for
+/// the systems in millimetres, the nearest trade step for the others.
+pub(crate) fn size_in(system: System, c: f64) -> String {
+    let exact = |x: f64| {
+        let t = format!("{:.2}", (x * 100.0).round() / 100.0);
+        t.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    let all = sizes(c);
+    let text = match system {
+        System::Fr => exact(c),
+        System::De => exact(c / std::f64::consts::PI),
+        System::Us => all.us,
+        System::Uk => all.uk,
+        System::Ch => all.ch,
+        System::Jp => all.jp,
+    };
+    local(&text)
+}
+
+/// Why the size fields do not give a circumference.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SizeIssue {
+    /// No size typed.
+    Missing,
+    /// The text is not a size of the system.
+    Unknown(String),
+}
+
+fn system_of(params: &Json) -> System {
+    System::parse(&text_of(params, "system")).unwrap_or(System::Fr)
+}
+
+/// Inside circumference (mm) of the size fields (`system`, `size`).
+pub(crate) fn ring_circumference(params: &Json) -> Result<f64, SizeIssue> {
+    let size = match params.get("size") {
+        Some(Json::String(t)) => t.trim().to_string(),
+        Some(Json::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    if size.is_empty() {
+        return Err(SizeIssue::Missing);
+    }
+    circumference(system_of(params), &size).ok_or(SizeIssue::Unknown(size))
+}
+
+/// Lines of the equivalents of a circumference (also the result of `design.ring.size`).
+pub(crate) fn ring_lines(c: f64) -> Vec<String> {
+    let s = sizes(c);
+    vec![
+        Msg::RingInside.fmt(&[&number(c / std::f64::consts::PI, 2), &number(c, 1)]),
+        Msg::RingEquivalents.fmt(&[
+            &local(&s.fr),
+            &local(&s.us),
+            &s.uk,
+            &local(&s.ch),
+            &local(&s.de),
+            &local(&s.jp),
+        ]),
+    ]
+}
+
+/// Readable result of `design.ring.size` (card « Résultat » of its dialog).
+pub(crate) fn ring_size_text(result: &Json) -> Option<String> {
+    let c = result.get("circumference_mm")?.as_f64()?;
+    Some(ring_lines(c).join("\n"))
+}
+
+/// « Taille du doigt » group of the ring dialogs: system (converting the typed size
+/// when it changes), size (`default` written when absent), live equivalents.
+fn size_fields(ui: &mut Ui, params: &mut Json, default: Option<&str>) -> bool {
+    let mut changed = false;
+    group_title(ui, Msg::GroupFingerSize.text());
+    // Absente seulement : un champ vidé (`null`) reste vide.
+    if let Some(d) = default
+        && params.get("size").is_none()
+    {
+        super::set(params, "size", Json::from(d));
+        changed = true;
+    }
+    let before = (system_of(params), ring_circumference(params));
+    let labels: Vec<(&str, &str)> = SYSTEMS.iter().map(|(v, m)| (*v, m.text())).collect();
+    changed |= combo(
+        ui,
+        "ring-system",
+        Msg::FieldRingSystem,
+        params,
+        "system",
+        &labels,
+        "fr",
+    );
+    let after = system_of(params);
+    if after != before.0
+        && let Ok(c) = before.1
+    {
+        super::set(params, "size", Json::from(size_in(after, c)));
+        changed = true;
+    }
+    super::field_label(ui, Msg::FieldRingSize.text());
+    let mut t = text_of(params, "size");
+    let placeholder = Msg::RingSizePlaceholder.fmt(&[&size_in(after, 54.0)]);
+    if controls::text_input(ui, &mut t, &placeholder, f32::INFINITY).changed() {
+        if t.trim().is_empty() {
+            remove(params, "size");
+        } else {
+            super::set(params, "size", Json::from(t.trim()));
+        }
+        changed = true;
+    }
+    controls::muted(ui, Msg::RingSizeHint.text());
+    match ring_circumference(params) {
+        Ok(c) => {
+            for line in ring_lines(c) {
+                controls::label(ui, &line);
+            }
+        }
+        Err(SizeIssue::Missing) => {
+            controls::muted(ui, Msg::RingSizeMissing.text());
+        }
+        Err(SizeIssue::Unknown(t)) => {
+            let warning = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+            controls::colored(ui, Msg::RingSizeUnknown.fmt(&[&t]), warning);
+        }
+    }
+    changed
+}
+
+/// Length field of the band: its value in mm, `default` when empty, `None` when it is an
+/// expression the dialog does not evaluate.
+fn band_mm(params: &Json, key: &str, default: f64) -> Option<f64> {
+    match params.get(key) {
+        None | Some(Json::Null) => Some(default),
+        Some(Json::String(t)) if t.trim().is_empty() => Some(default),
+        _ => num(params, key),
+    }
+}
+
+/// Live figures of a ring: metal weight (g) and height of the top (mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RingFigures {
+    /// Weight of the metal (g).
+    pub grams: f64,
+    /// Height of the top of the band above the finger axis (mm).
+    pub top_z: f64,
+}
+
+/// Weight and top of the ring described by the fields (`None` when they do not describe
+/// a possible band).
+pub(crate) fn ring_figures(params: &Json, diameter: f64) -> Option<RingFigures> {
+    let width = band_mm(params, "width", 2.5)?;
+    let thickness = band_mm(params, "thickness", 1.8)?;
+    if !(0.5..=40.0).contains(&width) || !(0.5..=15.0).contains(&thickness) {
+        return None;
+    }
+    let profile = match text_of(params, "profile").as_str() {
+        "" => Profile::HalfRound,
+        t => Profile::parse(t)?,
+    };
+    let metal = text_of(params, "material");
+    let metal = if metal.is_empty() {
+        poncelet_core::jewelry::feature::DEFAULT_METAL.to_string()
+    } else {
+        metal
+    };
+    let density = poncelet_core::material(&metal)?.density_g_cm3;
+    let volume = shank(diameter, width, thickness, profile).volume().abs();
+    Some(RingFigures {
+        grams: volume * density / 1000.0,
+        top_z: diameter / 2.0 + thickness,
+    })
+}
+
+/// « Bague » (`design.ring`).
+pub(crate) fn ring_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let op = "design.ring";
+    let doc = cx.doc;
+    // Taille 54 (la plus courante en France) à la création : le poids s'affiche d'emblée.
+    let default = cx.editing.is_none().then_some("54");
+    let mut changed = size_fields(ui, params, default);
+    group_title(ui, Msg::GroupRingBand.text());
+    // Poids et dessus en tête du groupe : visibles sans faire défiler le panneau.
+    if let Ok(c) = ring_circumference(params) {
+        match ring_figures(params, c / std::f64::consts::PI) {
+            Some(f) => {
+                controls::label(ui, Msg::RingMetalWeight.fmt(&[&number(f.grams, 2)]));
+                controls::muted(ui, Msg::RingTop.fmt(&[&number(f.top_z, 2)]));
+            }
+            None => {
+                let warning = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+                controls::colored(ui, Msg::RingBandInvalid.text(), warning);
+            }
+        }
+    }
+    let profiles = [
+        ("half_round", Msg::RingProfileHalfRound.text()),
+        ("flat", Msg::RingProfileFlat.text()),
+        ("comfort", Msg::RingProfileComfort.text()),
+    ];
+    changed |= combo(
+        ui,
+        "ring-profile",
+        Msg::FieldRingProfile,
+        params,
+        "profile",
+        &profiles,
+        "half_round",
+    );
+    let auto = |x: f64| Msg::AutoValue.fmt(&[&number(x, 2)]);
+    changed |= expr_hinted(
+        ui,
+        doc,
+        op,
+        "width",
+        Msg::FieldRingWidth,
+        params,
+        Some(&auto(2.5)),
+    );
+    changed |= expr_hinted(
+        ui,
+        doc,
+        op,
+        "thickness",
+        Msg::FieldRingThickness,
+        params,
+        Some(&auto(1.8)),
+    );
+    controls::muted(ui, Msg::RingBandHint.text());
+    changed |= material_choice(
+        ui,
+        "ring-metal",
+        Msg::FieldMetal,
+        params,
+        "metal",
+        poncelet_core::jewelry::feature::DEFAULT_METAL,
+    );
+    changed
+}
+
+/// « Tailles de bague » (`design.ring.size`).
+pub(crate) fn ring_size_form(ui: &mut Ui, params: &mut Json, _cx: &mut FormCx<'_>) -> bool {
+    size_fields(ui, params, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +807,42 @@ mod tests {
         let lines = estimate_lines(&e, None);
         assert!(lines.iter().any(|l| l.contains("6,5") || l.contains("6.5")));
         assert!(live_estimate(&json!({"cut": "potato", "length": 5})).is_none());
+    }
+
+    #[test]
+    fn ring_sizes_convert_between_systems() {
+        let c = ring_circumference(&json!({"system": "us", "size": "7"})).expect("us 7");
+        assert!((c - 54.41).abs() < 0.05, "{c}");
+        assert_eq!(size_in(System::Uk, c), "N½");
+        assert_eq!(size_in(System::Us, c), "7");
+        // Les systèmes en millimètres restent exacts (aller-retour sans dérive).
+        let fr = size_in(System::Fr, 54.0);
+        assert!(fr == "54", "{fr}");
+        let back = ring_circumference(&json!({"system": "fr", "size": size_in(System::Fr, c)}))
+            .expect("back");
+        assert!((back - c).abs() < 0.01);
+        assert_eq!(
+            ring_circumference(&json!({"system": "uk", "size": "potato"})),
+            Err(SizeIssue::Unknown("potato".into()))
+        );
+        assert_eq!(ring_circumference(&json!({})), Err(SizeIssue::Missing));
+        let text = ring_size_text(&json!({"circumference_mm": 54.0})).expect("text");
+        assert!(text.contains("17") && text.contains("UK"), "{text}");
+    }
+
+    #[test]
+    fn the_ring_weight_follows_the_band_and_the_metal() {
+        let d = 17.19;
+        let gold = ring_figures(&json!({}), d).expect("default band");
+        // Demi-jonc 2,5 × 1,8 mm en or 18 ct (15,5 g/cm³) : environ 2 à 3 g.
+        assert!((1.5..3.5).contains(&gold.grams), "{}", gold.grams);
+        assert!((gold.top_z - (d / 2.0 + 1.8)).abs() < 1e-9);
+        let silver = ring_figures(&json!({"material": "silver-925"}), d).expect("silver");
+        assert!(silver.grams < gold.grams);
+        let wide = ring_figures(&json!({"width": "5 mm", "profile": "flat"}), d).expect("wide");
+        assert!(wide.grams > gold.grams);
+        assert!(ring_figures(&json!({"thickness": 0.1}), d).is_none());
+        assert!(ring_figures(&json!({"width": "=w"}), d).is_none());
+        assert!((girdle_height_on_ring(10.4, 6.5) - 13.0).abs() < 1e-9);
     }
 }

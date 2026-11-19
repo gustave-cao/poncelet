@@ -1,0 +1,175 @@
+# Scénario de bout en bout de la bijouterie (doc 22) : tout à la souris et au clavier,
+# sur un document vide, sans ligne de commande.
+#
+#   tools/ux-run.sh tools/scenarios/bijouterie.toml --size 1280x800
+#
+# Pierre (rond brillant de 6,5 mm) → serti à griffes → bague taille 54 → la pierre,
+# modifiée, se pose sur la bague → conversion d'une taille de bague → export pour la
+# fonte (dialogue seulement) → palette. Fenêtre 1280x800 : la section « Bijouterie » du
+# ruban est repliée en bouton à menu. Aucune coordonnée absolue : chaque clic désigne un
+# libellé. Le test `script_mode_builds_a_jewel` (tests/screenshot.rs) rejoue ce fichier,
+# ses captures vont dans `ux-out/`.
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Pierre"
+click_label = "Bijouterie"
+
+[[step]]
+click_label = "Pierre"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Longueur (diamètre d'un rond) : premier champ de valeur du dialogue"
+click_label = "valeur avec unité ou = expression"
+role = "TextInput"
+
+[[step]]
+text = "6,5"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-1-pierre.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Serti : la pierre de la pièce est proposée"
+click_label = "Bijouterie"
+
+[[step]]
+click_label = "Serti"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-2-serti.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Bague : taille 54 proposée, poids du métal en direct"
+click_label = "Bijouterie"
+
+[[step]]
+click_label = "Bague"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-3-bague.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Modifier la pierre (clic droit dans l'arbre) et la poser sur la bague"
+click_label = "Gem1"
+role = "TreeItem"
+button = "right"
+
+[[step]]
+click_label = "Modifier…"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Faire défiler le dialogue jusqu'au groupe « Position » (x = 1130 : le panneau de droite à 1280 px)"
+scroll = { at = [1130, 500], delta = [0, -600] }
+
+[[step]]
+click_label = "Poser sur la bague Ring1"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-4-pierre-sur-bague.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Tailles de bague : une taille française convertie partout"
+click_label = "Bijouterie"
+
+[[step]]
+click_label = "Tailles de bague"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "ex. 54"
+role = "TextInput"
+
+[[step]]
+text = "57"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-5-tailles.png"
+
+[[step]]
+click_label = "Fermer"
+role = "Button"
+
+[[step]]
+comment = "Exporter le métal pour la fonte : clic droit sur la bague dans l'arbre"
+click_label = "Ring1"
+role = "TreeItem"
+button = "right"
+
+[[step]]
+click_label = "Exporter pour la fonte (STL)…"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-6-export-fonte.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-7-final.png"
+
+[[step]]
+dump = "ux-out/bijou-final.txt"

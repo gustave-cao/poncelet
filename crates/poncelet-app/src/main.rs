@@ -103,8 +103,6 @@ const SKETCH: &[&str] = &["sketch"];
 const PART: &[&str] = &["part"];
 const ASSEMBLY: &[&str] = &["assembly"];
 const MODEL: &[&str] = &["part", "assembly"];
-/// Section never shown in the ribbon: its actions are offered by the palette (Ctrl+K).
-const PALETTE_ONLY: &[&str] = &["palette"];
 
 fn section(title: Msg, contexts: &'static [&'static str]) -> ToolEntry {
     ToolEntry::Section(ToolSection { title, contexts })
@@ -362,15 +360,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.element",
                 None,
             ),
-            // Lot BJ (doc 22) : bijouterie — une pierre taillée, un serti autour.
-            action(Icon::Gem, Msg::ToolGem, Msg::TipGem, "design.gem", None),
-            action(
-                Icon::GemSetting,
-                Msg::ToolGemSetting,
-                Msg::TipGemSetting,
-                "design.setting",
-                None,
-            ),
             section(Msg::SectionDressUp, PART),
             // Maj+F (revue doc 19, R-1401) : F seul est « Tout voir » partout (R-503) ; la
             // lettre reste celle du congé (« fillet »), Maj la distingue sans conflit.
@@ -510,15 +499,33 @@ fn config(renderer: String) -> ShellConfig {
                 "design.export",
                 None,
             ),
-            // Lot BJ (doc 22) : l'estimation d'achat ne crée rien ; elle reste dans la
-            // palette (Ctrl+K) et dans le dialogue « Pierre », qui la montre en direct,
-            // pour laisser au ruban sa largeur (R-1143).
-            section(Msg::SectionJewelry, PALETTE_ONLY),
+            // Lot BJ (doc 22) : section « Bijouterie » de la pièce — une pierre taillée, un
+            // serti autour, un corps de bague ; l'estimation d'achat et la conversion des
+            // tailles de bague ne créent rien. Dernière section du ruban : à 1 000 px, elle
+            // se replie la première en bouton à menu « Bijouterie ▾ » (R-1143), chaque
+            // commande reste aussi dans la palette (Ctrl+K).
+            section(Msg::SectionJewelry, PART),
+            action(Icon::Gem, Msg::ToolGem, Msg::TipGem, "design.gem", None),
+            action(
+                Icon::GemSetting,
+                Msg::ToolGemSetting,
+                Msg::TipGemSetting,
+                "design.setting",
+                None,
+            ),
+            action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
             action(
                 Icon::GemEstimate,
                 Msg::ToolGemEstimate,
                 Msg::TipGemEstimate,
                 "design.gem.estimate",
+                None,
+            ),
+            action(
+                Icon::RingSize,
+                Msg::ToolRingSize,
+                Msg::TipRingSize,
+                "design.ring.size",
                 None,
             ),
         ],
