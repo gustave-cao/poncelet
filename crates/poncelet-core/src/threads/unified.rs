@@ -2,9 +2,12 @@
 //!
 //! Conception (français) : seuls le diamètre nominal (les tailles numérotées se
 //! calculent : `d = 0,060 + 0,013 × N` pouce) et le nombre de filets au pouce sont
-//! saisis. Les limites sont **calculées** par les formules d'ASME B1.1, longueur
-//! d'engagement `LE = D` :
+//! saisis. Les limites sont **calculées** par les formules d'ASME B1.1 :
 //!
+//! - longueur d'engagement de la tolérance : `LE = D` en UNC / UNF ; en UNEF
+//!   `LE = min(D ; 9P)` (vérification du 2026-11-18 : les tables UNEF de Machinery's
+//!   Handbook se reproduisent avec `9P` ; pour les petites tailles, `9P > D` et les
+//!   deux règles se confondent) ;
 //! - tolérance sur flancs 2A : `Td2 = 0,0015 D^(1/3) + 0,0015 √LE + 0,015 P^(2/3)` ;
 //!   facteurs de classe 3A 0,75 ; 2B 1,3 ; 3B 0,975 ;
 //! - écart (allowance) 2A : `es = 0,3 × Td2(2A)` arrondi à 0,0001 ; 3A : 0 ;
@@ -35,11 +38,13 @@ pub const TABLE: TableInfo = TableInfo {
 };
 
 /// Metadata of the UNEF table (limits computed, not cross-checked with two tables).
+///
+/// Revision 2 (2026-11-18): length of engagement `LE = min(D, 9P)` instead of `D`.
 pub const UNEF_TABLE: TableInfo = TableInfo {
-    revision: 1,
+    revision: 2,
     status: Status::Draft,
     ai_assisted: true,
-    sources: &["wiki-uts", "gn"],
+    sources: &["wiki-uts", "gn", "ames-un", "mh-un"],
 };
 
 const INCH: f64 = 25.4;
@@ -56,6 +61,8 @@ type Row = (
 const AE: &[&str] = &["af-2a", "af-2b", "ee-un"];
 const AF: &[&str] = &["af-2a", "af-2b"];
 const NONE: &[&str] = &[];
+/// UNEF limits identical to a Machinery's Handbook table (a single publisher).
+const MH: &[&str] = &["mh-un"];
 
 /// Rows of the three series. Number drills: #53 = 0.0595, #50 = 0.0700…
 const ROWS: &[Row] = &[
@@ -120,19 +127,19 @@ const ROWS: &[Row] = &[
     ("1-1/2", 12.0, Family::Unf, None, AE),
     // UNEF
     ("#12", 32.0, Family::Unef, Some(0.1875), NONE),
-    ("1/4", 32.0, Family::Unef, Some(0.21875), NONE),
+    ("1/4", 32.0, Family::Unef, Some(0.21875), MH),
     ("5/16", 32.0, Family::Unef, Some(0.28125), NONE),
     ("3/8", 32.0, Family::Unef, Some(0.34375), NONE),
     ("7/16", 28.0, Family::Unef, Some(0.4040), NONE),
-    ("1/2", 28.0, Family::Unef, Some(0.46875), NONE),
-    ("9/16", 24.0, Family::Unef, None, &["ee-un"]),
+    ("1/2", 28.0, Family::Unef, Some(0.46875), MH),
+    ("9/16", 24.0, Family::Unef, None, NONE),
     ("5/8", 24.0, Family::Unef, None, NONE),
     ("11/16", 24.0, Family::Unef, None, NONE),
     ("3/4", 20.0, Family::Unef, Some(0.703125), NONE),
     ("13/16", 20.0, Family::Unef, None, NONE),
     ("7/8", 20.0, Family::Unef, Some(0.828125), NONE),
     ("15/16", 20.0, Family::Unef, None, NONE),
-    ("1", 20.0, Family::Unef, Some(0.953125), NONE),
+    ("1", 20.0, Family::Unef, Some(0.953125), MH),
     ("1-1/16", 18.0, Family::Unef, None, NONE),
     ("1-1/8", 18.0, Family::Unef, None, NONE),
     ("1-3/16", 18.0, Family::Unef, None, NONE),
@@ -191,6 +198,7 @@ pub(crate) fn size_inch(size: &str) -> Option<f64> {
 fn spec(row: &Row) -> ThreadSpec {
     let &(size, tpi, family, drill, lim) = row;
     let d = size_inch(size).unwrap_or(0.0);
+    let unef = family == Family::Unef;
     let mut s = ThreadSpec {
         family,
         size: size.to_string(),
@@ -210,11 +218,20 @@ fn spec(row: &Row) -> ThreadSpec {
         },
         sources: {
             let mut v = vec!["wiki-uts", "gn"];
+            if unef {
+                v.push("ames-un");
+            }
             v.extend_from_slice(lim);
             v
         },
         note: if lim.contains(&"ee-un") {
             "limits from the ASME B1.1 formulas, cross-checked with published tables (2A/2B)"
+        } else if unef && lim.is_empty() {
+            "limits from the ASME B1.1 formulas (LE = min(D, 9P)), not cross-checked with a \
+             published table"
+        } else if unef {
+            "limits from the ASME B1.1 formulas (LE = min(D, 9P)), identical to a single \
+             published table (Machinery's Handbook)"
         } else if lim.is_empty() {
             "limits from the ASME B1.1 formulas, not cross-checked with a published table"
         } else {
@@ -245,11 +262,26 @@ fn r4(x: f64) -> f64 {
     round_to(x, 4)
 }
 
-/// Limits in inch for `class` (`2A`, `3A`, `2B`, `3B`), before the overrides.
-pub(crate) fn formula_limits(d: f64, tpi: f64, class: &str) -> Option<[(&'static str, f64); 5]> {
+/// Length of engagement (inch) of the pitch diameter tolerance: `D` for UNC / UNF,
+/// `min(D, 9P)` for UNEF.
+pub(crate) fn engagement_length(family: Family, d: f64, tpi: f64) -> f64 {
+    match family {
+        Family::Unef => d.min(9.0 / tpi),
+        _ => d,
+    }
+}
+
+/// Limits in inch for `class` (`2A`, `3A`, `2B`, `3B`), before the overrides; `le` is the
+/// length of engagement ([`engagement_length`]).
+pub(crate) fn formula_limits(
+    d: f64,
+    tpi: f64,
+    le: f64,
+    class: &str,
+) -> Option<[(&'static str, f64); 5]> {
     let p = 1.0 / tpi;
     let p23 = p.powf(2.0 / 3.0);
-    let t2 = 0.0015 * d.cbrt() + 0.0015 * d.sqrt() + 0.015 * p23;
+    let t2 = 0.0015 * d.cbrt() + 0.0015 * le.sqrt() + 0.015 * p23;
     let d2b = d - 0.649_519_053 * p;
     let es = r4(0.3 * t2);
     match class {
@@ -299,9 +331,15 @@ pub(crate) fn formula_limits(d: f64, tpi: f64, class: &str) -> Option<[(&'static
 }
 
 /// Limits of a class in inch, published overrides applied.
-pub(crate) fn limits_inch(size: &str, tpi: f64, class: &str) -> Option<Vec<(&'static str, f64)>> {
+pub(crate) fn limits_inch(
+    family: Family,
+    size: &str,
+    tpi: f64,
+    class: &str,
+) -> Option<Vec<(&'static str, f64)>> {
     let d = size_inch(size)?;
-    let mut v = formula_limits(d, tpi, class)?.to_vec();
+    let le = engagement_length(family, d, tpi);
+    let mut v = formula_limits(d, tpi, le, class)?.to_vec();
     for (s, t, c, field, value) in OVERRIDES {
         if *s == size && (*t - tpi).abs() < 1e-9 && *c == class {
             for x in v.iter_mut() {
@@ -330,7 +368,7 @@ pub(crate) fn limits(s: &ThreadSpec, internal: bool, class: &str) -> Result<Limi
         ));
     }
     let tpi = s.tpi.unwrap_or(0.0);
-    let v = limits_inch(&s.size, tpi, &class).ok_or("unknown Unified size")?;
+    let v = limits_inch(s.family, &s.size, tpi, &class).ok_or("unknown Unified size")?;
     let get = |k: &str| v.iter().find(|x| x.0 == k).map_or(0.0, |x| x.1 * INCH);
     Ok(if internal {
         Limits {

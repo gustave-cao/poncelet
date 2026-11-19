@@ -7,6 +7,16 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Tables normalisées : report de la vérification IA sourcée du 2026-11-18
+
+Vérification pré-remplie par une IA à partir de sources web citées, **pas une relecture
+humaine** : aucune ligne n'est passée au statut `revu`, `ai_assisted` reste vrai. Sources et
+détail : `poncelet-core/src/threads/PROVENANCE.md`.
+
+- UNEF : la tolérance sur flancs prend la longueur d'engagement `LE = min(D ; 9P)` au lieu
+  de `D` (Machinery's Handbook) ; limites corrigées de 7/16-28 à 1-11/16-18, table UNEF en
+  révision 2 ; 9/16-24 ne cite plus Engineers Edge, qui suit l'ancienne règle.
+
 ### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
 
 - `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,

@@ -1,7 +1,14 @@
 # Provenance des tables de filetages de `poncelet-core`
 
 > Licence de ce document : CC-BY-4.0. Statut : **tables compilées avec l'aide d'un agent IA,
-> revue humaine à faire** (`ai_assisted = true` sur chaque table, révision 1).
+> revue humaine à faire** (`ai_assisted = true` sur chaque table, révision 1 ou 2).
+>
+> **Vérification du 2026-11-18** : une vérification ligne à ligne a été **pré-remplie par
+> une IA** (Claude), à partir de sources web et d'un recalcul des formules des normes. Ce
+> n'est **pas** la relecture humaine contre la norme : aucune ligne n'est passée au statut
+> `revu`, `ai_assisted` reste `true`. Ses corrections sourcées sont reportées ci-dessous
+> (section « Vérification IA sourcée du 2026-11-18 ») ; la fiche de vérification
+> (`resultats-verification-2026-11-18`) reste hors dépôt.
 
 ## Règles suivies (doc 05 §3, doc 16 §6)
 
@@ -31,7 +38,8 @@
 - Les avant-trous sont une **pratique d'atelier**, pas une valeur normalisée. Chaque ligne
   dit d'où vient son foret (`tap_drill_practice`).
 
-Date de consultation de toutes les sources : **2026-10-22**.
+Date de consultation des sources de la révision 1 : **2026-10-22**. Sources ajoutées par la
+vérification IA sourcée : **2026-11-18** (`CONSULTED_VERIFICATION` dans `family.rs`).
 
 ## Sources
 
@@ -58,6 +66,10 @@ Date de consultation de toutes les sources : **2026-10-22**.
 | `ames-npt` | AMES, NPT | <https://amesweb.info/Screws/NPT-Thread-Chart.aspx> |
 | `etb-npt` | Engineering ToolBox, NPT | <https://www.engineeringtoolbox.com/npt-national-pipe-taper-threads-d_750.html> |
 | `md-npt` | Machining Doctor, NPT | <https://www.machiningdoctor.com/threadinfo-npt?tid=4004> |
+| `ames-un` (2026-11-18) | AMES, tailles UNC / UNF / UNEF / UN | <https://amesweb.info/Screws/Tables/Thread-Pitch-Chart-UNC-UNF-UNEF-UN.aspx> |
+| `mh-un` (2026-11-18) | Machinery's Handbook (visionneuse en ligne), limites Unified, p. 541, 546, 557 | <https://online.flippingbook.com/view/954046886/546> |
+| `iso7-1` (2026-11-18) | ISO 7-1:1994, extrait public de la norme | <https://cdn.standards.iteh.ai/samples/20819/7860e4c71b9647f68baf76cd62d6e320/ISO-7-1-1994.pdf> |
+| `ee-npt` (2026-11-18) | Engineers Edge, taper pipe threads (NPT) | <https://engineersedge.com/hardware/taper-pipe-threads.htm> |
 
 La liste qui fait foi, avec les URL complètes, est `SOURCES` dans `family.rs`. Les tests
 vérifient que chaque source citée par une ligne y figure.
@@ -106,8 +118,10 @@ UNC / UNF sont recoupées.
 Ce qui est saisi : taille et nombre de filets au pouce (`wiki-uts`, `gn`).
 
 Les limites sont **calculées** par les formules publiques d'ASME B1.1, avec une longueur
-d'engagement `LE = D`. Le détail est en tête de `unified.rs`. Elles reproduisent au
-0,0001 pouce près les tables publiées par American Fastener (2A, 2B) et Engineers Edge.
+d'engagement `LE = D` en UNC / UNF et `LE = min(D ; 9P)` en UNEF (révision 2 de la table
+UNEF, 2026-11-18). Le détail est en tête de `unified.rs`. Elles reproduisent au
+0,0001 pouce près les tables publiées par American Fastener (2A, 2B) et Engineers Edge
+(UNC / UNF), et Machinery's Handbook (UNEF).
 
 Douze cellules (`OVERRIDES`) suivent les tables publiées contre la formule, parce que deux
 sources concordent (arrondis historiques) :
@@ -128,9 +142,11 @@ Lignes UNC / UNF :
 - les classes 3A / 3B suivent les mêmes formules (facteurs 0,75 et 0,975). Elles ne sont
   vérifiées contre une valeur publiée que pour 1/4-20.
 
-Lignes UNEF : aucune table publique accessible ne donnait les limites de la série
-complète. Elles sont donc calculées mais **non recoupées** (statut brouillon, note sur
-chaque ligne).
+Lignes UNEF : aucune table publique accessible ne donnait, en révision 1, les limites de
+la série complète. Elles sont calculées mais **non recoupées** (statut brouillon, note sur
+chaque ligne). La vérification du 2026-11-18 a corrigé la règle de longueur d'engagement
+(voir plus bas) ; les limites de 1/4-32, 1/2-28 et 1-20 sont identiques à Machinery's
+Handbook (`mh-un`), un seul éditeur : elles restent en brouillon.
 
 Machining Doctor (`threadinfo?tid=…`, 82 pages) a été consulté comme troisième source. Il
 n'a **pas** été retenu comme confirmation :
@@ -261,3 +277,34 @@ contrôle de pièce le rappelle (code `custom`).
   - écart au plan de jauge en tours.
 
   Un balayage modélise aussi quatre tailles par famille, en mâle et en femelle.
+
+## Vérification IA sourcée du 2026-11-18
+
+Pré-remplie par une IA (Claude) à partir de sources web et d'un recalcul des formules ;
+**pas une relecture humaine**. Rien n'est passé au statut `revu`. Ce qui a été reporté :
+
+### UNEF : longueur d'engagement `LE = 9P` (table UNEF, révision 2)
+
+- **Écart** : en UNEF, la tolérance sur flancs se calcule avec `LE = 9P`, pas `LE = D`
+  (constaté dans Machinery's Handbook, `mh-un`, pages 546 et 557). La règle codée est
+  `LE = min(D ; 9P)` : elle reproduit toutes les lignes de la fiche, y compris les petites
+  tailles (#12-32 à 3/8-32) déjà jugées conformes, où `9P` ≥ `D` (3/8-32 : écart
+  ≤ 0,0001" sur `d2 min` et `D2 max`, admis comme arrondi par la fiche).
+- La formule a été corrigée, pas les valeurs : de 7/16-28 à 1-11/16-18, les limites
+  recalculées retrouvent les valeurs « Corriger » de la fiche à 0,0001" près (exactement
+  pour 7/16-28, 1/2-28, 1-20, 1-1/16-18 et 1-11/16-18 ; test
+  `unef_limits_use_nine_pitches_of_engagement`). `D1` ne dépend pas de `LE` : inchangé.
+- **UNC / UNF** gardent `LE = D`. ASME B1.1 lui-même n'a pas pu être consulté (norme
+  payante) ; ce choix repose sur les tables UNC / UNF d'American Fastener et d'Engineers
+  Edge, reproduites avec `LE = D` (lignes recoupées, jugées conformes par la fiche, y
+  compris 1-12 UNF où `9P < D`). À confirmer sur la norme lors de la relecture humaine.
+- Taille et pas des lignes UNEF : confirmés par AMES (`ames-un`).
+- **9/16-24 UNEF** : la fiche relève que le statut « recoupé » côté limites (ligne
+  confirmée par Engineers Edge, `ee-un`, en révision 1) contredit Machinery's Handbook.
+  La source qui l'avait confirmée est Engineers Edge, dont les valeurs suivaient `LE = D`
+  (`D2 max` 0,5408, `d2 min` 0,5300). Avec `LE = 9P`, nos limites (`D2 max` 0,5405,
+  `d2 min` 0,5302) ne concordent plus avec Engineers Edge : `ee-un` est retiré des sources
+  de la ligne, qui reste en brouillon. À trancher sur ASME B1.1.
+- #12-24 UNC, #12-28 UNF et UNC de 2 à 4" : conformes au recalcul et à American
+  Fastener ; toujours une seule table publiée, la fiche ne cite pas de seconde source de
+  limites : **restent en brouillon**.

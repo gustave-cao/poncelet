@@ -32,7 +32,12 @@ fn table_metadata_is_complete() {
     }
     for s in SOURCES {
         assert!(s.url.starts_with("https://"), "{}", s.id);
-        assert_eq!(s.consulted, "2026-10-22");
+        // Révision 1 des tables, puis vérification IA sourcée du 2026-11-18.
+        assert!(
+            ["2026-10-22", "2026-11-18"].contains(&s.consulted),
+            "{}",
+            s.id
+        );
     }
 }
 
@@ -89,7 +94,8 @@ fn iso_metric_limits_match_published_values() {
 #[test]
 fn unified_limits_match_published_values() {
     let get = |size: &str, tpi: f64, class: &str, k: &str| {
-        unified::limits_inch(size, tpi, class)
+        // Toutes les lignes ci-dessous sont UNC.
+        unified::limits_inch(Family::Unc, size, tpi, class)
             .expect("row")
             .into_iter()
             .find(|x| x.0 == k)
@@ -113,6 +119,88 @@ fn unified_limits_match_published_values() {
     // Formule seule : à 0,0001 près des tables (1/2-13 2A, AF + EE).
     assert_eq!(get("1/2", 13.0, "2A", "dmax"), 0.4985);
     assert_eq!(get("1/2", 13.0, "2A", "d2min"), 0.4435);
+}
+
+/// UNEF : longueur d'engagement `LE = min(D ; 9P)` (vérification IA sourcée du
+/// 2026-11-18, valeurs de Machinery's Handbook, pages 546 et 557).
+#[test]
+fn unef_limits_use_nine_pitches_of_engagement() {
+    // (taille, filets au pouce, d min, d max, d2 min, d2 max, D2 min, D2 max) en pouce.
+    let published: &[(&str, f64, [f64; 6])] = &[
+        (
+            "7/16",
+            28.0,
+            [0.4299, 0.4364, 0.4096, 0.4132, 0.4143, 0.4190],
+        ),
+        (
+            "1/2",
+            28.0,
+            [0.4924, 0.4989, 0.4720, 0.4757, 0.4768, 0.4816],
+        ),
+        ("1", 20.0, [0.9905, 0.9986, 0.9616, 0.9661, 0.9675, 0.9734]),
+        (
+            "1-1/16",
+            18.0,
+            [1.0524, 1.0611, 1.0202, 1.0250, 1.0264, 1.0326],
+        ),
+        (
+            "1-11/16",
+            18.0,
+            [1.6773, 1.6860, 1.6449, 1.6499, 1.6514, 1.6579],
+        ),
+    ];
+    for (size, tpi, v) in published {
+        let get = |class: &str, k: &str| {
+            unified::limits_inch(Family::Unef, size, *tpi, class)
+                .expect("row")
+                .into_iter()
+                .find(|x| x.0 == k)
+                .expect(k)
+                .1
+        };
+        let got = [
+            get("2A", "dmin"),
+            get("2A", "dmax"),
+            get("2A", "d2min"),
+            get("2A", "d2max"),
+            get("2B", "D2min"),
+            get("2B", "D2max"),
+        ];
+        for (g, e) in got.iter().zip(v) {
+            assert!(close(*g, *e, 1e-4 + 1e-9), "{size}-{tpi}: {got:?} vs {v:?}");
+        }
+    }
+    // Valeurs exactes des deux bouts de la série corrigée.
+    let r = |size: &str, tpi: f64, class: &str, k: &str| {
+        unified::limits_inch(Family::Unef, size, tpi, class)
+            .expect("row")
+            .into_iter()
+            .find(|x| x.0 == k)
+            .expect(k)
+            .1
+    };
+    assert_eq!(r("7/16", 28.0, "2A", "d2min"), 0.4096);
+    assert_eq!(r("7/16", 28.0, "2B", "D2max"), 0.419);
+    assert_eq!(r("1-11/16", 18.0, "2A", "d2min"), 1.6449);
+    assert_eq!(r("1-11/16", 18.0, "2B", "D2max"), 1.6579);
+    // Petites tailles : 9P > D, les deux règles se confondent (#12-32, 1/4-32).
+    assert_eq!(r("1/4", 32.0, "2B", "D2max"), 0.2338);
+    assert_eq!(r("#12", 32.0, "2A", "d2min"), 0.1917);
+    // UNC / UNF gardent LE = D (tables recoupées AF + EE) : 1-12 UNF, où 9P < D.
+    let unf = |class: &str, k: &str| {
+        unified::limits_inch(Family::Unf, "1", 12.0, class)
+            .expect("row")
+            .into_iter()
+            .find(|x| x.0 == k)
+            .expect(k)
+            .1
+    };
+    let le_d = unified::formula_limits(1.0, 12.0, 1.0, "2A").expect("2A");
+    assert_eq!(unf("2A", "d2min"), le_d[4].1);
+    // Le diamètre intérieur ne dépend pas de LE.
+    assert_eq!(r("7/16", 28.0, "2B", "D1min"), 0.399);
+    assert_eq!(r("7/16", 28.0, "2B", "D1max"), 0.407);
+    assert_eq!(Family::Unef.table().revision, 2);
 }
 
 #[test]
