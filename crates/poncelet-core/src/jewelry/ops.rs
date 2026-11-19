@@ -29,6 +29,11 @@ pub fn parse_number(text: &str) -> Option<f64> {
 }
 
 /// A number given as a JSON number or as text (dialog fields, command line).
+///
+/// Conception : le schéma de ces champs est « toute valeur » (`Option<Value>`), pas
+/// `number` : le formulaire générique de l'interface garde alors le texte tapé (« 7 mm »,
+/// « 6,5 ») au lieu de le refuser comme nombre invalide, et la modification d'une pierre
+/// préremplie de ses cotes stockées (« 6.5 mm ») passe.
 fn de_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     use serde::de::Error;
     match Option::<serde_json::Value>::deserialize(d)? {
@@ -47,43 +52,43 @@ fn de_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Erro
 struct ProportionArgs {
     /// Table width, % of the width (brilliants: corner to corner).
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     table_pct: Option<f64>,
     /// Crown angle of a brilliant (degrees).
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     crown_angle: Option<f64>,
     /// Pavilion angle of a brilliant (degrees).
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     pavilion_angle: Option<f64>,
     /// Crown height of a step cut, rose or cabochon dome, % of the width.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     crown_height_pct: Option<f64>,
     /// Pavilion depth of a step cut, % of the width.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     pavilion_depth_pct: Option<f64>,
     /// Girdle thickness, % of the width.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     girdle_pct: Option<f64>,
     /// Star length of a brilliant, %.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     star_pct: Option<f64>,
     /// Lower half length of a brilliant, %.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     lower_half_pct: Option<f64>,
     /// Culet (brilliant) or keel (step cut) width, % of the width.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     culet_pct: Option<f64>,
     /// Corner cut of an emerald, asscher or radiant, % of the width.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     corner_pct: Option<f64>,
     /// Crown steps (step cut) or rows above (briolette).
     #[serde(default)]
@@ -168,28 +173,28 @@ struct StoneArgs {
     cut: Option<String>,
     /// Diameter of a round stone (mm), same as `length`.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     diameter: Option<f64>,
     /// Length (mm): along X; side of a trillion; total height of a briolette.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     length: Option<f64>,
     /// Width (mm); default from the usual ratio of the cut (= length when round or
     /// square).
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     width: Option<f64>,
     /// Narrow end of a tapered baguette (mm).
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     width2: Option<f64>,
     /// Weight (carats): without a length, the size is computed from it.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     carats: Option<f64>,
     /// Length / width ratio used with `carats` (default: the usual ratio of the cut).
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     ratio: Option<f64>,
     /// Stone material (default `diamond`; see design.gem.cuts, `stones`).
     #[serde(default)]
@@ -268,7 +273,7 @@ struct EstimateParams {
     /// Measured total depth (mm), if known: the estimate uses it instead of the
     /// default proportions.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     depth: Option<f64>,
 }
 
@@ -379,7 +384,7 @@ struct SettingOpParams {
     clearance: Option<serde_json::Value>,
     /// Light hole under the culet, % of the stone width.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     hole_pct: Option<f64>,
     /// Openings (ajours) in a bezel wall.
     #[serde(default)]
@@ -742,11 +747,11 @@ struct RingSizeParams {
     size: Option<String>,
     /// Inside diameter (mm), instead of a size.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     diameter: Option<f64>,
     /// Inside circumference (mm), instead of a size.
     #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<f64>")]
+    #[schemars(with = "Option<serde_json::Value>")]
     circumference: Option<f64>,
 }
 
