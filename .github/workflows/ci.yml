@@ -1,6 +1,6 @@
 # CI of the poncelet repository (extracted from the Gustave meta repository by
 # scripts/split-repos.sh; the same file lives in repos/poncelet/ of the incubator).
-# gustave-core, gustave-kernel and gustave-ui crates are tagged Git dependencies
+# gustave-core, gustave-kernel, cuvier and gustave-ui crates are tagged Git dependencies
 # (https://github.com/gustave-cao/<repository>).
 name: CI
 
