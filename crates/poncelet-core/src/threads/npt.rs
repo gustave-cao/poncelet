@@ -7,6 +7,11 @@
 //! (filetage efficace), `L3 = 3 p` (2 p pour 8 filets au pouce : longueur de vissage à
 //! la clé du taraudage), hauteur de filet `h = 0,8 p`, conicité 1:16 sur le diamètre.
 //! Tolérance de jaugeage : ±1 tour (mâle et femelle).
+//!
+//! Diamètres : `major_mm` de la ligne est le **diamètre extérieur du tube** (`D`, 21,336
+//! pour 1/2) ; le diamètre majeur au plan de jauge est `E1 + 0,8 p` (≈ 21,22 pour 1/2),
+//! dans `TaperSpec::gauge_major_mm`, que la géométrie et les contrôles utilisent
+//! (vérification du 2026-11-18 : écart de libellé, pas de valeur).
 
 use super::family::{Family, Status, TableInfo, round_to};
 use super::{TaperSpec, ThreadSpec};
@@ -16,7 +21,7 @@ pub const TABLE: TableInfo = TableInfo {
     revision: 1,
     status: Status::CrossChecked,
     ai_assisted: true,
-    sources: &["wiki-npt", "ames-npt", "etb-npt", "md-npt"],
+    sources: &["wiki-npt", "ames-npt", "etb-npt", "md-npt", "ee-npt"],
 };
 
 const INCH: f64 = 25.4;

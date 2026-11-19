@@ -348,8 +348,12 @@ pub struct SizeRow {
     pub designation: String,
     /// Size as written in designations.
     pub size: String,
-    /// Major diameter (mm; at the gauge plane for taper threads).
+    /// Nominal major diameter (mm): at the gauge plane for ISO 7; for NPT, the outside
+    /// diameter of the pipe (see `gauge_major_mm`).
     pub major_mm: f64,
+    /// Tapered threads: major diameter at the gauge plane (mm; NPT `E1 + 0.8 P`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gauge_major_mm: Option<f64>,
     /// Pitch (mm).
     pub pitch_mm: f64,
     /// Threads per inch.
@@ -843,6 +847,7 @@ fn family_sizes(f: Family) -> SizesResult {
                     .join(" / "),
                 size: sp.size.clone(),
                 major_mm: sp.major_mm,
+                gauge_major_mm: sp.taper.map(|t| t.gauge_major_mm),
                 pitch_mm: sp.pitch_mm,
                 tpi: sp.tpi,
                 tap_drill_mm: f.allows(true).then_some(sp.tap_drill_mm),

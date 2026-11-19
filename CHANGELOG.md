@@ -21,6 +21,8 @@ détail : `poncelet-core/src/threads/PROVENANCE.md`.
   mâle.
 - Rc : le contrôle de la face d'un taraudage conique prend la tolérance du plan de jauge
   femelle (±1¼ tour, ±2,3 mm pour Rc 1/2) au lieu de celle du mâle.
+- NPT : `major_mm` est documenté comme le Ø extérieur du tube ; `design.thread.sizes`
+  donne en plus le Ø majeur au plan de jauge (`gauge_major_mm`, `E1 + 0,8P`).
 
 ### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
 

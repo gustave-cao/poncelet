@@ -231,6 +231,10 @@ Ce qui est saisi : diamètre extérieur du tube, filets au pouce et `L1`. Source
 Ce qui est calculé : `E0`, `E1`, `L2`, `L3` (formules de B1.20.1). Ils sont vérifiés
 contre les valeurs publiées pour 1/2, 1 et 24.
 
+Diamètres : `major_mm` d'une ligne NPT est le **diamètre extérieur du tube** ; le diamètre
+majeur au plan de jauge (`E1 + 0,8 p`) est `TaperSpec::gauge_major_mm`, exposé par
+`design.thread.sizes` dans `gauge_major_mm`.
+
 Avant-trous : forets de Wikipedia et d'Engineering ToolBox. Pour 1/16 et au-delà de 6,
 qui n'ont pas de foret recoupé : diamètre intérieur au plan de jauge, arrondi par défaut
 à 0,1 mm.
@@ -331,3 +335,14 @@ Source : extrait public d'ISO 7-1:1994 (`iso7-1`).
   fiche montrait la colonne du mâle. En revanche, le contrôle de face d'un taraudage
   conique (`check::accepted_diameters`) prenait la tolérance du mâle : corrigé, il prend
   celle du plan de jauge femelle.
+
+### NPT : libellé du diamètre au plan de jauge
+
+Source : Engineers Edge, taper pipe threads (`ee-npt`). `E1`, `L1`, `L2` et la tolérance
+±1 tour de 1/2 et 1 sont confirmés. **Écart de libellé** : la colonne « d au plan de
+jauge » de la fiche portait 21,336 (1/2) et 33,401 (1), le Ø extérieur du tube, alors que
+le Ø majeur au plan de jauge vaut `E1 + 0,8P` ≈ 21,22 et 33,23. Le code utilisait déjà la
+bonne valeur pour la géométrie et les contrôles (`TaperSpec::gauge_major_mm`) ; la
+colonne venait de `major_mm`, documenté à tort comme « au plan de jauge ». Corrigé : la
+documentation de `major_mm` dit « Ø extérieur du tube » pour NPT et `design.thread.sizes`
+donne en plus `gauge_major_mm`. Aucune valeur de table ne change (révision NPT inchangée).

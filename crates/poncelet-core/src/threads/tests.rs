@@ -352,6 +352,16 @@ fn npt_matches_published_values() {
     assert!(close(inch(s.gauge_pitch_mm), 23.86094, 6e-6));
     assert!(close(inch(s.useful_length_mm), 3.25, 6e-5));
     assert!(close(inch(s.wrench_mm), 0.25, 1e-9));
+    // Vérification du 2026-11-18 : `major_mm` est le Ø extérieur du tube (21,336 pour
+    // 1/2), le Ø majeur au plan de jauge vaut E1 + 0,8 P (≈ 21,22), exposé à part.
+    let half = parse_designation("1/2-14 NPT").expect("NPT").spec;
+    assert!(close(half.major_mm, 21.336, 1e-9));
+    let g = half.taper.expect("taper").gauge_major_mm;
+    assert!(close(g, 21.22, 0.005), "{g}");
+    let sizes = crate::thread_ops::thread_sizes(Some("npt")).expect("sizes");
+    let row = sizes[0].rows.iter().find(|r| r.size == "1/2").expect("1/2");
+    assert_eq!(row.gauge_major_mm, Some(g));
+    assert!(close(row.major_mm, 21.336, 1e-9));
 }
 
 #[test]

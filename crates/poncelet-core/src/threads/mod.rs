@@ -207,7 +207,9 @@ pub struct ThreadSpec {
     pub family: Family,
     /// Size as written in designations (`M10`, `1/4`, `#10`, `1-1/2`).
     pub size: String,
-    /// Basic major diameter (at the gauge plane for tapered threads).
+    /// Basic major diameter: at the gauge plane for ISO 7 (R / Rc / Rp); for NPT, the
+    /// outside diameter of the pipe (the major diameter at the gauge plane is
+    /// [`TaperSpec::gauge_major_mm`], `E1 + 0.8 P`).
     pub major_mm: f64,
     /// Pitch.
     pub pitch_mm: f64,
