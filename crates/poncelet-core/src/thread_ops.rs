@@ -355,10 +355,13 @@ pub struct SizeRow {
     /// Threads per inch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tpi: Option<f64>,
-    /// Usual tap drill (mm) and how it was obtained.
-    pub tap_drill_mm: f64,
-    /// Practice behind the tap drill.
-    pub tap_drill_practice: String,
+    /// Usual tap drill (mm); absent for a family that is external only (R): a drill on
+    /// a male thread has no meaning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_drill_mm: Option<f64>,
+    /// Practice behind the tap drill (absent with it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_drill_practice: Option<String>,
     /// Status of the row.
     pub status: Status,
     /// Limits of sizes per class (`6g`, `6H`, `2A`…; `external` / `internal` for
@@ -842,8 +845,8 @@ fn family_sizes(f: Family) -> SizesResult {
                 major_mm: sp.major_mm,
                 pitch_mm: sp.pitch_mm,
                 tpi: sp.tpi,
-                tap_drill_mm: sp.tap_drill_mm,
-                tap_drill_practice: sp.tap_drill_practice.into(),
+                tap_drill_mm: f.allows(true).then_some(sp.tap_drill_mm),
+                tap_drill_practice: f.allows(true).then(|| sp.tap_drill_practice.into()),
                 status: sp.status,
                 limits: [false, true]
                     .iter()

@@ -16,6 +16,11 @@ détail : `poncelet-core/src/threads/PROVENANCE.md`.
 - UNEF : la tolérance sur flancs prend la longueur d'engagement `LE = min(D ; 9P)` au lieu
   de `D` (Machinery's Handbook) ; limites corrigées de 7/16-28 à 1-11/16-18, table UNEF en
   révision 2 ; 9/16-24 ne cite plus Engineers Edge, qui suit l'ancienne règle.
+- ISO 7 : R 1/16 et les Rp sont recoupés avec l'extrait public d'ISO 7-1 (table en
+  révision 2, statut recoupé) ; `design.thread.sizes` ne propose plus de foret pour un R
+  mâle.
+- Rc : le contrôle de la face d'un taraudage conique prend la tolérance du plan de jauge
+  femelle (±1¼ tour, ±2,3 mm pour Rc 1/2) au lieu de celle du mâle.
 
 ### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
 

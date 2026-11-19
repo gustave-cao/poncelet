@@ -203,6 +203,65 @@ fn unef_limits_use_nine_pitches_of_engagement() {
     assert_eq!(Family::Unef.table().revision, 2);
 }
 
+/// ISO 7-1 (vérification IA sourcée du 2026-11-18, extrait public de la norme) : plan de
+/// jauge du taraudage Rc à ±1¼ tour (±1½ de 2½ à 6), pas la tolérance du mâle ; aucun
+/// foret proposé pour un R mâle ; 1/16 et Rp recoupés.
+#[test]
+fn iso7_female_gauge_plane_tolerance_and_male_without_drill() {
+    let female = |size: &str| {
+        let s = parse_designation(&format!("Rc {size}")).expect("Rc").spec;
+        Thread::from_spec(&s, ThreadKind::Internal, "", Hand::Right, 1)
+            .expect("thread")
+            .taper
+            .expect("taper")
+            .gauge_tolerance_mm
+            .expect("tolerance")
+    };
+    assert_eq!(female("1/2"), 2.3);
+    assert_eq!(female("1"), 2.9);
+    assert_eq!(female("1/16"), 1.1);
+    for s in specs(Family::Rc) {
+        let t = s.taper.expect("taper");
+        let turns = if s.major_mm > 60.0 { 1.5 } else { 1.25 };
+        assert_eq!(
+            t.internal_gauge_tolerance_mm,
+            family::round_to(turns * s.pitch_mm, 1),
+            "Rc {}",
+            s.size
+        );
+    }
+    // Le contrôle de face d'un taraudage Rc prend la tolérance du plan de jauge femelle.
+    let rc = parse_designation("Rc 1/2").expect("Rc").spec;
+    let t = rc.taper.expect("taper");
+    let (lo, hi) = super::check::accepted_diameters(&rc, true, "")[0];
+    assert!(close(
+        hi - t.gauge_major_mm,
+        (t.gauge_length_mm + 2.3) * t.ratio,
+        1e-9
+    ));
+    assert!(lo < t.gauge_major_mm);
+    // R mâle : pas de foret dans design.thread.sizes ; Rc et Rp en gardent un.
+    let sizes = crate::thread_ops::thread_sizes(None).expect("sizes");
+    let fam = |id: &str| sizes.iter().find(|f| f.family == id).expect(id);
+    assert!(fam("r").rows.iter().all(|r| r.tap_drill_mm.is_none()));
+    assert!(fam("rc").rows.iter().all(|r| r.tap_drill_mm.is_some()));
+    assert!(fam("rp").rows.iter().all(|r| r.tap_drill_mm.is_some()));
+    // 1/16 et Rp : recoupés avec l'extrait d'ISO 7-1.
+    for f in [Family::R, Family::Rc, Family::Rp] {
+        for s in specs(f) {
+            assert_eq!(s.status, Status::CrossChecked, "{f} {}", s.size);
+        }
+    }
+    assert!(
+        parse_designation("Rp 1/16")
+            .expect("Rp")
+            .spec
+            .sources
+            .contains(&"iso7-1")
+    );
+    assert_eq!(Family::R.table().revision, 2);
+}
+
 #[test]
 fn pipe_threads_match_published_values() {
     let g = parse_designation("G 1/2 A").expect("G");

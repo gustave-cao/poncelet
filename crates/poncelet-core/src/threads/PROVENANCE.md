@@ -186,7 +186,9 @@ Avant-trous : `D − 0,8 × 2h`, arrondi à 0,1 mm (règle de Wikipedia, recalcu
 
 ### `pipe.rs` — R / Rc / Rp (ISO 7-1)
 
-**Statut : brouillon** (1/16 et Rp) ; les autres lignes R / Rc sont recoupées.
+**Statut : recoupé** (révision 2, 2026-11-18). En révision 1, 1/16 et les Rp étaient en
+brouillon ; ils sont recoupés avec l'extrait public d'ISO 7-1 (`iso7-1`), voir la section
+« Vérification IA sourcée du 2026-11-18 ».
 
 Ce qui est saisi :
 
@@ -209,6 +211,8 @@ Valeurs non recoupées :
 
 Avant-trous :
 
+- R (mâle seul) : **aucun foret proposé** depuis la révision 2 ; `design.thread.sizes`
+  omet `tap_drill_mm` pour cette famille (la valeur interne ne sert qu'aux contrôles) ;
 - Rp : `D − 0,8 × 2h` ;
 - Rc : `D − 0,95 × 2h`, foret droit, le taraud conique fait le reste. Machining Doctor
   propose des forets plus petits (6,4 pour 1/16, 8,4 pour 1/8, contre 6,6 et 8,6 ici) :
@@ -308,3 +312,22 @@ Pré-remplie par une IA (Claude) à partir de sources web et d'un recalcul des f
 - #12-24 UNC, #12-28 UNF et UNC de 2 à 4" : conformes au recalcul et à American
   Fastener ; toujours une seule table publiée, la fiche ne cite pas de seconde source de
   limites : **restent en brouillon**.
+
+### ISO 7-1 : R / Rc / Rp (table ISO 7, révision 2)
+
+Source : extrait public d'ISO 7-1:1994 (`iso7-1`).
+
+- **R 1/16** : longueur de jauge 4,0 et ±0,9 (1 tour) confirmés ; **Rc 1/16** : plan de
+  jauge femelle ±1,1 (1¼ tour) confirmé. Avec AMES, deux sources : **recoupé**.
+- **Rp**, toutes les tailles de 1/16 à 6 : `d`, `D2` de base et tolérance ± sur flancs
+  (0,071 ; 0,104 ; 0,142 ; 0,180 ; 0,216) confirmés. Avec AMES : **recoupé**.
+- **R 1/2, R 1** : 8,2 ±1,8 et 10,4 ±2,3, filet utile 13,2 et 16,8 confirmés.
+- **Foret sur un R** : sans objet sur un filetage mâle. Retiré de ce que l'on propose
+  (`design.thread.sizes`) ; le modèle garde un champ interne pour ses contrôles.
+- **Rc, plan de jauge ±1¼ tour** : la fiche signalait « Rc 1/2 : ±1,8 au lieu de ±2,3 ».
+  La table avait déjà la bonne valeur (`internal_gauge_tolerance_mm` : 2,3 pour Rc 1/2,
+  2,9 pour Rc 1 ; ±1¼ tour jusqu'à 2, ±1½ de 2½ à 6, vérifié pour toutes les tailles par
+  `iso7_female_gauge_plane_tolerance_and_male_without_drill`) ; l'export qui a servi à la
+  fiche montrait la colonne du mâle. En revanche, le contrôle de face d'un taraudage
+  conique (`check::accepted_diameters`) prenait la tolérance du mâle : corrigé, il prend
+  celle du plan de jauge femelle.

@@ -27,12 +27,19 @@ pub const G_TABLE: TableInfo = TableInfo {
 };
 
 /// Metadata of the ISO 7 table.
+///
+/// Revision 2 (2026-11-18): 1/16 and Rp cross-checked with the public sample of
+/// ISO 7-1; no tap drill proposed for the male R.
 pub const ISO7_TABLE: TableInfo = TableInfo {
-    revision: 1,
-    status: Status::Draft,
+    revision: 2,
+    status: Status::CrossChecked,
     ai_assisted: true,
-    sources: &["ames-r", "md-r", "wiki-bsp"],
+    sources: &["ames-r", "md-r", "wiki-bsp", "iso7-1"],
 };
+
+/// Sizes whose R / Rc gauge length and tolerances were checked against the public
+/// sample of ISO 7-1 (verification of 2026-11-18).
+const ISO7_SAMPLE_CHECKED: &[&str] = &["1/16", "1/2", "1"];
 
 /// G sizes: (size, major diameter mm, tpi).
 const G_ROWS: &[(&str, f64, f64)] = &[
@@ -324,9 +331,15 @@ pub(crate) fn iso7_specs() -> Vec<ThreadSpec> {
             };
             let mut s = base(family, row.0, d, tpi);
             s.sources = row.6.to_vec();
+            // Extrait public d'ISO 7-1 (vérification du 2026-11-18) : tolérance des Rp
+            // pour toutes les tailles ; jauge et tolérances R / Rc pour 1/16, 1/2 et 1.
+            let sample = family == Family::Rp || ISO7_SAMPLE_CHECKED.contains(&row.0);
+            if sample {
+                s.sources.push("iso7-1");
+            }
             // Longueurs de jauge : AMES + Wikipedia ; tolérances en tours et
-            // longueurs utiles : AMES + Machining Doctor (sauf 1/16).
-            let tolerances_checked = row.6.contains(&"md-r");
+            // longueurs utiles : AMES + Machining Doctor, ou AMES + ISO 7-1 (1/16).
+            let tolerances_checked = row.6.contains(&"md-r") || sample;
             s.status = if tolerances_checked {
                 Status::CrossChecked
             } else {
@@ -340,9 +353,15 @@ pub(crate) fn iso7_specs() -> Vec<ThreadSpec> {
             };
             match family {
                 Family::Rp => {
-                    // Tolérance ± sur flancs des Rp : AMES seul.
-                    s.status = Status::Draft;
-                    s.note = "Rp pitch diameter tolerance from AMES only (see PROVENANCE.md)";
+                    // Tolérance ± sur flancs des Rp : AMES + extrait d'ISO 7-1 (recoupé).
+                }
+                Family::R => {
+                    // Un foret sur un filetage mâle est sans objet (vérification du
+                    // 2026-11-18) : la valeur reste pour les contrôles internes, mais
+                    // n'est proposée nulle part (`design.thread.sizes` l'omet).
+                    s.tap_drill_practice = "none: R is an external thread only (drill the \
+                                            matching Rc or Rp hole)";
+                    s.taper = iso7_taper(row.0);
                 }
                 Family::Rc => {
                     s.tap_drill_mm = drill(d, s.pitch_mm, 0.95);
@@ -350,9 +369,7 @@ pub(crate) fn iso7_specs() -> Vec<ThreadSpec> {
                                             plane: D − 0.95 × 2h, rounded to 0.1 mm";
                     s.taper = iso7_taper(row.0);
                 }
-                _ => {
-                    s.taper = iso7_taper(row.0);
-                }
+                _ => {}
             }
             out.push(s);
         }
