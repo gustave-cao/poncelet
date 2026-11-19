@@ -582,7 +582,8 @@ fn hole_wizard_iso_holes() {
         "{removed} vs {}",
         2.0 * one
     );
-    // Counterbored M8 through: Ø9 (ISO 273 medium) and Ø15 × 8 (DIN 974-1 / ISO 4762).
+    // Counterbored M8 through: Ø9 (ISO 273 medium) and Ø15 × 8.5 (DIN 974-1 / ISO 4762
+    // k + 0.5).
     let v1 = num(&s, "Hole1", "volume");
     run(
         &mut s,
@@ -590,19 +591,31 @@ fn hole_wizard_iso_holes() {
         json!({"face": "Extrude1/end", "positions": [[30, 20]], "hole_type": "counterbore", "size": "M8", "extent": "through_all"}),
     );
     let removed = v1 - num(&s, "Hole2", "volume");
-    let exact = PI * 4.5 * 4.5 * 20.0 + PI * (7.5 * 7.5 - 4.5 * 4.5) * 8.0;
+    let exact = PI * 4.5 * 4.5 * 20.0 + PI * (7.5 * 7.5 - 4.5 * 4.5) * 8.5;
     assert!(close(removed, exact, 1e-2), "{removed} vs {exact}");
-    // Countersunk M5 through: Ø5.5, 90° to Ø10.4 (ISO 15065).
+    // Countersunk M5 through, ISO 7046 head: Ø5.5, 90° to Ø10.4 (ISO 15065).
     let v2 = num(&s, "Hole2", "volume");
     run(
         &mut s,
         "design.hole",
-        json!({"face": "Extrude1/end", "positions": [[45, 10]], "hole_type": "countersink", "size": "M5", "extent": "through_all"}),
+        json!({"face": "Extrude1/end", "positions": [[45, 10]], "hole_type": "countersink", "size": "M5", "csink_head": "iso7721", "extent": "through_all"}),
     );
     let (r, rc) = (2.75, 5.2);
     let hc = rc - r;
     let exact = PI * r * r * 20.0 + PI * hc / 3.0 * (rc * rc + rc * r + r * r) - PI * r * r * hc;
     let removed = v2 - num(&s, "Hole3", "volume");
+    assert!(close(removed, exact, 1e-2), "{removed} vs {exact}");
+    // Default head ISO 10642 (DIN 74 F): M5 countersunk to Ø11.47.
+    let v3 = num(&s, "Hole3", "volume");
+    run(
+        &mut s,
+        "design.hole",
+        json!({"face": "Extrude1/end", "positions": [[8, 30]], "hole_type": "countersink", "size": "M5", "extent": "through_all"}),
+    );
+    let rc = 0.5 * 11.47;
+    let hc = rc - r;
+    let exact = PI * r * r * 20.0 + PI * hc / 3.0 * (rc * rc + rc * r + r * r) - PI * r * r * hc;
+    let removed = v3 - num(&s, "Hole4", "volume");
     assert!(close(removed, exact, 1e-2), "{removed} vs {exact}");
     // Holes at the points of a sketch, simple custom diameter.
     run(&mut s, "sketch.create", json!({"name": "HP"}));

@@ -11,7 +11,7 @@ une version mineure peut rompre la compatibilité.
 
 Vérification pré-remplie par une IA à partir de sources web citées, **pas une relecture
 humaine** : aucune ligne n'est passée au statut `revu`, `ai_assisted` reste vrai. Sources et
-détail : `poncelet-core/src/threads/PROVENANCE.md`.
+détail : `poncelet-core/src/threads/PROVENANCE.md` et `poncelet-core/src/HOLE-PROVENANCE.md`.
 
 - UNEF : la tolérance sur flancs prend la longueur d'engagement `LE = min(D ; 9P)` au lieu
   de `D` (Machinery's Handbook) ; limites corrigées de 7/16-28 à 1-11/16-18, table UNEF en
@@ -23,6 +23,16 @@ détail : `poncelet-core/src/threads/PROVENANCE.md`.
   femelle (±1¼ tour, ±2,3 mm pour Rc 1/2) au lieu de celle du mâle.
 - NPT : `major_mm` est documenté comme le Ø extérieur du tube ; `design.thread.sizes`
   donne en plus le Ø majeur au plan de jauge (`gauge_major_mm`, `E1 + 0,8P`).
+- Perçage, lamages DIN 974-1 (série 1) : M2 Ø 4,4, M2,5 Ø 5,5, M3 Ø 6,5 (au lieu de 4,3,
+  5,0, 6,0).
+- Perçage, profondeur de lamage proposée : `k` + 0,5 mm (DIN 974-1 n'en fixe pas ; avant :
+  `k`, tête affleurante).
+- Perçage, fraisures : une colonne par famille de tête, ISO 15065 pour les têtes ISO 7721
+  (ISO 2009, ISO 7046, M2 à M10 ; M2 4,4, M4 9,4, M6 12,6, M8 17,3, M10 20,0…) et DIN 74
+  forme F pour les vis CHC fraisées ISO 10642 (M3 à M20 ; M8 18,25, M12 27,21, M16 33,99,
+  M20 40,71…) ; nouvelle propriété `csink_head` (`iso10642` par défaut, ou `iso7721`) et
+  choix « Tête de vis fraisée » dans le dialogue de perçage. Un perçage existant aux champs
+  vides prend les nouvelles valeurs à la reconstruction.
 
 ### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
 

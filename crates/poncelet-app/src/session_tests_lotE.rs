@@ -113,7 +113,7 @@ fn a_hole_suggestion_fills_the_fields() {
     assert_eq!((m.entry, m.nature), (Entry::Counterbore, Nature::Clearance));
     let doc = gustave_document::Document::new("t");
     assert_eq!(lot_k3::drill_diameter(&doc, &p, m), Some(6.6));
-    assert_eq!(lot_k3::entry_depth(&doc, &p, m), Some(6.0));
+    assert_eq!(lot_k3::entry_depth(&doc, &p, m), Some(6.5));
     let p = json!({"hole_type": "clearance", "size": "M6", "fit": "close"});
     assert_eq!(
         lot_k3::drill_diameter(&doc, &p, lot_k3::shown_model(&p)),

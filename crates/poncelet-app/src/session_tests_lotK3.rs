@@ -151,7 +151,7 @@ fn a_counterbored_tapped_hole_is_chosen_in_the_dialog() {
     );
     let m = lot_k3::shown_model(&p);
     assert_eq!((m.entry, m.nature), (Entry::Counterbore, Nature::Tapped));
-    // Désignation M6 : le lamage d'une vis M6 (Ø 11 × 6) est proposé dans les champs.
+    // Désignation M6 : le lamage d'une vis M6 (Ø 11 × 6,5) est proposé dans les champs.
     let mut p = p;
     p["size"] = json!("M6x1");
     p["depth"] = json!("10 mm");
@@ -223,6 +223,21 @@ fn a_countersunk_clearance_hole_is_chosen_in_the_dialog() {
         "{:?}",
         all_texts(&mut app)
     );
+    // Fraisure proposée d'après la famille de tête : ISO 10642 (DIN 74 F) par défaut,
+    // ISO 7721 (ISO 15065) au choix (vérification des tables du 2026-11-18).
+    assert!(
+        shows(&mut app, "Tête de vis fraisée"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(
+        shows(&mut app, "11,47 mm d'après M5"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    click(&mut app, Msg::CsinkHeadIso7721.text());
+    settle(&mut app);
+    assert_eq!(draft(&app)["csink_head"], "iso7721");
     assert!(
         shows(&mut app, "10,4 mm d'après M5"),
         "{:?}",
@@ -248,6 +263,10 @@ fn a_countersunk_clearance_hole_is_chosen_in_the_dialog() {
     assert!(
         hole.props.get("csink_diameter").is_none(),
         "free field left empty"
+    );
+    assert_eq!(
+        hole.props.get("csink_head"),
+        Some(&Value::Text("iso7721".into()))
     );
 }
 

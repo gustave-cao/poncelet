@@ -159,7 +159,8 @@ fn a_counterbored_tapped_hole_is_one_feature() {
     let mut s = session();
     block(&mut s);
     let n0 = s.doc.len();
-    // M6 : avant-trou Ø 5, lamage ISO 4762 Ø 11 × 6 proposé par la taille ; fond plat.
+    // M6 : avant-trou Ø 5, lamage ISO 4762 Ø 11 × 6,5 (k + 0,5) proposé par la taille ;
+    // fond plat.
     let removed = drill(
         &mut s,
         json!({"hole_type": "tapped", "entry": "counterbore", "size": "M6",
@@ -168,22 +169,22 @@ fn a_counterbored_tapped_hole_is_one_feature() {
     assert_eq!(s.doc.len(), n0 + 1, "one feature");
     close(
         removed,
-        cyl(5.5, 6.0) + cyl(2.5, 9.0),
+        cyl(5.5, 6.5) + cyl(2.5, 8.5),
         "counterbore + tapped",
     );
     let m = mesh(&s, "Hole1");
-    let (_, cb) = radii(&m, 20.0, 20.0, 6.0, 13.99, 20.01);
+    let (_, cb) = radii(&m, 20.0, 20.0, 6.0, 13.49, 20.01);
     assert!((cb - 5.5).abs() < 0.02, "counterbore r = {cb}");
-    let (_, bore) = radii(&m, 20.0, 20.0, 4.0, 4.99, 14.01);
+    let (_, bore) = radii(&m, 20.0, 20.0, 4.0, 4.99, 13.51);
     assert!((bore - 2.5).abs() < 0.02, "bore r = {bore}");
     assert!(
         (lowest(&m, 20.0, 20.0, 2.6) - 5.0).abs() < 1e-6,
         "flat at z = 5"
     );
-    // Le filetage commence sous le lamage : longueur par défaut = 9 − 3 pas.
+    // Le filetage commence sous le lamage : longueur par défaut = 8,5 − 3 pas.
     let th = &threads_of(&s, "Hole1")[0];
     assert_eq!(th.designation.split('-').next(), Some("M6x1"), "{th:?}");
-    assert_eq!(th.length_mm, Some(6.0));
+    assert_eq!(th.length_mm, Some(5.5));
     assert_eq!(th.faces, ["Hole1/rev[1:4]"]);
 }
 
@@ -200,8 +201,8 @@ fn a_thread_longer_than_the_bore_below_the_entry_is_refused() {
     );
     assert_eq!(f.code, codes::HOLE_THREAD_TOO_LONG, "{f:?}");
     assert_eq!(f.params["thread_mm"], 10.0);
-    assert_eq!(f.params["max_mm"], 9.0);
-    assert_eq!(f.params["entry_mm"], 6.0);
+    assert_eq!(f.params["max_mm"], 8.5);
+    assert_eq!(f.params["entry_mm"], 6.5);
     // Sans entrée, 10 mm tiennent dans 15 mm.
     run(
         &mut s,
@@ -246,21 +247,21 @@ fn a_modelled_tapping_under_a_counterbore_starts_at_its_floor() {
 fn a_countersunk_clearance_hole_through_the_part() {
     let mut s = session();
     block(&mut s);
-    // M6, ajustement moyen Ø 6,6 ; fraisure 90° Ø 12,4 proposée par la taille.
+    // M6, ajustement moyen Ø 6,6 ; fraisure 90° Ø 13,71 proposée par la taille (ISO 10642, DIN 74 F).
     let removed = drill(
         &mut s,
         json!({"hole_type": "clearance", "entry": "countersink", "size": "M6",
                "extent": "through_all"}),
     );
-    let h = 6.2 - 3.3;
+    let h = 6.855 - 3.3;
     close(
         removed,
-        cyl(3.3, 20.0) + frustum(6.2, 3.3, h) - cyl(3.3, h),
+        cyl(3.3, 20.0) + frustum(6.855, 3.3, h) - cyl(3.3, h),
         "countersink + clearance",
     );
     let m = mesh(&s, "Hole1");
-    let (_, top) = radii(&m, 20.0, 20.0, 7.0, 19.99, 20.01);
-    assert!((top - 6.2).abs() < 0.02, "countersink r = {top}");
+    let (_, top) = radii(&m, 20.0, 20.0, 7.5, 19.99, 20.01);
+    assert!((top - 6.855).abs() < 0.02, "countersink r = {top}");
     let (lo, hi) = radii(&m, 20.0, 20.0, 4.0, 0.0, 16.5);
     assert!(lo > 3.28 && hi < 3.32, "clearance {lo}..{hi}");
     // Ajustement serré : Ø 6,4.
@@ -270,10 +271,10 @@ fn a_countersunk_clearance_hole_through_the_part() {
         json!({"hole_type": "clearance", "entry": "countersink", "size": "M6",
                "fit": "close", "extent": "through_all"}),
     );
-    let h = 6.2 - 3.2;
+    let h = 6.855 - 3.2;
     close(
         removed,
-        cyl(3.2, 20.0) + frustum(6.2, 3.2, h) - cyl(3.2, h),
+        cyl(3.2, 20.0) + frustum(6.855, 3.2, h) - cyl(3.2, h),
         "close fit",
     );
 }
@@ -281,7 +282,7 @@ fn a_countersunk_clearance_hole_through_the_part() {
 #[test]
 fn every_entry_combines_with_every_hole() {
     // (entrée, nature, propriétés, volume exact enlevé, rayon d'entrée en surface).
-    let cb = cyl(5.5, 6.0);
+    let cb = cyl(5.5, 6.5);
     let tap_bore = |depth: f64, entry: f64| cyl(2.5, depth - entry) + cyl(2.5, 0.0);
     let point = |r: f64| PI * r * r * (r / 59f64.to_radians().tan()) / 3.0;
     let cases: Vec<(&str, J, f64, f64)> = vec![
@@ -289,7 +290,7 @@ fn every_entry_combines_with_every_hole() {
             "counterbore + clearance, through",
             json!({"hole_type": "clearance", "entry": "counterbore", "size": "M6",
                    "extent": "through_all"}),
-            cb + cyl(3.3, 14.0),
+            cb + cyl(3.3, 13.5),
             5.5,
         ),
         (
@@ -303,8 +304,8 @@ fn every_entry_combines_with_every_hole() {
             "countersink + tapped M6, blind with a point",
             json!({"hole_type": "tapped", "entry": "countersink", "size": "M6",
                    "depth": "12 mm"}),
-            cyl(2.5, 12.0) + frustum(6.2, 2.5, 3.7) - cyl(2.5, 3.7) + point(2.5),
-            6.2,
+            cyl(2.5, 12.0) + frustum(6.855, 2.5, 4.355) - cyl(2.5, 4.355) + point(2.5),
+            6.855,
         ),
         (
             "chamfer + simple Ø 8, flat",
@@ -324,14 +325,14 @@ fn every_entry_combines_with_every_hole() {
             "counterbore with a countersunk edge + clearance, through",
             json!({"hole_type": "clearance", "entry": "counterbore_countersink",
                    "size": "M6", "csink_diameter": "14 mm", "extent": "through_all"}),
-            cb + frustum(7.0, 5.5, 1.5) - cyl(5.5, 1.5) + cyl(3.3, 14.0),
+            cb + frustum(7.0, 5.5, 1.5) - cyl(5.5, 1.5) + cyl(3.3, 13.5),
             7.0,
         ),
         (
             "counterbore + tapped M6, blind",
             json!({"hole_type": "tapped", "entry": "counterbore", "size": "M6",
                    "depth": "15 mm"}),
-            cb + tap_bore(15.0, 6.0) + point(2.5),
+            cb + tap_bore(15.0, 6.5) + point(2.5),
             5.5,
         ),
     ];
@@ -537,14 +538,14 @@ fn old_hole_types_build_the_same_solid_as_the_new_model() {
     ] {
         assert_eq!(build(old.clone()), build(new), "{old}");
     }
-    // Ancien lamage : volume attendu (Ø 9 et lamage Ø 15 × 8 de l'M8, débouchant).
+    // Ancien lamage : volume attendu (Ø 9 et lamage Ø 15 × 8,5 de l'M8, débouchant).
     let mut s = session();
     block(&mut s);
     let removed = drill(
         &mut s,
         json!({"hole_type": "counterbore", "size": "M8", "extent": "through_all"}),
     );
-    close(removed, cyl(7.5, 8.0) + cyl(4.5, 12.0), "old counterbore");
+    close(removed, cyl(7.5, 8.5) + cyl(4.5, 11.5), "old counterbore");
 }
 
 #[test]

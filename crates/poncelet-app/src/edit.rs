@@ -467,6 +467,8 @@ fn implicit_default(kind: &str, key: &str) -> Option<&'static str> {
         ("design.hole", "entry") => "simple",
         ("design.hole", "bottom") => "point",
         ("design.hole", "fit") => "normal",
+        // Famille de tête fraisée par défaut (hole_std::CsinkHead::DEFAULT).
+        ("design.hole", "csink_head") => "iso10642",
         // Lot J3 (FIL4-4, ENV4-1) : une représentation absente est dessinée ; la montrer
         // à l'édition n'est pas une modification.
         ("design.hole" | "design.thread", "representation") => "cosmetic",

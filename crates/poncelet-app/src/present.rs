@@ -113,6 +113,7 @@ pub fn field_label(key: &str) -> Option<Msg> {
         "cbore_depth" => Msg::FieldCboreDepth,
         "csink_diameter" => Msg::FieldCsinkDiameter,
         "csink_angle" => Msg::FieldCsinkAngle,
+        "csink_head" => Msg::FieldCsinkHead,
         "major_diameter" => Msg::FieldMajorDiameter,
         "tpi" => Msg::FieldTpi,
         "profile_depth" => Msg::FieldProfileDepth,
