@@ -151,6 +151,11 @@ click_label = "Valider"
 wait_idle = true
 
 [[step]]
+comment = "Vérifier est dans l'onglet Inspecter du ruban (ADR-0041)"
+click_label = "Inspecter"
+role = "Tab"
+
+[[step]]
 click_label = "Vérifier"
 role = "Button"
 

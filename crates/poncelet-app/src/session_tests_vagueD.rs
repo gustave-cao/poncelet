@@ -325,21 +325,37 @@ fn painted_at(app: &mut App, width: f32) -> Vec<String> {
     texts
 }
 
-/// R-1143 : le ruban ne coupe jamais un libellé ; à 1600 px tout tient avec les
-/// libellés, à 1280 px les dernières sections se replient en boutons à menu titrés.
+/// R-1143 : le ruban ne coupe jamais un libellé. Ruban à onglets (ADR-0041) : à 1280 px,
+/// l'onglet Solide montre tous ses boutons avec leurs libellés (Congé et Chanfrein ne sont
+/// plus repliés dans un menu) ; à 1000 px, ses derniers groupes se replient en boutons à
+/// menu titrés.
 #[test]
 fn the_ribbon_never_cuts_a_label() {
     let mut app = App::new(crate::demo::demo_host());
-    let wide = painted_at(&mut app, 1600.0);
-    for t in ["Extrusion", "Enlèvement", "Filetage", "Paramètres", "Exporter"] {
+    let wide = painted_at(&mut app, 1280.0);
+    for t in [
+        "Extrusion",
+        "Enlèvement",
+        "Filetage",
+        "Perçage",
+        "Congé",
+        "Chanfrein",
+        "Coque",
+        "Supprimer",
+        "Symétrie",
+        "Point 3D",
+    ] {
         assert!(wide.iter().any(|s| s == t), "{t} in {wide:?}");
     }
-    let narrow = painted_at(&mut app, 1280.0);
+    assert!(!wide.iter().any(|s| s.ends_with('▾')), "{wide:?}");
+    let narrow = painted_at(&mut app, 1000.0);
     for t in ["Extrusion", "Enlèvement", "Filetage", "Perçage"] {
         assert!(narrow.iter().any(|s| s == t), "{t} in {narrow:?}");
     }
     assert!(
-        narrow.iter().any(|s| s.starts_with("Fichier") && s.ends_with('▾')),
+        narrow
+            .iter()
+            .any(|s| s.starts_with("Construire") && s.ends_with('▾')),
         "{narrow:?}"
     );
     for texts in [&wide, &narrow] {
