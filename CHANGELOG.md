@@ -30,8 +30,18 @@ une version mineure peut rompre la compatibilité.
   (STL)… » sur une bague ou un serti (dialogue d'export en STL sur ce corps). Le dialogue
   d'export rappelle d'exporter le métal sans les pierres.
 - Le serti s'ouvre sur la pierre sélectionnée.
+- **Deux états du serti** : « Serti » (bijou fini) et « Ouvert » (avant sertissage, tel
+  qu'il sort de la fonte : griffes longues et évasées, clos droit qui dépasse, grains
+  levés, rail et tension écartés, surépaisseur de reprise). Propriété `state` de
+  `design.setting`, choix « État » du dialogue Serti (et de Modifier…), bascule de tous
+  les sertis par **Bijouterie › Ouvrir / sertir** (`design.setting.state`).
+- **Export pour la fonte** : `design.export` accepte `setting_state` (exporte un état
+  sans modifier la pièce) et `exclude_stones` (métal seul) ; le dialogue d'export les
+  propose, « Exporter pour la fonte (STL)… » choisit l'état ouvert sans les pierres, et
+  un avertissement signale des sertis fermés envoyés à la fonte.
+- Le clos serti est désormais bruni sur la couronne (haut de la paroi rabattu).
 - Scénario `tools/scenarios/bijouterie.toml` (pierre → serti → bague → pose → tailles →
-  export), rejoué par le test `script_mode_builds_a_jewel`.
+  export → sertis ouverts), rejoué par le test `script_mode_builds_a_jewel`.
 
 ### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
 
