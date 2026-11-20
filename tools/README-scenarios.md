@@ -170,7 +170,10 @@ champ), `checked=` (bouton enfoncé, case cochée, section dépliée), `DISABLED
   la frise). Le champ de l'éditeur de cote s'appelle « Valeur de la cote ». Les
   libellés de la colonne de gauche de Propriétés (« Plan de base », « Première entité »…)
   sont des `Label` à leur texte entier, même coupé à l'écran. Un bouton du ruban replié
-  en icône garde son libellé entier comme nom (`click_label = "Paramètres"`).
+  en icône garde son libellé entier comme nom (`click_label = "Paramètres"`). Les onglets
+  du ruban (ADR-0041) ont le rôle `Tab` (`toggled=true` : onglet actif) ; un outil d'un
+  autre onglet se clique après son onglet (`click_label = "Inspecter"`, `role = "Tab"`),
+  ou s'atteint par son raccourci ou la palette, qui ne dépendent pas de l'onglet.
 - Le vidage écrit `workbench.failing_edge: …` quand un congé ou un chanfrein est refusé :
   c'est l'arête tracée en rouge dans la vue. Hors esquisse, `viewport.highlighted` liste
   les éléments surlignés (sélection, éléments retenus par le dialogue ; `corps · nom

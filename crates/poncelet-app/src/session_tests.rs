@@ -2397,3 +2397,6 @@ mod lot_l3;
 // Lot BJ (bijouterie, doc 22 : pierre, estimation, serti ; fichier propre au lot).
 #[path = "session_tests_lotBJ.rs"]
 mod lot_bj;
+// Ruban à onglets (ADR-0041 ; fichier propre au lot).
+#[path = "session_tests_ruban.rs"]
+mod ruban;

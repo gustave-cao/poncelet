@@ -7,6 +7,22 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Ruban à onglets (ADR-0041)
+
+- Le ruban n'est plus une seule rangée de sections : une rangée d'onglets, puis les
+  groupes de l'onglet actif. Pièce : **Solide** (Créer, Modifier, Répétitions,
+  Construire), **Inspecter** (Mesurer, Contrôler), **Outils** (Paramètres, Fichier,
+  Plugins). Assemblage : **Assemblage** (Composants, Liaisons, Modifier), **Inspecter**
+  (Mesurer, Contrôler, Rapports), **Outils**. Esquisse : onglet contextuel **Esquisse**
+  (Créer, Modifier, Contraindre, Terminer).
+- À 1280 px, l'onglet Solide montre tous ses outils avec leur libellé : Congé et
+  Chanfrein ne sont plus repliés dans un menu.
+- L'onglet choisi est gardé dans les préférences ; terminer l'esquisse ramène à l'onglet
+  qu'on avait. Raccourcis et palette (Ctrl+K) trouvent tout, quel que soit l'onglet ; la
+  palette propose aussi les onglets.
+- `--ribbon <onglet>` (`model`, `inspect`, `tools`) : onglet montré au démarrage, non
+  enregistré (captures de documentation).
+
 ### Bijouterie (lot BJ, doc 22, ADR-0040)
 
 - **Section « Bijouterie » du ruban** (repliée en bouton à menu « Bijouterie ▾ » quand la

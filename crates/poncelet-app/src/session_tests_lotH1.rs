@@ -299,16 +299,16 @@ fn frame_at(
     (texts, widgets)
 }
 
-/// R-1507 (ENV3-8) : quand la section « Contrôle » est repliée en bouton à menu (fenêtre
-/// étroite, R-1143), son menu écrit le raccourci de Supprimer « Suppr », comme
-/// l'infobulle et l'aide, jamais « Delete ».
+/// R-1507 (ENV3-8) : quand le groupe « Modifier » de l'onglet Solide est replié en
+/// bouton à menu (fenêtre étroite, R-1143), son menu écrit le raccourci de Supprimer
+/// « Suppr », comme l'infobulle et l'aide, jamais « Delete ».
 #[test]
 fn r1507_collapsed_ribbon_menu_names_keys_in_french() {
     let mut app = App::new(crate::demo::demo_host());
-    let width = 1000.0;
+    let width = 880.0;
     let mut widgets = Vec::new();
     // Les largeurs du ruban se mesurent d'image en image : attendre que la disposition ne
-    // bouge plus (une section de plus, « Bijouterie » du lot BJ, demande plus d'images).
+    // bouge plus.
     for _ in 0..30 {
         let next = frame_at(&mut app, width, Vec::new()).1;
         let settled = next == widgets;
@@ -319,8 +319,8 @@ fn r1507_collapsed_ribbon_menu_names_keys_in_french() {
     }
     let (_, r) = widgets
         .iter()
-        .find(|(l, _)| l.starts_with("Contrôle") && l.ends_with('▾'))
-        .unwrap_or_else(|| panic!("collapsed « Contrôle ▾ »: {widgets:?}"));
+        .find(|(l, _)| l.starts_with("Modifier") && l.ends_with('▾'))
+        .unwrap_or_else(|| panic!("collapsed « Modifier ▾ »: {widgets:?}"));
     let at = r.center();
     let press = |pressed| egui::Event::PointerButton {
         pos: at,

@@ -267,9 +267,12 @@ fn r209_multiple_sketch_selection_is_summed_up_by_kind() {
     app.frame(Vec::new());
     assert!(app.wb().in_sketch());
     press(&mut app, egui::Key::Escape);
-    // Rectangle de capture (de droite à gauche) sur la plaque.
+    // Rectangle de capture (de droite à gauche) sur la plaque. Ruban à onglets (ADR-0041) :
+    // la vue, plus basse, est cadrée plus large ; le coin de départ (70, 50) reste à l'écart
+    // des cotes, le coin gauche dans la vue (pas sur la poignée du panneau de l'arbre).
     let a = app.wb().sketch_editor().screen_of(-5.0, -5.0);
-    let b = app.wb().sketch_editor().screen_of(65.0, 45.0);
+    let b = app.wb().sketch_editor().screen_of(70.0, 50.0);
+    let a = pos2(a.x.max(272.0), a.y);
     app.drag(pos2(b.x, a.y.min(b.y)), pos2(a.x, a.y.max(b.y)));
     assert!(app.wb().in_sketch());
     let (sketch, entities, dims) = app
