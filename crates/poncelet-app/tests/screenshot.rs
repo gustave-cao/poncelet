@@ -45,7 +45,8 @@ impl VirtualDisplay {
                 "1",
                 "-screen",
                 "0",
-                "1280x800x24",
+                // Assez grand pour la fenêtre de 1600 × 1000 du scénario générique.
+                "1700x1100x24",
                 "-nolisten",
                 "tcp",
             ])
