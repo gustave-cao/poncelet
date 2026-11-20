@@ -86,6 +86,35 @@ fn estimate_create_set_and_export_a_stone_from_the_command_line() {
         &serde_json::json!({"body": "Setting1", "path": stl.to_str().expect("utf8")}).to_string(),
     ]);
     assert!(std::fs::metadata(&stl).expect("stl").len() > 1000);
+    // Pour la fonte : l'état ouvert (avant sertissage), sans la pierre, sans changer la
+    // pièce ; puis la pièce elle-même passée à l'état ouvert.
+    let cast = dir.path().join("fonte.stl");
+    let r = poncelet(&[
+        "run",
+        "design.export",
+        "-d",
+        d,
+        "-p",
+        &serde_json::json!({"path": cast.to_str().expect("utf8"),
+                            "setting_state": "ouvert", "exclude_stones": true})
+        .to_string(),
+    ]);
+    assert_eq!(r["result"]["setting_state"], "open");
+    assert_eq!(r["result"]["stones_left_out"], serde_json::json!(["Gem1"]));
+    assert!(
+        std::fs::metadata(&cast).expect("stl").len()
+            > std::fs::metadata(&stl).expect("stl").len() / 2
+    );
+    let st = poncelet(&[
+        "run",
+        "design.setting.state",
+        "-d",
+        d,
+        "-p",
+        r#"{"state":"open"}"#,
+    ]);
+    assert_eq!(st["result"]["changed"], serde_json::json!(["Setting1"]));
+    poncelet(&["check", "-d", d]);
     let ops = poncelet(&["ops", "list"]);
     let text = ops.to_string();
     for id in [
@@ -93,6 +122,7 @@ fn estimate_create_set_and_export_a_stone_from_the_command_line() {
         "design.gem.estimate",
         "design.gem.cuts",
         "design.setting",
+        "design.setting.state",
     ] {
         assert!(text.contains(id), "{id} missing from ops list");
     }
