@@ -45,8 +45,7 @@ impl VirtualDisplay {
                 "1",
                 "-screen",
                 "0",
-                // Assez grand pour la fenêtre de 1600 × 1000 du scénario générique.
-                "1700x1100x24",
+                "1280x800x24",
                 "-nolisten",
                 "tcp",
             ])
@@ -258,9 +257,7 @@ fn script_mode_drives_the_interface() {
     let output = Command::new(env!("CARGO_BIN_EXE_poncelet"))
         .env("DISPLAY", &display.display)
         .env_remove("WAYLAND_DISPLAY")
-        // 1600 px : « Congé » reste un bouton du ruban ; à 1280 px, depuis la section
-        // « Bijouterie » (lot BJ), la section Finitions est repliée en « Finitions ▾ ».
-        .args(["--demo", "--lang", "fr", "--size", "1600x1000", "--script"])
+        .args(["--demo", "--lang", "fr", "--size", "1280x800", "--script"])
         .arg(&scenario)
         .output()
         .expect("run poncelet");

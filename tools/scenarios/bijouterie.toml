@@ -6,9 +6,9 @@
 # Pierre (rond brillant de 6,5 mm) → serti à griffes → bague taille 54 → la pierre,
 # modifiée, se pose sur la bague → conversion d'une taille de bague → export pour la
 # fonte (dialogue seulement, état ouvert proposé) → chaton serti en gros plan → tous les
-# sertis passés à l'état ouvert (avant sertissage). Fenêtre 1280x800 : la section « Bijouterie » du
-# ruban est repliée en bouton à menu. Aucune coordonnée absolue : chaque clic désigne un
-# libellé. Le test `script_mode_builds_a_jewel` (tests/screenshot.rs) rejoue ce fichier,
+# sertis passés à l'état ouvert (avant sertissage). Fenêtre 1280x800 : les outils sont dans
+# l'onglet « Bijouterie » du ruban (ADR-0041), chacun avec son libellé. Aucune coordonnée
+# absolue : chaque clic désigne un libellé. Le test `script_mode_builds_a_jewel` (tests/screenshot.rs) rejoue ce fichier,
 # ses captures vont dans `ux-out/`.
 
 [[step]]
@@ -17,10 +17,11 @@ wait_idle = true
 [[step]]
 comment = "Bijouterie › Pierre"
 click_label = "Bijouterie"
+role = "Tab"
 
 [[step]]
 click_label = "Pierre"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -49,10 +50,11 @@ wait_idle = true
 [[step]]
 comment = "Bijouterie › Serti : la pierre de la pièce est proposée"
 click_label = "Bijouterie"
+role = "Tab"
 
 [[step]]
 click_label = "Serti"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -70,10 +72,11 @@ wait_idle = true
 [[step]]
 comment = "Bijouterie › Bague : taille 54 proposée, poids du métal en direct"
 click_label = "Bijouterie"
+role = "Tab"
 
 [[step]]
 click_label = "Bague"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -123,10 +126,11 @@ wait_idle = true
 [[step]]
 comment = "Bijouterie › Tailles de bague : une taille française convertie partout"
 click_label = "Bijouterie"
+role = "Tab"
 
 [[step]]
 click_label = "Tailles de bague"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -185,10 +189,11 @@ capture = "ux-out/bijou-7-serti.png"
 [[step]]
 comment = "Bijouterie › Ouvrir / sertir : tous les sertis à l'état ouvert (avant sertissage)"
 click_label = "Bijouterie"
+role = "Tab"
 
 [[step]]
 click_label = "Ouvrir / sertir"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
