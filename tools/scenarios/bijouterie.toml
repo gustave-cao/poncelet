@@ -5,7 +5,8 @@
 #
 # Pierre (rond brillant de 6,5 mm) → serti à griffes → bague taille 54 → la pierre,
 # modifiée, se pose sur la bague → conversion d'une taille de bague → export pour la
-# fonte (dialogue seulement) → palette. Fenêtre 1280x800 : la section « Bijouterie » du
+# fonte (dialogue seulement, état ouvert proposé) → chaton serti en gros plan → tous les
+# sertis passés à l'état ouvert (avant sertissage). Fenêtre 1280x800 : la section « Bijouterie » du
 # ruban est repliée en bouton à menu. Aucune coordonnée absolue : chaque clic désigne un
 # libellé. Le test `script_mode_builds_a_jewel` (tests/screenshot.rs) rejoue ce fichier,
 # ses captures vont dans `ux-out/`.
@@ -169,7 +170,41 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
-capture = "ux-out/bijou-7-final.png"
+comment = "Masquer la bague et tout voir : le chaton serti en gros plan"
+click_label = "Masquer Ring1"
+
+[[step]]
+key = "F"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-7-serti.png"
+
+[[step]]
+comment = "Bijouterie › Ouvrir / sertir : tous les sertis à l'état ouvert (avant sertissage)"
+click_label = "Bijouterie"
+
+[[step]]
+click_label = "Ouvrir / sertir"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-8-dialogue-ouvrir.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-9-ouvert.png"
 
 [[step]]
 dump = "ux-out/bijou-final.txt"

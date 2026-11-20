@@ -248,3 +248,95 @@ fn bj_a_stone_edited_after_creation_carries_its_setting() {
     let s = doc.by_name("Setting1").expect("setting");
     assert!(matches!(doc.state(s.id), gustave_document::ObjectState::Ok));
 }
+
+fn setting_state_prop(app: &App) -> Option<String> {
+    let doc = app.shell.host().doc();
+    match doc.by_name("Setting1")?.props.get("state") {
+        Some(gustave_document::Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn bj_a_setting_is_created_open_then_closed_after_the_fact() {
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.gem".into(),
+        params: json!({"cut": "round", "diameter": 6.5}),
+    });
+    settle(&mut app);
+    open(&mut app, "design.setting");
+    app.shell.update_dialog(&json!({"state": "open"}), true);
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    // Cotes de l'état ouvert, avec leurs valeurs automatiques.
+    assert!(
+        texts.iter().any(|t| t == Msg::FieldAllowance.text()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == Msg::FieldSplay.text()),
+        "{texts:?}"
+    );
+    apply(&mut app);
+    assert_eq!(setting_state_prop(&app).as_deref(), Some("open"));
+    // Modifier… : l'état se rebascule, les cotes de l'état ouvert partent.
+    app.shell.request(ShellRequest::Edit("Setting1".into()));
+    settle(&mut app);
+    app.shell.update_dialog(&json!({"state": "set"}), true);
+    settle(&mut app);
+    apply(&mut app);
+    assert_eq!(setting_state_prop(&app).as_deref(), Some("set"));
+    let doc = app.shell.host().doc();
+    let s = doc.by_name("Setting1").expect("setting");
+    assert!(matches!(doc.state(s.id), gustave_document::ObjectState::Ok));
+}
+
+#[test]
+fn bj_every_setting_is_opened_at_once_and_exported_open_for_casting() {
+    let mut app = App::new(empty_part());
+    for (op, params) in [
+        ("design.gem", json!({"cut": "round", "diameter": 6.5})),
+        ("design.setting", json!({"gem": "Gem1"})),
+    ] {
+        app.shell.request(ShellRequest::Execute {
+            op: op.into(),
+            params,
+        });
+        settle(&mut app);
+    }
+    open(&mut app, "design.setting.state");
+    apply(&mut app);
+    assert_eq!(setting_state_prop(&app).as_deref(), Some("open"));
+    // Export pour la fonte : état ouvert imposé, pierres dehors, pas d'avertissement ;
+    // l'état serti imposé avertit.
+    let doc = app.shell.host().doc();
+    let casting = json!({"format": "stl", "path": "x.stl", "setting_state": "open",
+                         "exclude_stones": true});
+    assert!(!crate::export_dialog::casting_with_set_settings(
+        &casting, doc
+    ));
+    let closed = json!({"format": "stl", "path": "x.stl", "setting_state": "set",
+                        "exclude_stones": true});
+    assert!(crate::export_dialog::casting_with_set_settings(
+        &closed, doc
+    ));
+    let step = json!({"format": "step", "path": "x.step", "setting_state": "set",
+                      "exclude_stones": true});
+    assert!(!crate::export_dialog::casting_with_set_settings(&step, doc));
+    app.shell.request(ShellRequest::Invoke {
+        op: "design.export".into(),
+        params: closed,
+        preview: false,
+    });
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    assert!(
+        texts.iter().any(|t| t == Msg::ExportSetForCasting.text()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == Msg::ExportStateSet.text()),
+        "{texts:?}"
+    );
+}

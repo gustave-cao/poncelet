@@ -43,7 +43,7 @@ use poncelet_core::jewelry::estimate::{Estimate, estimate, size_for_carats};
 use poncelet_core::jewelry::gem::GemSpec;
 use poncelet_core::jewelry::ring::{Profile, System, circumference, shank, sizes};
 use poncelet_core::jewelry::setting::{
-    GemInfo, STYLES, SettingParams, Style, incompatibility, resolve,
+    GemInfo, STYLES, SettingParams, State, Style, incompatibility, resolve,
 };
 use poncelet_core::jewelry::stones::{DEFAULT_STONE, stone};
 use poncelet_core::jewelry::{GEM_KIND, RING_KIND, parse_number};
@@ -437,10 +437,25 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             poncelet_core::jewelry::feature::DEFAULT_METAL,
         );
     }
+    // État : ouvert (avant sertissage, pour la fonte) ou serti (bijou fini). Un
+    // logement seul n'a qu'un état.
+    let (state_changed, open) = if style == Style::Seat {
+        (false, false)
+    } else {
+        state_field(ui, params)
+    };
+    if style == Style::Seat && !params.get("state").is_none_or(Json::is_null) {
+        remove(params, "state");
+        changed = true;
+    }
     group_title(ui, Msg::GroupSettingDims.text());
-    let auto = info
-        .as_ref()
-        .and_then(|i| resolve(style, i, &SettingParams::default()).ok());
+    let auto = info.as_ref().and_then(|i| {
+        let p = SettingParams {
+            state: Some(if open { State::Open } else { State::Set }),
+            ..SettingParams::default()
+        };
+        resolve(style, i, &p).ok()
+    });
     let h = |x: Option<f64>, d: usize| x.map(|v| Msg::AutoValue.fmt(&[&number(v, d)]));
     let mut field = |ui: &mut Ui, key: &str, label: Msg, hint: Option<String>| {
         expr_hinted(ui, doc, op, key, label, params, hint.as_deref())
@@ -481,6 +496,75 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
     if matches!(style, Style::Bezel | Style::HalfBezel) {
         changed |= field(ui, "openings", Msg::FieldOpenings, h(Some(0.0), 0));
     }
+    if open {
+        changed |= field(
+            ui,
+            "allowance",
+            Msg::FieldAllowance,
+            h(auto.map(|a| a.allowance), 2),
+        );
+        if style == Style::Prong {
+            changed |= field(ui, "splay", Msg::FieldSplay, h(auto.map(|a| a.splay), 0));
+        }
+    } else {
+        // Cotes propres à l'état ouvert : sans objet une fois serti.
+        for key in ["allowance", "splay"] {
+            if !params.get(key).is_none_or(Json::is_null) {
+                remove(params, key);
+                changed = true;
+            }
+        }
+    }
+    changed |= state_changed;
+    changed
+}
+
+/// Setting states offered by the dialogs (value, label).
+fn state_options() -> [(&'static str, &'static str); 2] {
+    [
+        ("set", Msg::SettingStateSet.text()),
+        ("open", Msg::SettingStateOpen.text()),
+    ]
+}
+
+/// « État » of a setting (`state`, `set` by default): `(changed, open)`.
+fn state_field(ui: &mut Ui, params: &mut Json) -> (bool, bool) {
+    let opts = state_options();
+    let changed = combo(
+        ui,
+        "setting-state",
+        Msg::FieldSettingState,
+        params,
+        "state",
+        &opts,
+        "set",
+    );
+    controls::muted(ui, Msg::SettingStateHint.text());
+    (changed, text_of(params, "state") == "open")
+}
+
+/// « Ouvrir / sertir » (`design.setting.state`): every setting of the part at once.
+pub(crate) fn setting_state_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let n = cx
+        .doc
+        .objects()
+        .filter(|o| o.kind == poncelet_core::jewelry::SETTING_KIND)
+        .count();
+    if n == 0 {
+        controls::muted(ui, Msg::NoSettingYet.text());
+        return false;
+    }
+    let opts = state_options();
+    let changed = combo(
+        ui,
+        "settings-state",
+        Msg::FieldSettingState,
+        params,
+        "state",
+        &opts,
+        "open",
+    );
+    controls::muted(ui, Msg::SettingStateAllHint.text());
     changed
 }
 

@@ -291,7 +291,79 @@ pub fn export_form(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
             controls::muted(ui, Msg::ExportCastingHint.text());
         }
     }
+    changed |= jewelry_options(ui, params, doc);
     changed
+}
+
+/// Lot BJ : état des sertis exporté (sans changer la pièce) et pierres laissées hors du
+/// fichier ; avertissement quand des sertis fermés partent à la fonte.
+fn jewelry_options(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool {
+    use poncelet_core::jewelry::{GEM_KIND, SETTING_KIND};
+    let settings: Vec<&gustave_document::Object> =
+        doc.objects().filter(|o| o.kind == SETTING_KIND).collect();
+    let has_gems = doc.objects().any(|o| o.kind == GEM_KIND);
+    let mut changed = false;
+    if !settings.is_empty() {
+        controls::label(ui, Msg::FieldExportSettingState.text());
+        let current = params["setting_state"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let options = [
+            ("", Msg::ExportStateAsModeled),
+            ("open", Msg::ExportStateOpen),
+            ("set", Msg::ExportStateSet),
+        ];
+        let shown = options
+            .iter()
+            .find(|(v, _)| *v == current)
+            .map_or(Msg::ExportStateAsModeled.text(), |(_, m)| m.text());
+        controls::dropdown(ui, "export-setting-state", shown, |ui| {
+            for (v, m) in options {
+                if controls::choice_item(ui, v == current, m.text()) && v != current {
+                    if v.is_empty() {
+                        if let Some(o) = params.as_object_mut() {
+                            o.remove("setting_state");
+                        }
+                    } else {
+                        params["setting_state"] = json!(v);
+                    }
+                    changed = true;
+                }
+            }
+        });
+    }
+    if has_gems {
+        let mut exclude = params["exclude_stones"].as_bool().unwrap_or(false);
+        if controls::checkbox(ui, &mut exclude, Msg::ExportExcludeStones.text()).changed() {
+            params["exclude_stones"] = json!(exclude);
+            changed = true;
+        }
+    }
+    if casting_with_set_settings(params, doc) {
+        let warning = theme(ui.ctx()).palette.warning;
+        controls::colored(ui, Msg::ExportSetForCasting.text(), warning);
+    }
+    changed
+}
+
+/// `true` when an export meant for casting (stones left out, mesh format) writes closed
+/// settings: imposed `set` state, or settings left set in the part.
+pub fn casting_with_set_settings(params: &Json, doc: &Document) -> bool {
+    use poncelet_core::jewelry::SETTING_KIND;
+    let casting = params["exclude_stones"].as_bool().unwrap_or(false)
+        && !format_of(params).starts_with("step");
+    if !casting {
+        return false;
+    }
+    match params["setting_state"].as_str() {
+        Some("set") => true,
+        Some(_) => false,
+        None => doc.objects().any(|o| {
+            o.kind == SETTING_KIND
+                && !matches!(&o.props.get("state"), Some(gustave_document::Value::Text(t)) if t == "open")
+        }),
+    }
 }
 
 #[cfg(test)]

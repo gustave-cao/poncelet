@@ -515,6 +515,13 @@ fn config(renderer: String) -> ShellConfig {
             ),
             action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
             action(
+                Icon::GemSetting,
+                Msg::ToolSettingState,
+                Msg::TipSettingState,
+                "design.setting.state",
+                None,
+            ),
+            action(
                 Icon::GemEstimate,
                 Msg::ToolGemEstimate,
                 Msg::TipGemEstimate,

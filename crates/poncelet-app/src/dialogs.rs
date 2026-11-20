@@ -142,6 +142,7 @@ pub const DEDICATED: &[&str] = &[
     "design.setting",
     "design.ring",
     "design.ring.size",
+    "design.setting.state",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -1150,6 +1151,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.setting" => changed |= lot_bj::setting_form(ui, params, cx),
         "design.ring" => changed |= lot_bj::ring_form(ui, params, cx),
         "design.ring.size" => changed |= lot_bj::ring_size_form(ui, params, cx),
+        "design.setting.state" => changed |= lot_bj::setting_state_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1188,6 +1190,7 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             // Lot BJ : une estimation, une conversion de tailles ne créent rien.
             | "design.gem.estimate"
             | "design.ring.size"
+            | "design.setting.state"
     ) {
         return false;
     }

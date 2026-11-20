@@ -4809,7 +4809,8 @@ impl Workbench for PonceletWorkbench {
                     cx.requests.push(ShellRequest::Invoke {
                         op: "design.export".into(),
                         params: json!({"body": body, "format": "stl",
-                                       "path": path.display().to_string()}),
+                                       "path": path.display().to_string(),
+                                       "setting_state": "open", "exclude_stones": true}),
                         preview: false,
                     });
                 }

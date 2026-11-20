@@ -281,7 +281,7 @@ fn script_mode_drives_the_interface() {
 
 /// Lot BJ (doc 22) : le scénario livré `tools/scenarios/bijouterie.toml` fait un bijou
 /// entier à la souris — pierre, serti, bague, pose de la pierre sur la bague, conversion
-/// de taille, dialogue d'export pour la fonte. Les captures restent dans
+/// de taille, dialogue d'export pour la fonte, sertis ouverts. Les captures restent dans
 /// `target/tmp/bijouterie/` pour relecture.
 #[test]
 fn script_mode_builds_a_jewel() {
@@ -315,7 +315,9 @@ fn script_mode_builds_a_jewel() {
         "bijou-4-pierre-sur-bague.png",
         "bijou-5-tailles.png",
         "bijou-6-export-fonte.png",
-        "bijou-7-final.png",
+        "bijou-7-serti.png",
+        "bijou-8-dialogue-ouvrir.png",
+        "bijou-9-ouvert.png",
     ] {
         let img = image::open(out.join(shot)).expect(shot).to_rgba8();
         assert_eq!(img.dimensions(), (1280, 800), "{shot}");

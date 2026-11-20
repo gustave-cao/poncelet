@@ -85,6 +85,8 @@ const EXPR_KEYS: &[(&str, &str)] = &[
     ("lip", "mm"),
     ("hole_pct", ""),
     ("openings", ""),
+    ("allowance", "mm"),
+    ("splay", ""),
 ];
 
 /// Properties holding persistent selections, and the kind of their elements for
@@ -575,6 +577,8 @@ fn implicit_default(kind: &str, key: &str) -> Option<&'static str> {
         ("design.hole" | "design.thread", "profile") => "basic",
         // Lot BJ : demi-jonc par défaut.
         ("design.ring", "profile") => "half_round",
+        // Un serti sans état est serti (bijou fini).
+        ("design.setting", "state") => "set",
         _ => return None,
     })
 }
