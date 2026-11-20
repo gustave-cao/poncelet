@@ -3,7 +3,7 @@
 //! Fichier propre au lot (inclus depuis session_tests.rs).
 
 use super::App;
-use crate::{TAB_INSPECT, TAB_MODEL, TAB_SKETCH, TAB_TOOLS};
+use crate::{TAB_INSPECT, TAB_JEWELRY, TAB_MODEL, TAB_SKETCH, TAB_TOOLS};
 use egui::{Event, Key, Modifiers};
 use gustave_shell::ToolEntry;
 
@@ -49,7 +49,10 @@ fn every_tool_of_the_ribbon_has_one_tab_and_one_palette_entry() {
             _ => continue,
         };
         assert!(
-            matches!(*t, Some(TAB_SKETCH | TAB_MODEL | TAB_INSPECT | TAB_TOOLS)),
+            matches!(
+                *t,
+                Some(TAB_SKETCH | TAB_MODEL | TAB_JEWELRY | TAB_INSPECT | TAB_TOOLS)
+            ),
             "{id}: {t:?}"
         );
         assert!(!ids.contains(&id), "{id} twice");
@@ -77,7 +80,10 @@ fn every_tool_of_the_ribbon_has_one_tab_and_one_palette_entry() {
 fn the_part_shows_solid_inspect_and_tools_tabs() {
     let mut app = App::new(crate::demo::demo_host());
     let texts = painted(&mut app);
-    assert_eq!(app.shell.ribbon_tabs(), [TAB_MODEL, TAB_INSPECT, TAB_TOOLS]);
+    assert_eq!(
+        app.shell.ribbon_tabs(),
+        [TAB_MODEL, TAB_JEWELRY, TAB_INSPECT, TAB_TOOLS]
+    );
     assert_eq!(app.shell.ribbon_tab(), Some(TAB_MODEL));
     for t in [
         "Solide",
@@ -112,6 +118,44 @@ fn the_part_shows_solid_inspect_and_tools_tabs() {
     for t in ["Paramètres", "Importer", "Exporter", "Fichier"] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }
+}
+
+/// Lot BJ : l'onglet Bijouterie de la pièce, ses quatre groupes, sans repli à 1280 px ;
+/// absent de l'assemblage.
+#[test]
+fn the_jewelry_tab_groups_stones_settings_rings_and_casting() {
+    let mut app = App::new(crate::demo::demo_host());
+    assert!(app.shell.set_ribbon_tab(TAB_JEWELRY));
+    let texts = painted(&mut app);
+    for t in [
+        "Bijouterie",
+        "Pierres",
+        "Pierre",
+        "Estimer une pierre",
+        "Sertis",
+        "Serti",
+        "Ouvrir / sertir",
+        "Bagues",
+        "Bague",
+        "Tailles de bague",
+        "Fabrication",
+        "Exporter pour la fonte",
+    ] {
+        assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
+    }
+    assert!(!texts.iter().any(|s| s.ends_with('▾')), "{texts:?}");
+    app.shell
+        .trigger_action(&app.ctx.clone(), crate::CASTING_EXPORT_ACTION);
+    app.frame(Vec::new());
+    assert_eq!(app.shell.open_operation(), Some("design.export"));
+    let params = app
+        .shell
+        .dialog()
+        .and_then(|d| d.params_json())
+        .expect("params");
+    assert_eq!(params["setting_state"], "open");
+    assert_eq!(params["exclude_stones"], true);
+    assert_eq!(params["format"], "stl");
 }
 
 #[test]

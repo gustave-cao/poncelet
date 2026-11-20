@@ -98,6 +98,10 @@ fn mode_nokey(
 /// Id of the « Cut » action (`design.extrude` pre-filled with `operation = cut`).
 pub const CUT_ACTION: &str = "design.extrude.cut";
 
+/// Id of the « Export for casting » action (`design.export` in STL, open settings,
+/// without the stones; lot BJ).
+pub const CASTING_EXPORT_ACTION: &str = "design.export.casting";
+
 /// Contexts of the tool bar (doc 17 E-01): 2D sketch, 3D part, assembly.
 const SKETCH: &[&str] = &["sketch"];
 const PART: &[&str] = &["part"];
@@ -113,6 +117,8 @@ fn section(title: Msg, contexts: &'static [&'static str]) -> ToolEntry {
 pub const TAB_SKETCH: &str = "sketch";
 /// Main tab of the part and of the assembly.
 pub const TAB_MODEL: &str = "model";
+/// Jewellery tools of the part (lot BJ, doc 22).
+pub const TAB_JEWELRY: &str = "jewelry";
 /// Measures and checks.
 pub const TAB_INSPECT: &str = "inspect";
 /// Parameters, files and the buttons of plugins ([`gustave_shell::PLUGIN_TAB`]).
@@ -471,6 +477,56 @@ fn config(renderer: String) -> ShellConfig {
                 "design.point",
                 None,
             ),
+            // --- Bijouterie (lot BJ, doc 22, ADR-0040) : onglet de la pièce — une pierre
+            // taillée, un serti autour, un corps de bague ; l'estimation d'achat et la
+            // conversion des tailles ne créent rien ; l'export pour la fonte sort le métal
+            // seul, sertis ouverts. Chaque commande reste dans la palette (Ctrl+K).
+            tab(TAB_JEWELRY, Msg::SectionJewelry, PART),
+            section(Msg::GroupStones, PART),
+            action(Icon::Gem, Msg::ToolGem, Msg::TipGem, "design.gem", None),
+            action(
+                Icon::GemEstimate,
+                Msg::ToolGemEstimate,
+                Msg::TipGemEstimate,
+                "design.gem.estimate",
+                None,
+            ),
+            section(Msg::GroupSettings, PART),
+            action(
+                Icon::GemSetting,
+                Msg::ToolGemSetting,
+                Msg::TipGemSetting,
+                "design.setting",
+                None,
+            ),
+            action(
+                Icon::GemSetting,
+                Msg::ToolSettingState,
+                Msg::TipSettingState,
+                "design.setting.state",
+                None,
+            ),
+            section(Msg::GroupRing, PART),
+            action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
+            action(
+                Icon::RingSize,
+                Msg::ToolRingSize,
+                Msg::TipRingSize,
+                "design.ring.size",
+                None,
+            ),
+            section(Msg::GroupFabrication, PART),
+            // Même opération que « Exporter », préremplie pour la fonte : STL, sertis à
+            // l'état ouvert, sans les pierres (le corps est celui de la sélection).
+            action_with(
+                Some(CASTING_EXPORT_ACTION),
+                Icon::Export,
+                Msg::ToolExportCasting,
+                Msg::ExportCastingHint,
+                "design.export",
+                json!({"format": "stl", "setting_state": "open", "exclude_stones": true}),
+                None,
+            ),
             // --- Inspecter : pièce et assemblage.
             tab(TAB_INSPECT, Msg::RibbonInspect, MODEL),
             section(Msg::GroupMeasure, MODEL),
@@ -534,42 +590,6 @@ fn config(renderer: String) -> ShellConfig {
                 Msg::ToolExport,
                 Msg::TipExport,
                 "design.export",
-                None,
-            ),
-            // Lot BJ (doc 22) : section « Bijouterie » de la pièce — une pierre taillée, un
-            // serti autour, un corps de bague ; l'estimation d'achat et la conversion des
-            // tailles de bague ne créent rien. Dernière section du ruban : à 1 000 px, elle
-            // se replie la première en bouton à menu « Bijouterie ▾ » (R-1143), chaque
-            // commande reste aussi dans la palette (Ctrl+K).
-            section(Msg::SectionJewelry, PART),
-            action(Icon::Gem, Msg::ToolGem, Msg::TipGem, "design.gem", None),
-            action(
-                Icon::GemSetting,
-                Msg::ToolGemSetting,
-                Msg::TipGemSetting,
-                "design.setting",
-                None,
-            ),
-            action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
-            action(
-                Icon::GemSetting,
-                Msg::ToolSettingState,
-                Msg::TipSettingState,
-                "design.setting.state",
-                None,
-            ),
-            action(
-                Icon::GemEstimate,
-                Msg::ToolGemEstimate,
-                Msg::TipGemEstimate,
-                "design.gem.estimate",
-                None,
-            ),
-            action(
-                Icon::RingSize,
-                Msg::ToolRingSize,
-                Msg::TipRingSize,
-                "design.ring.size",
                 None,
             ),
         ],
@@ -730,7 +750,9 @@ fn main() -> ExitCode {
             if let Some(tab) = &ribbon
                 && !shell.show_ribbon_tab(tab)
             {
-                eprintln!("poncelet: unknown ribbon tab `{tab}` (model | inspect | tools)");
+                eprintln!(
+                    "poncelet: unknown ribbon tab `{tab}` (model | jewelry | inspect | tools)"
+                );
             }
             match script {
                 Some((steps, outcome)) => Ok(Box::new(script::ScriptedApp::new(

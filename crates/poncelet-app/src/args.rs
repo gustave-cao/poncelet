@@ -26,8 +26,8 @@ Options:
                          [<operation id>{json params}][!preview] | draw:<tool>:x,y;x,y;…
                          (documentation captures; draw: clicks every position in mm but
                          the last one, where the cursor rests: point|line|rectangle|circle|arc)
-  --ribbon <TAB>         ribbon tab shown at start-up, not saved: model | inspect |
-                         tools (documentation captures; the sketch shows its own tab)
+  --ribbon <TAB>         ribbon tab shown at start-up, not saved: model | jewelry |
+                         inspect | tools (documentation captures; the sketch shows its own tab)
   -h, --help             print this help";
 
 /// Parsed arguments.
