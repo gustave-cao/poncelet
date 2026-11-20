@@ -25,9 +25,11 @@ une version mineure peut rompre la compatibilité.
 
 ### Bijouterie (lot BJ, doc 22, ADR-0040)
 
-- **Section « Bijouterie » du ruban** (repliée en bouton à menu « Bijouterie ▾ » quand la
-  fenêtre est étroite, aussi dans la palette Ctrl+K) : Pierre, Serti, **Bague**, Estimer
-  une pierre, **Tailles de bague**. Pierre et Serti quittent la section Fonctions.
+- **Onglet « Bijouterie » du ruban** (ADR-0041, entre Solide et Inspecter, aussi dans la
+  palette Ctrl+K) : Pierres › Pierre, Estimer une pierre ; Sertis › Serti, Ouvrir /
+  sertir ; Bagues › **Bague**, **Tailles de bague** ; Fabrication › **Exporter pour la
+  fonte** (export STL prérempli : sertis ouverts, sans les pierres). Pierre et Serti
+  quittent l'onglet Solide ; à 1280 px, aucun groupe n'est replié.
 - **Dialogue « Bague »** (`design.ring`) : système de taille (France = tour de doigt,
   États-Unis, Royaume-Uni, Suisse/Italie/Espagne, Allemagne = diamètre, Japon) et taille
   (54 proposé), conversion de la taille au changement de système, équivalences et
@@ -50,7 +52,7 @@ une version mineure peut rompre la compatibilité.
   qu'il sort de la fonte : griffes longues et évasées, clos droit qui dépasse, grains
   levés, rail et tension écartés, surépaisseur de reprise). Propriété `state` de
   `design.setting`, choix « État » du dialogue Serti (et de Modifier…), bascule de tous
-  les sertis par **Bijouterie › Ouvrir / sertir** (`design.setting.state`).
+  les sertis par **Bijouterie › Sertis › Ouvrir / sertir** (`design.setting.state`).
 - **Export pour la fonte** : `design.export` accepte `setting_state` (exporte un état
   sans modifier la pièce) et `exclude_stones` (métal seul) ; le dialogue d'export les
   propose, « Exporter pour la fonte (STL)… » choisit l'état ouvert sans les pierres, et
