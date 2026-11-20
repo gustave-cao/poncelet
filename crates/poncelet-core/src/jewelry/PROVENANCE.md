@@ -179,3 +179,56 @@ citées par une seule source ont été écartées (ovale 4×2, poire 4×2,5…).
 - **Grain** : 0,4 à 0,7 mm. Les sources donnent 0,4 à 0,5 mm, une seule source (`stuller-cad`).
 - **Rail** : parois de 0,5 / 0,65 / 0,8 mm selon la taille de la pierre (`stuller-cad`, à vérifier sur la fiche d'origine), recouvrement de 0,15 mm.
 - **Tension** : encoche de 0,3 mm. **aucune source chiffrée**.
+
+### `setting.rs` — sertis ouverts (avant sertissage)
+
+**Statut : brouillon.** Consultation : **2026-11-20**. Toutes ces valeurs sont des
+défauts modifiables. Repères : **[2+]** recoupé sur au moins deux sources, **[1]** une
+seule source, **[EST]** estimation d'ingénieur, aucune source chiffrée trouvée.
+
+| Cote (état ouvert) | Valeur retenue | Repère | Sources |
+|---|---|---|---|
+| Bout des griffes non coupées | 0,8 mm au-dessus de la table | [EST] (Revere : « laisser les griffes plus longues », sans chiffre ; RhinoArtisan : 1,0 mm au-dessus du rondiste par défaut) | `jck-prong`, `jck-six`, `ra-peghead` |
+| Évasement des griffes | 5° vers l'extérieur | [EST] (angle fini de 70 à 80° sur l'horizontale : [1]) | `gia-qa` |
+| Encoche (« bearing ») préparée | 22 % du diamètre de la griffe (45 % pour une griffe en V) ; le sertisseur l'approfondit à 33–50 % | [2+] pour 33–50 % fini ; « 25 % au plus » en CAO : [1] | `gia-qa`, `ganoksin-mann`, `jck-prong`, `stuller-std` |
+| Hauteur de l'encoche | 25 % de la couronne au-dessus du rondiste | [EST] | — |
+| Griffe sertie | coupée à 80 % de la couronne, 30 à 50 % de la couronne couverte | [2+] | `gia-qa`, `ganoksin-mann`, `jck-prong` |
+| Clos : hauteur au-dessus du rondiste | 10 % de la largeur, 0,4 à 0,8 mm (inchangé ; tutoriels de CAO : 0,4 à 0,6 mm) | [2+] (faible : tutoriels et forum) | `ra-bezel-tuto`, `jck-square`, `pricescope` |
+| Clos : épaisseur | 10 % de la largeur, au moins 0,45 mm, plus la surépaisseur | [2+] | `stuller-std`, `orchid-bezel` |
+| Clos serti | haut de la paroi rabattu sur la couronne (son contour suit la couronne) | principe [2+] : la couronne dépasse de 25 à 50 % | `jck-square`, `gia-bezel` |
+| Demi-clos | comme le clos, sur deux côtés | [EST] | — |
+| Rail ouvert | parois droites écartées de 0,05 mm du rondiste ; serti : recouvrement de 0,15 mm | largeur de fraise 95–98 % du diamètre [2+] ; écart ouvert [EST] | `stuller-std`, `ganoksin-channel`, `orchid-channel` |
+| Tension ouverte | mâchoires écartées de 0,05 mm au-delà du rondiste (plus le jeu) ; encoche de 0,3 mm | principe [2+] (on ouvre l'anneau juste assez pour que la pierre passe) ; chiffres [EST] | `kretchmer`, `wiki-tension` |
+| Illusion ouverte | bord de plaque droit, pas rabattu | [EST] | `ottofrei` (principe) |
+| Grain ouvert | grain levé contre le rondiste, pas dessus ; serti : rabattu d'environ 0,1 mm | principe [1] ; chiffre [EST] | `ganoksin-lewy` |
+| Massé ouvert | trou droit, sans lèvre ; serti : lèvre brunie (97 % du contour) ; rondiste 0,5 mm sous la surface | 0,5 mm [2+] ; lèvre 97–98 % [1] | `ganoksin-flush`, `ganoksin-flush2`, `stuller-std` |
+| Surépaisseur de reprise | 0,1 mm sur les griffes et les parois | [1] (la production enlève jusqu'à 0,2 mm) | `stuller-std` |
+| Retrait de fonte | **non appliqué** ; repères : environ 1 % en fonte directe (cire ou résine imprimée), 5 à 8 % avec un moule caoutchouc | [2+] | `orchid-shrink`, `orchid-pt`, `imaterialise` |
+
+Sources (titres, consultées le 2026-11-20) :
+
+| Id | Source |
+|---|---|
+| `gia-qa` | GIA, *Bench Tip: Avoid Stone Loss with Quality Assurance Benchmarks* |
+| `gia-bezel` | GIA, *Bench Tip: Modified Tool to Bezel Set Round Faceted Stones* |
+| `ganoksin-mann` | M. B. Mann, Ganoksin, *Prong Setting Round Brilliant Gemstones* |
+| `jck-prong` | A. Revere, JCK, *Practical Stone Setting Part V: Beginning Prong Setting* |
+| `jck-six` | A. Revere, JCK, *Cast Six-Prong Setting* |
+| `jck-square` | A. Revere, JCK, *Square Bezel Setting* |
+| `ra-peghead` | RhinoArtisan, documentation de script, *Peghead* (valeurs par défaut) |
+| `ra-bezel-tuto` | RhinoArtisan, tutoriels *Bezel Setting* (hauteur au-dessus du rondiste) |
+| `stuller-std` | Stuller, *Production Standards – Best Practices for CAD/CAM Services* |
+| `orchid-bezel` | Forum Orchid (Ganoksin), *Thickness of bezels* |
+| `pricescope` | Forum PriceScope, hauteur de clos pour une petite pierre |
+| `ganoksin-channel` | T. Weishaar, Ganoksin, *Channel Setting Round Diamonds* |
+| `orchid-channel` | Forum Orchid, *Width of channel and walls for 1mm stones* |
+| `kretchmer` | Brevet US 5 084 108 (anneau à tension) |
+| `wiki-tension` | Wikipedia (en), *Tension ring* |
+| `ottofrei` | Otto Frei, plaque de modèles de sertissage (principe du grain levé) |
+| `ganoksin-lewy` | G. Lewy, Ganoksin, *Bead Setting Method – Part 1* |
+| `ganoksin-flush` | C. Lewton-Brain, Ganoksin, *Basic Gypsy or Flush Mount Setting* |
+| `ganoksin-flush2` | Ganoksin, *Flush Mount Diamond Setting* |
+| `orchid-shrink` | Forum Orchid, *Approximating casting shrinkage in Rhino* ; *Shrinkage in casting* |
+| `orchid-pt` | Forum Orchid, *Platinum casting % shrinkage* |
+| `imaterialise` | Forum i.materialise, *Shrinkage in silver* |
+

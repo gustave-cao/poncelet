@@ -4,7 +4,7 @@ use super::cut::{Cut, CutInfo, catalogue, unknown_cut};
 use super::estimate::{Calibrated, Estimate, calibrated, estimate, size_for_carats};
 use super::feature::{DEFAULT_METAL, GEM_KIND, RING_KIND, SETTING_KIND};
 use super::gem::GemSpec;
-use super::setting::{STYLES, Style};
+use super::setting::{STYLES, State, Style};
 use super::stones::{DEFAULT_STONE, Stone, stone, stones};
 use crate::feature::Operation;
 use crate::ops::{
@@ -399,6 +399,75 @@ struct SettingOpParams {
     /// Metal (default `gold-18k-yellow`; see design.material.list).
     #[serde(default)]
     material: Option<String>,
+    /// `set` (default: the finished piece, metal closed on the stone) or `open` (before
+    /// setting, as cast: long splayed prongs, straight bezel, raised beads, rails and
+    /// tension jaws apart, clean-up allowance). French « serti » / « ouvert » accepted.
+    #[serde(default)]
+    state: Option<String>,
+    /// Open state: clean-up allowance on prongs and walls (mm, default 0.1).
+    #[serde(default)]
+    allowance: Option<serde_json::Value>,
+    /// Open state: outward splay of the prongs (degrees, default 5).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    splay: Option<f64>,
+}
+
+/// State of a setting read from a parameter (`set`, `open`, « serti », « ouvert »).
+pub fn setting_state_of(text: &str) -> Result<State, OpError> {
+    parse_state(text)
+}
+
+/// Copy of `doc` whose settings are all in `state` (export of one state without
+/// changing the part).
+pub fn with_setting_state(
+    doc: &gustave_document::Document,
+    state: State,
+) -> gustave_document::Document {
+    let mut copy = doc.clone();
+    let ids: Vec<gustave_document::ObjectId> = copy
+        .objects()
+        .filter(|o| o.kind == SETTING_KIND)
+        .map(|o| o.id)
+        .collect();
+    if !ids.is_empty() {
+        let _ = copy.transact("Export state".to_string(), "export".to_string(), |t| {
+            for id in &ids {
+                t.set(*id, "state", Some(Value::Text(state.id().into())))?;
+            }
+            Ok::<(), gustave_document::DocError>(())
+        });
+    }
+    copy
+}
+
+fn parse_state(text: &str) -> Result<State, OpError> {
+    State::parse(text).ok_or_else(|| {
+        OpError::Failed(
+            Fault::new(
+                crate::codes::SETTING_INVALID,
+                format!("unknown setting state `{text}` (`set` or `open`)"),
+            )
+            .with("key", "state"),
+        )
+    })
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SettingStateParams {
+    /// `set` or `open` (« serti », « ouvert »).
+    state: String,
+    /// Settings to change (default: every setting of the part).
+    #[serde(default)]
+    settings: Option<Vec<String>>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SettingStateResult {
+    /// State given.
+    state: String,
+    /// Settings changed (already in that state: not listed).
+    changed: Vec<String>,
 }
 
 fn op_label(e: &Estimate) -> String {
@@ -653,17 +722,100 @@ pub(crate) fn register(r: &mut Registry) {
             if let Some(h) = p.hole_pct {
                 o = o.with("hole_pct", Value::Real(h));
             }
+            if let Some(t) = &p.state {
+                o = o.with("state", Value::Text(parse_state(t)?.id().into()));
+            }
+            if let Some(sp) = p.splay {
+                o = o.with("splay", Value::Real(sp));
+            }
             for (key, v) in [
                 ("prong_diameter", &p.prong_diameter),
                 ("wall", &p.wall),
                 ("lip", &p.lip),
                 ("clearance", &p.clearance),
+                ("allowance", &p.allowance),
             ] {
                 if let Some(v) = v {
                     o = o.with(key, expr_value(v, key, "mm")?);
                 }
             }
             add_object(s, o, label)
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.setting.state",
+        "Open or close settings (before / after setting the stone)",
+        "Sets the `state` of settings in one undo step: `open` (before setting, as cast: \
+         long splayed prongs, straight bezel standing above the girdle, raised beads, \
+         rails and tension jaws apart, clean-up allowance) or `set` (the finished piece). \
+         Every setting of the part by default, or the ones named in `settings`. The \
+         stones do not change. To export one state without changing the part, give \
+         `setting_state` to design.export instead.",
+        Risk::Write,
+        vec![
+            ("Every setting as cast", json!({"state": "open"})),
+            (
+                "One setting closed",
+                json!({"state": "set", "settings": ["Setting1"]}),
+            ),
+        ],
+        |s, p: SettingStateParams| {
+            let state = parse_state(&p.state)?;
+            let ids: Vec<gustave_document::ObjectId> = match &p.settings {
+                Some(names) => {
+                    let mut v = Vec::new();
+                    for n in names {
+                        let o = s.doc.resolve(n)?;
+                        if o.kind != SETTING_KIND {
+                            return Err(fail(format!("`{n}` is a {}, not a setting", o.kind)));
+                        }
+                        v.push(o.id);
+                    }
+                    v
+                }
+                None => s
+                    .doc
+                    .objects()
+                    .filter(|o| o.kind == SETTING_KIND)
+                    .map(|o| o.id)
+                    .collect(),
+            };
+            if ids.is_empty() {
+                return Err(fail(
+                    "the part has no setting (create one with design.setting)",
+                ));
+            }
+            let todo: Vec<(gustave_document::ObjectId, String)> = ids
+                .into_iter()
+                .filter_map(|id| s.doc.get(id))
+                .filter(|o| {
+                    let current = match o.props.get("state") {
+                        Some(Value::Text(t)) => State::parse(t).unwrap_or_default(),
+                        _ => State::default(),
+                    };
+                    current != state
+                })
+                .map(|o| (o.id, o.name.clone()))
+                .collect();
+            if !todo.is_empty() {
+                let label = match state {
+                    State::Open => "Open settings",
+                    State::Set => "Close settings",
+                };
+                let origin = s.origin.clone();
+                s.doc.transact(label.to_string(), origin, |t| {
+                    for (id, _) in &todo {
+                        t.set(*id, "state", Some(Value::Text(state.id().into())))?;
+                    }
+                    Ok::<(), gustave_document::DocError>(())
+                })?;
+            }
+            let changed = todo.into_iter().map(|(_, n)| n).collect();
+            Ok(SettingStateResult {
+                state: state.id().into(),
+                changed,
+            })
         },
     ));
 

@@ -16,7 +16,7 @@ pub mod gem;
 pub mod mesh;
 pub(crate) mod ops;
 pub mod ring;
-pub use ops::parse_number;
+pub use ops::{parse_number, setting_state_of, with_setting_state};
 pub mod setting;
 pub mod stones;
 

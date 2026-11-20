@@ -534,6 +534,14 @@ struct ExportParams {
     /// with planar advanced faces.
     #[serde(default)]
     faceted: bool,
+    /// Jewellery (doc 22): state written for every setting, without changing the part —
+    /// `open` (before setting, as cast: what a casting house usually wants) or `set`
+    /// (the finished piece); absent: each setting as it is in the part.
+    #[serde(default)]
+    setting_state: Option<String>,
+    /// Jewellery: leave the stones (design.gem bodies) out, to export the metal alone.
+    #[serde(default)]
+    exclude_stones: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -548,6 +556,12 @@ struct ExportResult {
     triangles: usize,
     /// Bodies written.
     bodies: Vec<String>,
+    /// Jewellery: state imposed on the settings (`open`, `set`), if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setting_state: Option<String>,
+    /// Jewellery: stones left out (`exclude_stones`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stones_left_out: Vec<String>,
     /// STEP only: B-rep faces written (coplanar triangles of a face are merged).
     #[serde(skip_serializing_if = "Option::is_none")]
     brep_faces: Option<usize>,
@@ -1766,9 +1780,41 @@ pub fn register_design_ops(r: &mut Registry) {
                 .map(|o| o.id)
                 .collect();
             let mut items: Vec<(String, Mesh)> = Vec::new();
+            let state = p
+                .setting_state
+                .as_deref()
+                .map(crate::jewelry::setting_state_of)
+                .transpose()?;
+            let mut stones_left_out = Vec::new();
             if p.body.is_some() || !bodies(&s.doc).is_empty() || occs.is_empty() {
-                for (b, _, sh) in selected_bodies(s, p.body.as_deref(), false)? {
-                    items.push((b, sh.solid.mesh().clone()));
+                // État imposé aux sertis : le document est copié, ses sertis basculés,
+                // la copie recalculée ; la pièce elle-même ne change pas.
+                let original = state.map(|st| {
+                    let copy = crate::jewelry::with_setting_state(&s.doc, st);
+                    std::mem::replace(&mut s.doc, copy)
+                });
+                let picked = selected_bodies(s, p.body.as_deref(), false);
+                let picked = picked.map(|list| {
+                    list.into_iter()
+                        .filter(|(b, id, _)| {
+                            let stone = p.exclude_stones
+                                && s.doc
+                                    .get(*id)
+                                    .is_some_and(|o| o.kind == crate::jewelry::GEM_KIND);
+                            if stone {
+                                stones_left_out.push(b.clone());
+                            }
+                            !stone
+                        })
+                        .map(|(b, _, sh)| (b, sh.solid.mesh().clone()))
+                        .collect::<Vec<_>>()
+                });
+                if let Some(doc) = original {
+                    s.doc = doc;
+                }
+                items.extend(picked?);
+                if items.is_empty() && !stones_left_out.is_empty() {
+                    return Err(fail("only stones were selected: nothing left to export"));
                 }
             }
             if p.body.is_none() {
@@ -1838,6 +1884,8 @@ pub fn register_design_ops(r: &mut Registry) {
                 bytes: bytes.len(),
                 triangles: mesh.triangle_count(),
                 bodies: items.iter().map(|(b, _)| b.clone()).collect(),
+                setting_state: state.map(|st| st.id().to_string()),
+                stones_left_out,
                 brep_faces: brep_faces.map(|s| s.faces),
                 cylindrical_faces: brep_faces.map(|s| s.cylindrical_faces),
                 conical_faces: brep_faces.map(|s| s.conical_faces),

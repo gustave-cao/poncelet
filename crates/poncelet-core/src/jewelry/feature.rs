@@ -22,7 +22,7 @@
 
 use super::cut::{Cut, Family, unknown_cut};
 use super::gem::GemSpec;
-use super::setting::{GemInfo, SettingParams, Style, build, incompatibility, resolve};
+use super::setting::{GemInfo, SettingParams, State, Style, build, incompatibility, resolve};
 use crate::cache::{BuiltShape, StableHasher};
 use crate::codes;
 use crate::element::{hash_transform, placement_frame, placement_transform};
@@ -351,6 +351,18 @@ impl Engine {
             clearance: len("clearance")?,
             hole_pct: number_prop(ctx, o, "hole_pct")?,
             openings: count_prop(ctx, o, "openings")?,
+            state: match text_prop(o, "state")? {
+                None => None,
+                Some(t) => Some(State::parse(&t).ok_or_else(|| {
+                    Fault::new(
+                        codes::SETTING_INVALID,
+                        format!("unknown setting state `{t}` (`set` or `open`)"),
+                    )
+                    .with("key", "state")
+                })?),
+            },
+            allowance: len("allowance")?,
+            splay: number_prop(ctx, o, "splay")?,
         };
         let resolved = resolve(style, &info, &params)
             .map_err(|e| Fault::new(codes::SETTING_INVALID, e.message).with("key", e.key))?;

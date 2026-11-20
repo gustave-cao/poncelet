@@ -273,6 +273,15 @@ fn bad_stones_are_refused_with_codes() {
 
 #[test]
 fn every_cut_takes_every_setting_it_suits() {
+    every_cut_takes_every_setting_in(None);
+}
+
+#[test]
+fn every_cut_takes_every_open_setting_it_suits() {
+    every_cut_takes_every_setting_in(Some("open"));
+}
+
+fn every_cut_takes_every_setting_in(state_param: Option<&str>) {
     let cuts = poncelet_core::jewelry::cut::CUTS;
     let mut failures = Vec::new();
     for &cut in cuts {
@@ -290,11 +299,11 @@ fn every_cut_takes_every_setting_it_suits() {
                 "design.gem",
                 json!({"cut": cut.id(), "length": 7.0}),
             );
-            let r = exec(
-                &mut s,
-                "design.setting",
-                json!({"gem": "Gem1", "style": style}),
-            );
+            let mut p = json!({"gem": "Gem1", "style": style});
+            if let Some(st) = state_param {
+                p["state"] = json!(st);
+            }
+            let r = exec(&mut s, "design.setting", p);
             match (r, state(&s, "Setting1")) {
                 (Ok(_), ObjectState::Ok) => {}
                 (Ok(_), ObjectState::Error(f)) if f.is("feature.needs_repair") => {
@@ -351,4 +360,74 @@ fn a_solitaire_ring_from_its_size_its_stone_and_its_head() {
     assert_eq!(out(&s, "Setting1", "body"), Value::Text("Ring1".into()));
     let e = exec(&mut s, "design.ring", json!({"system": "uk", "size": "?"})).expect_err("size");
     assert!(e.is("ring.invalid"), "{e:?}");
+}
+
+/// Volume (mm³) and top (z, mm) of a body, from design.mass_properties.
+fn volume_and_top(s: &mut Session, body: &str) -> (f64, f64) {
+    let m = run(s, "design.mass_properties", json!({"body": body}));
+    let b = &m["bodies"][0];
+    (
+        b["volume_mm3"].as_f64().expect("volume"),
+        b["bbox"][1][2].as_f64().expect("top"),
+    )
+}
+
+#[test]
+fn a_setting_is_open_before_setting_and_closed_after() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.gem",
+        json!({"cut": "round", "diameter": 6.5}),
+    );
+    run(
+        &mut s,
+        "design.setting",
+        json!({"gem": "Gem1", "style": "prong"}),
+    );
+    let (v_set, top_set) = volume_and_top(&mut s, "Setting1");
+    let table = real(&s, "Gem1", "carats"); // la pierre existe et se calcule
+    assert!(table > 0.9);
+    // Les deux états d'un même serti, par l'opération d'ensemble (une étape).
+    let r = run(&mut s, "design.setting.state", json!({"state": "ouvert"}));
+    assert_eq!(r["changed"], json!(["Setting1"]));
+    assert_eq!(state(&s, "Setting1"), ObjectState::Ok);
+    let (v_open, top_open) = volume_and_top(&mut s, "Setting1");
+    // Griffes ouvertes : plus longues (au-dessus de la table) et plus épaisses
+    // (surépaisseur de reprise).
+    assert!(top_open > top_set + 0.8, "{top_open} vs {top_set}");
+    assert!(v_open > v_set * 1.05, "{v_open} vs {v_set}");
+    let again = run(&mut s, "design.setting.state", json!({"state": "open"}));
+    assert_eq!(again["changed"], json!([]));
+    run(&mut s, "core.history.undo", json!({}));
+    let (v_back, _) = volume_and_top(&mut s, "Setting1");
+    assert!((v_back - v_set).abs() < 1e-6 * v_set.max(1.0));
+    assert!(exec(&mut s, "design.setting.state", json!({"state": "half"})).is_err());
+
+    // Export : l'état imposé ne change pas la pièce ; les pierres restent dehors.
+    let dir = std::env::temp_dir().join(format!("bj-state-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let open_stl = dir.join("open.stl");
+    let set_stl = dir.join("set.stl");
+    let e = run(
+        &mut s,
+        "design.export",
+        json!({"path": open_stl.display().to_string(), "setting_state": "open",
+               "exclude_stones": true}),
+    );
+    assert_eq!(e["setting_state"], json!("open"));
+    assert_eq!(e["bodies"], json!(["Setting1"]));
+    assert_eq!(e["stones_left_out"], json!(["Gem1"]));
+    let e2 = run(
+        &mut s,
+        "design.export",
+        json!({"path": set_stl.display().to_string(), "body": "Setting1"}),
+    );
+    assert!(e2.get("setting_state").is_none());
+    assert_ne!(e["triangles"], e2["triangles"]);
+    let o = s.doc.by_name("Setting1").expect("setting");
+    assert!(o.props.get("state").is_none(), "the part is unchanged");
+    let (v_after, _) = volume_and_top(&mut s, "Setting1");
+    assert!((v_after - v_set).abs() < 1e-6 * v_set.max(1.0));
+    let _ = std::fs::remove_dir_all(&dir);
 }

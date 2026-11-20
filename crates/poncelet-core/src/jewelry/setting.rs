@@ -231,6 +231,68 @@ impl Style {
     }
 }
 
+/// State of a setting: before the stone is set (as cast) or after (finished piece).
+///
+/// Conception (français, doc 22 §5.4, ADR-0040) : l'état est un **paramètre de la
+/// fonction** `design.setting`, pas un mode d'affichage : il change la géométrie, donc le
+/// fichier exporté (STL pour la fonte = état ouvert, le plus souvent). L'export peut
+/// imposer un état à tous les sertis sans modifier le document (`setting_state`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Set (closed): prongs bent over the crown, bezel burnished, beads pushed over,
+    /// rails closed, tension jaws on the girdle: the finished piece.
+    #[default]
+    Set,
+    /// Open (before setting, as cast): straight or slightly splayed prongs left long,
+    /// straight bezel standing above the girdle, beads raised, rails and tension jaws
+    /// apart, clean-up allowance in place.
+    Open,
+}
+
+impl State {
+    /// Stable identifier (`set`, `open`).
+    pub fn id(self) -> &'static str {
+        match self {
+            State::Set => "set",
+            State::Open => "open",
+        }
+    }
+
+    /// Looks a state up (`set`, `closed`, `serti`, `ferme`; `open`, `cast`, `ouvert`,
+    /// `fonte`; accents ignored).
+    pub fn parse(text: &str) -> Option<State> {
+        Some(match super::cut::normalise(text).as_str() {
+            "set" | "closed" | "close" | "serti" | "ferme" | "finished" | "fini" => State::Set,
+            "open" | "opened" | "cast" | "ouvert" | "fonte" | "avant sertissage" => State::Open,
+            _ => return None,
+        })
+    }
+}
+
+// Valeurs de l'état ouvert : sources et statut dans `PROVENANCE.md`, « Sertis ouverts ».
+/// Default clean-up allowance of an open setting (mm): extra metal on prongs and walls,
+/// removed when the casting is cleaned up and polished (production removes up to
+/// 0.2 mm in all).
+pub const OPEN_ALLOWANCE: f64 = 0.1;
+/// Default outward splay of the prongs of an open head, beyond their set position
+/// (degrees): the stone drops in between them.
+pub const OPEN_SPLAY_DEG: f64 = 5.0;
+/// Height of the tips of open (uncut) prongs above the table (mm).
+pub const OPEN_PRONG_OVER_TABLE: f64 = 0.8;
+/// Depth of the pre-modelled bearing in an open prong, fraction of its diameter (the
+/// setter deepens it to 33–50 %; Stuller models at most 25 %).
+pub const OPEN_SEAT: f64 = 0.22;
+/// Height of the bearing notch of open prongs above the girdle, fraction of the crown.
+pub const OPEN_BEARING_CROWN: f64 = 0.25;
+/// Gap between the girdle and each open channel rail (mm).
+pub const OPEN_CHANNEL_GAP: f64 = 0.05;
+/// Clearance between the girdle and each open tension jaw (mm), beyond the setting
+/// clearance: the band is spread just enough for the stone to pass.
+pub const OPEN_TENSION_SPREAD: f64 = 0.05;
+
 /// Parameters of a setting; `None` takes the default derived from the stone.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SettingParams {
@@ -248,6 +310,12 @@ pub struct SettingParams {
     pub hole_pct: Option<f64>,
     /// Openings (ajours) in a bezel wall below the girdle.
     pub openings: Option<u32>,
+    /// Before (`open`) or after (`set`, default) setting the stone.
+    pub state: Option<State>,
+    /// Clean-up allowance of the open state (mm).
+    pub allowance: Option<f64>,
+    /// Outward splay of open prongs (degrees).
+    pub splay: Option<f64>,
 }
 
 /// Parameters actually used (defaults filled in).
@@ -273,6 +341,12 @@ pub struct Resolved {
     pub openings: u32,
     /// Bead diameter (bead setting, mm).
     pub bead_diameter: f64,
+    /// State built.
+    pub state: State,
+    /// Clean-up allowance (open state; 0 when set).
+    pub allowance: f64,
+    /// Outward splay of open prongs (degrees; 0 when set).
+    pub splay: f64,
 }
 
 /// Geometry of a setting in the stone frame.
@@ -389,7 +463,27 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         }),
         openings: p.openings.unwrap_or(0),
         bead_diameter: clamp(0.12 * w, 0.4, 0.7),
+        state: p.state.unwrap_or_default(),
+        allowance: 0.0,
+        splay: 0.0,
     };
+    let mut r = r;
+    if r.state == State::Open {
+        r.allowance = p.allowance.unwrap_or(OPEN_ALLOWANCE);
+        r.splay = p.splay.unwrap_or(OPEN_SPLAY_DEG);
+    }
+    if !(r.allowance.is_finite() && (0.0..=0.5).contains(&r.allowance)) {
+        return Err(ParamError {
+            key: "allowance",
+            message: "`allowance` must be between 0 and 0.5 mm".into(),
+        });
+    }
+    if !(r.splay.is_finite() && (0.0..=20.0).contains(&r.splay)) {
+        return Err(ParamError {
+            key: "splay",
+            message: "`splay` must be between 0 and 20 degrees".into(),
+        });
+    }
     let positive = |key: &'static str, x: f64, hi: f64| {
         if x.is_finite() && x > 0.0 && x <= hi {
             Ok(())
@@ -637,6 +731,24 @@ pub fn build(gem: &GemInfo, r: &Resolved) -> SettingGeometry {
     let outline = &hull;
     let reach = |u: [f64; 2]| GemInfo::reach_of(outline, u);
     let sides = 16;
+    let open = r.state == State::Open;
+    // État ouvert : la surépaisseur de reprise est sur les griffes et les parois.
+    let a = r.allowance;
+    // Fraise de l'état ouvert : le siège sous le rondiste et l'encoche (« bearing »)
+    // droite jusqu'à `bearing` au-dessus du rondiste, rien au-dessus : le métal n'est pas
+    // encore rabattu sur la couronne.
+    let seat_only = |hole: f64, bearing: f64, below: f64| {
+        cutter(
+            gem,
+            outline,
+            c,
+            hole,
+            false,
+            1.0,
+            gt + bearing - gem.top,
+            below,
+        )
+    };
     if r.prong_diameter < 0.5 && r.style == Style::Prong {
         g.warnings.push(format!(
             "prongs of {:.2} mm are thinner than the 0.5 mm casting minimum",
@@ -651,7 +763,7 @@ pub fn build(gem: &GemInfo, r: &Resolved) -> SettingGeometry {
     }
     match r.style {
         Style::Prong => {
-            let d = r.prong_diameter;
+            let d = r.prong_diameter + 2.0 * a;
             // Fil nettement plus fin que la griffe : pas de contact tangent entre les deux.
             let rail_r = 0.3 * d;
             let z_rail = gb - 0.5 * pav.max(0.6);
@@ -668,7 +780,12 @@ pub fn build(gem: &GemInfo, r: &Resolved) -> SettingGeometry {
             };
             for (u, n, v) in prong_places(gem, r.prongs) {
                 let dp = if v { 1.4 * d } else { d };
-                let seat = if v { 0.45 } else { 0.3 };
+                // Griffe en V : encoche plus profonde, ouverte ou sertie.
+                let seat = match (open, v) {
+                    (_, true) => 0.45,
+                    (true, false) => OPEN_SEAT,
+                    (false, false) => 0.3,
+                };
                 let rg = reach(u);
                 let at = [
                     u[0] * rg + n[0] * dp * (0.5 - seat),
@@ -677,35 +794,77 @@ pub fn build(gem: &GemInfo, r: &Resolved) -> SettingGeometry {
                 let rr = GemInfo::reach_of(&rail_loop, u);
                 let rb = GemInfo::reach_of(&base_loop, u);
                 let tip = gt + tip_lift * crown - dp / 2.0;
-                let path = vec![
+                let mut path = vec![
                     Point3::new(u[0] * rb, u[1] * rb, z_base - rail_r - 0.5 * dp),
                     Point3::new(u[0] * rr, u[1] * rr, z_rail),
                     Point3::new(at[0], at[1], gb - 0.15 * pav),
-                    Point3::new(at[0], at[1], tip.max(gt + 0.1)),
                 ];
+                if open {
+                    // Griffe droite, laissée longue (au-dessus de la table) et
+                    // légèrement évasée vers l'extérieur.
+                    let z_top = gem.top + OPEN_PRONG_OVER_TABLE;
+                    let out = (z_top - (gb - 0.15 * pav)) * r.splay.to_radians().tan();
+                    path.push(Point3::new(at[0] + u[0] * out, at[1] + u[1] * out, z_top));
+                } else {
+                    // Griffe sertie : coupée à 80 % de la couronne et creusée par la
+                    // fraise qui suit la couronne, son bout couvre le bord de la
+                    // couronne. (Un bout recourbé vers la table fait échouer la
+                    // soustraction du noyau polyédrique sur les griffes en V.)
+                    path.push(Point3::new(at[0], at[1], tip.max(gt + 0.1)));
+                }
                 g.add.push(tube(&path, dp / 2.0, sides, false, true));
             }
             g.add
                 .push(tube(&ring(&rail_loop, z_rail), rail_r, 10, true, false));
             g.add
                 .push(tube(&ring(&base_loop, z_base), rail_r, 10, true, false));
-            g.cuts
-                .push(cutter(gem, outline, c, 0.0, true, 1.0, 2.0, 0.0));
+            if open {
+                g.cuts.push(seat_only(0.0, OPEN_BEARING_CROWN * crown, 0.0));
+            } else {
+                g.cuts
+                    .push(cutter(gem, outline, c, 0.0, true, 1.0, 2.0, 0.0));
+            }
         }
         Style::Bezel | Style::HalfBezel => {
             let z0 = gb - (0.6 * pav).max(0.8);
-            let z1 = gt + r.lip;
-            g.add.push(prism(&offset(outline, c + r.wall), z0, z1));
-            g.cuts.push(cutter(
-                gem,
-                outline,
-                c,
-                r.hole_pct,
-                false,
-                1.0,
-                2.0 + r.lip,
-                1.0 + gb - z0,
-            ));
+            let wall = r.wall + a;
+            let z1 = gt + r.lip + a;
+            if open {
+                // Clos droit qui dépasse du rondiste, pas encore bruni.
+                g.add.push(prism(&offset(outline, c + wall), z0, z1));
+                g.cuts.push(cutter(
+                    gem,
+                    outline,
+                    c,
+                    r.hole_pct,
+                    false,
+                    1.0,
+                    2.0 + r.lip,
+                    1.0 + gb - z0,
+                ));
+            } else {
+                // Clos bruni : le haut de la paroi est rabattu sur la couronne (son
+                // contour suit celui de la couronne à cette hauteur).
+                let s_top = gem.scale_at(z1.min(gem.top));
+                g.add.push(loft(
+                    &[
+                        ring(&offset(outline, c + wall), z0),
+                        ring(&offset(outline, c + wall), gt),
+                        ring(&offset(&scaled(outline, s_top), c + wall), z1),
+                    ],
+                    false,
+                ));
+                g.cuts.push(cutter(
+                    gem,
+                    outline,
+                    c,
+                    r.hole_pct,
+                    true,
+                    1.0,
+                    2.0 + r.lip,
+                    1.0 + gb - z0,
+                ));
+            }
             if r.style == Style::HalfBezel {
                 let (l, big) = (gem.dims.length_mm, 2.0 * w + 10.0);
                 for s in [1.0, -1.0] {
@@ -735,9 +894,15 @@ pub fn build(gem: &GemInfo, r: &Resolved) -> SettingGeometry {
         }
         Style::Channel => {
             let (l, wd) = (gem.dims.length_mm, gem.dims.width_mm);
-            let ext = r.wall;
-            let y_in = wd / 2.0 - r.lip;
-            let y_out = wd / 2.0 + c + r.wall;
+            let ext = r.wall + a;
+            // Rail ouvert : les parois sont écartées (rien au-dessus du rondiste), le
+            // sertisseur les resserre sur la pierre.
+            let y_in = if open {
+                wd / 2.0 + c + OPEN_CHANNEL_GAP
+            } else {
+                wd / 2.0 - r.lip
+            };
+            let y_out = y_in.max(wd / 2.0) + c + r.wall + a;
             let floor_top = gem.bottom - 0.3;
             let floor_bot = floor_top - r.wall;
             let top = gt + 0.5 * crown;
@@ -756,50 +921,69 @@ pub fn build(gem: &GemInfo, r: &Resolved) -> SettingGeometry {
                 [-l / 2.0 - ext + 0.2, -y_out + 0.2, floor_bot],
                 [l / 2.0 + ext - 0.2, y_out - 0.2, floor_top],
             ));
-            g.cuts.push(cutter(
-                gem,
-                outline,
-                c,
-                r.hole_pct,
-                true,
-                1.0,
-                2.0,
-                1.0 + r.wall,
-            ));
+            if open {
+                g.cuts.push(seat_only(r.hole_pct, 0.05, 1.0 + r.wall));
+            } else {
+                g.cuts.push(cutter(
+                    gem,
+                    outline,
+                    c,
+                    r.hole_pct,
+                    true,
+                    1.0,
+                    2.0,
+                    1.0 + r.wall,
+                ));
+            }
         }
         Style::Tension => {
             let l = gem.dims.length_mm;
+            // Tension ouverte : chaque mâchoire est écartée au-delà du rondiste, comme
+            // quand on ouvre l'anneau pour glisser la pierre ; la mâchoire garde sa
+            // largeur (encoche de 0,3 mm comprise).
             let notch = 0.3;
-            let jaw = r.wall;
+            let jaw = r.wall + a;
+            let inner = if open {
+                l / 2.0 + c + OPEN_TENSION_SPREAD
+            } else {
+                l / 2.0 - notch
+            };
             let half = (0.35 * w).max(1.0);
             let bridge_top = gem.bottom - 0.6;
             let bridge_bot = bridge_top - 0.6 * jaw;
             let top = gt + 0.4 * crown;
+            let outer = inner + notch + jaw;
             for s in [1.0, -1.0] {
                 let (x0, x1) = if s > 0.0 {
-                    (l / 2.0 - notch, l / 2.0 + jaw)
+                    (inner, outer)
                 } else {
-                    (-l / 2.0 - jaw, -l / 2.0 + notch)
+                    (-outer, -inner)
                 };
                 g.add
                     .push(cuboid([x0, -half, bridge_bot + 0.2], [x1, half, top]));
             }
             g.add.push(cuboid(
-                [-l / 2.0 - jaw + 0.3, -half + 0.2, bridge_bot],
-                [l / 2.0 + jaw - 0.3, half - 0.2, bridge_top],
+                [-outer + 0.3, -half + 0.2, bridge_bot],
+                [outer - 0.3, half - 0.2, bridge_top],
             ));
             g.cuts
                 .push(cutter(gem, outline, c, 0.0, true, 1.0, 2.0, 0.0));
         }
         Style::Illusion => {
             let z0 = gb - 0.2;
-            let z1 = gt + 0.35 * crown;
-            g.add.push(prism(&offset(outline, c + r.wall), z0, z1));
+            let z1 = gt + 0.35 * crown + a;
+            g.add.push(prism(&offset(outline, c + r.wall + a), z0, z1));
+            // Ouvert : le bord de la plaque est droit, pas encore rabattu sur la couronne.
             g.cuts
-                .push(cutter(gem, outline, c, r.hole_pct, true, 1.0, 2.0, 1.0));
+                .push(cutter(gem, outline, c, r.hole_pct, !open, 1.0, 2.0, 1.0));
         }
         Style::Bead | Style::Flush | Style::Seat => {
-            let top_scale = if r.style == Style::Flush { 0.97 } else { 1.0 };
+            // Massé : la lèvre brunie sur le rondiste n'existe qu'une fois serti.
+            let top_scale = if r.style == Style::Flush && !open {
+                0.97
+            } else {
+                1.0
+            };
             g.cuts.push(cutter(
                 gem, outline, c, r.hole_pct, false, top_scale, 3.0, 3.0,
             ));
@@ -818,12 +1002,15 @@ pub fn build(gem: &GemInfo, r: &Resolved) -> SettingGeometry {
                     } else {
                         dir(std::f64::consts::FRAC_PI_4 + std::f64::consts::FRAC_PI_2 * k as f64)
                     };
-                    let rr = reach(u) + c + 0.25 * rb;
-                    g.extra.push(sphere(
-                        Point3::new(u[0] * rr, u[1] * rr, gem.top - 0.25 * rb),
-                        rb,
-                        16,
-                    ));
+                    // Ouvert : le grain est levé à côté de la pierre, pas encore rabattu
+                    // sur le rondiste.
+                    let (rr, z) = if open {
+                        (reach(u) + c + rb, gem.top + 0.25 * rb)
+                    } else {
+                        (reach(u) + c + 0.25 * rb, gem.top - 0.25 * rb)
+                    };
+                    g.extra
+                        .push(sphere(Point3::new(u[0] * rr, u[1] * rr, z), rb, 16));
                 }
             }
         }
@@ -899,15 +1086,75 @@ mod tests {
                 if incompatibility(style, &gi).is_some() {
                     continue;
                 }
-                let r = resolve(style, &gi, &SettingParams::default()).expect("resolve");
-                let g = build(&gi, &r);
-                for p in g.add.iter().chain(&g.cuts).chain(&g.extra) {
-                    let m = p.mesh("S", 0).expect("mesh");
-                    assert!(m.edge_stats().is_closed_manifold(), "{cut:?} {style:?}");
-                    assert!(m.volume() > 0.0, "{cut:?} {style:?}");
+                for state in [State::Set, State::Open] {
+                    let p = SettingParams {
+                        state: Some(state),
+                        ..Default::default()
+                    };
+                    let r = resolve(style, &gi, &p).expect("resolve");
+                    let g = build(&gi, &r);
+                    for p in g.add.iter().chain(&g.cuts).chain(&g.extra) {
+                        let m = p.mesh("S", 0).expect("mesh");
+                        assert!(
+                            m.edge_stats().is_closed_manifold(),
+                            "{cut:?} {style:?} {state:?}"
+                        );
+                        assert!(m.volume() > 0.0, "{cut:?} {style:?} {state:?}");
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn open_settings_stand_taller_and_carry_their_allowance() {
+        let round = info(Cut::Round, 6.5, None);
+        let top = |g: &SettingGeometry| {
+            g.add
+                .iter()
+                .flat_map(|p| p.positions.iter())
+                .map(|p| p.z)
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let volume = |g: &SettingGeometry| g.add.iter().map(Piece::volume).sum::<f64>();
+        for style in [Style::Prong, Style::Bezel, Style::Channel, Style::Tension] {
+            let set = resolve(style, &round, &SettingParams::default()).expect("set");
+            let open = resolve(
+                style,
+                &round,
+                &SettingParams {
+                    state: Some(State::Open),
+                    ..Default::default()
+                },
+            )
+            .expect("open");
+            assert_eq!(
+                (set.state, set.allowance, set.splay),
+                (State::Set, 0.0, 0.0)
+            );
+            assert_eq!(open.allowance, OPEN_ALLOWANCE);
+            let (gs, go) = (build(&round, &set), build(&round, &open));
+            assert!(volume(&go) > volume(&gs), "{style:?}");
+            if style == Style::Prong {
+                // Griffes ouvertes au-dessus de la table, griffes serties sous elle.
+                assert!(top(&go) > round.top + 0.5, "{}", top(&go));
+                assert!(top(&gs) < round.top, "{}", top(&gs));
+            }
+        }
+        assert_eq!(State::parse("Ouvert"), Some(State::Open));
+        assert_eq!(State::parse("serti"), Some(State::Set));
+        assert!(
+            resolve(
+                Style::Prong,
+                &round,
+                &SettingParams {
+                    state: Some(State::Open),
+                    splay: Some(45.0),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]
