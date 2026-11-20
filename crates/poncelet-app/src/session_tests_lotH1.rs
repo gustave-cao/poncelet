@@ -307,9 +307,15 @@ fn r1507_collapsed_ribbon_menu_names_keys_in_french() {
     let mut app = App::new(crate::demo::demo_host());
     let width = 1000.0;
     let mut widgets = Vec::new();
-    // Quelques images : les largeurs du ruban se mesurent d'image en image.
-    for _ in 0..6 {
-        widgets = frame_at(&mut app, width, Vec::new()).1;
+    // Les largeurs du ruban se mesurent d'image en image : attendre que la disposition ne
+    // bouge plus (une section de plus, « Bijouterie » du lot BJ, demande plus d'images).
+    for _ in 0..30 {
+        let next = frame_at(&mut app, width, Vec::new()).1;
+        let settled = next == widgets;
+        widgets = next;
+        if settled {
+            break;
+        }
     }
     let (_, r) = widgets
         .iter()
