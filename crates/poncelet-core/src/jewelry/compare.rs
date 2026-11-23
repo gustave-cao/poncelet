@@ -259,7 +259,7 @@ pub fn stone_sheet(
             "1:1 template — lay the stone on the views to compare it with the model."
         },
     );
-    s.scale_check(138.0, 28.0, fr);
+    s.scale_check(118.0, 28.0, fr);
     // Vues 1:1 : dessus, face (le long de la longueur), côté.
     let y0 = 58.0 + w.max(depth) / 2.0;
     // Vues espacées d'au moins 36 mm, pour que leurs légendes ne se chevauchent pas.
@@ -427,7 +427,7 @@ pub fn photo_target(fr: bool) -> Sheet {
     for (i, l) in lines.iter().enumerate() {
         s.text(12.0, 24.0 + 4.5 * i as f64, 2.8, *l);
     }
-    s.scale_check(138.0, 26.0, fr);
+    s.scale_check(118.0, 26.0, fr);
     // Carré noir de 20 mm.
     let (qx, qy) = (20.0, 60.0);
     s.items.push(Item::Fill(vec![
@@ -934,8 +934,8 @@ mod tests {
             .and_then(|t| t.parse().ok())
             .expect("xref");
         assert_eq!(&pdf[xref..xref + 4], b"xref");
-        // Carré de contrôle de 138 à 148 mm : 391,181 et 419,528 pt (10 mm = 28,346 pt).
-        assert!(text.contains("391.181") && text.contains("419.528"));
+        // Carré de contrôle de 118 à 128 mm : 334,488 et 362,835 pt (10 mm = 28,346 pt).
+        assert!(text.contains("334.488") && text.contains("362.835"));
         let target = to_pdf(&photo_target(true));
         assert!(String::from_utf8_lossy(&target).contains("h f"));
     }
