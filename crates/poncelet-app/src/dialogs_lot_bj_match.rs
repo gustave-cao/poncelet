@@ -269,7 +269,7 @@ fn draw_scaled(ui: &Ui, rect: Rect, poly: &[[f64; 2]], frame: &[[f64; 2]], s: St
 /// Label with a help tooltip (text and drawing).
 pub(crate) fn help_label(ui: &mut Ui, label: Msg, tip: Msg, schema: Option<Schema>) {
     ui.add_space(2.0);
-    controls::muted(ui, format!("{}   ⓘ", label.text())).on_hover_ui(|ui| {
+    controls::muted(ui, format!("{}  (?)", label.text())).on_hover_ui(|ui| {
         ui.set_max_width(320.0);
         controls::label(ui, tip.text());
         if let Some(s) = schema {
@@ -379,6 +379,15 @@ pub(crate) fn advanced_fields(
     let r = form_layout::fold(ui, fold_key, Msg::GroupAdvanced.text(), false, |ui| {
         let mut c = false;
         controls::muted(ui, Msg::AdvancedHint.text());
+        if controls::Button::new(Msg::ButtonFitPhoto.text())
+            .tooltip(Msg::TipFitPhoto.text())
+            .show(ui)
+            .clicked()
+        {
+            if let Ok(mut s) = photo_state(ui.ctx(), op).lock() {
+                s.open = true;
+            }
+        }
         help_label(
             ui,
             Msg::FieldQuality,
@@ -551,19 +560,6 @@ pub(crate) fn advanced_fields(
             params,
             None,
         );
-        group_title(ui, Msg::GroupCompare.text());
-        if controls::Button::new(Msg::ButtonFitPhoto.text())
-            .tooltip(Msg::TipFitPhoto.text())
-            .show(ui)
-            .clicked()
-        {
-            if let Ok(mut s) = photo_state(ui.ctx(), op).lock() {
-                s.open = true;
-            }
-        }
-        if op == "design.gem" && cx.editing.is_some() {
-            controls::muted(ui, Msg::TipGemPrint.text());
-        }
         c
     });
     changed |= r.unwrap_or(false);
@@ -765,6 +761,7 @@ fn photo_window(ui: &mut Ui, op: &str, params: &mut Json, spec: &GemSpec) -> boo
         .id(photo_id(op).with("window"))
         .open(&mut open)
         .default_size(vec2(820.0, 640.0))
+        .min_size(vec2(760.0, 720.0))
         .resizable(true)
         .show(&ctx, |ui| {
             changed |= photo_body(ui, &mut st, params, spec);
@@ -1278,7 +1275,7 @@ mod tests {
         let (img, pts) = synthetic_photo();
         set_photo(&ctx, &mut st, img);
         let k = st.px_per_mm.expect("target found");
-        assert!((k - 10.0).abs() < 0.1, "{k}");
+        assert!((k - 18.0).abs() < 0.15, "{k}");
         st.points = pts;
         run_fit(&mut st, &GemSpec::new(Cut::Oval, 7.0, Some(5.0)));
         let fit = st.fit_top.as_ref().expect("fit");
@@ -1288,22 +1285,23 @@ mod tests {
         );
         let mut params = json!({"cut": "oval"});
         assert!(apply_fit(&st, &mut params));
-        assert!(text_of(&params, "length").starts_with("7.4"));
+        let l = poncelet_core::jewelry::parse_number(&text_of(&params, "length")).expect("l");
+        assert!((l - 7.4).abs() < 0.1, "{params}");
     }
 }
 
 /// A synthetic photo for tests and captures: paper, mm grid, the 20 mm black square at
-/// 10 px/mm and a dark oval stone 7.4 × 5.2 mm (shoulders 2.5), with 10 points clicked
+/// 18 px/mm and a dark oval stone 7.4 × 5.2 mm (shoulders 2.5), with 10 points clicked
 /// on its edge (px).
 pub(crate) fn synthetic_photo() -> (image::RgbaImage, Vec<[f64; 2]>) {
-    let (w, h) = (900u32, 600u32);
-    let k = 10.0;
+    let (w, h) = (1000u32, 600u32);
+    let k = 18.0;
     let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([238, 236, 230, 255]));
     let mut stone = GemSpec::new(Cut::Oval, 7.4, Some(5.2));
     stone.shape.shoulders = Some(2.5);
     stone.shape.ends = Some(2.5);
     let outline = outline_polygon(&stone);
-    let (cx, cy) = (560.0, 300.0);
+    let (cx, cy) = (700.0, 300.0);
     let inside = |x: f64, y: f64| {
         poncelet_core::jewelry::fit::signed_distance(&outline, [(x - cx) / k, -(y - cy) / k]) < 0.0
     };
@@ -1318,7 +1316,7 @@ pub(crate) fn synthetic_photo() -> (image::RgbaImage, Vec<[f64; 2]>) {
                     [205, 205, 208]
                 };
             }
-            if (90.0..290.0).contains(&xf) && (200.0..400.0).contains(&yf) {
+            if (60.0..420.0).contains(&xf) && (120.0..480.0).contains(&yf) {
                 c = [15, 15, 15];
             }
             if inside(xf, yf) {
@@ -1334,10 +1332,16 @@ pub(crate) fn synthetic_photo() -> (image::RgbaImage, Vec<[f64; 2]>) {
         }
     }
     let n = outline.len();
+    // Clics d'une main réelle : à ±0,03 mm du bord.
     let pts = (0..10)
         .map(|i| {
             let q = outline[(i * n / 10 + 5) % n];
-            [cx + q[0] * k, cy - q[1] * k]
+            let l = (q[0] * q[0] + q[1] * q[1]).sqrt().max(1e-9);
+            let e = 0.03 * (((i * 7) % 5) as f64 - 2.0) / 2.0;
+            [
+                cx + (q[0] + e * q[0] / l) * k,
+                cy - (q[1] + e * q[1] / l) * k,
+            ]
         })
         .collect();
     (img, pts)

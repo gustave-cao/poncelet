@@ -232,3 +232,129 @@ Sources (titres, consultées le 2026-11-20) :
 | `orchid-pt` | Forum Orchid, *Platinum casting % shrinkage* |
 | `imaterialise` | Forum i.materialise, *Shrinkage in silver* |
 
+
+## Contours, dispositions de facettes, pierres du commerce (2026-11-23)
+
+**Statut : brouillon** (recherche documentaire par un agent ; aucune valeur `revu`).
+Consultation : **2026-11-23**. Repères : **[2+]** au moins deux sources concordantes,
+**[1]** une seule source, **[EST]** estimation (calcul ou choix d'ingénieur, pas de source
+chiffrée). Règle suivie (doc 05) : on reprend des **faits** (nombres de facettes, plages
+de rapports, angles, principes géométriques), jamais un diagramme de taille ni un fichier
+GemCad, qui peuvent être des œuvres protégées. Aucun diagramme n'a été copié ni
+reproduit ; les pages de diagrammes n'ont servi qu'à relever des nombres (rapport L/l,
+nombre de facettes).
+
+### Sources
+
+| Id | Source | Licence / conditions |
+|---|---|---|
+| `gg-2024` | GIA, *Gems & Gemology*, automne 2024, « Fancy-shaped diamonds: oval, pear, and marquise » (PDF, lu en entier pour les pages utiles) | © GIA, tous droits réservés : faits seulement |
+| `gia-cs` | GIA, « Colored stone cut quality: what to look for » ; « Gem cutting styles definitions » (extraits de recherche) | © GIA |
+| `gia-4cs-oval` | GIA 4Cs, « Oval cut diamond guide » | © GIA |
+| `wogc-2017` | A. Gilbertson (GIA), « Challenges of Building a Fancy Shape Cut Grading System », World of Gems Conference 2017 | sans licence déclarée |
+| `igs-weight` | International Gem Society, « How to Estimate Gem Weight » | © IGS |
+| `igs-angles` | IGS, « Faceting made easy, part 1 » (table d'angles de T. Hannam) | © IGS |
+| `igs-mixed` | IGS, « Mixed and Fancy Cuts » | © IGS |
+| `igs-poor` | IGS, « Guide to identifying and correcting poor gemstone cuts » | © IGS |
+| `igs-sizes` | IGS, « Standard Gem Sizes Chart » | © IGS |
+| `igs-factory` | IGS, « Factory cut vs custom cut » | © IGS |
+| `igs-designs` | IGS, pages de diagrammes d'ovales (J. Graham) : **nombres seulement** (L/l, table/l, facettes) | © IGS et auteur : diagrammes non copiés |
+| `esslinger-w` | Esslinger, « Stone weight estimation formula » | © |
+| `omni` | Omni Calculator, « Diamond weight » | © |
+| `wiki-cut` | Wikipedia (en), « Diamond cut » | CC BY-SA 4.0 |
+| `wiki-se` | Wikipedia (en), « Superellipse » | CC BY-SA 4.0 |
+| `be-ratio` | Brilliant Earth, guide des rapports L/l | © |
+| `b4c-oval` | Beyond4Cs, « Oval » | © |
+| `gemselect-native` | GemSelect, « Native cut gems » | © SETT Co. |
+| `gemcad-readme` | R. Strickland, README de GemCad (1990-1991) : principes du logiciel | programme librement redistribuable ; manuel non copiable sans accord : rien n'en est repris |
+| `pricescope-ovals` | PriceScope, « Cutting Ovals » (extraits de recherche seulement, page bloquée) | © |
+| `princess-chev` | Brian Gavin, nombre de chevrons d'une princesse ; fil PriceScope sur le même sujet | © |
+
+Les pages de facetdiagrams.org n'ont pas été lues (conditions d'utilisation introuvables) :
+aucune donnée n'en vient.
+
+### Ovale
+
+| Fait | Valeur retenue | Repère | Sources |
+|---|---|---|---|
+| Le contour n'est pas une ellipse | « un peu plus large aux épaules qu'une ellipse, plus arrondi qu'un coussin » ; continuum ovale → coussin quand les épaules grossissent | [2+] | `gg-2024`, `wogc-2017` |
+| Courbe du contour | superellipse de Lamé `|x/a|^n + |y/b|^n = 1` : n = 2 ellipse, n > 2 épaules pleines. **n = 2,3** par défaut (aire +5 % sur l'ellipse) | principe [2+] ; exposant **[EST]** : aucune source ne publie d'exposant. Les guides de poids donnent « jusqu'à +10 % » pour des épaules hautes, cohérent avec n ≈ 2,2 à 2,6 | `wiki-se`, `igs-weight`, `esslinger-w` |
+| Épaules et bouts séparés | courbe de Lamé par moitié, exposant `p` des flancs et `q` des bouts (`p = q` : superellipse) | **[EST]** (le GIA décrit le contour par la courbure, le rapport L/l et des sommets de rondiste, sans formule publiée) | `gg-2024` (principe) |
+| Rapport L/l | 1,30 à 1,50, classique 1,33 à 1,40 ; calibrés de couleur : 7×5 = 1,40, 8×6 = 1,33, 10×8 = 1,25 (les grands calibres sont plus ronds) ; défaut gardé : **1,40** | [2+] | `gg-2024`, `gia-4cs-oval`, `be-ratio`, `wiki-cut`, `igs-sizes` |
+| Facettes | 8 bezels, **8 principales de pavillon** (4 ou 6 sur certaines pierres), 16 + 16 demi-facettes : 56 à 58 facettes | [2+] | `gg-2024`, `gia-4cs-oval`, `wiki-cut`, `igs-mixed` |
+| Principales « de ventre » (nœud papillon) | en recul : plus de 50 % des ovales avant 2014, environ 10 % en 2023 | [1] (GIA, faisant autorité) | `gg-2024` |
+| Angles | un angle de couronne et un angle de pavillon donnés ; les autres se déduisent des points de rencontre : **les angles varient autour de la pierre** | [1] | `gg-2024` |
+| Étirer un rond ne suffit pas | l'étirement d'un rond déforme la table et serre les facettes des bouts ; à profondeur gardée, les bouts tombent à `atan(tan θ / (L/l))` : 41° sur les côtés → 33° aux bouts pour L/l = 1,33 (fenêtre pour le quartz) | principe [1] ; chiffres **[EST]** (calcul) | `pricescope-ovals`, `gemcad-readme` |
+| Diamant ovale | profondeur 60 à 68 %, table 54 à 58 % | [1] | `b4c-oval` |
+| Taille mixte | couronne brillant, pavillon à gradins (« Ceylan ») : fréquente sur les ovales et coussins de couleur | [2+] | `gia-cs`, `igs-mixed` |
+| Colette ou quille | quille fréquente sur les tailles allongées et à degrés ; pointe sur les ovales brillants soignés. **Non modélisé** : la colette reste une pointe | [2+] | `gia-cs`, `wiki-cut`, `pricescope-ovals` |
+
+### Autres tailles
+
+| Taille | Contour | L/l | Facettes | Repère | Sources |
+|---|---|---|---|---|---|
+| Poire | « navette + ovale » : tête ronde et pointe indépendantes ; ailes pleines ou plates ; modèle : Lamé par moitié, tête ronde (q = 2, demi-cercle), pointe (q = 1), point le plus large à `b` de la tête | 1,45 à 1,75 (idéal 1,5) | 7 à 8 bezels, 3 à 9 principales, environ 58 | [2+] | `gg-2024`, `be-ratio`, `wiki-cut`, `igs-mixed` |
+| Navette | deux arcs de cercle (classique) : gardé par défaut ; épaules réglables (Lamé, q = 1) | 1,75 à 2,25 | 6 à 8 bezels, 4, 6 ou 8 principales | [2+] | `gg-2024`, `be-ratio`, `igs-mixed` |
+| Coussin | carré ou rectangle arrondi (superellipse ; n ≈ 3 à 4 **[EST]**, défaut 3,2) | 1,00 à 1,05 ; 1,10 à 1,20 | 58 (ancien) à 64 ; souvent mixte | [2+] / [EST] | `wogc-2017`, `igs-mixed`, `be-ratio` |
+| Cœur | poire à encoche | 0,90 à 1,10 (une source : jusqu'à 1,3) | 56 à 58, 6 à 8 principales | [2+] / [1] | `be-ratio` et guides de détaillants |
+| Émeraude | rectangle à pans coupés, 3 gradins + 3, quille | 1,30 à 1,50 (classique 1,5) | 50 à 58 | [2+] | `wiki-cut`, `be-ratio`, `gia-cs` |
+| Princesse | carré à pointes vives ; pavillon en X et 2 à 4 rangs de chevrons (2 chevrons = 24 facettes de pavillon) | 1,00 à 1,05 | **non modélisé** : toujours « carré brillant » | [2+] | `princess-chev`, `be-ratio` |
+| Radiant | rectangle à pans coupés ; couronne brillant, pavillon à gradins | 1,00 à 1,05 ; 1,20 à 1,35 | 70 | [2+] | `wiki-cut`, `igs-mixed`, `be-ratio` |
+| Triangle | côtés bombés (solitaire) ou droits | ≈ 1 [EST] | 31 (petit) à 50 (grand) | [2+] (détaillants) | `igs-weight` |
+| Asscher | carré émeraude, presque octogonal | 1,00 à 1,05 | 58, 3 + 3 rangs | [1] | `gia-4cs-oval`, `be-ratio` |
+
+### Pierres du commerce (préréglage `commercial`)
+
+| Fait | Valeur retenue | Repère | Sources |
+|---|---|---|---|
+| Taille « native » ou de commerce | taillée pour le poids : pavillon profond et bombé, rondiste épais, facettes irrégulières, colette parfois décentrée | [2+] | `gia-cs`, `gemselect-native`, `igs-factory` |
+| Profondeur d'un saphir du commerce | « 60 % ou plus », « 60 à un peu plus de 70 % » (forums) | [1] (anecdotique) | fils PriceScope |
+| Préréglage | couronne −4°, pavillon +6°, table +2 points, rondiste 5 %, bombé 8° : ovale 7 × 5 à **70 %** de profondeur | **[EST]** fondé sur les plages ci-dessus | — |
+| Corrections du poids au commerce | rondiste mince −1 à −2 %, un peu épais +1 à 2, épais +3 à 4, très épais +5 à 6, extrêmement épais +7 à 10 ; bombé léger +3 à 5, net +6 à 8, marqué +9 à 12, extrême +13 à 18 ; épaules hautes jusqu'à +10 %, droites −1 à −5 % | [2+] | `igs-weight`, `esslinger-w` |
+| Correction appliquée | rondiste : milieu de la classe ; épaules : interpolée de 0 (p = 2) à +10 % (p = 2,6), seulement quand les épaules sont données ; bombé : **le supplément de volume que le bombé donne au modèle** (et non la classe des guides) | **[EST]** | — |
+
+### Formule du commerce des pierres de couleur
+
+Une pierre qui n'est pas un diamant prend le facteur « couleur » de sa taille,
+`ct = facteur × densité × dimensions × profondeur`, et non plus le facteur diamant ×
+densité / 3,52. Les pierres de couleur sont taillées plus pleines.
+
+- ovale 0,0020 ; poire et triangle 0,0018 ; navette 0,0017 ; cœur 0,0021 ;
+- coussin carré 0,0018, rectangulaire 0,0022 ; carré (princesse) 0,0024 ; asscher 0,0023 ;
+- émeraude et baguettes 0,0025 ; radiant 0,0026 ; cabochon 0,0026.
+
+Repère : [2+] (`igs-weight`, `esslinger-w`).
+
+Exceptions :
+
+- le **rond 0,0018** n'a pas été relu par la recherche : **[1]**, à vérifier ;
+- le **diamant** garde 0,0062 pour l'ovale (`((L + l)/2)² × P`) : [2+] (`esslinger-w`, `omni`).
+
+### Angles conseillés par matière (non appliqués automatiquement)
+
+Pavillon / couronne / angle critique :
+
+- quartz 42° / 41° / 40° ;
+- béryl 43° / 42° / 39° ;
+- corindon 42° / 38° / 34° ;
+- spinelle 41° / 40° / 35° ;
+- tourmaline 42° / 39° / 38° ;
+- topaze 41° / 39° / 37° ;
+- almandin 41° / 38° / 33,5°.
+
+Repères :
+
+- la table : [1] (`igs-angles`) ;
+- le quartz à 43° : [2+] (`igs-poor`) ;
+- pour le corindon, une autre page IGS donne 35 à 37° : les sources se contredisent.
+
+### Moyens de comparer (doc 22 §3.8)
+
+- **Pied à coulisse et balance**, à comparer au poids prévu : [2+].
+  - Le calibre Leveridge mesure au 0,1 mm.
+  - Sources : Stuller, Beverly's, Micromat.
+- **Pochoirs à trous ovales** (gabarits de dessin) et **calibreurs de pierres** : [2+].
+  - La carte de calibres et les plaques imprimées en 3D en sont la version sur mesure.
+  - Sources : fabricants de gabarits, Esslinger, IGS.
+- **Feuille 1:1, photo sur papier millimétré, profil photographié et maquette imprimée en
+  3D** : **[EST]**, aucune source publiée.

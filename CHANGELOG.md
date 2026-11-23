@@ -23,6 +23,62 @@ une version mineure peut rompre la compatibilité.
 - `--ribbon <onglet>` (`model`, `inspect`, `tools`) : onglet montré au démarrage, non
   enregistré (captures de documentation).
 
+### Bijouterie : formes réelles, faire correspondre et comparer sa pierre (doc 22 §3.4–3.8, ADR-0040 §9)
+
+- **Formes réelles.**
+  - Les brillants à contour convexe sont taillés comme sur une machine à facetter :
+    rond, ovale, poire, navette, coussin, radiant, triangle.
+  - Chaque facette est un plan posé sur le contour. Les facettes sont exactement planes,
+    le rondiste est festonné, et les angles varient le long du contour.
+  - L'**ovale** est une superellipse : un peu plus pleine aux épaules qu'une ellipse.
+  - La poire et la navette ont des épaules et une asymétrie réglables.
+  - Le pavillon peut avoir de 3 à 16 principales, être à gradins (taille mixte) et être
+    bombé.
+  - Le préréglage **Commerciale** décrit les pierres de couleur du commerce : plus
+    profondes, rondiste épais, pavillon bombé.
+  - Ovale 7 × 5 bien taillé :
+    - volume 38,2 mm³ au lieu de 36,5 (+4,7 %) ;
+    - 0,673 ct en diamant au lieu de 0,642 ;
+    - écart avec la formule du commerce de −0,6 % au lieu de −5,1 %.
+- **Poids au commerce des pierres de couleur.**
+  - Une pierre qui n'est pas un diamant prend les facteurs « couleur » des guides : un
+    saphir ovale 7 × 5 fait 0,87 ct au lieu de 0,77.
+  - Un poids **corrigé** s'y ajoute : rondiste épais, bombé, épaules.
+- **Mode avancé** : section « Avancé : ajuster à ma pierre » des dialogues Pierre et
+  Estimer, et de Modifier….
+  - Forme du contour et du pavillon.
+  - **Mesures au pied à coulisse** : profondeur, couronne, table. La forme s'y ajuste
+    exactement.
+  - **Poids pesé**, avec l'écart et la confiance.
+  - Chaque réglage a une infobulle avec un petit schéma.
+- **Ajuster sur une photo.**
+  - Photo PNG ou JPEG sur la **mire Gustave**. L'échelle vient du carré noir de 20 mm,
+    repéré automatiquement, ou de deux clics.
+  - On clique 6 à 12 points du bord. Gustave affiche le contour ajusté, l'écart de chaque
+    point en couleur, le maximum et la moyenne en mm.
+  - **Appliquer** reporte les cotes. La vue de profil ajuste couronne, pavillon et
+    rondiste.
+  - La photo de démonstration s'obtient en tapant « demo ».
+- **Comparer**, depuis Bijouterie › Pierres ou le menu de la pierre dans l'arbre :
+  - **Comparer 1:1** : une feuille A4 à taille réelle, en PDF ou SVG. Elle porte les
+    vues, les cotes, un carré de 10 mm et une règle, une vue agrandie et une carte de
+    calibres à découper. Un aperçu est proposé ;
+  - **Gabarits 3D** : des STL de la pierre agrandie, de plaques de calibres (−0,2 à
+    +0,2 mm) et d'une cale de profil ;
+  - **Mire photo**.
+- **Nouvelles opérations** :
+  - `design.gem.fit_outline`, `design.gem.fit_profile` ;
+  - `design.gem.print`, `design.gem.target`, `design.gem.print3d`.
+- **Nouvelles propriétés de `design.gem`** :
+  - forme : `quality`, `shoulders`, `ends`, `asymmetry`, `pavilion`, `pavilion_mains`,
+    `pavilion_rows`, `bulge` ;
+  - mesures : `depth`, `crown_height`, `table_width`, `carats_measured` ;
+  - nouvelles sorties : `spec` et `fit`.
+- **Changements d'API** :
+  - le paramètre `depth` de `design.gem.estimate` résout maintenant l'angle du pavillon,
+    au lieu d'étirer le modèle en hauteur ;
+  - `image` lit aussi le JPEG.
+
 ### Bijouterie (lot BJ, doc 22, ADR-0040)
 
 - **Onglet « Bijouterie » du ruban** (ADR-0041, entre Solide et Inspecter, aussi dans la

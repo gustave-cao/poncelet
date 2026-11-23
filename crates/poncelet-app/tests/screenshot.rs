@@ -330,3 +330,49 @@ fn script_mode_builds_a_jewel() {
         assert!(dump.contains(line), "{line}\n{dump}");
     }
 }
+
+/// Doc 22 §3.7–3.8 : faire correspondre le modèle à sa pierre (section Avancé, photo de
+/// démonstration ajustée et appliquée) et l'aperçu de la feuille 1:1, à la souris
+/// (`tools/scenarios/pierre-reelle.toml`).
+#[test]
+fn script_mode_fits_a_real_stone() {
+    if skip() {
+        return;
+    }
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pierre-reelle");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).expect("dir");
+    let shipped =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scenarios/pierre-reelle.toml");
+    let text = std::fs::read_to_string(&shipped).expect("shipped scenario");
+    let scenario = out.join("scenario.toml");
+    let prefix = format!("{}/", out.display());
+    std::fs::write(&scenario, text.replace("ux-out/", &prefix)).expect("scenario");
+
+    let display = VirtualDisplay::start();
+    let output = Command::new(env!("CARGO_BIN_EXE_poncelet"))
+        .env("DISPLAY", &display.display)
+        .env_remove("WAYLAND_DISPLAY")
+        .args(["--lang", "fr", "--size", "1600x1000", "--script"])
+        .arg(&scenario)
+        .output()
+        .expect("run poncelet");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    for shot in [
+        "pierre-1-avance.png",
+        "pierre-2-infobulle.png",
+        "pierre-3-photo.png",
+        "pierre-4-ajustement.png",
+        "pierre-5-applique.png",
+        "pierre-6-dessus.png",
+        "pierre-7-face.png",
+        "pierre-8-feuille.png",
+    ] {
+        let img = image::open(out.join(shot)).expect(shot).to_rgba8();
+        assert_eq!(img.dimensions(), (1600, 1000), "{shot}");
+    }
+    let dump = std::fs::read_to_string(out.join("pierre-final.txt")).expect("dump");
+    assert!(dump.contains("Gem1 — design.gem"), "{dump}");
+    assert!(dump.contains("dialog: none"), "{dump}");
+}

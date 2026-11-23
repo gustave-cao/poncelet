@@ -1,0 +1,202 @@
+# Faire correspondre le modèle à SA pierre (doc 22 §3.7) et comparer (§3.8), à la souris.
+#
+#   tools/ux-run.sh tools/scenarios/pierre-reelle.toml --size 1600x1000
+#
+# Ovale 7 × 5 → section « Avancé » (infobulle « Épaules » et son schéma) → fenêtre
+# « Ajuster sur une photo » avec la photo de démonstration (« demo » : un ovale de
+# synthèse sur la mire, 10 points déjà cliqués) → ajustement et écarts → appliqué à la
+# pierre → vues de dessus et de face → dialogue « Comparer 1:1 » et l'aperçu de la
+# feuille. Le test `script_mode_fits_a_real_stone` (tests/screenshot.rs) rejoue ce
+# fichier, ses captures vont dans `ux-out/`.
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Pierre"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Pierre"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Taille : Ovale"
+click_label = "Rond brillant"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Ovale"
+exact = true
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Longueur 7 mm"
+click_label = "valeur avec unité ou = expression"
+role = "TextInput"
+
+[[step]]
+text = "7"
+
+[[step]]
+comment = "Largeur 5 mm : le premier champ encore vide"
+click_label = "valeur avec unité ou = expression"
+role = "TextInput"
+
+[[step]]
+text = "5"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Section « Avancé : ajuster à ma pierre »"
+click_label = "Avancé : ajuster à ma pierre"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-1-avance.png"
+
+[[step]]
+comment = "Infobulle d'un paramètre, avec son schéma"
+hover_label = "Épaules (plénitude)"
+
+[[step]]
+wait_frames = 40
+
+[[step]]
+capture = "ux-out/pierre-2-infobulle.png"
+
+[[step]]
+comment = "Ajuster sur une photo : photo de démonstration (le panneau défile d'abord)"
+scroll = { at = [1450, 700], delta = [0, -200] }
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-2b-mesures.png"
+
+[[step]]
+click_label = "Ajuster sur une photo…"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+dump = "ux-out/pierre-debug.txt"
+
+[[step]]
+click_label = "~/photo-pierre.jpg"
+role = "TextInput"
+
+[[step]]
+text = "demo"
+
+[[step]]
+click_label = "Charger"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-3-photo.png"
+
+[[step]]
+click_label = "Ajuster"
+role = "Button"
+exact = true
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-4-ajustement.png"
+
+[[step]]
+click_label = "Appliquer à la pierre"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-5-applique.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Vue de dessus (7) puis de face (1), pointeur sur la vue"
+move = [900, 520]
+
+[[step]]
+key = "7"
+
+[[step]]
+key = "F"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-6-dessus.png"
+
+[[step]]
+key = "1"
+
+[[step]]
+key = "F"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-7-face.png"
+
+[[step]]
+comment = "Bijouterie › Comparer 1:1, aperçu de la feuille"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Comparer 1:1"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Aperçu de la feuille"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-8-feuille.png"
+
+[[step]]
+click_label = "Annuler"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+dump = "ux-out/pierre-final.txt"

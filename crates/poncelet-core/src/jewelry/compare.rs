@@ -262,9 +262,10 @@ pub fn stone_sheet(
     s.scale_check(138.0, 28.0, fr);
     // Vues 1:1 : dessus, face (le long de la longueur), côté.
     let y0 = 58.0 + w.max(depth) / 2.0;
+    // Vues espacées d'au moins 36 mm, pour que leurs légendes ne se chevauchent pas.
     let x_top = 20.0 + l / 2.0;
-    let x_front = x_top + l / 2.0 + 14.0 + l / 2.0;
-    let x_side = x_front + l / 2.0 + 14.0 + w / 2.0;
+    let x_front = x_top + (l + 14.0).max(36.0);
+    let x_side = x_front + (l / 2.0 + 14.0 + w / 2.0).max(36.0);
     let zm = (g.top + g.bottom) / 2.0;
     view(
         &mut s,
@@ -299,17 +300,19 @@ pub fn stone_sheet(
     } else {
         ("Top", "Front", "Side")
     };
+    s.text(x_top - l / 2.0, ylab, 2.5, t_top);
     s.text(
         x_top - l / 2.0,
-        ylab,
-        2.5,
-        format!("{t_top} {} × {} mm", num(l, fr), num(w, fr)),
+        ylab + 3.5,
+        2.2,
+        format!("{} × {} mm", num(l, fr), num(w, fr)),
     );
+    s.text(x_front - l / 2.0, ylab, 2.5, t_front);
     s.text(
         x_front - l / 2.0,
-        ylab,
-        2.5,
-        format!("{t_front} : {} mm", num(depth, fr)),
+        ylab + 3.5,
+        2.2,
+        format!("{} mm", num(depth, fr)),
     );
     s.text(x_side - w / 2.0, ylab, 2.5, t_side);
     // Cotes de la vue de dessus.
@@ -323,7 +326,7 @@ pub fn stone_sheet(
         s.line(vec![[x, yd - 1.0], [x, yd + 1.0]], false, Pen::Thin);
     }
     // Données.
-    let mut y = ylab + 8.0;
+    let mut y = ylab + 11.0;
     for line in lines {
         s.text(12.0, y, 2.8, line.clone());
         y += 4.2;
