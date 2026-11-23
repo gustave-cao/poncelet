@@ -239,6 +239,11 @@ impl ShapeParams {
         }
     }
 
+    /// `true` when a marquise keeps its two circular arcs (no shoulders, no asymmetry).
+    pub fn marquise_arcs(&self) -> bool {
+        self.shoulders.is_none() && self.asymmetry.is_none()
+    }
+
     /// `true` when nothing is set.
     pub fn is_default(&self) -> bool {
         *self == ShapeParams::default()
@@ -362,7 +367,7 @@ pub fn cut_outline(
             shape.asymmetry,
         )),
         Cut::Pear => Some(lame_outline(a, b, p, shape.ends, 1.0, shape.asymmetry)),
-        Cut::Marquise if params.shoulders.is_some() || params.asymmetry.is_some() => {
+        Cut::Marquise if !params.marquise_arcs() => {
             Some(lame_outline(a, b, p, 1.0, 1.0, shape.asymmetry))
         }
         _ => None,

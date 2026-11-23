@@ -9,10 +9,12 @@
 //! - les fonctions de l'arbre et les opérations `design.gem*`, `design.setting*`,
 //!   `jewelry.*` qui s'appuient dessus.
 
+pub mod compare;
 pub mod cut;
 pub mod estimate;
 pub mod facets;
 pub mod feature;
+pub mod fit;
 pub mod gem;
 pub mod hull;
 pub mod mesh;

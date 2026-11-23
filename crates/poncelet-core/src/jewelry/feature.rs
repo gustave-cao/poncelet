@@ -23,6 +23,7 @@
 use super::cut::{Cut, Family, unknown_cut};
 use super::gem::GemSpec;
 use super::setting::{GemInfo, SettingParams, State, Style, build, incompatibility, resolve};
+use super::shape::{Measures, PavilionStyle, Quality};
 use crate::cache::{BuiltShape, StableHasher};
 use crate::codes;
 use crate::element::{hash_transform, placement_frame, placement_transform};
@@ -107,6 +108,15 @@ pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
         .ok_or_else(|| invalid("length", "missing `length` (mm)"))?;
     let width = quantity_prop(ctx, o, "width", Dimension::LENGTH, "5 mm", true)?;
     let mut spec = GemSpec::new(cut, length, width);
+    if let Some(q) = text_prop(o, "quality")? {
+        let quality = Quality::parse(&q).ok_or_else(|| {
+            invalid(
+                "quality",
+                format!("unknown quality `{q}` (precision, commercial)"),
+            )
+        })?;
+        spec = spec.with_quality(quality);
+    }
     if let Some(w2) = quantity_prop(ctx, o, "width2", Dimension::LENGTH, "1.5 mm", true)? {
         spec.width2 = w2;
     }
@@ -144,8 +154,51 @@ pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
     if let Some(n) = count_prop(ctx, o, "pavilion_steps")? {
         p.pavilion_steps = n;
     }
+    let sh = &mut spec.shape;
+    for (key, dst) in [
+        ("shoulders", &mut sh.shoulders),
+        ("ends", &mut sh.ends),
+        ("asymmetry", &mut sh.asymmetry),
+    ] {
+        if let Some(x) = number_prop(ctx, o, key)? {
+            *dst = Some(x);
+        }
+    }
+    if let Some(n) = count_prop(ctx, o, "pavilion_mains")? {
+        sh.pavilion_mains = Some(n);
+    }
+    if let Some(n) = count_prop(ctx, o, "pavilion_rows")? {
+        sh.pavilion_rows = Some(n);
+    }
+    if let Some(t) = text_prop(o, "pavilion")? {
+        sh.pavilion = Some(PavilionStyle::parse(&t).ok_or_else(|| {
+            invalid(
+                "pavilion",
+                format!("unknown pavilion `{t}` (brilliant, step)"),
+            )
+        })?);
+    }
+    if let Some(a) = quantity_prop(ctx, o, "bulge", Dimension::ANGLE, "4 deg", true)? {
+        sh.bulge_deg = Some(a.to_degrees());
+    }
+    let m = measures_of(ctx, o)?;
+    if !m.is_empty() {
+        super::shape::apply_measures(spec.cut, spec.width, &mut spec.proportions, &m)
+            .map_err(|(key, message)| invalid(key, message))?;
+    }
     spec.check().map_err(|e| invalid(e.key, e.message))?;
     Ok(spec)
+}
+
+/// Measurements of the real stone stored on a `design.gem` feature (`depth`,
+/// `crown_height`, `table_width` in mm, `carats_measured`).
+pub fn measures_of(ctx: &EvalContext<'_>, o: &Object) -> Result<Measures, Fault> {
+    Ok(Measures {
+        depth: quantity_prop(ctx, o, "depth", Dimension::LENGTH, "3.1 mm", true)?,
+        crown_height: quantity_prop(ctx, o, "crown_height", Dimension::LENGTH, "0.7 mm", true)?,
+        table: quantity_prop(ctx, o, "table_width", Dimension::LENGTH, "3 mm", true)?,
+        carats: number_prop(ctx, o, "carats_measured")?,
+    })
 }
 
 fn family_id(f: Family) -> &'static str {
@@ -180,6 +233,14 @@ fn hash_spec(h: &mut StableHasher, spec: &GemSpec) {
     }
     h.u64(u64::from(p.crown_steps))
         .u64(u64::from(p.pavilion_steps));
+    let sh = spec.shape();
+    for x in [sh.shoulders, sh.ends, sh.asymmetry, sh.bulge_deg] {
+        h.f64(x);
+    }
+    h.u64(u64::from(sh.pavilion_mains))
+        .u64(u64::from(sh.pavilion_rows))
+        .str(sh.pavilion.id())
+        .u64(u64::from(spec.shape.marquise_arcs()));
 }
 
 fn transform_of(m: &[[f64; 4]; 3]) -> Transform3 {
@@ -249,6 +310,23 @@ impl Engine {
             (
                 "dimensions".to_string(),
                 Value::Json(serde_json::to_value(gem.dims).unwrap_or_default()),
+            ),
+            (
+                "spec".to_string(),
+                Value::Json(serde_json::to_value(spec).unwrap_or_default()),
+            ),
+            (
+                "fit".to_string(),
+                match measures_of(ctx, o)?.carats {
+                    Some(ct) if ct > 0.0 => Value::Json(
+                        serde_json::to_value(super::shape::weight_check(
+                            super::estimate::carats_of_volume(gem.volume(), sg),
+                            ct,
+                        ))
+                        .unwrap_or_default(),
+                    ),
+                    _ => Value::Json(serde_json::Value::Null),
+                },
             ),
             (
                 "facets".to_string(),
