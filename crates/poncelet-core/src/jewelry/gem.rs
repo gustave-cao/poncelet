@@ -25,13 +25,14 @@
 //! changent pas.
 
 use super::cut::{Cut, Family, Outline, Proportions};
+use super::shape::{Quality, Shape, ShapeParams};
 use kernel_api::gustave_math::Point3;
 use kernel_api::{FaceRole, Mesh, TopoId};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// Full definition of a stone to build.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GemSpec {
     /// The cut.
     pub cut: Cut,
@@ -44,6 +45,12 @@ pub struct GemSpec {
     pub width2: f64,
     /// Proportions.
     pub proportions: Proportions,
+    /// Advanced shape (outline, pavilion layout); unset values: the cut's.
+    #[serde(default)]
+    pub shape: ShapeParams,
+    /// Cutting quality the default proportions come from.
+    #[serde(default)]
+    pub quality: Quality,
 }
 
 /// A suggested place for a prong: a point of the girdle outline.
@@ -243,7 +250,28 @@ impl GemSpec {
             width,
             width2: width * 0.6,
             proportions: info.defaults,
+            shape: ShapeParams::default(),
+            quality: Quality::Precision,
         }
+    }
+
+    /// The same stone with the default proportions of `quality` (commercial: deeper
+    /// bulged pavilion, thicker girdle). Proportions given afterwards still override.
+    pub fn with_quality(mut self, quality: Quality) -> Self {
+        self.quality = quality;
+        let base = self.cut.info().defaults;
+        if quality == Quality::Commercial {
+            self.proportions = super::shape::commercial(self.cut, base);
+            self.shape = super::shape::commercial_shape(self.cut, self.shape);
+        } else {
+            self.proportions = base;
+        }
+        self
+    }
+
+    /// Resolved advanced shape (defaults of the cut where unset).
+    pub fn shape(&self) -> Shape {
+        self.shape.resolve(self.cut, self.length / self.width)
     }
 
     /// Checks the definition (sizes positive, proportions possible).
@@ -271,6 +299,7 @@ impl GemSpec {
             }
         };
         pct("girdle_pct", p.girdle_pct, 0.0, 20.0)?;
+        super::shape::check(&self.shape(), self.cut).map_err(|(key, m)| bad(key, m))?;
         match family {
             Family::Brilliant => {
                 pct("table_pct", p.table_pct, 20.0, 85.0)?;
@@ -333,6 +362,14 @@ impl GemSpec {
     pub fn build(&self) -> Result<Gem, GemError> {
         self.check()?;
         let mut gem = match self.cut.family() {
+            Family::Brilliant if super::shape::planar_brilliant(self.cut) => {
+                super::facets::planar_brilliant(self).ok_or_else(|| {
+                    bad(
+                        "pavilion_angle",
+                        "these proportions do not close a stone (check the angles and the table)",
+                    )
+                })?
+            }
             Family::Brilliant => brilliant(self),
             Family::Step => step(self),
             Family::Cabochon => cabochon(self),
@@ -358,6 +395,15 @@ pub fn outline_polygon(spec: &GemSpec) -> Vec<[f64; 2]> {
         }
     };
     let mut out = Vec::new();
+    if let Some(o) = super::shape::cut_outline(
+        spec.cut,
+        spec.length,
+        spec.width,
+        &spec.shape(),
+        &spec.shape,
+    ) {
+        return o;
+    }
     match spec.cut.info().outline {
         Outline::Ellipse => {
             for i in 0..n {
@@ -410,7 +456,7 @@ pub fn outline_polygon(spec: &GemSpec) -> Vec<[f64; 2]> {
             out.push([xl + r * low1.cos(), -yu + r * low1.sin()]);
         }
         Outline::Cushion => {
-            let e = 2.0 / 3.2;
+            let e = 2.0 / spec.shape().shoulders;
             for i in 0..n {
                 let t = 2.0 * PI * i as f64 / n as f64;
                 let (c, s) = (t.cos(), t.sin());
@@ -635,7 +681,7 @@ impl Poly {
 }
 
 /// Fills the dimensions of a built stone.
-fn finish_dims(
+pub(crate) fn finish_dims(
     g: &mut Gem,
     girdle_top: f64,
     girdle_bottom: f64,
@@ -1328,5 +1374,122 @@ mod tests {
         assert_eq!(s.build().err().map(|e| e.key), Some("pavilion_angle"));
         s = GemSpec::new(Cut::Round, -1.0, None);
         assert_eq!(s.build().err().map(|e| e.key), Some("length"));
+    }
+
+    /// Every vertex is inside every facet plane: the stone is convex, so it cannot
+    /// intersect itself.
+    fn convex(g: &Gem) {
+        let m = g.mesh("G").expect("mesh");
+        let scale = g.spec.length.max(g.spec.width);
+        for (t, n) in m.triangles.iter().zip(&m.normals) {
+            let a = m.positions[t[0] as usize];
+            for p in &m.positions {
+                assert!(n.dot(*p - a) < 1e-7 * scale, "{:?} not convex", g.spec.cut);
+            }
+        }
+    }
+
+    #[test]
+    fn planar_brilliants_are_convex_with_planar_facets() {
+        for &cut in CUTS {
+            if !crate::jewelry::shape::planar_brilliant(cut) {
+                continue;
+            }
+            let g = GemSpec::new(cut, 7.0, None).build().expect("gem");
+            closed(&g);
+            convex(&g);
+            let m = g.mesh("G").expect("mesh");
+            for f in 0..g.facets.len() as u32 {
+                if g.facets[f as usize] == "girdle" {
+                    continue;
+                }
+                let tris: Vec<usize> = (0..m.triangles.len())
+                    .filter(|&i| m.face_ids[i] == f)
+                    .collect();
+                let n0 = m.normals[tris[0]];
+                for &t in &tris {
+                    assert!(
+                        m.normals[t].dot(n0) > 1.0 - 1e-9,
+                        "{cut:?} {}",
+                        g.facets[f as usize]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_oval_is_a_superellipse_with_a_true_oval_layout() {
+        let spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
+        let g = spec.build().expect("oval");
+        // Contour : |x/a|^2,3 + |y/b|^2,3 = 1, plus plein qu'une ellipse.
+        for q in &g.outline {
+            let r = (q[0] / 3.5).abs().powf(2.3) + (q[1] / 2.5).abs().powf(2.3);
+            assert!((r - 1.0).abs() < 1e-3, "{r}");
+        }
+        let diag = g.reach((2.5f64).atan2(3.5));
+        let ellipse =
+            1.0 / ((1.0 / 3.5f64.powi(2) + 1.0 / 2.5f64.powi(2)) / 2.0).sqrt() / 2f64.sqrt();
+        assert!(diag > ellipse * 1.02, "{diag} vs {ellipse}");
+        // 8 bezels, 8 étoiles, 16 + 16 demi-facettes, 8 principales, table, rondiste.
+        assert_eq!(g.facets.len(), 58);
+        // Symétrie par rapport aux deux axes : chaque sommet a ses miroirs.
+        let has = |x: f64, y: f64, z: f64| {
+            g.positions
+                .iter()
+                .any(|p| (p.x - x).abs() < 1e-7 && (p.y - y).abs() < 1e-7 && (p.z - z).abs() < 1e-7)
+        };
+        for p in &g.positions {
+            assert!(
+                has(-p.x, p.y, p.z) && has(p.x, -p.y, p.z),
+                "asymmetric at {p:?}"
+            );
+        }
+        // Les principales des bouts sont moins inclinées que celles des côtés.
+        let m = g.mesh("G").expect("mesh");
+        let slope = |name: &str| {
+            let f = g.facets.iter().position(|n| n == name).expect(name) as u32;
+            let t = (0..m.triangles.len())
+                .find(|&i| m.face_ids[i] == f)
+                .expect("tri");
+            m.normals[t].z.abs().acos().to_degrees()
+        };
+        let (end, side) = (slope("pavilion[0]"), slope("pavilion[2]"));
+        assert!(end < side - 5.0, "end {end} side {side}");
+        assert!((side - 41.0).abs() < 0.5, "{side}");
+    }
+
+    #[test]
+    fn pavilion_layouts_change_the_facets_not_the_size() {
+        let base = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
+        let mut six = base;
+        six.shape.pavilion_mains = Some(6);
+        let g6 = six.build().expect("6 mains");
+        assert_eq!(
+            g6.facets
+                .iter()
+                .filter(|f| f.starts_with("pavilion["))
+                .count(),
+            6
+        );
+        let mut mixed = base;
+        mixed.shape.pavilion = Some(crate::jewelry::shape::PavilionStyle::Step);
+        let gm = mixed.build().expect("mixed");
+        assert!(gm.facets.iter().any(|f| f.starts_with("pavilion_step[2]")));
+        let mut bulged = base;
+        bulged.shape.bulge_deg = Some(6.0);
+        let gb = bulged.build().expect("bulge");
+        let g = base.build().expect("base");
+        for x in [&g6, &gm, &gb] {
+            closed(x);
+            convex(x);
+            assert!((x.dims.depth_mm - g.dims.depth_mm).abs() < 1e-6);
+        }
+        assert!(
+            gb.volume() > g.volume() * 1.015,
+            "{} {}",
+            gb.volume(),
+            g.volume()
+        );
     }
 }

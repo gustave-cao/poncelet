@@ -11,13 +11,16 @@
 
 pub mod cut;
 pub mod estimate;
+pub mod facets;
 pub mod feature;
 pub mod gem;
+pub mod hull;
 pub mod mesh;
 pub(crate) mod ops;
 pub mod ring;
 pub use ops::{parse_number, setting_state_of, with_setting_state};
 pub mod setting;
+pub mod shape;
 pub mod stones;
 
 pub use feature::{GEM_KIND, GemFeature, RING_KIND, RingFeature, SETTING_KIND, SettingFeature};

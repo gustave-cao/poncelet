@@ -59,8 +59,36 @@ pub struct TradeFormula {
     pub carats: f64,
 }
 
+/// Coloured-stone trade factor of a cut (`ct = factor × SG × size × depth`), when the
+/// trade publishes one. Coloured stones are cut fuller than diamonds: these factors
+/// are 10 to 25 % above the diamond ones scaled by `SG / 3.52`.
+pub fn colored_factor(cut: Cut, ratio: f64) -> Option<f64> {
+    Some(match cut {
+        Cut::Round => 0.0018,
+        Cut::Oval => 0.0020,
+        Cut::Pear | Cut::Trillion => 0.0018,
+        Cut::Marquise => 0.0017,
+        Cut::Heart => 0.0021,
+        Cut::Cushion => {
+            if ratio < 1.1 {
+                0.0018
+            } else {
+                0.0022
+            }
+        }
+        Cut::Princess => 0.0024,
+        Cut::Asscher => 0.0023,
+        Cut::Emerald | Cut::Baguette | Cut::TaperedBaguette => 0.0025,
+        Cut::Radiant => 0.0026,
+        Cut::CabochonRound | Cut::CabochonOval => 0.0026,
+        Cut::Briolette | Cut::Rose => return None,
+    })
+}
+
 /// Weight of a stone by the trade formula of its cut (`None` for the briolette and
-/// the rose, which have none). `depth` is the total depth (mm).
+/// the rose, which have none). `depth` is the total depth (mm). A diamond uses the
+/// diamond factors; another stone the coloured-stone factor of the cut × SG when there
+/// is one, else the diamond factor × `SG / 3.52`.
 pub fn trade_carats(
     cut: Cut,
     length: f64,
@@ -68,6 +96,7 @@ pub fn trade_carats(
     width2: f64,
     depth: f64,
     sg: f64,
+    diamond: bool,
 ) -> Option<TradeFormula> {
     let ratio = length / width;
     let mean = (length + width) / 2.0;
@@ -131,13 +160,83 @@ pub fn trade_carats(
         }
         Cut::Briolette | Cut::Rose => return None,
     };
-    let material_factor = factor * sg / DIAMOND_SG;
+    let material_factor = match colored_factor(cut, ratio) {
+        Some(f) if !diamond => f * sg,
+        _ => factor * sg / DIAMOND_SG,
+    };
     Some(TradeFormula {
         factor,
         material_factor,
         formula: format!("{text} × {material_factor:.5}"),
         carats: product * material_factor,
     })
+}
+
+/// A correction of the trade weight.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Correction {
+    /// `girdle`, `bulge` or `shoulders`.
+    pub reason: String,
+    /// Percent added to the weight (negative: removed).
+    pub percent: f64,
+}
+
+/// Trade corrections of a stone (girdle thickness, pavilion bulge, oval / pear /
+/// marquise shoulders), from the estimation guides (PROVENANCE.md).
+pub fn trade_corrections(spec: &GemSpec) -> Vec<Correction> {
+    let mut out = Vec::new();
+    let g = spec.proportions.girdle_pct;
+    let girdle = if g < 2.0 {
+        -1.5
+    } else if g <= 3.5 {
+        0.0
+    } else if g <= 4.5 {
+        1.5
+    } else if g <= 6.0 {
+        3.5
+    } else if g <= 8.0 {
+        5.5
+    } else {
+        8.5
+    };
+    if girdle != 0.0 {
+        out.push(Correction {
+            reason: "girdle".into(),
+            percent: girdle,
+        });
+    }
+    let shape = spec.shape();
+    if super::shape::planar_brilliant(spec.cut) && shape.bulge_deg > 0.0 {
+        // Bombé : la formule du commerce suppose un pavillon droit ; on ajoute ce que le
+        // bombé ajoute au volume du modèle (les guides donnent +3 à +18 %).
+        let mut flat = *spec;
+        flat.shape.bulge_deg = Some(0.0);
+        if let (Ok(a), Ok(b)) = (spec.build(), flat.build()) {
+            let pct = 100.0 * (a.volume() / b.volume() - 1.0);
+            if pct > 0.05 {
+                out.push(Correction {
+                    reason: "bulge".into(),
+                    percent: pct,
+                });
+            }
+        }
+    }
+    if super::shape::has_lame_outline(spec.cut) && spec.shape.shoulders.is_some() {
+        // Épaules pleines : jusqu'à +10 % ; épaules droites : −1 à −5 %.
+        let p = shape.shoulders;
+        let pct = if p >= 2.0 {
+            (10.0 * (p - 2.0) / 0.6).min(10.0)
+        } else {
+            (-5.0 * (2.0 - p) / 0.5).max(-5.0)
+        };
+        if pct.abs() > 0.05 {
+            out.push(Correction {
+                reason: "shoulders".into(),
+                percent: pct,
+            });
+        }
+    }
+    out
 }
 
 /// A calibrated trade size.
@@ -346,6 +445,13 @@ pub struct Estimate {
     pub carats_trade: Option<f64>,
     /// The trade formula used.
     pub formula: Option<String>,
+    /// Trade weight with the trade's corrections for the girdle, the bulge and the
+    /// shoulders (ct).
+    pub carats_trade_corrected: Option<f64>,
+    /// Corrections applied to the trade weight (`(reason, percent)`).
+    pub corrections: Vec<Correction>,
+    /// Comparison with the measured weight, when known.
+    pub weight_check: Option<super::shape::WeightCheck>,
     /// Weight of the 3D model (ct): volume × density.
     pub carats_model: f64,
     /// Volume of the 3D model (mm³).
@@ -354,45 +460,31 @@ pub struct Estimate {
     pub calibrated: Vec<Nearest>,
 }
 
-/// Estimates the full dimensions and the weight of a stone. `depth` overrides the
-/// total depth of the model (a measured depth, mm): the model is then scaled along
-/// its height.
+/// Estimates the full dimensions and the weight of a stone. `depth` is a measured
+/// total depth (mm): the pavilion angle (pavilion depth of a step cut) is solved so that
+/// the model has exactly this depth.
 pub fn estimate(spec: &GemSpec, stone: &Stone, depth: Option<f64>) -> Result<Estimate, GemError> {
-    let gem = spec.build()?;
-    let mut dims = gem.dims;
-    let mut volume = gem.volume();
+    let mut spec = *spec;
     if let Some(d) = depth {
-        if !(d.is_finite() && d > 0.0) {
-            return Err(GemError {
-                key: "depth",
-                message: "the depth must be positive".into(),
-            });
-        }
-        let k = d / dims.depth_mm;
-        volume *= k;
-        for x in [
-            &mut dims.depth_mm,
-            &mut dims.crown_height_mm,
-            &mut dims.pavilion_depth_mm,
-            &mut dims.girdle_mm,
-        ] {
-            *x *= k;
-        }
-        for x in [
-            &mut dims.depth_pct,
-            &mut dims.crown_height_pct,
-            &mut dims.pavilion_depth_pct,
-        ] {
-            *x *= k;
-        }
-        dims.pavilion_angle_deg = if dims.pavilion_depth_mm > 1e-9 {
-            (dims.pavilion_depth_mm / (spec.width / 2.0))
-                .atan()
-                .to_degrees()
-        } else {
-            90.0
+        let m = super::shape::Measures {
+            depth: Some(d),
+            ..Default::default()
         };
+        super::shape::apply_measures(spec.cut, spec.width, &mut spec.proportions, &m)
+            .map_err(|(key, message)| GemError { key, message })?;
     }
+    estimate_with(&spec, stone, None)
+}
+
+/// Estimate of an already measured stone, compared with its measured weight.
+pub fn estimate_with(
+    spec: &GemSpec,
+    stone: &Stone,
+    measured_carats: Option<f64>,
+) -> Result<Estimate, GemError> {
+    let gem = spec.build()?;
+    let dims = gem.dims;
+    let volume = gem.volume();
     let trade = trade_carats(
         spec.cut,
         spec.length,
@@ -400,7 +492,11 @@ pub fn estimate(spec: &GemSpec, stone: &Stone, depth: Option<f64>) -> Result<Est
         spec.width2,
         dims.depth_mm,
         stone.sg,
+        stone.id == "diamond",
     );
+    let corrections = trade_corrections(spec);
+    let total: f64 = corrections.iter().map(|c| c.percent).sum();
+    let carats_model = carats_of_volume(volume, stone.sg);
     Ok(Estimate {
         cut: spec.cut.id().into(),
         cut_name: spec.cut.info().name_fr.into(),
@@ -409,8 +505,13 @@ pub fn estimate(spec: &GemSpec, stone: &Stone, depth: Option<f64>) -> Result<Est
         dimensions: dims,
         proportions: spec.proportions,
         carats_trade: trade.as_ref().map(|t| t.carats),
+        carats_trade_corrected: trade.as_ref().map(|t| t.carats * (1.0 + total / 100.0)),
         formula: trade.map(|t| t.formula),
-        carats_model: carats_of_volume(volume, stone.sg),
+        corrections,
+        weight_check: measured_carats
+            .filter(|c| c.is_finite() && *c > 0.0)
+            .map(|c| super::shape::weight_check(carats_model, c)),
+        carats_model,
         volume_mm3: volume,
         calibrated: nearest_calibrated(spec.cut, spec.length, spec.width, 3),
     })
@@ -434,6 +535,7 @@ pub fn size_for_carats(spec: &GemSpec, stone: &Stone, carats: f64) -> Result<Gem
         spec.width2,
         unit.dims.depth_mm,
         stone.sg,
+        stone.id == "diamond",
     )
     .map_or_else(|| carats_of_volume(unit.volume(), stone.sg), |t| t.carats);
     // Le poids varie comme le cube de l'échelle (briolette : sa longueur aussi).
@@ -493,8 +595,11 @@ mod tests {
         let spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
         let d = estimate(&spec, &diamond(), None).expect("d");
         let s = estimate(&spec, &stone("saphir").expect("s"), None).expect("s");
+        // Pierre de couleur : facteur « couleur » de l'ovale (0,0020 × densité), plus
+        // plein que le facteur diamant (0,0062 / 3,52 = 0,00176).
         let k = s.carats_trade.expect("s") / d.carats_trade.expect("d");
-        assert!((k - 4.0 / 3.52).abs() < 1e-9);
+        assert!((k - 0.0020 * 4.0 / 0.0062).abs() < 1e-9, "{k}");
+        assert!(s.carats_model / d.carats_model > 1.13);
         assert_eq!(d.calibrated[0].label, "7×5");
     }
 
@@ -532,11 +637,25 @@ mod tests {
     }
 
     #[test]
-    fn measured_depth_scales_the_estimate() {
-        let spec = GemSpec::new(Cut::Round, 6.5, None);
+    fn a_measured_depth_is_matched_exactly() {
+        let spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
         let a = estimate(&spec, &diamond(), None).expect("a");
         let b = estimate(&spec, &diamond(), Some(a.dimensions.depth_mm * 1.1)).expect("b");
-        assert!((b.carats_model / a.carats_model - 1.1).abs() < 1e-9);
-        assert!((b.carats_trade.expect("b") / a.carats_trade.expect("a") - 1.1).abs() < 1e-9);
+        assert!((b.dimensions.depth_mm / a.dimensions.depth_mm - 1.1).abs() < 1e-6);
+        assert!(b.carats_model > a.carats_model * 1.05);
+        assert!((b.carats_trade.expect("b") / a.carats_trade.expect("a") - 1.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn commercial_stones_get_the_trade_corrections() {
+        use crate::jewelry::shape::Quality;
+        let spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0)).with_quality(Quality::Commercial);
+        let e = estimate(&spec, &stone("saphir").expect("s"), None).expect("e");
+        let reasons: Vec<&str> = e.corrections.iter().map(|c| c.reason.as_str()).collect();
+        assert_eq!(reasons, ["girdle", "bulge"]);
+        assert!(e.carats_trade_corrected.expect("c") > e.carats_trade.expect("t"));
+        let w =
+            estimate_with(&spec, &stone("saphir").expect("s"), Some(e.carats_model)).expect("w");
+        assert!(w.weight_check.expect("check").deviation_pct.abs() < 1e-9);
     }
 }

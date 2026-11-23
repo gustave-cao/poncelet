@@ -464,12 +464,22 @@ impl Engine {
                 // Les pièces d'un serti sont symétriques : un contact exact entre deux
                 // pièces peut faire échouer le booléen polyédrique. On réessaie avec la
                 // pièce décalée de quelques micromètres (sans effet visible ni sur la masse).
-                for k in 1..=3 {
+                // Les enlèvements (fraise) essaient deux directions de plus.
+                let dirs = [(1.3, 0.7, 1.1), (-0.9, 1.4, -0.6), (0.5, -1.2, 1.5)];
+                let tries = if kind == BooleanKind::Difference {
+                    3
+                } else {
+                    1
+                };
+                for ((dx, dy, dz), k) in dirs[..tries]
+                    .iter()
+                    .flat_map(|&d| (1..=3).map(move |k| (d, k)))
+                {
                     if result.is_ok() {
                         break;
                     }
                     let d = 2e-3 * k as f64;
-                    let shift = Transform3::translation(Vec3::new(1.3 * d, 0.7 * d, 1.1 * d));
+                    let shift = Transform3::translation(Vec3::new(dx * d, dy * d, dz * d));
                     if let Ok(moved) = self.kernel.transform(b, &shift) {
                         let retry = self.kernel.boolean(a, &moved.shape, kind, &o.name);
                         if retry.is_ok() {
