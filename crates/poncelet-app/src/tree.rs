@@ -95,6 +95,12 @@ pub enum TreeAction {
     SaveElement,
     /// Open the setting dialog around this stone (lot BJ).
     SetGem,
+    /// Lot BJ : faire correspondre la pierre à la vraie (dialogue, section Avancé).
+    CompareGem,
+    /// Lot BJ : feuille 1:1 de la pierre.
+    PrintGem,
+    /// Lot BJ : gabarits 3D de la pierre.
+    Print3dGem,
     /// Open the export dialog on the body of this metal piece, in STL (lot BJ: casting).
     ExportCasting,
 }
@@ -991,6 +997,25 @@ impl FeatureTree {
                 .clicked()
             {
                 ev.action = Some((row.id, TreeAction::SetGem));
+            }
+            if row.kind == poncelet_core::jewelry::GEM_KIND {
+                for (icon, msg, act) in [
+                    (
+                        Icon::GemEstimate,
+                        Msg::MenuCompareGem,
+                        TreeAction::CompareGem,
+                    ),
+                    (Icon::Measure, Msg::MenuPrintGem, TreeAction::PrintGem),
+                    (
+                        Icon::ThreadPrint3d,
+                        Msg::MenuPrint3dGem,
+                        TreeAction::Print3dGem,
+                    ),
+                ] {
+                    if controls::menu_item(ui, Some(icon), msg.text(), None, true).clicked() {
+                        ev.action = Some((row.id, act));
+                    }
+                }
             }
             if matches!(
                 row.kind.as_str(),

@@ -491,6 +491,28 @@ fn config(renderer: String) -> ShellConfig {
                 "design.gem.estimate",
                 None,
             ),
+            // Comparer la vraie pierre au modèle (doc 22 §3.8).
+            action(
+                Icon::Measure,
+                Msg::ToolGemPrint,
+                Msg::TipGemPrint,
+                "design.gem.print",
+                None,
+            ),
+            action(
+                Icon::ThreadPrint3d,
+                Msg::ToolGemPrint3d,
+                Msg::TipGemPrint3d,
+                "design.gem.print3d",
+                None,
+            ),
+            action(
+                Icon::Export,
+                Msg::ToolGemTarget,
+                Msg::TipGemTarget,
+                "design.gem.target",
+                None,
+            ),
             section(Msg::GroupSettings, PART),
             action(
                 Icon::GemSetting,

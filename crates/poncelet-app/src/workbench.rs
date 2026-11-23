@@ -4798,6 +4798,26 @@ impl Workbench for PonceletWorkbench {
                         preview: true,
                     });
                 }
+                TreeAction::CompareGem => {
+                    select(cx, id);
+                    crate::dialogs::lot_bj_match::OPEN_ADVANCED
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    cx.requests.push(ShellRequest::Edit(name));
+                }
+                TreeAction::PrintGem | TreeAction::Print3dGem => {
+                    select(cx, id);
+                    let (op, file) = if action == TreeAction::PrintGem {
+                        ("design.gem.print", format!("{name}-1-1.pdf"))
+                    } else {
+                        ("design.gem.print3d", format!("{name}-gauge.stl"))
+                    };
+                    let path = self.export_dir().join(file);
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: op.into(),
+                        params: json!({"gem": name, "path": path.display().to_string()}),
+                        preview: true,
+                    });
+                }
                 TreeAction::ExportCasting => {
                     select(cx, id);
                     let body = poncelet_core::find_body(cx.host.doc(), &name)

@@ -19,6 +19,7 @@ pub mod gem;
 pub mod hull;
 pub mod mesh;
 pub(crate) mod ops;
+pub mod photo;
 pub mod ring;
 pub use ops::{parse_number, setting_state_of, with_setting_state};
 pub mod setting;

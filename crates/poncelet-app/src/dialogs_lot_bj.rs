@@ -111,6 +111,7 @@ fn spec_of(params: &Json) -> Option<(GemSpec, bool)> {
     if let Some(w2) = num(params, "width2") {
         spec.width2 = w2;
     }
+    super::lot_bj_match::apply_advanced(&mut spec, params);
     let p = &mut spec.proportions;
     for (key, dst) in [
         ("table_pct", &mut p.table_pct),
@@ -125,6 +126,7 @@ fn spec_of(params: &Json) -> Option<(GemSpec, bool)> {
             *dst = v;
         }
     }
+    super::lot_bj_match::apply_shape(&mut spec, params);
     match (length, num(params, "carats")) {
         (Some(_), _) => Some((spec, false)),
         (None, Some(ct)) => {
@@ -178,7 +180,25 @@ pub(crate) fn estimate_lines(e: &Estimate, spec: Option<(&GemSpec, bool)>) -> Ve
     if let Some(t) = e.carats_trade {
         out.push(Msg::EstimateTrade.fmt(&[&number(t, 2)]));
     }
+    if let (Some(t), Some(c)) = (e.carats_trade, e.carats_trade_corrected)
+        && (c - t).abs() > 0.005
+    {
+        out.push(Msg::EstimateCorrected.fmt(&[&number(c, 2)]));
+    }
     out.push(Msg::EstimateModel.fmt(&[&number(e.carats_model, 2)]));
+    if let Some(w) = &e.weight_check {
+        let conf = match w.confidence {
+            poncelet_core::jewelry::shape::Confidence::Good => Msg::ConfidenceGood,
+            poncelet_core::jewelry::shape::Confidence::Fair => Msg::ConfidenceFair,
+            poncelet_core::jewelry::shape::Confidence::Poor => Msg::ConfidencePoor,
+        };
+        out.push(Msg::WeightCheckLine.fmt(&[
+            &number(w.carats_model, 3),
+            &number(w.carats_measured, 3),
+            &number(w.deviation_pct, 1),
+            &conf.text(),
+        ]));
+    }
     if e.calibrated.is_empty() {
         out.push(Msg::EstimateNoCalibrated.text().to_string());
     } else {
@@ -285,11 +305,16 @@ fn stone_fields(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
         },
     );
     changed |= c.unwrap_or(false);
+    let current = spec_of(params).map(|(s, _)| s);
+    changed |= super::lot_bj_match::advanced_fields(ui, op, params, cx, current.as_ref());
     group_title(ui, Msg::GroupEstimate.text());
     match live_estimate(params) {
         Some((e, spec, from_weight)) => {
             for line in estimate_lines(&e, Some((&spec, from_weight))) {
                 controls::label(ui, &line);
+            }
+            if let Some(l) = super::lot_bj_match::weight_line(e.carats_model, params) {
+                controls::label(ui, &l);
             }
             controls::muted(ui, Msg::EstimateHint.text());
         }

@@ -93,6 +93,8 @@ pub(crate) mod lot_l3;
 // Lot BJ (bijouterie, doc 22, ADR-0040) : pierre, estimation, serti.
 #[path = "dialogs_lot_bj.rs"]
 pub(crate) mod lot_bj;
+#[path = "dialogs_lot_bj_match.rs"]
+pub(crate) mod lot_bj_match;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -143,6 +145,9 @@ pub const DEDICATED: &[&str] = &[
     "design.ring",
     "design.ring.size",
     "design.setting.state",
+    "design.gem.print",
+    "design.gem.print3d",
+    "design.gem.target",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -1152,6 +1157,9 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.ring" => changed |= lot_bj::ring_form(ui, params, cx),
         "design.ring.size" => changed |= lot_bj::ring_size_form(ui, params, cx),
         "design.setting.state" => changed |= lot_bj::setting_state_form(ui, params, cx),
+        "design.gem.print" => changed |= lot_bj_match::print_form(ui, params, cx),
+        "design.gem.print3d" => changed |= lot_bj_match::print3d_form(ui, params, cx),
+        "design.gem.target" => changed |= lot_bj_match::target_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1191,6 +1199,9 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.gem.estimate"
             | "design.ring.size"
             | "design.setting.state"
+            | "design.gem.print"
+            | "design.gem.print3d"
+            | "design.gem.target"
     ) {
         return false;
     }
