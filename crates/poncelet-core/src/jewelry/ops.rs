@@ -1,10 +1,11 @@
 //! `design.gem*` and `design.setting` operations.
 
 use super::cut::{Cut, CutInfo, catalogue, unknown_cut};
-use super::estimate::{Calibrated, Estimate, calibrated, estimate, size_for_carats};
+use super::estimate::{Calibrated, Estimate, calibrated, estimate, estimate_with, size_for_carats};
 use super::feature::{DEFAULT_METAL, GEM_KIND, RING_KIND, SETTING_KIND};
 use super::gem::GemSpec;
 use super::setting::{STYLES, State, Style};
+use super::shape::{Measures, PavilionStyle, Quality};
 use super::stones::{DEFAULT_STONE, Stone, stone, stones};
 use crate::feature::Operation;
 use crate::ops::{
@@ -162,6 +163,188 @@ impl ProportionArgs {
     }
 }
 
+/// Advanced shape given to an operation (absent: the cut's; doc 22 §3.6).
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+struct ShapeArgs {
+    /// Cutting quality of the default proportions: `precision` (well cut, default) or
+    /// `commercial` (native coloured stone: deeper bulged pavilion, thick girdle,
+    /// lower crown). French « commerce » accepted.
+    #[serde(default)]
+    quality: Option<String>,
+    /// Shoulders of an oval, pear or marquise outline (Lamé exponent: 2 = ellipse,
+    /// 2.3 = default oval, more = fuller shoulders, less = flatter flanks towards the
+    /// ends); exponent of a cushion's superellipse (default 3.2).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    shoulders: Option<f64>,
+    /// Ends of an oval or of the round end of a pear (1 = point, 2 = round, more =
+    /// flat).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    ends: Option<f64>,
+    /// Asymmetry of an oval, pear or marquise: position of the widest point as a
+    /// fraction of the half length (−0.6 … 0.6, positive towards +X; pear default from
+    /// its ratio, round end a half circle).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    asymmetry: Option<f64>,
+    /// Number of pavilion mains of a brilliant (3 … 16; default the crown's, 8).
+    #[serde(default)]
+    pavilion_mains: Option<u32>,
+    /// Pavilion layout: `brilliant` (mains and halves) or `step` (concentric steps:
+    /// the « mixed cut » of coloured stones).
+    #[serde(default)]
+    pavilion: Option<String>,
+    /// Rows of a step pavilion (1 … 6, default 3).
+    #[serde(default)]
+    pavilion_rows: Option<u32>,
+    /// Bulge of the pavilion (degrees, 0 … 15): the girdle-side facets are this much
+    /// steeper (commercial stones: 8).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    bulge: Option<f64>,
+}
+
+impl ShapeArgs {
+    fn quality(&self) -> Result<Option<Quality>, OpError> {
+        self.quality
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| {
+                Quality::parse(t).ok_or_else(|| {
+                    gem_fault(
+                        "quality",
+                        format!("unknown quality `{t}` (precision, commercial)"),
+                    )
+                })
+            })
+            .transpose()
+    }
+
+    fn pavilion(&self) -> Result<Option<PavilionStyle>, OpError> {
+        self.pavilion
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| {
+                PavilionStyle::parse(t).ok_or_else(|| {
+                    gem_fault(
+                        "pavilion",
+                        format!("unknown pavilion `{t}` (brilliant, step)"),
+                    )
+                })
+            })
+            .transpose()
+    }
+
+    fn apply(&self, spec: &mut GemSpec) -> Result<(), OpError> {
+        let sh = &mut spec.shape;
+        for (dst, v) in [
+            (&mut sh.shoulders, self.shoulders),
+            (&mut sh.ends, self.ends),
+            (&mut sh.asymmetry, self.asymmetry),
+            (&mut sh.bulge_deg, self.bulge),
+        ] {
+            if v.is_some() {
+                *dst = v;
+            }
+        }
+        if self.pavilion_mains.is_some() {
+            sh.pavilion_mains = self.pavilion_mains;
+        }
+        if self.pavilion_rows.is_some() {
+            sh.pavilion_rows = self.pavilion_rows;
+        }
+        if let Some(p) = self.pavilion()? {
+            sh.pavilion = Some(p);
+        }
+        Ok(())
+    }
+
+    fn props(&self) -> Result<Vec<(&'static str, Value)>, OpError> {
+        let mut out = Vec::new();
+        if let Some(q) = self.quality()? {
+            out.push(("quality", Value::Text(q.id().into())));
+        }
+        for (k, v) in [
+            ("shoulders", self.shoulders),
+            ("ends", self.ends),
+            ("asymmetry", self.asymmetry),
+        ] {
+            if let Some(v) = v {
+                out.push((k, Value::Real(v)));
+            }
+        }
+        for (k, v) in [
+            ("pavilion_mains", self.pavilion_mains),
+            ("pavilion_rows", self.pavilion_rows),
+        ] {
+            if let Some(v) = v {
+                out.push((k, Value::Int(i64::from(v))));
+            }
+        }
+        if let Some(p) = self.pavilion()? {
+            out.push(("pavilion", Value::Text(p.id().into())));
+        }
+        if let Some(b) = self.bulge
+            && let Ok(q) = gustave_units::Quantity::new(b, "deg")
+        {
+            out.push(("bulge", Value::Quantity(q)));
+        }
+        Ok(out)
+    }
+}
+
+/// What was measured on the real stone (calipers, scale).
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+struct MeasureArgs {
+    /// Measured total depth, table to culet (mm): the pavilion angle (pavilion depth
+    /// of a step cut) is solved so that the model has exactly this depth.
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    depth: Option<f64>,
+    /// Measured crown height, girdle to table (mm): sets the crown angle.
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    crown_height: Option<f64>,
+    /// Measured table width (mm, across the width): sets the table %.
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    table_width: Option<f64>,
+    /// Weighed weight of the stone (carats): compared with the model's (confidence:
+    /// `good` within 5 %, `fair` within 12 %, else `poor`).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    carats_measured: Option<f64>,
+}
+
+impl MeasureArgs {
+    fn measures(&self) -> Measures {
+        Measures {
+            depth: self.depth,
+            crown_height: self.crown_height,
+            table: self.table_width,
+            carats: self.carats_measured,
+        }
+    }
+
+    fn props(&self) -> Result<Vec<(&'static str, Value)>, OpError> {
+        let mut out = Vec::new();
+        for (k, v) in [
+            ("depth", self.depth),
+            ("crown_height", self.crown_height),
+            ("table_width", self.table_width),
+        ] {
+            if let Some(v) = v {
+                out.push((k, expr_value(&json!(round_mm(v)), k, "mm")?));
+            }
+        }
+        if let Some(c) = self.carats_measured {
+            out.push(("carats_measured", Value::Real(c)));
+        }
+        Ok(out)
+    }
+}
+
 /// How a stone is named by the caller.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct StoneArgs {
@@ -201,6 +384,10 @@ struct StoneArgs {
     material: Option<String>,
     #[serde(flatten)]
     proportions: ProportionArgs,
+    #[serde(flatten)]
+    shape: ShapeArgs,
+    #[serde(flatten)]
+    measures: MeasureArgs,
 }
 
 fn gem_fault(key: &str, message: impl Into<String>) -> OpError {
@@ -256,7 +443,16 @@ impl StoneArgs {
         if let Some(w2) = self.width2 {
             spec.width2 = w2;
         }
+        if let Some(q) = self.shape.quality()? {
+            spec = spec.with_quality(q);
+        }
         self.proportions.apply(&mut spec);
+        self.shape.apply(&mut spec)?;
+        let m = self.measures.measures();
+        if !m.is_empty() {
+            super::shape::apply_measures(spec.cut, spec.width, &mut spec.proportions, &m)
+                .map_err(|(k, msg)| gem_fault(k, msg))?;
+        }
         spec.check().map_err(|e| gem_fault(e.key, e.message))?;
         let from_weight = length.is_none();
         if let (None, Some(ct)) = (length, self.carats) {
@@ -270,11 +466,6 @@ impl StoneArgs {
 struct EstimateParams {
     #[serde(flatten)]
     stone: StoneArgs,
-    /// Measured total depth (mm), if known: the estimate uses it instead of the
-    /// default proportions.
-    #[serde(default, deserialize_with = "de_num")]
-    #[schemars(with = "Option<serde_json::Value>")]
-    depth: Option<f64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -479,6 +670,7 @@ fn op_label(e: &Estimate) -> String {
 
 /// Registers the jewellery operations.
 pub(crate) fn register(r: &mut Registry) {
+    register_compare(r);
     r.register(TypedOp::new(
         "design.gem.cuts",
         "List the gemstone cuts, gem materials and setting styles",
@@ -537,7 +729,8 @@ pub(crate) fn register(r: &mut Registry) {
         ],
         |_s, p: EstimateParams| {
             let (spec, stone, from_weight) = p.stone.spec()?;
-            let e = estimate(&spec, &stone, p.depth).map_err(|e| gem_fault(e.key, e.message))?;
+            let e = estimate_with(&spec, &stone, p.stone.measures.carats_measured)
+                .map_err(|e| gem_fault(e.key, e.message))?;
             Ok(EstimateResult {
                 from_weight,
                 length: spec.length,
@@ -590,6 +783,12 @@ pub(crate) fn register(r: &mut Registry) {
                 o = o.with("width2", expr_value(&json!(round_mm(spec.width2)), "width2", "mm")?);
             }
             for (k, v) in p.stone.proportions.props() {
+                o = o.with(k, v);
+            }
+            for (k, v) in p.stone.shape.props()? {
+                o = o.with(k, v);
+            }
+            for (k, v) in p.stone.measures.props()? {
                 o = o.with(k, v);
             }
             let place = PlacementArgs {
@@ -965,4 +1164,512 @@ fn ring_sizes(p: &RingSizeParams) -> Result<super::ring::RingSizes, OpError> {
 /// Rounds a computed size to 0.01 mm for the feature properties.
 fn round_mm(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
+}
+
+// ---------------------------------------------------------------------------------
+// Faire correspondre le modèle à la vraie pierre (doc 22 §3.7 et §3.8).
+
+/// A stone named by an existing `design.gem` feature (`gem`) or described by the
+/// stone arguments.
+#[derive(Deserialize, JsonSchema)]
+struct StoneRef {
+    /// An existing stone (design.gem feature); otherwise the stone arguments below
+    /// describe it.
+    #[serde(default)]
+    gem: Option<String>,
+    #[serde(flatten)]
+    stone: StoneArgs,
+}
+
+impl StoneRef {
+    /// Definition and material of the stone.
+    fn resolve(&self, s: &mut gustave_api::Session) -> Result<(GemSpec, Stone), OpError> {
+        let Some(name) = self.gem.as_deref().filter(|g| !g.trim().is_empty()) else {
+            let (spec, stone, _) = self.stone.spec()?;
+            return Ok((spec, stone));
+        };
+        let o = s.doc.resolve(name)?;
+        if o.kind != GEM_KIND {
+            return Err(fail(format!("`{name}` is a {}, not a stone", o.kind)));
+        }
+        let id = o.id;
+        let material = match o.props.get("material") {
+            Some(Value::Text(t)) => t.clone(),
+            _ => DEFAULT_STONE.to_string(),
+        };
+        s.doc.recompute(&s.features);
+        let spec = match s.doc.outputs(id).and_then(|out| out.get("spec")) {
+            Some(Value::Json(j)) => serde_json::from_value::<GemSpec>(j.clone()).ok(),
+            _ => None,
+        }
+        .ok_or_else(|| fail(format!("the stone `{name}` is in error: fix it first")))?;
+        let stone =
+            stone(&material).ok_or_else(|| fail(crate::material::unknown_material(&material)))?;
+        Ok((spec, stone))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FitOutlineParams {
+    #[serde(flatten)]
+    stone: StoneRef,
+    /// Points on the edge of the stone seen from above (mm, any frame: a calibrated
+    /// photo), at least 4; 6 to 12 spread around the stone are best.
+    points: Vec<[f64; 2]>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FitOutlineResult {
+    /// The fit.
+    #[serde(flatten)]
+    fit: super::fit::OutlineFit,
+    /// Stone parameters to apply (`length`, `width`, `shoulders`, `ends`,
+    /// `asymmetry`).
+    apply: serde_json::Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FitProfileParams {
+    #[serde(flatten)]
+    stone: StoneRef,
+    /// Points on the silhouette of the stone seen from the side (mm, table up), at
+    /// least 4.
+    points: Vec<[f64; 2]>,
+    /// The photo looks along the length (the silhouette spans the width) instead of
+    /// across it.
+    #[serde(default)]
+    across: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FitProfileResult {
+    /// The fit.
+    #[serde(flatten)]
+    fit: super::fit::ProfileFit,
+    /// Stone parameters to apply (angles or heights, girdle).
+    apply: serde_json::Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PrintParams {
+    #[serde(flatten)]
+    stone: StoneRef,
+    /// File to write: `.pdf` or `.svg` (A4, real size).
+    path: String,
+    /// Magnification of the enlarged view (default: 10, 5, 4, 3 or 2, the largest
+    /// that fits).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    magnify: Option<f64>,
+    /// Language of the texts: `fr` (default) or `en`.
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PrintResult {
+    /// File written (nothing is written in a dry run).
+    path: String,
+    /// `pdf` or `svg`.
+    format: String,
+    /// Paper size (mm).
+    paper_mm: [f64; 2],
+    /// Size of the file (bytes).
+    bytes: usize,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TargetParams {
+    /// File to write: `.pdf` or `.svg` (A4, real size).
+    path: String,
+    /// Language: `fr` (default) or `en`.
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Print3dParams {
+    #[serde(flatten)]
+    stone: StoneRef,
+    /// File to write (`.stl`).
+    path: String,
+    /// `stone` (the stone alone, enlarged `scale` times, table on the bed), `gauge`
+    /// (plates pierced by the outline, one per offset) or `profile` (plate with a
+    /// notch of the side silhouette, to check the depth).
+    #[serde(default)]
+    kind: Option<String>,
+    /// Enlargement of `stone` (1 to 10, default 1).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    scale: Option<f64>,
+    /// Clearance added to the outline of a gauge (mm, default 0.1: printers make
+    /// holes smaller).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    clearance: Option<f64>,
+    /// Plate thickness (mm, default 1.2 for a gauge, 1.6 for a profile).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    thickness: Option<f64>,
+    /// Gauge offsets (mm, default −0.2, −0.1, 0, 0.1, 0.2: five plates, the tightest
+    /// marked by a stud).
+    #[serde(default)]
+    offsets: Option<Vec<f64>>,
+    /// Profile across the width instead of along the length.
+    #[serde(default)]
+    across: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Print3dResult {
+    /// File written (nothing in a dry run).
+    path: String,
+    /// What was made.
+    kind: String,
+    /// Triangles.
+    triangles: usize,
+    /// Size of the print (mm).
+    size_mm: [f64; 3],
+}
+
+fn lang_fr(l: &Option<String>) -> bool {
+    !matches!(
+        l.as_deref().map(str::trim),
+        Some("en") | Some("EN") | Some("En")
+    )
+}
+
+/// Title and data lines of the sheet of a stone.
+fn sheet_texts(spec: &GemSpec, stone: &Stone, fr: bool) -> (String, Vec<String>) {
+    let f = |x: f64, d: usize| {
+        let t = format!("{x:.d$}");
+        if fr { t.replace('.', ",") } else { t }
+    };
+    let info = spec.cut.info();
+    let name = if fr { info.name_fr } else { info.name_en };
+    let title = format!("{name} {} × {} mm", f(spec.length, 2), f(spec.width, 2));
+    let mut lines = Vec::new();
+    if let Ok(e) = estimate_with(spec, stone, None) {
+        let d = e.dimensions;
+        lines.push(if fr {
+            format!(
+                "Profondeur {} mm ({} %), couronne {} mm, rondiste {} mm, pavillon {} mm, table {} mm",
+                f(d.depth_mm, 2),
+                f(d.depth_pct, 1),
+                f(d.crown_height_mm, 2),
+                f(d.girdle_mm, 2),
+                f(d.pavilion_depth_mm, 2),
+                f(d.table_mm, 2)
+            )
+        } else {
+            format!(
+                "Depth {} mm ({} %), crown {} mm, girdle {} mm, pavilion {} mm, table {} mm",
+                f(d.depth_mm, 2),
+                f(d.depth_pct, 1),
+                f(d.crown_height_mm, 2),
+                f(d.girdle_mm, 2),
+                f(d.pavilion_depth_mm, 2),
+                f(d.table_mm, 2)
+            )
+        });
+        lines.push(if fr {
+            format!(
+                "Poids du modèle {} ct ({}) ; formule du commerce {} ct",
+                f(e.carats_model, 3),
+                stone.id,
+                e.carats_trade.map_or("—".into(), |t| f(t, 3))
+            )
+        } else {
+            format!(
+                "Model weight {} ct ({}); trade formula {} ct",
+                f(e.carats_model, 3),
+                stone.id,
+                e.carats_trade.map_or("—".into(), |t| f(t, 3))
+            )
+        });
+        let sh = spec.shape();
+        lines.push(if fr {
+            format!(
+                "Épaules {}, extrémités {}, asymétrie {}, {} principales de pavillon ({}), bombé {}°, qualité {}",
+                f(sh.shoulders, 2),
+                f(sh.ends, 2),
+                f(sh.asymmetry, 2),
+                sh.pavilion_mains,
+                sh.pavilion.id(),
+                f(sh.bulge_deg, 1),
+                spec.quality.id()
+            )
+        } else {
+            format!(
+                "Shoulders {}, ends {}, asymmetry {}, {} pavilion mains ({}), bulge {}°, quality {}",
+                f(sh.shoulders, 2),
+                f(sh.ends, 2),
+                f(sh.asymmetry, 2),
+                sh.pavilion_mains,
+                sh.pavilion.id(),
+                f(sh.bulge_deg, 1),
+                spec.quality.id()
+            )
+        });
+    }
+    (title, lines)
+}
+
+fn sheet_bytes(
+    sheet: &super::compare::Sheet,
+    path: &str,
+) -> Result<(Vec<u8>, &'static str), OpError> {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => Ok((super::compare::to_pdf(sheet), "pdf")),
+        "svg" => Ok((super::compare::to_svg(sheet).into_bytes(), "svg")),
+        _ => Err(fail(format!("`{path}`: write a .pdf or a .svg file"))),
+    }
+}
+
+fn register_compare(r: &mut Registry) {
+    r.register(TypedOp::new(
+        "design.gem.fit_outline",
+        "Fit the outline of a stone to points clicked on a photo",
+        "Fits the outline of the model (length, width, shoulders, ends of an oval, \
+         asymmetry of a pear or an oval, angle and centre) by least squares to points on \
+         the edge of the real stone seen from above, in mm (a photo calibrated on a ruler, \
+         mm paper or the Gustave target). The shape parameters are pulled gently towards \
+         the cut's defaults, so few points keep them. Gives the signed distance of every \
+         point (mm, positive outside), the largest and mean distance, the fitted outline \
+         and the parameters to apply to the stone. Nothing is changed.",
+        Risk::Read,
+        vec![(
+            "An oval from 8 points",
+            json!({"cut": "oval", "length": 7, "width": 5, "points": [[3.6,0],[2.6,1.9],[0,2.55],[-2.6,1.9],[-3.6,0],[-2.6,-1.9],[0,-2.55],[2.6,-1.9]]}),
+        )],
+        |s, p: FitOutlineParams| {
+            let (spec, _) = p.stone.resolve(s)?;
+            let fit = super::fit::fit_outline(&spec, &p.points)
+                .ok_or_else(|| gem_fault("points", "give at least 4 finite points"))?;
+            let mut apply = serde_json::Map::new();
+            apply.insert("length".into(), json!(round_mm(fit.length)));
+            apply.insert("width".into(), json!(round_mm(fit.width)));
+            for (k, v) in [
+                ("shoulders", fit.shoulders),
+                ("ends", fit.ends),
+                ("asymmetry", fit.asymmetry),
+            ] {
+                if let Some(v) = v {
+                    apply.insert(k.into(), json!((v * 100.0).round() / 100.0));
+                }
+            }
+            Ok(FitOutlineResult {
+                fit,
+                apply: serde_json::Value::Object(apply),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.gem.fit_profile",
+        "Fit the crown and pavilion of a stone to a side photo",
+        "Fits the crown and pavilion of the model (angles of a brilliant, heights of a step \
+         cut or a cabochon) and its girdle by least squares to points on the silhouette of \
+         the real stone seen from the side, table up, in mm. The plan size stays the \
+         stone's. Gives the distances, the fitted depth and the parameters to apply. \
+         Nothing is changed.",
+        Risk::Read,
+        vec![(
+            "Profile of an oval along its length",
+            json!({"cut": "oval", "length": 7, "width": 5, "points": [[-3.5,0],[-2,0.6],[0,0.75],[2,0.6],[3.5,0],[2,-1.4],[0,-2.4],[-2,-1.4]]}),
+        )],
+        |s, p: FitProfileParams| {
+            let (spec, _) = p.stone.resolve(s)?;
+            let fit = super::fit::fit_profile(&spec, &p.points, p.across)
+                .ok_or_else(|| gem_fault("points", "give at least 4 finite points"))?;
+            let r1 = |v: f64| (v * 10.0).round() / 10.0;
+            let mut apply = serde_json::Map::new();
+            for (k, v) in [
+                ("crown_angle", fit.crown_angle),
+                ("pavilion_angle", fit.pavilion_angle),
+                ("crown_height_pct", fit.crown_height_pct),
+                ("pavilion_depth_pct", fit.pavilion_depth_pct),
+                ("girdle_pct", Some(fit.girdle_pct)),
+            ] {
+                if let Some(v) = v {
+                    apply.insert(k.into(), json!(r1(v)));
+                }
+            }
+            Ok(FitProfileResult {
+                fit,
+                apply: serde_json::Value::Object(apply),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.gem.print",
+        "Print a stone at 1:1 to compare it with the real one (PDF or SVG)",
+        "Writes an A4 sheet at real size (`.pdf` or `.svg`): the stone seen from above, \
+         from the front and from the side (outline, visible facet edges, pavilion edges \
+         dashed on the top view), its dimensions and weight, a scale check (10 mm square, \
+         50 mm ruler) to make sure the printer did not scale the page, the top view \
+         enlarged (×2 to ×10) to compare with a loupe, and a gauge card (the outline at \
+         −0.2 … +0.2 mm, to cut out). Lay the stone on the sheet. Print at 100 %. The \
+         stone is an existing `gem` or is described by the stone arguments.",
+        Risk::Write,
+        vec![
+            (
+                "Sheet of a stone of the part",
+                json!({"gem": "Gem1", "path": "ovale-1-1.pdf"}),
+            ),
+            (
+                "A 7 × 5 oval, SVG in English",
+                json!({"cut": "oval", "length": 7, "width": 5, "path": "oval.svg", "lang": "en"}),
+            ),
+        ],
+        |s, p: PrintParams| {
+            let (spec, stone) = p.stone.resolve(s)?;
+            let g = spec.build().map_err(|e| gem_fault(e.key, e.message))?;
+            let fr = lang_fr(&p.lang);
+            let (title, lines) = sheet_texts(&spec, &stone, fr);
+            if let Some(k) = p.magnify
+                && !(1.0..=20.0).contains(&k)
+            {
+                return Err(gem_fault(
+                    "magnify",
+                    "the magnification is between 1 and 20",
+                ));
+            }
+            let sheet = super::compare::stone_sheet(&g, &title, &lines, p.magnify, fr);
+            let (bytes, format) = sheet_bytes(&sheet, &p.path)?;
+            if !s.dry_run {
+                std::fs::write(&p.path, &bytes).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            }
+            Ok(PrintResult {
+                path: p.path.clone(),
+                format: format.into(),
+                paper_mm: [sheet.size.0, sheet.size.1],
+                bytes: bytes.len(),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.gem.target",
+        "Print the photo target (to photograph a stone at a known scale)",
+        "Writes the Gustave photo target, A4 at real size (`.pdf` or `.svg`): a black \
+         20 mm square found automatically on the photo to set the scale, a light \
+         millimetre grid where the stone is laid, a scale check and instructions. Print \
+         at 100 %, lay the stone table up in the grid, photograph from straight above.",
+        Risk::Write,
+        vec![("PDF target", json!({"path": "mire.pdf"}))],
+        |s, p: TargetParams| {
+            let sheet = super::compare::photo_target(lang_fr(&p.lang));
+            let (bytes, format) = sheet_bytes(&sheet, &p.path)?;
+            if !s.dry_run {
+                std::fs::write(&p.path, &bytes).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            }
+            Ok(PrintResult {
+                path: p.path.clone(),
+                format: format.into(),
+                paper_mm: [sheet.size.0, sheet.size.1],
+                bytes: bytes.len(),
+            })
+        },
+    ));
+
+    r.register(TypedOp::new(
+        "design.gem.print3d",
+        "3D-print a stone or a gauge to check a real stone (STL)",
+        "Writes an STL to print: `stone` — the stone alone, enlarged `scale` times (×2 to \
+         ×5 shows the facets), table on the bed; `gauge` — plates pierced by the exact \
+         outline plus `clearance`, one per offset (default −0.2 … +0.2 mm), to try the real \
+         stone in (the one it just passes is its size; the tightest plate carries a stud); \
+         `profile` — a plate with a notch shaped like the side silhouette, walls straight \
+         above the girdle: laid table up in it, a stone of the predicted depth has its \
+         table level with the top edge. The stone is an existing `gem` or is described by \
+         the stone arguments.",
+        Risk::Write,
+        vec![
+            (
+                "Gauge plates",
+                json!({"gem": "Gem1", "kind": "gauge", "path": "calibres.stl"}),
+            ),
+            (
+                "The stone ×3",
+                json!({"gem": "Gem1", "kind": "stone", "scale": 3, "path": "pierre-x3.stl"}),
+            ),
+            (
+                "Depth gauge",
+                json!({"gem": "Gem1", "kind": "profile", "path": "cale.stl"}),
+            ),
+        ],
+        |s, p: Print3dParams| {
+            let (spec, _) = p.stone.resolve(s)?;
+            let g = spec.build().map_err(|e| gem_fault(e.key, e.message))?;
+            let kind = p
+                .kind
+                .as_deref()
+                .unwrap_or("gauge")
+                .trim()
+                .to_ascii_lowercase();
+            let clearance = p.clearance.unwrap_or(0.1);
+            if !(-0.5..=2.0).contains(&clearance) {
+                return Err(gem_fault(
+                    "clearance",
+                    "the clearance is between −0.5 and 2 mm",
+                ));
+            }
+            let mesh = match kind.as_str() {
+                "stone" | "pierre" => {
+                    let k = p.scale.unwrap_or(1.0);
+                    if !(0.5..=10.0).contains(&k) {
+                        return Err(gem_fault("scale", "the scale is between 0.5 and 10"));
+                    }
+                    super::compare::print_stone(&g, k)
+                }
+                "gauge" | "gabarit" | "calibres" => {
+                    let t = p.thickness.unwrap_or(1.2);
+                    let offsets = p
+                        .offsets
+                        .clone()
+                        .unwrap_or_else(|| super::compare::CARD_OFFSETS.to_vec());
+                    if offsets.is_empty() || offsets.len() > 12 || !(0.4..=10.0).contains(&t) {
+                        return Err(gem_fault(
+                            "offsets",
+                            "1 to 12 offsets and a thickness of 0.4 to 10 mm",
+                        ));
+                    }
+                    super::compare::outline_gauges(&g, clearance, t, &offsets)
+                }
+                "profile" | "cale" | "profil" => {
+                    let t = p.thickness.unwrap_or(1.6);
+                    super::compare::profile_gauge(&g, clearance, t, p.across)
+                }
+                other => {
+                    return Err(gem_fault(
+                        "kind",
+                        format!("unknown kind `{other}` (stone, gauge, profile)"),
+                    ));
+                }
+            }
+            .map_err(fail)?;
+            let mut buf = Vec::new();
+            kernel_api::io::write_stl_binary(&mesh, &mut buf).map_err(fail)?;
+            if !s.dry_run {
+                std::fs::write(&p.path, &buf).map_err(|e| fail(format!("{}: {e}", p.path)))?;
+            }
+            let bb = mesh.bbox();
+            Ok(Print3dResult {
+                path: p.path.clone(),
+                kind,
+                triangles: mesh.triangle_count(),
+                size_mm: [
+                    bb.max.x - bb.min.x,
+                    bb.max.y - bb.min.y,
+                    bb.max.z - bb.min.z,
+                ],
+            })
+        },
+    ));
 }
