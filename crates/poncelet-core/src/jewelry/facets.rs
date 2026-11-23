@@ -263,15 +263,9 @@ pub(crate) fn planar_brilliant(spec: &GemSpec) -> Option<Gem> {
             let mid: Vec<([f64; 2], [f64; 2])> =
                 (0..mp).map(|k| at(main(k) + sector / 2.0)).collect();
             let mut mains = Vec::with_capacity(mp);
-            for k in 0..mp {
+            for (k, (q, t)) in pk.iter().enumerate() {
                 let l = label(format!("pavilion[{k}]"));
-                mains.push(HalfSpace::line_point(
-                    p3(pk[k].0, zb),
-                    t3(pk[k].1),
-                    culet,
-                    inside,
-                    l,
-                )?);
+                mains.push(HalfSpace::line_point(p3(*q, zb), t3(*t), culet, inside, l)?);
             }
             planes.extend(mains.iter().copied());
             let lh = p.lower_half_pct / 100.0;

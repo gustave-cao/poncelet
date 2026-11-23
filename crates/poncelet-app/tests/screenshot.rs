@@ -353,7 +353,7 @@ fn script_mode_fits_a_real_stone() {
     let output = Command::new(env!("CARGO_BIN_EXE_poncelet"))
         .env("DISPLAY", &display.display)
         .env_remove("WAYLAND_DISPLAY")
-        .args(["--lang", "fr", "--size", "1600x1000", "--script"])
+        .args(["--lang", "fr", "--size", "1280x800", "--script"])
         .arg(&scenario)
         .output()
         .expect("run poncelet");
@@ -370,7 +370,7 @@ fn script_mode_fits_a_real_stone() {
         "pierre-8-feuille.png",
     ] {
         let img = image::open(out.join(shot)).expect(shot).to_rgba8();
-        assert_eq!(img.dimensions(), (1600, 1000), "{shot}");
+        assert_eq!(img.dimensions(), (1280, 800), "{shot}");
     }
     let dump = std::fs::read_to_string(out.join("pierre-final.txt")).expect("dump");
     assert!(dump.contains("Gem1 — design.gem"), "{dump}");

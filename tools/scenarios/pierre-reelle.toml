@@ -1,6 +1,6 @@
 # Faire correspondre le modèle à SA pierre (doc 22 §3.7) et comparer (§3.8), à la souris.
 #
-#   tools/ux-run.sh tools/scenarios/pierre-reelle.toml --size 1600x1000
+#   tools/ux-run.sh tools/scenarios/pierre-reelle.toml --size 1280x800
 #
 # Ovale 7 × 5 → section « Avancé » (infobulle « Épaules » et son schéma) → fenêtre
 # « Ajuster sur une photo » avec la photo de démonstration (« demo » : un ovale de
@@ -65,11 +65,18 @@ click_label = "Avancé : ajuster à ma pierre"
 wait_idle = true
 
 [[step]]
+comment = "Le panneau défile jusqu'à la section"
+scroll = { at = [1150, 500], delta = [0, -300] }
+
+[[step]]
+wait_idle = true
+
+[[step]]
 capture = "ux-out/pierre-1-avance.png"
 
 [[step]]
 comment = "Infobulle d'un paramètre, avec son schéma"
-hover_label = "Épaules (plénitude)"
+hover_label = "Épaules (plénitude)  (?)"
 
 [[step]]
 wait_frames = 40
@@ -78,23 +85,12 @@ wait_frames = 40
 capture = "ux-out/pierre-2-infobulle.png"
 
 [[step]]
-comment = "Ajuster sur une photo : photo de démonstration (le panneau défile d'abord)"
-scroll = { at = [1450, 700], delta = [0, -200] }
-
-[[step]]
-wait_idle = true
-
-[[step]]
-capture = "ux-out/pierre-2b-mesures.png"
-
-[[step]]
+comment = "Ajuster sur une photo : photo de démonstration"
 click_label = "Ajuster sur une photo…"
 
 [[step]]
 wait_idle = true
 
-[[step]]
-dump = "ux-out/pierre-debug.txt"
 
 [[step]]
 click_label = "~/photo-pierre.jpg"
@@ -143,7 +139,7 @@ wait_idle = true
 
 [[step]]
 comment = "Vue de dessus (7) puis de face (1), pointeur sur la vue"
-move = [900, 520]
+move = [700, 450]
 
 [[step]]
 key = "7"

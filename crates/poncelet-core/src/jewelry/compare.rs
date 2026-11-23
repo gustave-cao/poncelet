@@ -436,7 +436,7 @@ pub fn photo_target(fr: bool) -> Sheet {
         [qx + 20.0, qy + 20.0],
         [qx, qy + 20.0],
     ]));
-    s.text(qx, qy + 25.0, 2.5, if fr { "20 mm" } else { "20 mm" });
+    s.text(qx, qy + 25.0, 2.5, "20 mm");
     // Quadrillage de 100 × 80 mm.
     let (gx, gy, gw, gh) = (60.0, 60.0, 120.0, 100.0);
     for i in 0..=(gw as usize) {

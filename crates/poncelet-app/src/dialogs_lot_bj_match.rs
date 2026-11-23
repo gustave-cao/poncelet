@@ -383,10 +383,9 @@ pub(crate) fn advanced_fields(
             .tooltip(Msg::TipFitPhoto.text())
             .show(ui)
             .clicked()
+            && let Ok(mut s) = photo_state(ui.ctx(), op).lock()
         {
-            if let Ok(mut s) = photo_state(ui.ctx(), op).lock() {
-                s.open = true;
-            }
+            s.open = true;
         }
         help_label(
             ui,
@@ -1250,46 +1249,6 @@ pub(crate) fn print3d_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
     changed
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn advanced_fields_reach_the_spec() {
-        let mut spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
-        let p = json!({"quality": "commercial", "shoulders": "2,5", "pavilion": "step", "depth": "3,8 mm"});
-        apply_advanced(&mut spec, &p);
-        apply_shape(&mut spec, &p);
-        assert_eq!(spec.quality, Quality::Commercial);
-        assert_eq!(spec.shape.shoulders, Some(2.5));
-        let g = spec.build().expect("gem");
-        assert!((g.dims.depth_mm - 3.8).abs() < 1e-6, "{}", g.dims.depth_mm);
-        assert!(weight_line(1.0, &json!({"carats_measured": 1.02})).is_some());
-        assert!(weight_line(1.0, &json!({})).is_none());
-    }
-
-    #[test]
-    fn a_synthetic_photo_is_calibrated_and_fitted() {
-        let ctx = egui::Context::default();
-        let mut st = PhotoState::default();
-        let (img, pts) = synthetic_photo();
-        set_photo(&ctx, &mut st, img);
-        let k = st.px_per_mm.expect("target found");
-        assert!((k - 18.0).abs() < 0.15, "{k}");
-        st.points = pts;
-        run_fit(&mut st, &GemSpec::new(Cut::Oval, 7.0, Some(5.0)));
-        let fit = st.fit_top.as_ref().expect("fit");
-        assert!(
-            (fit.length - 7.4).abs() < 0.1 && (fit.width - 5.2).abs() < 0.1,
-            "{fit:?}"
-        );
-        let mut params = json!({"cut": "oval"});
-        assert!(apply_fit(&st, &mut params));
-        let l = poncelet_core::jewelry::parse_number(&text_of(&params, "length")).expect("l");
-        assert!((l - 7.4).abs() < 0.1, "{params}");
-    }
-}
-
 /// A synthetic photo for tests and captures: paper, mm grid, the 20 mm black square at
 /// 18 px/mm and a dark oval stone 7.4 × 5.2 mm (shoulders 2.5), with 10 points clicked
 /// on its edge (px).
@@ -1345,4 +1304,44 @@ pub(crate) fn synthetic_photo() -> (image::RgbaImage, Vec<[f64; 2]>) {
         })
         .collect();
     (img, pts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advanced_fields_reach_the_spec() {
+        let mut spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
+        let p = json!({"quality": "commercial", "shoulders": "2,5", "pavilion": "step", "depth": "3,8 mm"});
+        apply_advanced(&mut spec, &p);
+        apply_shape(&mut spec, &p);
+        assert_eq!(spec.quality, Quality::Commercial);
+        assert_eq!(spec.shape.shoulders, Some(2.5));
+        let g = spec.build().expect("gem");
+        assert!((g.dims.depth_mm - 3.8).abs() < 1e-6, "{}", g.dims.depth_mm);
+        assert!(weight_line(1.0, &json!({"carats_measured": 1.02})).is_some());
+        assert!(weight_line(1.0, &json!({})).is_none());
+    }
+
+    #[test]
+    fn a_synthetic_photo_is_calibrated_and_fitted() {
+        let ctx = egui::Context::default();
+        let mut st = PhotoState::default();
+        let (img, pts) = synthetic_photo();
+        set_photo(&ctx, &mut st, img);
+        let k = st.px_per_mm.expect("target found");
+        assert!((k - 18.0).abs() < 0.15, "{k}");
+        st.points = pts;
+        run_fit(&mut st, &GemSpec::new(Cut::Oval, 7.0, Some(5.0)));
+        let fit = st.fit_top.as_ref().expect("fit");
+        assert!(
+            (fit.length - 7.4).abs() < 0.1 && (fit.width - 5.2).abs() < 0.1,
+            "{fit:?}"
+        );
+        let mut params = json!({"cut": "oval"});
+        assert!(apply_fit(&st, &mut params));
+        let l = poncelet_core::jewelry::parse_number(&text_of(&params, "length")).expect("l");
+        assert!((l - 7.4).abs() < 0.1, "{params}");
+    }
 }
