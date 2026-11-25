@@ -18,7 +18,16 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 fn casting_fault(key: &str, message: impl Into<String>) -> OpError {
-    OpError::Failed(Fault::new(crate::codes::SETTING_INVALID, message).with("key", key))
+    OpError::Failed(Fault::new(crate::codes::JEWEL_INVALID, message).with("key", key))
+}
+
+/// « Poser dans le métal » impossible, avec sa raison (doc 24, F-17).
+fn place_fault(reason: &str, target: Option<&str>, message: impl Into<String>) -> OpError {
+    let mut f = Fault::new(crate::codes::PLACE_INVALID, message).with("reason", reason);
+    if let Some(t) = target {
+        f = f.with("target", t);
+    }
+    OpError::Failed(f)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -72,7 +81,15 @@ fn thresholds(p: &CheckParams) -> Result<Thresholds, OpError> {
     ] {
         if let Some(v) = v {
             if !(v.is_finite() && (0.0..=5.0).contains(&v)) {
-                return Err(casting_fault("preset", "a threshold is between 0 and 5 mm"));
+                return Err(OpError::Failed(
+                    Fault::new(
+                        crate::codes::JEWEL_INVALID,
+                        "a threshold is between 0 and 5 mm",
+                    )
+                    .with("key", "threshold")
+                    .with("min", 0.0)
+                    .with("max", 5.0),
+                ));
             }
             *dst = v;
         }
@@ -281,7 +298,22 @@ pub(crate) fn metal_volumes(s: &mut Session) -> Vec<(String, String, f64, f64)> 
 }
 
 fn volumes_in(s: &mut Session, state: State) -> Vec<(String, String, f64, f64)> {
-    let copy = super::with_setting_state(&s.doc, state);
+    let mut copy = super::with_setting_state(&s.doc, state);
+    // Les tiges de coulée ne font pas partie du bijou (doc 24, F-13).
+    let sprues: Vec<gustave_document::ObjectId> = copy
+        .objects()
+        .filter(|o| o.kind == super::FINDING_KIND)
+        .filter(|o| matches!(o.props.get("type"), Some(Value::Text(t)) if t == "sprue"))
+        .map(|o| o.id)
+        .collect();
+    if !sprues.is_empty() {
+        let _ = copy.transact("Summary".to_string(), "summary".to_string(), |t| {
+            for id in &sprues {
+                t.set_suppressed(*id, true)?;
+            }
+            Ok::<(), gustave_document::DocError>(())
+        });
+    }
     let original = std::mem::replace(&mut s.doc, copy);
     let v = metal_volumes(s);
     s.doc = original;
@@ -329,7 +361,11 @@ fn summary(s: &mut Session, p: &SummaryParams) -> Result<SummaryResult, OpError>
             .or(p.price_per_gram);
         if let Some(pg) = price {
             if !(pg.is_finite() && pg >= 0.0) {
-                return Err(casting_fault("price_per_gram", "a price is positive"));
+                return Err(OpError::Failed(
+                    Fault::new(crate::codes::JEWEL_INVALID, "a price is positive")
+                        .with("key", "price_per_gram")
+                        .with("min", 0.0),
+                ));
             }
             m.price_per_gram = Some(pg);
             m.price = Some(pg * m.mass_cast_g);
@@ -786,8 +822,9 @@ pub(super) fn place(s: &mut Session, p: &PlaceParams) -> Result<PlaceResult, OpE
         return Err(fail(format!("`{}` is a {}, not a stone", p.gem, gem.kind)));
     }
     if matches!(gem.props.get("flip"), Some(Value::Bool(true))) {
-        return Err(casting_fault(
-            "gem",
+        return Err(place_fault(
+            "flipped",
+            None,
             "the stone is turned table down (`flip`): turn it back first",
         ));
     }
@@ -816,8 +853,9 @@ pub(super) fn place(s: &mut Session, p: &PlaceParams) -> Result<PlaceResult, OpE
         "flush" | "table" | "affleurante" => "flush",
         "head" | "chaton" => "head",
         other => {
-            return Err(casting_fault(
+            return Err(place_fault(
                 "how",
+                None,
                 format!("unknown placement `{other}` (flush, head, auto)"),
             ));
         }
@@ -839,8 +877,9 @@ pub(super) fn place(s: &mut Session, p: &PlaceParams) -> Result<PlaceResult, OpE
                 (rings.len() == 1).then(|| rings[0].clone())
             };
             from_setting.or_else(ring).ok_or_else(|| {
-                casting_fault(
-                    "target",
+                place_fault(
+                    "no_target",
+                    None,
                     "give the body to place the stone in (`target`): the stone has no setting \
                      in a body and the part has no single ring",
                 )
@@ -869,8 +908,9 @@ pub(super) fn place(s: &mut Session, p: &PlaceParams) -> Result<PlaceResult, OpE
     let delta = match how {
         "flush" => {
             let z = surface_around(&info, &mesh, 0.6).ok_or_else(|| {
-                casting_fault(
-                    "target",
+                place_fault(
+                    "no_surface",
+                    Some(&target_name),
                     format!("no surface of `{target_name}` around the stone: is it on the body?"),
                 )
             })?;
@@ -889,8 +929,9 @@ pub(super) fn place(s: &mut Session, p: &PlaceParams) -> Result<PlaceResult, OpE
             // Un peu à côté de l'axe : pas pile sur une arête du maillage.
             let o = t.apply_point(Point3::new(1.3e-4, 0.7e-4, from));
             let hit = bvh.first_hit(o, axis, 80.0).ok_or_else(|| {
-                casting_fault(
-                    "target",
+                place_fault(
+                    "no_surface",
+                    Some(&target_name),
                     format!("no surface of `{target_name}` under the stone"),
                 )
             })?;

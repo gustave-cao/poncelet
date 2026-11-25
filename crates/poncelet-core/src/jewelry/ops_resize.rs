@@ -326,9 +326,6 @@ pub(super) fn resize(s: &mut Session, p: ResizeParams) -> Result<ResizeResult, O
         let _ = s.doc.abort_group(mark);
         return Err(e.into());
     }
-    s.doc
-        .commit_group(mark, format!("Resize {ring} to FR {}", after.fr), origin)
-        .map_err(OpError::from)?;
     crate::ops::recompute(s);
     let t = casting::preset("standard").ok_or_else(|| fail("no casting preset"))?;
     let body = ring_body.name.clone();
@@ -351,6 +348,28 @@ pub(super) fn resize(s: &mut Session, p: ResizeParams) -> Result<ResizeResult, O
         })
         .collect();
     issues.sort_by_key(|i| i.severity != "error");
+    // Doc 24, F-14 : des pierres d'un rang qui se chevauchent à la nouvelle taille ne se
+    // sertissent pas ; la mise à taille est refusée, le rang est à refaire.
+    let overlap = issues.iter().filter(|i| i.kind == "stones_overlap").count();
+    if overlap > 0 {
+        let _ = s.doc.abort_group(mark);
+        crate::ops::recompute(s);
+        return Err(OpError::Failed(
+            Fault::new(
+                crate::codes::RESIZE_ROW_OVERLAP,
+                format!(
+                    "at FR {} the stones of the band overlap ({overlap} pair(s)): rebuild \
+                     the row at the new size (design.gem.row: fewer stones), or keep the size",
+                    after.fr
+                ),
+            )
+            .with("pairs", overlap as i64)
+            .with("size", after.fr.as_str()),
+        ));
+    }
+    s.doc
+        .commit_group(mark, format!("Resize {ring} to FR {}", after.fr), origin)
+        .map_err(OpError::from)?;
     let moved: Vec<String> = moves.iter().map(|m| m.1.clone()).collect();
     for m in &moved {
         notes.insert(

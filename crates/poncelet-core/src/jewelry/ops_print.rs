@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 fn print_fault(key: &str, message: impl Into<String>) -> OpError {
-    OpError::Failed(Fault::new(crate::codes::SETTING_INVALID, message).with("key", key))
+    OpError::Failed(Fault::new(crate::codes::JEWEL_INVALID, message).with("key", key))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -89,9 +89,13 @@ fn advice_in(s: &mut Session, p: &PrintParams) -> Result<PrintResult, OpError> {
         None => match metal.as_slice() {
             [one] => one.clone(),
             _ => {
-                return Err(print_fault(
-                    "body",
-                    "give the metal body to print (`body`): the part has none or several",
+                return Err(OpError::Failed(
+                    Fault::new(
+                        crate::codes::JEWEL_BODY_NEEDED,
+                        "give the metal body to print (`body`): the part has none or several",
+                    )
+                    .with("tool", "print")
+                    .with("count", metal.len() as i64),
                 ));
             }
         },

@@ -109,23 +109,27 @@ fn a24_an_eternity_band_says_what_cannot_follow() {
         "{r}"
     );
     check_both_states(&mut s, "Ring1", &stones);
-    // Bien plus petit : les pierres se chevauchent, le contrôle le dit.
+    // Plus petit : les pierres se rapprochent, le contrôle le dit.
     let r = exec(
         &mut s,
         "design.ring.resize",
         json!({"system": "us", "size": "5"}),
     )
     .expect("resize");
-    let kinds: Vec<&str> = r["issues"]
-        .as_array()
-        .expect("issues")
-        .iter()
-        .filter_map(|i| i["kind"].as_str())
-        .collect();
-    assert!(
-        kinds.contains(&"stones_overlap") || kinds.contains(&"stones_close"),
-        "{kinds:?}"
-    );
+    assert!(r["issues"].to_string().contains("stones_close"), "{r}");
+    run(&mut s, "core.history.undo", json!({}));
+    // Bien plus petit : les pierres se chevaucheraient ; la mise à taille est refusée et
+    // la bague reste à sa taille (doc 24, F-14).
+    let before = body_mesh(&mut s, "Ring1").expect("ring").volume();
+    let e = exec(
+        &mut s,
+        "design.ring.resize",
+        json!({"system": "us", "size": "3"}),
+    )
+    .expect_err("refused");
+    assert!(e.contains("ring.resize_overlap"), "{e}");
+    let after = body_mesh(&mut s, "Ring1").expect("ring").volume();
+    assert!((before - after).abs() < 1e-6);
 }
 
 #[test]
@@ -289,7 +293,8 @@ fn a22_heart_seats_in_a_plate_follow_the_cleft() {
 
 #[test]
 fn a19_a_sprue_on_the_thickest_part_casts_in_one_piece() {
-    // Anneau de 2,5 × 1,8 mm : section ≈ 4,5 mm², tige de même section ≈ 2,4 mm.
+    // Anneau de 2,5 × 1,8 mm : section ≈ 4,5 mm², tige de même section ≈ 2,4 mm, bornée à
+    // 75 % de la largeur de l'anneau (1,875 mm ; doc 24, F-13).
     let mut s = session();
     run(
         &mut s,
@@ -298,7 +303,7 @@ fn a19_a_sprue_on_the_thickest_part_casts_in_one_piece() {
     );
     let r = run(&mut s, "design.casting.sprue", json!({}));
     let d = r["diameter_mm"].as_f64().expect("d");
-    assert!((2.0..2.8).contains(&d), "{r}");
+    assert!((1.8..1.9).contains(&d), "{r}");
     assert!((r["end_diameter_mm"].as_f64().expect("e") / d - 1.1).abs() < 1e-6);
     assert!(names(&json!(r["notes"])).contains(&"service_refuses".to_string()));
     let m = body_mesh(&mut s, "Ring1").expect("ring");

@@ -42,6 +42,9 @@ pub const EARRING_COMFORT_G: f64 = 4.0;
 pub const EARRING_HEAVY_G: f64 = 8.0;
 /// Sprue section, % of the section of the attachment (Ganoksin: 70 to 150 %).
 pub const SPRUE_SECTION_PCT: (f64, f64, f64) = (70.0, 100.0, 150.0);
+/// Largest sprue diameter, fraction of the width of the face it joins (doc 24, F-13;
+/// estimate: the sprue stays inside the face, the kernel keeps clear of its edges).
+pub const SPRUE_FACE_MAX: f64 = 0.75;
 /// Taper of a straight sprue: far end / attachment diameter (Ganoksin).
 pub const SPRUE_TAPER: f64 = 1.1;
 /// Default sprue length (mm, [EST]: no source gives one).

@@ -66,7 +66,7 @@ fn create(
     let kind = FindingType::parse(&text).ok_or_else(|| {
         OpError::Failed(
             Fault::new(
-                crate::codes::SETTING_INVALID,
+                crate::codes::FINDING_INVALID,
                 format!("unknown finding `{text}` (bail, post, sprue)"),
             )
             .with("key", "type"),
@@ -223,7 +223,7 @@ fn thickest(mesh: &kernel_api::Mesh) -> Option<([f64; 3], [f64; 3], f64, f64)> {
 }
 
 fn sprue(s: &mut gustave_api::Session, p: SprueParams) -> Result<SprueResult, OpError> {
-    use crate::jewelry::finding::{SPRUE_LENGTH, SPRUE_SECTION_PCT, SPRUE_TAPER};
+    use crate::jewelry::finding::{SPRUE_FACE_MAX, SPRUE_LENGTH, SPRUE_SECTION_PCT, SPRUE_TAPER};
     crate::ops::recompute(s);
     let metal: Vec<String> = crate::body::bodies(&s.doc)
         .into_iter()
@@ -237,10 +237,11 @@ fn sprue(s: &mut gustave_api::Session, p: SprueParams) -> Result<SprueResult, Op
             _ => {
                 return Err(OpError::Failed(
                     Fault::new(
-                        crate::codes::SETTING_INVALID,
+                        crate::codes::JEWEL_BODY_NEEDED,
                         "give the metal body to sprue (`body`): the part has none or several",
                     )
-                    .with("key", "body"),
+                    .with("tool", "sprue")
+                    .with("count", metal.len() as i64),
                 ));
             }
         },
@@ -250,8 +251,35 @@ fn sprue(s: &mut gustave_api::Session, p: SprueParams) -> Result<SprueResult, Op
         .tip_id()
         .ok_or_else(|| fail(format!("`{body}` has no geometry")))?;
     let mesh = crate::ops::shape(s, tip)?.solid.mesh().clone();
-    let (at, dir, t, section) =
-        thickest(&mesh).ok_or_else(|| fail(format!("`{body}` has no thickness to measure")))?;
+    // Bague : tige radiale au bas de l'anneau, à l'opposé de la tête, de la largeur de
+    // l'anneau au plus (doc 24, F-13). Autre pièce : sur la partie la plus épaisse, pas
+    // plus large que la face où elle s'attache.
+    let ring = b.features.iter().find_map(|f| {
+        let o = s
+            .doc
+            .by_name(f)
+            .filter(|o| o.kind == crate::jewelry::RING_KIND)?;
+        let out = s.doc.outputs(o.id)?;
+        let real = |k: &str| match out.get(k) {
+            Some(Value::Real(x)) => Some(*x),
+            _ => None,
+        };
+        Some((real("inside_diameter")?, real("thickness")?, real("width")?))
+    });
+    let (at, dir, t, section, face) = match ring {
+        // Pied enfoncé de la moitié de l'épaisseur dans l'anneau (sous un profil bombé,
+        // le bord du pied reste dans le métal) et décalé d'un rien de l'axe : pas de
+        // contact tangent, pas de sommets confondus.
+        Some((d, th, w)) => {
+            let r = d / 2.0 + 0.5 * th;
+            ([1.3e-3, 0.7e-3, -r], [0.0, 0.0, -1.0], th, th * w, w)
+        }
+        None => {
+            let (at, dir, t, section) = thickest(&mesh)
+                .ok_or_else(|| fail(format!("`{body}` has no thickness to measure")))?;
+            (at, dir, t, section, section / t.max(1e-9))
+        }
+    };
     let pct = p.section_pct.unwrap_or(SPRUE_SECTION_PCT.1);
     let mut notes = vec!["service_refuses".to_string()];
     if pct < SPRUE_SECTION_PCT.0 {
@@ -260,22 +288,62 @@ fn sprue(s: &mut gustave_api::Session, p: SprueParams) -> Result<SprueResult, Op
     if pct > SPRUE_SECTION_PCT.2 {
         notes.push("section_high".into());
     }
-    let d = p
-        .diameter
-        .unwrap_or_else(|| (4.0 * section * pct / 100.0 / std::f64::consts::PI).sqrt());
+    let d = p.diameter.unwrap_or_else(|| {
+        (4.0 * section * pct / 100.0 / std::f64::consts::PI)
+            .sqrt()
+            .min(SPRUE_FACE_MAX * face)
+    });
     let d = (d * 100.0).round() / 100.0;
     let length = p.length.unwrap_or(SPRUE_LENGTH);
     let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
-    let params: FindingParams = serde_json::from_value(json!({
-        "type": "sprue",
-        "target": body,
-        "inside": d,
-        "length": length,
-        "x": r3(at[0]), "y": r3(at[1]), "z": r3(at[2]),
-        "dx": r3(dir[0]), "dy": r3(dir[1]), "dz": r3(dir[2]),
-    }))
-    .map_err(fail)?;
-    let c = create(s, params)?;
+    // Sur une bague, la tige reste au bas de l'anneau ; si le noyau refuse la réunion à
+    // cet endroit (contact presque exact avec les facettes de l'anneau), elle tourne de
+    // quelques degrés autour du doigt.
+    let angles: &[f64] = if ring.is_some() {
+        &[0.0, 5.0, -5.0, 10.0, -10.0, 15.0, -15.0, 20.0, -20.0]
+    } else {
+        &[0.0]
+    };
+    let mut placed = None;
+    for &deg in angles {
+        let (sa, ca) = deg.to_radians().sin_cos();
+        // Rotation autour de l'axe du doigt (Y).
+        let rot = |v: [f64; 3]| [v[0] * ca - v[2] * sa, v[1], v[0] * sa + v[2] * ca];
+        let (at_k, dir_k) = (rot(at), rot(dir));
+        let params: FindingParams = serde_json::from_value(json!({
+            "type": "sprue",
+            "target": body,
+            "inside": d,
+            "length": length,
+            "x": r3(at_k[0]), "y": r3(at_k[1]), "z": r3(at_k[2]),
+            "dx": r3(dir_k[0]), "dy": r3(dir_k[1]), "dz": r3(dir_k[2]),
+        }))
+        .map_err(fail)?;
+        let mark = s.doc.begin_group();
+        let c = match create(s, params) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = s.doc.abort_group(mark);
+                return Err(e);
+            }
+        };
+        crate::ops::recompute(s);
+        let ok = s
+            .doc
+            .by_name(&c.name)
+            .is_some_and(|o| s.doc.state(o.id) == gustave_document::ObjectState::Ok);
+        if ok || deg == *angles.last().unwrap_or(&0.0) {
+            let origin = s.origin.clone();
+            s.doc
+                .commit_group(mark, format!("Sprue {}", c.name), origin)
+                .map_err(OpError::from)?;
+            placed = Some((c, at_k, dir_k));
+            break;
+        }
+        let _ = s.doc.abort_group(mark);
+        crate::ops::recompute(s);
+    }
+    let (c, at, dir) = placed.ok_or_else(|| fail("no place for the sprue"))?;
     Ok(SprueResult {
         name: c.name,
         body,
@@ -294,11 +362,13 @@ pub(super) fn register(r: &mut Registry) {
     r.register(TypedOp::new(
         "design.casting.sprue",
         "Add a casting sprue on the thickest part",
-        "For casting yourself: finds the thickest part of a metal `body` (largest \
-         section: thickness × narrowest width) and joins a straight tapered sprue there, \
-         along the outward normal: section `section_pct` % of the piece's (70 to 150, \
-         default 100, E. Bell on Ganoksin), 1.1 times wider at the far end, `length` \
-         6 mm by default. Creates a `design.finding` of type `sprue`, editable and \
+        "For casting yourself: on a ring, at the bottom of the band, radial (opposite the \
+         head); on another piece, at its thickest part (largest section: thickness × \
+         narrowest width), along the outward normal. A straight tapered sprue: section \
+         `section_pct` % of the piece's (70 to 150, default 100, E. Bell on Ganoksin), no \
+         wider than 75 % of the face it joins, 1.1 times wider at the far end, `length` \
+         6 mm by default. The casting check warns about it and design.jewel.summary leaves \
+         it out of the weights. Creates a `design.finding` of type `sprue`, editable and \
          removable. Casting services refuse sprues: remove it before sending the file.",
         Risk::Write,
         vec![
