@@ -23,6 +23,13 @@ fn stones_in_metal(s: &mut Session, body: &str, stones: &[String]) -> Vec<String
         .collect()
 }
 
+/// `true` when the list of notes has one of `kind` (its stable kind, not a text).
+fn has_note(notes: &J, kind: &str) -> bool {
+    notes
+        .as_array()
+        .is_some_and(|a| a.iter().any(|n| n["kind"] == kind))
+}
+
 fn names(v: &J) -> Vec<String> {
     v.as_array()
         .expect("names")
@@ -92,7 +99,7 @@ fn a08_full_eternity_band() {
     let expect = (r["length_mm"].as_f64().expect("len") / 2.2).floor() as usize;
     assert!(n.abs_diff(expect) <= 1, "{n} vs {expect}");
     assert!(r["gap_mm"].as_f64().expect("gap") >= 0.2 - 1e-6, "{r}");
-    assert!(r["notes"].to_string().contains("not_resizable"), "{r}");
+    assert!(has_note(&r["notes"], "not_resizable"), "{r}");
     let stones = names(&r["stones"]);
     assert_eq!(stones.len(), n);
     assert_eq!(names(&r["settings"]).len(), n);
@@ -116,9 +123,9 @@ fn a08_half_eternity_and_too_many_stones() {
         "design.gem.row",
         json!({"cut": "round", "diameter": 1.8, "arc": 120, "style": "seat"}),
     );
-    assert!(!r["notes"].to_string().contains("domed_band"), "{r}");
+    assert!(!has_note(&r["notes"], "domed_band"), "{r}");
     assert_eq!(r["layout"], json!("ring"));
-    assert!(!r["notes"].to_string().contains("not_resizable"));
+    assert!(!has_note(&r["notes"], "not_resizable"));
     let stones = names(&r["stones"]);
     check_both_states(&mut s, "Ring1", &stones);
     // Écart sous 0,15 mm et trop de pierres : refusés, rien n'est créé.
@@ -529,11 +536,7 @@ fn a15_a_bail_on_a_pendant_and_a_post_pad_on_an_earring() {
         assert!(m.bbox().min.z < -1.5, "{:?}", m.bbox());
         check_both_states(&mut s, "Earring", &[]);
         let sum = run(&mut s, "design.jewel.summary", json!({}));
-        assert_eq!(
-            sum["notes"].to_string().contains("earring_heavy"),
-            heavy,
-            "{sum}"
-        );
+        assert_eq!(has_note(&sum["notes"], "earring_heavy"), heavy, "{sum}");
     }
 }
 
