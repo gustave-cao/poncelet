@@ -324,25 +324,6 @@ pub(crate) fn summary_text(r: &Json) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_casting_result_reads_in_french() {
-        gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
-        let r = json!({"ok": false, "errors": 1, "warnings": 0, "bodies": [],
-            "issues": [{"severity": "error", "kind": "thin", "body": "Ring1",
-                        "at": [0.0, 1.0, 2.0], "values": {"thickness_mm": 0.3, "min_mm": 0.5},
-                        "message": "thin"}]});
-        let t = casting_check_text(&r).expect("text");
-        assert!(t.contains("0,3") && t.contains("Ring1"), "{t}");
-        assert!(!t.contains("thin"), "{t}");
-        assert_eq!(casting_markers(&r), vec![([0.0, 1.0, 2.0], true)]);
-    }
-}
-
 /// A small section drawing of a setting type with one line on what it is for (doc 23,
 /// E-39 and §3.2: choose a setting by its picture and its use).
 pub(crate) fn setting_picture(ui: &mut Ui, style: poncelet_core::jewelry::setting::Style) {
@@ -464,4 +445,23 @@ pub(crate) fn setting_picture(ui: &mut Ui, style: poncelet_core::jewelry::settin
         super::lot_bj_match::draw_scaled(ui, rect, m, &frame, egui::Stroke::new(1.8, accent));
     }
     controls::muted(ui, desc.text());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_casting_result_reads_in_french() {
+        gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+        let r = json!({"ok": false, "errors": 1, "warnings": 0, "bodies": [],
+            "issues": [{"severity": "error", "kind": "thin", "body": "Ring1",
+                        "at": [0.0, 1.0, 2.0], "values": {"thickness_mm": 0.3, "min_mm": 0.5},
+                        "message": "thin"}]});
+        let t = casting_check_text(&r).expect("text");
+        assert!(t.contains("0,3") && t.contains("Ring1"), "{t}");
+        assert!(!t.contains("thin"), "{t}");
+        assert_eq!(casting_markers(&r), vec![([0.0, 1.0, 2.0], true)]);
+    }
 }

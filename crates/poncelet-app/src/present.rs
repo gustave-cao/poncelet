@@ -533,49 +533,6 @@ fn placement_text(j: &serde_json::Value) -> String {
     Msg::PlacementText.fmt(&[&f(o[0]), &f(o[1]), &f(o[2]), &rot])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gustave_shell::doc_view::{Selection, property_sections_with};
-
-    #[test]
-    fn design_properties_are_presented() {
-        let h = crate::model::tests_support::plate_with_fillet();
-        let doc = h.doc();
-        let fillet = doc.by_name("Fillet1").expect("fillet");
-        let sel = Selection {
-            object: Some(fillet.id.to_string()),
-            entity: None,
-        };
-        let rows: Vec<PropRow> = property_sections_with(doc, &sel, &PonceletPresenter)
-            .into_iter()
-            .flat_map(|s| s.rows)
-            .collect();
-        let target = rows.iter().find(|r| r.key == "target").expect("target");
-        assert_eq!(target.value, PropValue::Text("Plate".into()));
-        assert_eq!(target.label, Msg::FieldTarget.text());
-        let radius = rows
-            .iter()
-            .find(|r| r.key == "prop.radius")
-            .expect("radius");
-        assert!(radius.editable);
-        assert_eq!(radius.label, Msg::FieldRadius.text());
-        let edges = rows.iter().find(|r| r.key == "edges").expect("edges");
-        assert_eq!(edges.value, PropValue::Text(Msg::SelEdgeMany.fmt(&[&4])));
-    }
-
-    #[test]
-    fn occurrence_placement_reads_as_origin_and_rotation() {
-        let j = serde_json::json!({"origin": [10, 0, 5], "x": [0, 1, 0], "y": [-1, 0, 0]});
-        let t = placement_text(&j);
-        // Coordonnées au format français, séparées par « ; » (R-1126).
-        assert!(t.contains("10 ; 0 ; 5"), "{t}");
-        assert!(t.contains("90"), "{t}");
-        let j = serde_json::json!({"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]});
-        assert!(placement_text(&j).contains(Msg::PlacementNoRotation.text()));
-    }
-}
-
 /// Label of a property of a stone, a setting or a ring (doc 23, E-29, E-30): « Taille »,
 /// « Profil », « Qualité de taille »… (`None`: the common label).
 pub fn jewel_label(kind: &str, key: &str) -> Option<&'static str> {
@@ -682,4 +639,47 @@ pub fn jewel_value(key: &str, value: &str) -> Option<String> {
         },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gustave_shell::doc_view::{Selection, property_sections_with};
+
+    #[test]
+    fn design_properties_are_presented() {
+        let h = crate::model::tests_support::plate_with_fillet();
+        let doc = h.doc();
+        let fillet = doc.by_name("Fillet1").expect("fillet");
+        let sel = Selection {
+            object: Some(fillet.id.to_string()),
+            entity: None,
+        };
+        let rows: Vec<PropRow> = property_sections_with(doc, &sel, &PonceletPresenter)
+            .into_iter()
+            .flat_map(|s| s.rows)
+            .collect();
+        let target = rows.iter().find(|r| r.key == "target").expect("target");
+        assert_eq!(target.value, PropValue::Text("Plate".into()));
+        assert_eq!(target.label, Msg::FieldTarget.text());
+        let radius = rows
+            .iter()
+            .find(|r| r.key == "prop.radius")
+            .expect("radius");
+        assert!(radius.editable);
+        assert_eq!(radius.label, Msg::FieldRadius.text());
+        let edges = rows.iter().find(|r| r.key == "edges").expect("edges");
+        assert_eq!(edges.value, PropValue::Text(Msg::SelEdgeMany.fmt(&[&4])));
+    }
+
+    #[test]
+    fn occurrence_placement_reads_as_origin_and_rotation() {
+        let j = serde_json::json!({"origin": [10, 0, 5], "x": [0, 1, 0], "y": [-1, 0, 0]});
+        let t = placement_text(&j);
+        // Coordonnées au format français, séparées par « ; » (R-1126).
+        assert!(t.contains("10 ; 0 ; 5"), "{t}");
+        assert!(t.contains("90"), "{t}");
+        let j = serde_json::json!({"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]});
+        assert!(placement_text(&j).contains(Msg::PlacementNoRotation.text()));
+    }
 }

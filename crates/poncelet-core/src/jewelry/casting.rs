@@ -549,7 +549,7 @@ pub fn grow(mesh: &Mesh, d: f64) -> Mesh {
                 _ => 0.0,
             };
             let vi = t[k] as usize;
-            acc[vi] = acc[vi] + u * angle;
+            acc[vi] += u * angle;
             faces[vi].push(u);
         }
     }
@@ -563,7 +563,7 @@ pub fn grow(mesh: &Mesh, d: f64) -> Mesh {
             .map(|f| f.dot(v))
             .fold(1.0_f64, f64::min)
             .max(0.5);
-        out.positions[i] = out.positions[i] + v * (d / worst);
+        out.positions[i] += v * (d / worst);
     }
     out.recompute_normals();
     out
