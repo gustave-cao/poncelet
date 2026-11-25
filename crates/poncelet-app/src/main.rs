@@ -606,6 +606,14 @@ fn config(renderer: String) -> ShellConfig {
                 "design.print.advice",
                 None,
             ),
+            // Doc 23, A-19 : couler soi-même.
+            action(
+                Icon::Export,
+                Msg::ToolSprue,
+                Msg::TipSprue,
+                "design.casting.sprue",
+                None,
+            ),
             // --- Inspecter : pièce et assemblage.
             tab(TAB_INSPECT, Msg::RibbonInspect, MODEL),
             section(Msg::GroupMeasure, MODEL),

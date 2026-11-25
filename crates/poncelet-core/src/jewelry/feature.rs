@@ -1100,13 +1100,18 @@ impl Engine {
         let kind = FindingType::parse(&type_text).ok_or_else(|| {
             Fault::new(
                 codes::SETTING_INVALID,
-                format!("unknown finding `{type_text}` (bail, post)"),
+                format!("unknown finding `{type_text}` (bail, post, sprue)"),
             )
             .with("key", "type")
         })?;
         let len = |key: &str| quantity_prop(ctx, o, key, Dimension::LENGTH, "1 mm", true);
         let chain = len("chain")?;
-        let d = dims(kind, chain, len("inside")?, len("wire")?)
+        let fourth = if kind == FindingType::Sprue {
+            len("length")?
+        } else {
+            len("wire")?
+        };
+        let d = dims(kind, chain, len("inside")?, fourth)
             .map_err(|(k, m)| Fault::new(codes::SETTING_INVALID, m).with("key", k))?;
         let at = [
             len("x")?.unwrap_or(0.0),
@@ -1115,6 +1120,15 @@ impl Engine {
         ];
         let target = target_input(ctx, o, operation)?;
         let material = material_of(ctx, o, target.as_ref())?;
+        let dir = [
+            len("dx")?.unwrap_or(0.0),
+            len("dy")?.unwrap_or(0.0),
+            len("dz")?.unwrap_or(-1.0),
+        ];
+        if kind == FindingType::Sprue && dir.iter().map(|v| v * v).sum::<f64>() < 1e-12 {
+            return Err(Fault::new(codes::SETTING_INVALID, "the sprue direction is zero")
+                .with("key", "dx"));
+        }
         let warnings = alerts(&d, chain);
         let mut h = StableHasher::new();
         h.str(&o.kind)
@@ -1124,6 +1138,9 @@ impl Engine {
             .f64(at[0])
             .f64(at[1])
             .f64(at[2])
+            .f64(dir[0])
+            .f64(dir[1])
+            .f64(dir[2])
             .str(operation.as_str())
             .u64(target.as_ref().map_or(0, |t| t.key));
         let key = h.finish();
@@ -1162,7 +1179,7 @@ impl Engine {
                 extra,
             });
         }
-        let (add, cut) = pieces(&d, at);
+        let (add, cut) = pieces(&d, at, dir);
         let mut history = TopoHistory::default();
         let mut solid_of = |p: &super::mesh::Piece, i: u32| -> Result<MeshSolid, Fault> {
             let m = p.mesh(&o.name, i).map_err(Fault::generic)?;

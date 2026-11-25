@@ -261,6 +261,7 @@ pub(crate) fn finding_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
     let types = [
         ("bail", Msg::FindingBail.text()),
         ("post", Msg::FindingPost.text()),
+        ("sprue", Msg::FindingSprue.text()),
     ];
     changed |= combo(
         ui,
@@ -301,6 +302,18 @@ pub(crate) fn finding_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
         FindingType::Post => {
             changed |= expr(ui, doc, op, "inside", Msg::FieldFindingPost, params);
         }
+        // Doc 23, A-19 : tige de coulée (créée par « Tige de coulée », modifiable ici).
+        FindingType::Sprue => {
+            changed |= expr(ui, doc, op, "inside", Msg::FieldSprueDiameter, params);
+            changed |= expr(ui, doc, op, "length", Msg::FieldSprueLength, params);
+            for (key, label) in [
+                ("dx", Msg::FieldSprueDx),
+                ("dy", Msg::FieldSprueDy),
+                ("dz", Msg::FieldSprueDz),
+            ] {
+                changed |= expr(ui, doc, op, key, label, params);
+            }
+        }
     }
     for (key, label) in [
         ("x", Msg::FieldFindingX),
@@ -310,11 +323,21 @@ pub(crate) fn finding_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
         changed |= expr(ui, doc, op, key, label, params);
     }
     let chain = num(params, "chain");
-    if let Ok(d) = dims(kind, chain, num(params, "inside"), num(params, "wire")) {
+    let fourth = if kind == FindingType::Sprue {
+        num(params, "length")
+    } else {
+        num(params, "wire")
+    };
+    if let Ok(d) = dims(kind, chain, num(params, "inside"), fourth) {
         let line = match kind {
             FindingType::Bail => {
                 Msg::FindingBailLive.fmt(&[&number(d.inside, 2), &number(d.wire, 2)])
             }
+            FindingType::Sprue => Msg::SprueLive.fmt(&[
+                &number(d.inside, 2),
+                &number(d.wire, 2),
+                &number(d.height, 1),
+            ]),
             FindingType::Post => Msg::FindingPostLive.fmt(&[
                 &number(d.wire, 2),
                 &number(d.inside, 2),
@@ -332,6 +355,7 @@ pub(crate) fn finding_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
         match kind {
             FindingType::Bail => Msg::FindingBailHint.text(),
             FindingType::Post => Msg::FindingPostHint.text(),
+            FindingType::Sprue => Msg::SprueHint.text(),
         },
     );
     changed

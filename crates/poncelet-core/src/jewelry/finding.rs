@@ -10,7 +10,13 @@
 //! - plot de tige : la tige (0,8 mm, calibre 20) se soude après la fonte (Cooksongold) ;
 //!   le plot porte un trou d'amorce du diamètre de la tige, profond de 2 fois ce
 //!   diamètre au plus (règle des trous d'amorce de Stuller), dans une paroi de 0,5 mm
-//!   (paroi de décor mini de Stuller). Le plot part du point vers −Z (le dos).
+//!   (paroi de décor mini de Stuller). Le plot part du point vers −Z (le dos) ;
+//! - tige de coulée (`sprue`, doc 23, A-19) : pour qui coule lui-même. Une tige droite
+//!   conique, de section 70 à 150 % de celle de l'attache (100 % par défaut), 1,1 fois
+//!   plus large au bout qu'à l'attache (conicité d'une tige droite), partant du point
+//!   `x`, `y`, `z` dans la direction `dx`, `dy`, `dz` (E. Bell, Ganoksin). Sa longueur
+//!   (6 mm par défaut) est un choix [EST] : aucune source n'en donne. Les services de
+//!   fonte refusent les tiges : à supprimer avant de leur envoyer le fichier.
 
 use super::mesh::{Piece, prism, tube};
 use super::setting::Alert;
@@ -34,6 +40,14 @@ pub const POST_WALL: f64 = 0.5;
 pub const EARRING_COMFORT_G: f64 = 4.0;
 /// Heavy earring (g, each).
 pub const EARRING_HEAVY_G: f64 = 8.0;
+/// Sprue section, % of the section of the attachment (Ganoksin: 70 to 150 %).
+pub const SPRUE_SECTION_PCT: (f64, f64, f64) = (70.0, 100.0, 150.0);
+/// Taper of a straight sprue: far end / attachment diameter (Ganoksin).
+pub const SPRUE_TAPER: f64 = 1.1;
+/// Default sprue length (mm, [EST]: no source gives one).
+pub const SPRUE_LENGTH: f64 = 6.0;
+/// Depth the sprue is sunk into the piece (mm, a join, not a size).
+const SPRUE_SINK: f64 = 0.3;
 
 /// Type of finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -43,6 +57,8 @@ pub enum FindingType {
     Bail,
     /// Pad for an earring post.
     Post,
+    /// Casting sprue (for casting yourself).
+    Sprue,
 }
 
 impl FindingType {
@@ -51,6 +67,7 @@ impl FindingType {
         Some(match super::cut::normalise(text).as_str() {
             "bail" | "beliere" => FindingType::Bail,
             "post" | "tige" | "plot" | "earring" | "boucle" => FindingType::Post,
+            "sprue" | "jet" | "tige_de_coulee" | "carotte" => FindingType::Sprue,
             _ => return None,
         })
     }
@@ -60,6 +77,7 @@ impl FindingType {
         match self {
             FindingType::Bail => "bail",
             FindingType::Post => "post",
+            FindingType::Sprue => "sprue",
         }
     }
 }
@@ -69,11 +87,12 @@ impl FindingType {
 pub struct FindingDims {
     /// Type.
     pub kind: FindingType,
-    /// Bail: inside diameter (mm). Post: pilot hole diameter (the post).
+    /// Bail: inside diameter (mm). Post: pilot hole diameter (the post). Sprue:
+    /// diameter at the attachment.
     pub inside: f64,
-    /// Bail: wire diameter (mm). Post: pad diameter.
+    /// Bail: wire diameter (mm). Post: pad diameter. Sprue: diameter at the far end.
     pub wire: f64,
-    /// Post: pad height = pilot hole depth (mm); bail: 0.
+    /// Post: pad height = pilot hole depth (mm); sprue: length; bail: 0.
     pub height: f64,
 }
 
@@ -104,6 +123,15 @@ pub fn dims(
                 inside,
                 wire: check("wire", wire.unwrap_or(BAIL_WIRE), 0.3, 6.0)?,
                 height: 0.0,
+            }
+        }
+        FindingType::Sprue => {
+            let d = check("inside", inside.unwrap_or(2.5), 0.8, 8.0)?;
+            FindingDims {
+                kind,
+                inside: d,
+                wire: d * SPRUE_TAPER,
+                height: check("length", wire.unwrap_or(SPRUE_LENGTH), 1.0, 40.0)?,
             }
         }
         FindingType::Post => {
@@ -154,9 +182,54 @@ pub fn alerts(d: &FindingDims, chain: Option<f64>) -> Vec<Alert> {
     out
 }
 
+/// Sprue diameter at the attachment for a local thickness `t` of the piece (mm): the
+/// attachment taken as a disc of that diameter, the sprue section `pct` % of it.
+pub fn sprue_diameter(t: f64, pct: f64) -> f64 {
+    t * (pct / 100.0).sqrt()
+}
+
 /// Pieces of a finding at `at` (world, mm): metal added, and removed (pilot hole).
-pub fn pieces(d: &FindingDims, at: [f64; 3]) -> (Piece, Option<Piece>) {
+/// `dir`: direction of a sprue (unit).
+pub fn pieces(d: &FindingDims, at: [f64; 3], dir: [f64; 3]) -> (Piece, Option<Piece>) {
     match d.kind {
+        FindingType::Sprue => {
+            let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-12);
+            let u = [dir[0] / l, dir[1] / l, dir[2] / l];
+            // Repère autour de l'axe.
+            let a = if u[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+            let cross = |p: [f64; 3], q: [f64; 3]| {
+                [
+                    p[1] * q[2] - p[2] * q[1],
+                    p[2] * q[0] - p[0] * q[2],
+                    p[0] * q[1] - p[1] * q[0],
+                ]
+            };
+            let e1 = cross(u, a);
+            let n1 = (e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]).sqrt();
+            let e1 = [e1[0] / n1, e1[1] / n1, e1[2] / n1];
+            let e2 = cross(u, e1);
+            let ring_at = |s: f64, r: f64| -> Vec<Point3> {
+                (0..32)
+                    .map(|k| {
+                        let a = TAU * (k as f64 + 0.5) / 32.0;
+                        let (c, sn) = (a.cos() * r, a.sin() * r);
+                        Point3::new(
+                            at[0] + u[0] * s + e1[0] * c + e2[0] * sn,
+                            at[1] + u[1] * s + e1[1] * c + e2[1] * sn,
+                            at[2] + u[2] * s + e1[2] * c + e2[2] * sn,
+                        )
+                    })
+                    .collect()
+            };
+            let piece = super::mesh::loft(
+                &[
+                    ring_at(-SPRUE_SINK, d.inside / 2.0),
+                    ring_at(d.height, d.wire / 2.0),
+                ],
+                false,
+            );
+            (piece, None)
+        }
         FindingType::Bail => {
             let rw = d.wire / 2.0;
             let r = d.inside / 2.0 + rw;
@@ -209,8 +282,13 @@ mod tests {
         assert_eq!(kinds, ["bail_wire_thin", "bail_tight"]);
         let p = dims(FindingType::Post, None, None, None).expect("post");
         assert!((p.height - 1.6).abs() < 1e-9 && (p.wire - 1.8).abs() < 1e-9);
-        for d in [b, p] {
-            let (add, cut) = pieces(&d, [0.0, 0.0, 0.0]);
+        let s = dims(FindingType::Sprue, None, Some(2.0), None).expect("sprue");
+        assert!((s.wire - 2.2).abs() < 1e-9 && s.height == SPRUE_LENGTH);
+        // Section de 100 % : même aire qu'un disque de l'épaisseur de l'attache.
+        assert!((sprue_diameter(3.0, 100.0) - 3.0).abs() < 1e-12);
+        assert!((sprue_diameter(3.0, 50.0) - 3.0 * 0.5f64.sqrt()).abs() < 1e-12);
+        for d in [b, p, s] {
+            let (add, cut) = pieces(&d, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
             assert!(
                 add.mesh("F", 0)
                     .expect("mesh")

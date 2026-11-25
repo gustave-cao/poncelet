@@ -601,6 +601,13 @@ pub fn jewel_label(kind: &str, key: &str) -> Option<&'static str> {
         ),
         "inside" => pick("Diamètre intérieur", "Inside diameter"),
         "wire" => pick("Diamètre du fil", "Wire diameter"),
+        "type" if kind == poncelet_core::jewelry::FINDING_KIND => pick("Apprêt", "Finding"),
+        "dx" => pick("Direction X", "Direction X"),
+        "dy" => pick("Direction Y", "Direction Y"),
+        "dz" => pick("Direction Z", "Direction Z"),
+        "length" if kind == poncelet_core::jewelry::FINDING_KIND => {
+            pick("Longueur de la tige", "Sprue length")
+        }
         "hole_shape" => pick("Forme de l'ajour", "Opening shape"),
         "keel_pct" => pick("Quille, % de la longueur", "Keel, % of the length"),
         "rail_ext" => pick("Prolongement des rails", "Rail extension"),
@@ -651,6 +658,14 @@ pub fn jewel_value(key: &str, value: &str) -> Option<String> {
             let m = poncelet_core::material(value)?;
             crate::properties::material_label(m.id, m.name).to_string()
         }
+        // Doc 23, A-15 et A-19 : type d'apprêt.
+        "type" => match poncelet_core::jewelry::finding::FindingType::parse(value)? {
+            poncelet_core::jewelry::finding::FindingType::Bail => Msg::FindingBail.text().to_string(),
+            poncelet_core::jewelry::finding::FindingType::Post => Msg::FindingPost.text().to_string(),
+            poncelet_core::jewelry::finding::FindingType::Sprue => {
+                Msg::FindingSprue.text().to_string()
+            }
+        },
         "system" => match value {
             "fr" => Msg::RingSystemFr.text().to_string(),
             "us" => Msg::RingSystemUs.text().to_string(),

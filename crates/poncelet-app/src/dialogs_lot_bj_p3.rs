@@ -1,6 +1,6 @@
 //! Doc 23, phase 3 (P3) : dialogues des ajouts « plus tard » de la revue de la
 //! bijouterie — changer la taille d'une bague (`design.ring.resize`), conseils pour
-//! imprimer soi-même (`design.print.advice`).
+//! imprimer soi-même (`design.print.advice`), tige de coulée (`design.casting.sprue`).
 //!
 //! Conception (français) : le dialogue rappelle la taille actuelle de la bague, reprend
 //! les champs de taille de « Bague » (système, taille, équivalents en direct) et dit
@@ -209,6 +209,64 @@ pub(crate) fn print_text(r: &Json) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// « Tige de coulée » (`design.casting.sprue`, doc 23, A-19).
+pub(crate) fn sprue_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let op = "design.casting.sprue";
+    let mut changed = false;
+    group_title(ui, Msg::GroupSprue.text());
+    let gems: Vec<String> = doc
+        .objects()
+        .filter(|o| o.kind == poncelet_core::jewelry::GEM_KIND)
+        .map(|o| o.name.clone())
+        .collect();
+    let bodies: Vec<String> = super::body_names(doc)
+        .into_iter()
+        .filter(|b| !gems.contains(b))
+        .collect();
+    if bodies.len() > 1 {
+        let opts: Vec<(&str, &str)> = bodies.iter().map(|b| (b.as_str(), b.as_str())).collect();
+        changed |= combo(
+            ui,
+            "sprue-body",
+            Msg::FieldSprueBody,
+            params,
+            "body",
+            &opts,
+            &bodies[0],
+        );
+    }
+    changed |= super::expr(ui, doc, op, "section_pct", Msg::FieldSprueSection, params);
+    changed |= super::expr(ui, doc, op, "length", Msg::FieldSprueLength, params);
+    controls::muted(ui, Msg::SprueOpHint.text());
+    changed
+}
+
+/// Readable result of `design.casting.sprue`.
+pub(crate) fn sprue_text(r: &Json) -> Option<String> {
+    let name = r.get("name")?.as_str()?;
+    let f = |k: &str, d: usize| number(r[k].as_f64().unwrap_or(0.0), d);
+    let mut lines = vec![Msg::SprueResult.fmt(&[
+        &name,
+        &r["body"].as_str().unwrap_or("?"),
+        &f("diameter_mm", 2),
+        &f("end_diameter_mm", 2),
+        &f("length_mm", 1),
+        &f("thickness_mm", 2),
+        &f("section_mm2", 1),
+    ])];
+    for n in r["notes"].as_array().into_iter().flatten() {
+        match n.as_str() {
+            Some("service_refuses") => lines.push(Msg::SprueServiceRefuses.text().to_string()),
+            Some("section_low") | Some("section_high") => {
+                lines.push(Msg::SprueSectionOut.text().to_string())
+            }
+            _ => {}
+        }
+    }
+    Some(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +323,15 @@ mod tests {
         let t = print_text(&r).expect("text");
         assert!(t.contains("Ring1") && t.contains("45"), "{t}");
         assert!(!t.contains("support_tip"), "{t}");
+    }
+
+    #[test]
+    fn the_sprue_result_reads_in_words() {
+        let r = json!({"name": "Sprue1", "body": "Ring1", "diameter_mm": 2.4,
+                       "end_diameter_mm": 2.64, "length_mm": 6.0, "thickness_mm": 1.8,
+                       "section_mm2": 4.5, "notes": ["service_refuses"]});
+        let t = sprue_text(&r).expect("text");
+        assert!(t.contains("Sprue1") && t.contains("Ring1"), "{t}");
+        assert!(!t.contains("service_refuses"), "{t}");
     }
 }

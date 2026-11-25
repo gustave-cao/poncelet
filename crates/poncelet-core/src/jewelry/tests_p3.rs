@@ -245,3 +245,35 @@ fn a22_heart_seats_in_a_plate_follow_the_cleft() {
         check_both_states(&mut s, "Plate", &["Gem1".to_string()]);
     }
 }
+
+#[test]
+fn a19_a_sprue_on_the_thickest_part_casts_in_one_piece() {
+    // Anneau de 2,5 × 1,8 mm : section ≈ 4,5 mm², tige de même section ≈ 2,4 mm.
+    let mut s = session();
+    run(&mut s, "design.ring", json!({"size": "54", "profile": "flat"}));
+    let r = run(&mut s, "design.casting.sprue", json!({}));
+    let d = r["diameter_mm"].as_f64().expect("d");
+    assert!((2.0..2.8).contains(&d), "{r}");
+    assert!((r["end_diameter_mm"].as_f64().expect("e") / d - 1.1).abs() < 1e-6);
+    assert!(names(&json!(r["notes"])).contains(&"service_refuses".to_string()));
+    let m = body_mesh(&mut s, "Ring1").expect("ring");
+    assert!(m.edge_stats().is_closed_manifold());
+    assert_eq!(super::inspect::shells(&m).len(), 1);
+    check_both_states(&mut s, "Ring1", &[]);
+    // Sur un solitaire aussi.
+    let mut s = session();
+    solitaire(&mut s);
+    let r = run(&mut s, "design.casting.sprue", json!({"section_pct": 80}));
+    assert_eq!(r["body"], json!("Ring1"));
+    check_both_states(&mut s, "Ring1", &["Gem1".to_string()]);
+    // Tige donnée à la main par design.finding.
+    let mut s = session();
+    run(&mut s, "design.plate", json!({"name": "Plate", "width": 10, "height": 10, "thickness": 2}));
+    run(
+        &mut s,
+        "design.finding",
+        json!({"type": "sprue", "target": "Plate", "x": 5, "y": 0, "z": 1,
+               "dx": 0, "dy": -1, "dz": 0, "inside": 2.0, "length": 5}),
+    );
+    check_both_states(&mut s, "Plate", &[]);
+}

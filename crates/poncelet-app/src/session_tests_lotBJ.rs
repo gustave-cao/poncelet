@@ -514,3 +514,24 @@ fn bj_p3_print_advice_from_the_dialog() {
     assert!(texts.iter().any(|t| t.contains(&head)), "{head} {texts:?}");
     assert!(!crate::dialogs::lot_bj_cast::shown_markers().is_empty());
 }
+
+#[test]
+fn bj_p3_a_sprue_from_the_dialog() {
+    // Doc 23, A-19 : tige posée seule sur la partie la plus épaisse.
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.ring".into(),
+        params: json!({"size": "54"}),
+    });
+    settle(&mut app);
+    open(&mut app, "design.casting.sprue");
+    app.shell.update_dialog(&json!({"section_pct": "90"}), true);
+    settle(&mut app);
+    apply(&mut app);
+    let doc = app.shell.host().doc();
+    let sprue = doc.by_name("Sprue1").expect("sprue");
+    assert_eq!(
+        sprue.props.get("type"),
+        Some(&gustave_document::Value::Text("sprue".into()))
+    );
+}
