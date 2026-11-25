@@ -1913,7 +1913,7 @@ pub fn register_design_ops(r: &mut Registry) {
                     let mut f = Fault::new(
                         crate::codes::CASTING_BLOCKED,
                         format!(
-                            "{} error(s) before casting, first: {}; run design.casting.check                              (or `force`)",
+                            "{} error(s) before casting, first: {}; run design.casting.check (or `force`)",
                             c.errors, first.message
                         ),
                     )
