@@ -416,9 +416,19 @@ fn bj_p2_a_row_of_stones_round_the_ring_from_the_dialog() {
     );
     settle(&mut app);
     let texts = shown_texts(&mut app);
-    let live = Msg::RowLive.text().split("{0}").next().unwrap_or("").to_string();
+    let live = Msg::RowLive
+        .text()
+        .split("{0}")
+        .next()
+        .unwrap_or("")
+        .to_string();
     assert!(texts.iter().any(|t| t.starts_with(&live)), "{texts:?}");
-    assert!(!texts.iter().any(|t| t.contains("design.") || t.contains("row_")), "{texts:?}");
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("design.") || t.contains("row_")),
+        "{texts:?}"
+    );
     apply(&mut app);
     let doc = app.shell.host().doc();
     let stones = doc

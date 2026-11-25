@@ -582,6 +582,21 @@ pub fn jewel_label(kind: &str, key: &str) -> Option<&'static str> {
         "allowance" => pick("Surépaisseur de reprise", "Clean-up allowance"),
         "splay" => pick("Évasement des griffes", "Prong splay"),
         "clearance" => pick("Jeu entre pierre et métal", "Stone clearance"),
+        // Doc 23, phase 2.
+        "top_width" => pick("Largeur sous la tête", "Width under the head"),
+        "top_thickness" => pick("Épaisseur sous la tête", "Thickness under the head"),
+        "seat" => pick("Siège de la tête", "Head seat"),
+        "cathedral" => pick("Hauteur des arches (cathédrale)", "Arch height (cathedral)"),
+        "cathedral_gap" => pick("Écart entre les arches", "Gap between the arches"),
+        "galleries" => pick("Galeries", "Galleries"),
+        "orbit" => pick("Rotation autour du doigt", "Rotation round the finger"),
+        "offset_x" => pick("Décalage X", "Offset X"),
+        "offset_y" => pick("Décalage Y", "Offset Y"),
+        "offset_z" => pick("Décalage en hauteur", "Height offset"),
+        "spin" => pick("Rotation sur elle-même", "Spin"),
+        "follow" => pick("Suit la pierre", "Follows the stone"),
+        "rail_ext" => pick("Prolongement des rails", "Rail extension"),
+        "beads" => pick("Places des grains", "Bead places"),
         _ => None,
     }
 }

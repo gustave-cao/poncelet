@@ -195,3 +195,82 @@ fn a16_halo_round_a_centre_stone() {
     let after = body_mesh(&mut s, "Gem2").expect("gem2").bbox().min.x;
     assert!((after - before - 5.0).abs() < 1e-6, "{before} → {after}");
 }
+
+#[test]
+fn a09_shoulders_seat_and_cathedral_under_a_basket_head() {
+    for (cathedral, galleries) in [(0.0, 2), (1.5, 1), (1.5, 2)] {
+        let mut s = session();
+        run(
+            &mut s,
+            "design.ring",
+            json!({"size": "54", "width": 2.0, "thickness": 1.6, "top_width": 3.2,
+                   "top_thickness": 2.2, "seat": 4.0, "cathedral": cathedral}),
+        );
+        let ring = body_mesh(&mut s, "Ring1").expect("ring");
+        assert!(ring.edge_stats().is_closed_manifold());
+        assert_eq!(shells(&ring).len(), 1);
+        // Plus large et plus épais en haut qu'en bas.
+        let bb = ring.bbox();
+        assert!((bb.max.z - (54.0 / std::f64::consts::PI / 2.0 + 2.2)).abs() < 0.05 + cathedral);
+        run(
+            &mut s,
+            "design.gem",
+            json!({"cut": "round", "diameter": 6.0}),
+        );
+        run(
+            &mut s,
+            "design.setting",
+            json!({"gem": "Gem1", "style": "prong", "target": "Ring1", "galleries": galleries}),
+        );
+        run(
+            &mut s,
+            "design.gem.place",
+            json!({"gem": "Gem1", "how": "head"}),
+        );
+        check_both_states(&mut s, "Ring1", &["Gem1".to_string()]);
+    }
+}
+
+#[test]
+fn a09_a_basket_has_two_galleries_or_says_why_not() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.gem",
+        json!({"cut": "round", "diameter": 6.5}),
+    );
+    run(
+        &mut s,
+        "design.setting",
+        json!({"gem": "Gem1", "style": "prong"}),
+    );
+    let one = body_mesh(&mut s, "Setting1").expect("one").volume();
+    run(
+        &mut s,
+        "core.property.set",
+        json!({"object": "Setting1", "key": "galleries", "value": 2}),
+    );
+    let two = body_mesh(&mut s, "Setting1").expect("two").volume();
+    assert!(two > one * 1.05, "{one} → {two}");
+    let mut s = session();
+    run(
+        &mut s,
+        "design.gem",
+        json!({"cut": "round", "diameter": 1.5}),
+    );
+    run(
+        &mut s,
+        "design.setting",
+        json!({"gem": "Gem1", "style": "prong", "galleries": 2}),
+    );
+    let o = s.doc.by_name("Setting1").expect("setting");
+    let alerts = s
+        .doc
+        .outputs(o.id)
+        .and_then(|out| out.get("alerts"))
+        .cloned();
+    assert!(
+        format!("{alerts:?}").contains("gallery_close"),
+        "{alerts:?}"
+    );
+}

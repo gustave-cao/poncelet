@@ -41,7 +41,7 @@ use gustave_widgets::numfmt::number;
 use poncelet_core::jewelry::cut::{Cut, Family, catalogue};
 use poncelet_core::jewelry::estimate::{Estimate, estimate, size_for_carats};
 use poncelet_core::jewelry::gem::GemSpec;
-use poncelet_core::jewelry::ring::{Profile, System, circumference, shank, sizes};
+use poncelet_core::jewelry::ring::{Profile, Shoulders, System, circumference, shank_with, sizes};
 use poncelet_core::jewelry::setting::{
     GemInfo, STYLES, SettingParams, State, Style, incompatibility, resolve,
 };
@@ -527,7 +527,12 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             h(auto.as_ref().map(|a| a.prong_diameter), 2),
         );
     } else if !style.on_target() {
-        changed |= field(ui, "wall", Msg::FieldWall, h(auto.as_ref().map(|a| a.wall), 2));
+        changed |= field(
+            ui,
+            "wall",
+            Msg::FieldWall,
+            h(auto.as_ref().map(|a| a.wall), 2),
+        );
         if matches!(style, Style::Bezel | Style::HalfBezel | Style::Channel) {
             changed |= field(ui, "lip", Msg::FieldLip, h(auto.as_ref().map(|a| a.lip), 2));
         }
@@ -565,7 +570,12 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             h(auto.as_ref().map(|a| a.allowance), 2),
         );
         if style == Style::Prong {
-            changed |= field(ui, "splay", Msg::FieldSplay, h(auto.as_ref().map(|a| a.splay), 0));
+            changed |= field(
+                ui,
+                "splay",
+                Msg::FieldSplay,
+                h(auto.as_ref().map(|a| a.splay), 0),
+            );
         }
         // Siège coulé plus petit que la pierre (doc 23, E-06).
         if style != Style::Seat {
@@ -586,6 +596,18 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             }
         }
     }
+    if style == Style::Prong {
+        // Doc 23, A-09 : panier à deux galeries.
+        let mut basket = num(params, "galleries").is_some_and(|g| g >= 1.5);
+        if controls::checkbox(ui, &mut basket, Msg::GalleryBasket.text()).changed() {
+            if basket {
+                params["galleries"] = serde_json::json!(2);
+            } else {
+                remove(params, "galleries");
+            }
+            changed = true;
+        }
+    }
     changed |= state_changed;
     // Alertes des cotes tapées, avant la validation (doc 23, A-07).
     if let Some(i) = &info {
@@ -599,6 +621,7 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             hole_pct: num(params, "hole_pct"),
             bead_diameter: num(params, "bead_diameter"),
             seat_pct: num(params, "seat_pct"),
+            galleries: num(params, "galleries").map(|x| x.round().max(0.0) as u32),
             state: Some(if open { State::Open } else { State::Set }),
             ..SettingParams::default()
         };
@@ -919,10 +942,25 @@ pub(crate) fn ring_figures(params: &Json, diameter: f64) -> Option<RingFigures> 
         metal
     };
     let density = poncelet_core::material(&metal)?.density_g_cm3;
-    let volume = shank(diameter, width, thickness, profile).volume().abs();
+    let opt = |k: &str| match params.get(k) {
+        None | Some(Json::Null) => None,
+        Some(Json::String(t)) if t.trim().is_empty() => None,
+        _ => num(params, k),
+    };
+    let sh = Shoulders {
+        top_width: opt("top_width"),
+        top_thickness: opt("top_thickness"),
+        seat: opt("seat").unwrap_or(0.0),
+        cathedral: opt("cathedral").unwrap_or(0.0),
+        cathedral_gap: opt("cathedral_gap")
+            .unwrap_or(poncelet_core::jewelry::ring::CATHEDRAL_GAP_DEFAULT),
+    };
+    let volume = shank_with(diameter, width, thickness, profile, &sh)
+        .volume()
+        .abs();
     Some(RingFigures {
         grams: volume * density / 1000.0,
-        top_z: diameter / 2.0 + thickness,
+        top_z: diameter / 2.0 + sh.top_thickness.unwrap_or(thickness),
     })
 }
 
@@ -981,6 +1019,28 @@ pub(crate) fn ring_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> 
         Some(&auto(1.8)),
     );
     controls::muted(ui, Msg::RingBandHint.text());
+    // Doc 23, A-09 : épaulements, siège de la tête, cathédrale.
+    changed |= form_layout::fold(
+        ui,
+        ("ring-shoulders", op),
+        Msg::GroupRingShoulders.text(),
+        false,
+        |ui| {
+            let mut c = false;
+            controls::muted(ui, Msg::RingShouldersHint.text());
+            for (key, label) in [
+                ("top_width", Msg::FieldRingTopWidth),
+                ("top_thickness", Msg::FieldRingTopThickness),
+                ("seat", Msg::FieldRingSeat),
+                ("cathedral", Msg::FieldRingCathedral),
+                ("cathedral_gap", Msg::FieldRingCathedralGap),
+            ] {
+                c |= expr(ui, doc, op, key, label, params);
+            }
+            c
+        },
+    )
+    .unwrap_or(false);
     changed |= material_choice(
         ui,
         "ring-metal",
@@ -1048,6 +1108,13 @@ mod tests {
         let wide = ring_figures(&json!({"width": "5 mm", "profile": "flat"}), d).expect("wide");
         assert!(wide.grams > gold.grams);
         assert!(ring_figures(&json!({"thickness": 0.1}), d).is_none());
+        // Doc 23, A-09 : des épaulements alourdissent l'anneau et montent son dessus.
+        let sh = ring_figures(
+            &json!({"top_width": "3,5", "top_thickness": 2.4, "seat": 4}),
+            d,
+        )
+        .expect("shoulders");
+        assert!(sh.grams > gold.grams && (sh.top_z - (d / 2.0 + 2.4)).abs() < 1e-9);
         assert!(ring_figures(&json!({"width": "=w"}), d).is_none());
         let spec = GemSpec::new(Cut::Round, 6.5, None);
         let bottom = spec.build().expect("gem").bottom;
