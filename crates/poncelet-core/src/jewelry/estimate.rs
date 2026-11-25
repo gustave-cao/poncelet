@@ -80,8 +80,32 @@ pub fn colored_factor(cut: Cut, ratio: f64) -> Option<f64> {
         Cut::Asscher => 0.0023,
         Cut::Emerald | Cut::Baguette | Cut::TaperedBaguette => 0.0025,
         Cut::Radiant => 0.0026,
-        Cut::CabochonRound | Cut::CabochonOval => 0.0026,
+        // Le cabochon a son facteur selon la hauteur du dôme : voir `cabochon_factor`.
+        Cut::CabochonRound | Cut::CabochonOval => return None,
         Cut::Briolette | Cut::Rose => return None,
+    })
+}
+
+/// Trade factor of a cabochon (`ct = factor × SG × L × W × D`) from the height of its
+/// dome (`depth / width`): 0.0026 for a high dome (40 % and more), 0.0029 for a low one
+/// (25 % and less), interpolated between (IGS).
+pub fn cabochon_factor(dome: f64) -> f64 {
+    interpolate(&[(0.25, 0.0029), (0.40, 0.0026)], dome)
+}
+
+/// Usual length / width ratios of a cut, where its trade formula holds (`None`: any).
+/// Outside, the formula is extrapolated and the estimate says so (doc 23, E-20).
+pub fn trade_ratio_range(cut: Cut) -> Option<(f64, f64)> {
+    Some(match cut {
+        Cut::Oval | Cut::CabochonOval => (1.2, 1.6),
+        Cut::Pear => (1.25, 2.0),
+        Cut::Marquise => (1.5, 3.0),
+        Cut::Emerald => (1.0, 2.5),
+        Cut::Radiant => (1.0, 1.5),
+        Cut::Cushion => (1.0, 1.25),
+        Cut::Heart => (0.85, 1.15),
+        Cut::Baguette | Cut::TaperedBaguette => (1.5, 4.0),
+        _ => return None,
     })
 }
 
@@ -153,15 +177,22 @@ pub fn trade_carats(
             length * (width + width2) / 2.0 * depth,
             "L × ((W + W2) / 2) × D",
         ),
-        // Pierres de couleur : L × l × P × densité × 0,0026 (dôme haut), ramené au
-        // facteur « diamant » pour garder une seule écriture.
-        Cut::CabochonRound | Cut::CabochonOval => {
-            (0.0026 * DIAMOND_SG, length * width * depth, "L × W × D")
-        }
+        // Pierres de couleur : L × l × P × densité × 0,0026 (dôme haut) à 0,0029 (dôme
+        // bas), ramené au facteur « diamant » pour garder une seule écriture (doc 23,
+        // E-35).
+        Cut::CabochonRound | Cut::CabochonOval => (
+            cabochon_factor(depth / width) * DIAMOND_SG,
+            length * width * depth,
+            "L × W × D",
+        ),
         Cut::Briolette | Cut::Rose => return None,
     };
+    // Une pierre de couleur est taillée plus pleine qu'un diamant : son facteur n'est
+    // jamais plus bas que celui du diamant ramené à sa densité. Sans cette borne, un
+    // coussin en corindon pesait moins que le même coussin en diamant, moins dense
+    // (doc 23, E-12).
     let material_factor = match colored_factor(cut, ratio) {
-        Some(f) if !diamond => f * sg,
+        Some(f) if !diamond => (f * sg).max(factor * sg / DIAMOND_SG),
         _ => factor * sg / DIAMOND_SG,
     };
     Some(TradeFormula {
@@ -270,20 +301,29 @@ impl Calibrated {
 fn squares(from: f64, to: f64, step: f64) -> Vec<(f64, f64)> {
     let n = ((to - from) / step).round() as usize;
     (0..=n)
-        .map(|i| from + step * i as f64)
+        .map(|i| ((from + step * i as f64) * 100.0).round() / 100.0)
         .map(|x| (x, x))
         .collect()
 }
 
 /// Calibrated trade sizes of a cut (empty when the cut is not sold calibrated).
 pub fn calibrated(cut: Cut) -> Vec<Calibrated> {
-    let rounds = || {
-        let mut v = squares(1.0, 7.0, 0.5);
+    // Ronds : mêlé au 0,1 mm de 1 à 3 mm (stock d'un négociant de diamants : une
+    // source, doc 23 E-34), puis par 0,5 mm jusqu'à 7,5 mm, puis par 1 mm.
+    let rounds = |melee: bool| {
+        let mut v = if melee {
+            squares(1.0, 3.0, 0.1)
+        } else {
+            squares(1.0, 3.0, 0.5)
+        };
+        v.extend(squares(3.5, 7.5, 0.5));
         v.extend(squares(8.0, 15.0, 1.0));
         v
     };
     const OVALS: &[(f64, f64)] = &[
+        (4.0, 3.0),
         (5.0, 3.0),
+        (5.0, 4.0),
         (6.0, 4.0),
         (7.0, 5.0),
         (8.0, 6.0),
@@ -298,7 +338,8 @@ pub fn calibrated(cut: Cut) -> Vec<Calibrated> {
         (20.0, 15.0),
     ];
     let list: Vec<(f64, f64)> = match cut {
-        Cut::Round | Cut::Rose | Cut::CabochonRound => rounds(),
+        Cut::Round => rounds(true),
+        Cut::Rose | Cut::CabochonRound => rounds(false),
         Cut::Oval | Cut::CabochonOval => OVALS.to_vec(),
         Cut::Emerald | Cut::Radiant => {
             let mut v = OVALS.to_vec();
@@ -458,6 +499,17 @@ pub struct Estimate {
     pub volume_mm3: f64,
     /// Closest calibrated trade sizes (best first).
     pub calibrated: Vec<Nearest>,
+    /// Weight range (ct): from the lightest to the heaviest of the model, trade and
+    /// corrected trade weights (doc 23, E-12). A stone of this size usually weighs
+    /// within it, depending on how it is cut.
+    pub carats_range: [f64; 2],
+    /// Gap between the model and the trade formula (%, model / trade − 1).
+    pub model_vs_trade_pct: Option<f64>,
+    /// Notes on the estimate: `model_trade_disagree` (the model and the formula differ
+    /// by more than 10 %), `ratio_out_of_range` (the trade formula is extrapolated).
+    pub notes: Vec<String>,
+    /// Usual length / width ratios of the cut, when the trade formula has a range.
+    pub ratio_range: Option<[f64; 2]>,
 }
 
 /// Estimates the full dimensions and the weight of a stone. `depth` is a measured
@@ -497,6 +549,29 @@ pub fn estimate_with(
     let corrections = trade_corrections(spec);
     let total: f64 = corrections.iter().map(|c| c.percent).sum();
     let carats_model = carats_of_volume(volume, stone.sg);
+    let corrected = trade.as_ref().map(|t| t.carats * (1.0 + total / 100.0));
+    let weights: Vec<f64> = [
+        Some(carats_model),
+        trade.as_ref().map(|t| t.carats),
+        corrected,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let lo = weights.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let gap = trade
+        .as_ref()
+        .map(|t| 100.0 * (carats_model / t.carats - 1.0));
+    let mut notes = Vec::new();
+    if gap.is_some_and(|g| g.abs() > 10.0) {
+        notes.push("model_trade_disagree".to_string());
+    }
+    let range = trade_ratio_range(spec.cut);
+    let ratio = spec.length / spec.width;
+    if trade.is_some() && range.is_some_and(|(a, b)| ratio < a - 1e-9 || ratio > b + 1e-9) {
+        notes.push("ratio_out_of_range".to_string());
+    }
     Ok(Estimate {
         cut: spec.cut.id().into(),
         cut_name: spec.cut.info().name_fr.into(),
@@ -505,7 +580,7 @@ pub fn estimate_with(
         dimensions: dims,
         proportions: spec.proportions,
         carats_trade: trade.as_ref().map(|t| t.carats),
-        carats_trade_corrected: trade.as_ref().map(|t| t.carats * (1.0 + total / 100.0)),
+        carats_trade_corrected: corrected,
         formula: trade.map(|t| t.formula),
         corrections,
         weight_check: measured_carats
@@ -514,6 +589,10 @@ pub fn estimate_with(
         carats_model,
         volume_mm3: volume,
         calibrated: nearest_calibrated(spec.cut, spec.length, spec.width, 3),
+        carats_range: [lo, hi],
+        model_vs_trade_pct: gap,
+        notes,
+        ratio_range: range.map(|(a, b)| [a, b]),
     })
 }
 

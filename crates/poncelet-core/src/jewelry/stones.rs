@@ -53,6 +53,47 @@ const RI: &[(&str, f64)] = &[
     ("chrysoberyl", 1.75),
 ];
 
+/// French name of a gem or metal of the jewellery tools (the material identifier when
+/// unknown): « saphir ou rubis (corindon) », « Or 18 carats jaune »… Used by the printed
+/// sheets (doc 23, E-25).
+pub fn name_fr(id: &str) -> &str {
+    match id {
+        "diamond" => "diamant",
+        "corundum" => "saphir ou rubis (corindon)",
+        "emerald" => "émeraude (béryl)",
+        "aquamarine" => "aigue-marine (béryl)",
+        "morganite" => "morganite (béryl)",
+        "quartz" => "quartz (améthyste, citrine)",
+        "cubic-zirconia" => "oxyde de zirconium",
+        "zircon" => "zircon",
+        "moissanite" => "moissanite",
+        "spinel" => "spinelle",
+        "topaz" => "topaze",
+        "garnet-almandine" => "grenat almandin",
+        "garnet-pyrope" => "grenat pyrope",
+        "tsavorite" => "grenat tsavorite",
+        "tourmaline" => "tourmaline",
+        "peridot" => "péridot",
+        "tanzanite" => "tanzanite (zoïsite)",
+        "opal" => "opale",
+        "chrysoberyl" => "chrysobéryl",
+        "gold-24k" => "or 24 carats",
+        "gold-22k" => "or 22 carats jaune",
+        "gold-18k-yellow" => "or 18 carats jaune",
+        "gold-18k-white" => "or 18 carats gris au palladium",
+        "gold-18k-white-nickel" => "or 18 carats gris au nickel",
+        "gold-18k-rose" => "or 18 carats rose",
+        "gold-14k-yellow" => "or 14 carats jaune",
+        "gold-14k-white" => "or 14 carats gris",
+        "gold-9k" => "or 9 carats jaune",
+        "silver-925" => "argent 925",
+        "platinum-950" => "platine 950",
+        "palladium-950" => "palladium 950",
+        "titanium" => "titane",
+        other => other,
+    }
+}
+
 fn stone_of(m: &Material) -> Stone {
     let ri = RI
         .iter()

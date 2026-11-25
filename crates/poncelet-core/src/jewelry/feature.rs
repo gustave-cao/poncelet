@@ -22,7 +22,7 @@
 
 use super::cut::{Cut, Family, unknown_cut};
 use super::gem::GemSpec;
-use super::setting::{GemInfo, SettingParams, State, Style, build, incompatibility, resolve};
+use super::setting::{GemInfo, SettingParams, State, Style, incompatibility, resolve};
 use super::shape::{Measures, PavilionStyle, Quality};
 use crate::cache::{BuiltShape, StableHasher};
 use crate::codes;
@@ -38,6 +38,9 @@ use gustave_units::Dimension;
 use kernel_api::{BooleanKind, Kernel, TopoHistory};
 use kernel_mesh::MeshSolid;
 use std::sync::Arc;
+
+/// Other tessellations tried when the kernel fails on a setting.
+const VARIANTS: u32 = 4;
 
 /// Kind of stones.
 pub const GEM_KIND: &str = "design.gem";
@@ -92,6 +95,29 @@ fn invalid(key: &str, message: impl Into<String>) -> Fault {
     Fault::new(codes::GEM_INVALID, message).with("key", key)
 }
 
+/// Fault of an impossible measure; a depth carries the value typed and the possible
+/// range (`value_mm`, `min_mm`, `max_mm`) so that the interface says it in the user's
+/// words (doc 23, E-31).
+pub fn depth_fault(
+    cut: Cut,
+    width: f64,
+    p: &super::cut::Proportions,
+    m: &Measures,
+    key: &str,
+    message: String,
+) -> Fault {
+    let mut f = invalid(key, message);
+    if key == "depth"
+        && let (Some(d), Some((lo, hi))) = (m.depth, super::shape::depth_range(cut, width, p))
+    {
+        f = f
+            .with("value_mm", (d * 100.0).round() / 100.0)
+            .with("min_mm", (lo * 100.0).round() / 100.0)
+            .with("max_mm", (hi * 100.0).round() / 100.0);
+    }
+    f
+}
+
 /// Reads the stone definition of a `design.gem` feature.
 pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
     let cut_text = text_prop(o, "cut")?.ok_or_else(|| {
@@ -108,6 +134,10 @@ pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
         .ok_or_else(|| invalid("length", "missing `length` (mm)"))?;
     let width = quantity_prop(ctx, o, "width", Dimension::LENGTH, "5 mm", true)?;
     let mut spec = GemSpec::new(cut, length, width);
+    if let Some(w2) = quantity_prop(ctx, o, "width2", Dimension::LENGTH, "1.5 mm", true)? {
+        spec.width2 = w2;
+    }
+    spec.swap_if_wider();
     if let Some(q) = text_prop(o, "quality")? {
         let quality = Quality::parse(&q).ok_or_else(|| {
             invalid(
@@ -116,9 +146,6 @@ pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
             )
         })?;
         spec = spec.with_quality(quality);
-    }
-    if let Some(w2) = quantity_prop(ctx, o, "width2", Dimension::LENGTH, "1.5 mm", true)? {
-        spec.width2 = w2;
     }
     let p = &mut spec.proportions;
     for key in PERCENT_KEYS {
@@ -183,8 +210,10 @@ pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
     }
     let m = measures_of(ctx, o)?;
     if !m.is_empty() {
-        super::shape::apply_measures(spec.cut, spec.width, &mut spec.proportions, &m)
-            .map_err(|(key, message)| invalid(key, message))?;
+        let mut p = spec.proportions;
+        super::shape::apply_measures(spec.cut, spec.width, &mut p, &m)
+            .map_err(|(key, message)| depth_fault(spec.cut, spec.width, &p, &m, key, message))?;
+        spec.proportions = p;
     }
     spec.check().map_err(|e| invalid(e.key, e.message))?;
     Ok(spec)
@@ -269,6 +298,18 @@ impl Engine {
         ];
         let angle =
             quantity_prop(ctx, o, "angle", Dimension::ANGLE, "90 deg", true)?.unwrap_or(0.0);
+        // Largeur donnée comme le grand côté : la pierre est tournée d'un quart de tour
+        // pour garder sa place (doc 23, E-08).
+        let swapped = {
+            let l = quantity_prop(ctx, o, "length", Dimension::LENGTH, "6.5 mm", true)?;
+            let w = quantity_prop(ctx, o, "width", Dimension::LENGTH, "5 mm", true)?;
+            GemSpec::long_cut(spec.cut) && matches!((l, w), (Some(l), Some(w)) if w > l)
+        };
+        let angle = if swapped {
+            angle + std::f64::consts::FRAC_PI_2
+        } else {
+            angle
+        };
         let local = if flip {
             Transform3::from_frame(
                 Point3::ORIGIN,
@@ -337,6 +378,10 @@ impl Engine {
                 Value::Json(serde_json::to_value(&info).unwrap_or_default()),
             ),
             ("frame".to_string(), Value::Json(frame.to_json())),
+            (
+                "plane_offset".to_string(),
+                Value::Real(crate::feature::plane_offset(ctx, o).unwrap_or(0.0)),
+            ),
         ];
         if let Some(shape) = self.cache.get(o.id, key) {
             return Ok(Evaluated {
@@ -441,6 +486,8 @@ impl Engine {
             },
             allowance: len("allowance")?,
             splay: number_prop(ctx, o, "splay")?,
+            seat_pct: number_prop(ctx, o, "seat_pct")?,
+            bead_diameter: len("bead_diameter")?,
         };
         let resolved = resolve(style, &info, &params)
             .map_err(|e| Fault::new(codes::SETTING_INVALID, e.message).with("key", e.key))?;
@@ -474,7 +521,29 @@ impl Engine {
             .f64(self.kernel.approximation_tolerance())
             .u64(target.as_ref().map_or(0, |t| t.key));
         let key = h.finish();
-        let geometry = build(&info, &resolved);
+        let base_target = match &target {
+            Some(t) => Some(self.target_shape(ctx, t, depth)?),
+            None => None,
+        };
+        let transform = transform_of(&info.transform);
+        // Surface de la cible au-dessus d'un point du plan de la pierre (grains posés
+        // sur le métal, pierre trop haute ou trop basse : doc 23, E-03).
+        let target_bvh = base_target
+            .as_ref()
+            .filter(|_| style.on_target())
+            .map(|b| super::inspect::Bvh::new(b.solid.mesh()));
+        let surface = |p: [f64; 2]| -> Option<f64> {
+            let bvh = target_bvh.as_ref()?;
+            let from = info.top + 20.0;
+            let o = transform.apply_point(Point3::new(p[0], p[1], from));
+            let d = transform.apply_vec(Vec3::new(0.0, 0.0, -1.0));
+            let l = d.length();
+            if l < 1e-12 {
+                return None;
+            }
+            bvh.first_hit(o, d * (1.0 / l), 60.0).map(|t| from - t)
+        };
+        let geometry = super::setting::build_on(&info, &resolved, Some(&surface));
         let body = target
             .as_ref()
             .map_or_else(|| o.name.clone(), |t| t.body.clone());
@@ -491,9 +560,13 @@ impl Engine {
                     geometry
                         .warnings
                         .iter()
-                        .map(|w| Value::Text(w.clone()))
+                        .map(|w| Value::Text(w.message.clone()))
                         .collect(),
                 ),
+            ),
+            (
+                "alerts".to_string(),
+                Value::Json(serde_json::to_value(&geometry.warnings).unwrap_or_default()),
             ),
         ];
         if let Some(shape) = self.cache.get(o.id, key) {
@@ -507,128 +580,196 @@ impl Engine {
                 extra,
             });
         }
-        let transform = transform_of(&info.transform);
-        let mut history = TopoHistory::default();
-        let mut index = 0u32;
-        let mut solid = |p: &super::mesh::Piece| -> Result<MeshSolid, Fault> {
-            let mut m = p.mesh(&o.name, index).map_err(Fault::generic)?;
-            index += 1;
-            m.transform(&transform);
-            history.generated.extend(m.faces.iter().cloned());
-            MeshSolid::from_mesh(m).map_err(|e| Fault::generic(kernel_error(e)))
-        };
-        let adds: Vec<MeshSolid> = geometry
-            .add
-            .iter()
-            .map(&mut solid)
-            .collect::<Result<_, _>>()?;
-        let cuts: Vec<MeshSolid> = geometry
-            .cuts
-            .iter()
-            .map(&mut solid)
-            .collect::<Result<_, _>>()?;
-        let extras: Vec<MeshSolid> = geometry
-            .extra
-            .iter()
-            .map(&mut solid)
-            .collect::<Result<_, _>>()?;
-        let combine =
-            |a: &MeshSolid, b: &MeshSolid, kind: BooleanKind, history: &mut TopoHistory| {
-                let op = match kind {
-                    BooleanKind::Difference => Operation::Cut,
-                    _ => Operation::Join,
-                };
-                let mut result = self.kernel.boolean(a, b, kind, &o.name);
-                // Les pièces d'un serti sont symétriques : un contact exact entre deux
-                // pièces peut faire échouer le booléen polyédrique. On réessaie avec la
-                // pièce décalée de quelques micromètres (sans effet visible ni sur la masse).
-                // Les enlèvements (fraise) essaient deux directions de plus.
-                let dirs = [(1.3, 0.7, 1.1), (-0.9, 1.4, -0.6), (0.5, -1.2, 1.5)];
-                let tries = if kind == BooleanKind::Difference {
-                    3
-                } else {
-                    1
-                };
-                for ((dx, dy, dz), k) in dirs[..tries]
-                    .iter()
-                    .flat_map(|&d| (1..=3).map(move |k| (d, k)))
-                {
-                    if result.is_ok() {
-                        break;
-                    }
-                    let d = 2e-3 * k as f64;
-                    let shift = Transform3::translation(Vec3::new(dx * d, dy * d, dz * d));
-                    if let Ok(moved) = self.kernel.transform(b, &shift) {
-                        let retry = self.kernel.boolean(a, &moved.shape, kind, &o.name);
-                        if retry.is_ok() {
-                            result = retry;
-                        }
-                    }
-                }
-                result
-                    .map(|r| {
-                        history.extend(r.history);
-                        r.shape
-                    })
-                    .map_err(|e| boolean_fault(e, op, &body, Some((a, b))))
+        // Le noyau polyédrique échoue parfois sur des contacts presque exacts entre
+        // pièces symétriques. Si un booléen échoue malgré les décalages, le serti est
+        // reconstruit avec un autre découpage des tubes (nombre de côtés, phase des
+        // fils) : la forme est la même au centième, les contacts ne le sont plus
+        // (doc 23, E-04 : le chaton tient sur toutes les tailles calibrées).
+        let base_target = &base_target;
+        let attempt = |variant: u32| -> Result<(MeshSolid, TopoHistory), Fault> {
+            let rebuilt;
+            let geometry = if variant == 0 {
+                &geometry
+            } else {
+                rebuilt = super::setting::build_variant(&info, &resolved, Some(&surface), variant);
+                &rebuilt
             };
-        let base_target = match &target {
-            Some(t) => Some(self.target_shape(ctx, t, depth)?),
-            None => None,
-        };
-        let mut current = if style.on_target() {
-            base_target
-                .as_ref()
-                .map(|b| b.solid.clone())
-                .ok_or("this setting needs a target body")?
-        } else {
-            // Réunion des pièces ; si le noyau échoue dans un ordre, on essaie l'ordre
-            // inverse (le résultat est le même volume).
-            let union_all =
-                |order: &[usize], history: &mut TopoHistory| -> Result<MeshSolid, Fault> {
-                    let mut acc = adds
-                        .get(order[0])
-                        .cloned()
-                        .ok_or("the setting has no metal part")?;
-                    for &i in &order[1..] {
-                        acc = combine(&acc, &adds[i], BooleanKind::Union, history)?;
-                    }
-                    Ok(acc)
-                };
-            if adds.is_empty() {
-                return Err("the setting has no metal part".into());
-            }
-            let forward: Vec<usize> = (0..adds.len()).collect();
-            let backward: Vec<usize> = forward.iter().rev().copied().collect();
-            let mut h1 = TopoHistory::default();
-            match union_all(&forward, &mut h1) {
-                Ok(s) => {
-                    history.extend(h1);
-                    s
-                }
-                Err(first) => {
-                    let mut h2 = TopoHistory::default();
-                    match union_all(&backward, &mut h2) {
-                        Ok(s) => {
-                            history.extend(h2);
-                            s
+            let mut history = TopoHistory::default();
+            let mut index = 0u32;
+            let mut solid = |p: &super::mesh::Piece| -> Result<MeshSolid, Fault> {
+                let mut m = p.mesh(&o.name, index).map_err(Fault::generic)?;
+                index += 1;
+                m.transform(&transform);
+                history.generated.extend(m.faces.iter().cloned());
+                MeshSolid::from_mesh(m).map_err(|e| Fault::generic(kernel_error(e)))
+            };
+            let adds: Vec<MeshSolid> = geometry
+                .add
+                .iter()
+                .map(&mut solid)
+                .collect::<Result<_, _>>()?;
+            let cuts: Vec<MeshSolid> = geometry
+                .cuts
+                .iter()
+                .map(&mut solid)
+                .collect::<Result<_, _>>()?;
+            let extras: Vec<MeshSolid> = geometry
+                .extra
+                .iter()
+                .map(&mut solid)
+                .collect::<Result<_, _>>()?;
+            let combine =
+                |a: &MeshSolid, b: &MeshSolid, kind: BooleanKind, history: &mut TopoHistory| {
+                    let op = match kind {
+                        BooleanKind::Difference => Operation::Cut,
+                        _ => Operation::Join,
+                    };
+                    let mut result = self.kernel.boolean(a, b, kind, &o.name);
+                    // Les pièces d'un serti sont symétriques : un contact exact entre deux
+                    // pièces peut faire échouer le booléen polyédrique. On réessaie avec la
+                    // pièce décalée de quelques micromètres (sans effet visible ni sur la masse).
+                    // Les enlèvements (fraise) essaient deux directions de plus.
+                    // Puis, en dernier recours, des tolérances de soudure un peu plus larges
+                    // (de 0,01 à 1 µm, bien sous la précision d'une impression de cire) et une
+                    // légère rotation autour de l'axe de la pierre : le chaton tient alors
+                    // sur toutes les tailles calibrées (doc 23, E-04).
+                    let dirs = [(1.3, 0.7, 1.1), (-0.9, 1.4, -0.6), (0.5, -1.2, 1.5)];
+                    for ((dx, dy, dz), k) in dirs.iter().flat_map(|&d| (1..=3).map(move |k| (d, k)))
+                    {
+                        if result.is_ok() {
+                            break;
                         }
-                        Err(_) => return Err(first),
+                        let d = 2e-3 * k as f64;
+                        let shift = Transform3::translation(Vec3::new(dx * d, dy * d, dz * d));
+                        if let Ok(moved) = self.kernel.transform(b, &shift) {
+                            let retry = self.kernel.boolean(a, &moved.shape, kind, &o.name);
+                            if retry.is_ok() {
+                                result = retry;
+                            }
+                        }
+                    }
+                    let axis = transform.apply_vec(Vec3::new(0.0, 0.0, 1.0));
+                    let centre = transform.apply_point(Point3::ORIGIN);
+                    for (weld, eps, turn) in [
+                        (1e-5, 1e-6, 0.0),
+                        (1e-5, 1e-6, 0.07),
+                        (1e-4, 1e-5, 0.0),
+                        (1e-4, 1e-5, -0.11),
+                        (1e-3, 1e-5, 0.17),
+                    ] {
+                        if result.is_ok() {
+                            break;
+                        }
+                        let loose =
+                            kernel_mesh::MeshKernel::with_options(kernel_mesh::MeshKernelOptions {
+                                weld_tolerance: weld,
+                                plane_epsilon: eps,
+                                ..kernel_mesh::MeshKernelOptions::default()
+                            });
+                        let moved = if turn == 0.0 {
+                            Some(b.clone())
+                        } else {
+                            let t = Transform3::translation(Point3::ORIGIN - centre)
+                                .then(&Transform3::rotation(axis, f64::to_radians(turn)))
+                                .then(&Transform3::translation(centre - Point3::ORIGIN));
+                            self.kernel.transform(b, &t).ok().map(|m| m.shape)
+                        };
+                        if let Some(moved) = moved {
+                            let retry = loose.boolean(a, &moved, kind, &o.name);
+                            if retry.is_ok() {
+                                result = retry;
+                            }
+                        }
+                    }
+                    result
+                        .map(|r| {
+                            history.extend(r.history);
+                            r.shape
+                        })
+                        .map_err(|e| boolean_fault(e, op, &body, Some((a, b))))
+                };
+            let mut current = if style.on_target() {
+                base_target
+                    .as_ref()
+                    .map(|b| b.solid.clone())
+                    .ok_or("this setting needs a target body")?
+            } else {
+                // Réunion des pièces ; si le noyau échoue dans un ordre, on essaie l'ordre
+                // inverse (le résultat est le même volume).
+                let union_all =
+                    |order: &[usize], history: &mut TopoHistory| -> Result<MeshSolid, Fault> {
+                        let mut acc = adds
+                            .get(order[0])
+                            .cloned()
+                            .ok_or("the setting has no metal part")?;
+                        for &i in &order[1..] {
+                            acc = combine(&acc, &adds[i], BooleanKind::Union, history)?;
+                        }
+                        Ok(acc)
+                    };
+                if adds.is_empty() {
+                    return Err("the setting has no metal part".into());
+                }
+                let forward: Vec<usize> = (0..adds.len()).collect();
+                let backward: Vec<usize> = forward.iter().rev().copied().collect();
+                let mut h1 = TopoHistory::default();
+                match union_all(&forward, &mut h1) {
+                    Ok(s) => {
+                        history.extend(h1);
+                        s
+                    }
+                    Err(first) => {
+                        let mut h2 = TopoHistory::default();
+                        match union_all(&backward, &mut h2) {
+                            Ok(s) => {
+                                history.extend(h2);
+                                s
+                            }
+                            Err(_) => return Err(first),
+                        }
                     }
                 }
+            };
+            for c in &cuts {
+                current = combine(&current, c, BooleanKind::Difference, &mut history)?;
             }
+            for e in &extras {
+                current = combine(&current, e, BooleanKind::Union, &mut history)?;
+            }
+            if !style.on_target()
+                && let Some(b) = &base_target
+            {
+                current = combine(&b.solid, &current, BooleanKind::Union, &mut history)?;
+            }
+            Ok((current, history))
         };
-        for c in &cuts {
-            current = combine(&current, c, BooleanKind::Difference, &mut history)?;
+        let mut outcome = attempt(0);
+        for variant in 1..=VARIANTS {
+            if outcome.is_ok() {
+                break;
+            }
+            if let Ok(r) = attempt(variant) {
+                outcome = Ok(r);
+            }
         }
-        for e in &extras {
-            current = combine(&current, e, BooleanKind::Union, &mut history)?;
-        }
-        if !style.on_target()
-            && let Some(b) = &base_target
-        {
-            current = combine(&b.solid, &current, BooleanKind::Union, &mut history)?;
-        }
+        // Échec du noyau : un message dans les mots de l'utilisateur (doc 23, E-31).
+        let (current, history) = outcome.map_err(|f| {
+            if f.code == codes::KERNEL_BOOLEAN_FAILED {
+                Fault::new(
+                    codes::SETTING_BUILD_FAILED,
+                    format!(
+                        "the {} setting could not be built (the volumes of its parts meet \
+                         badly): change the prong diameter or their number a little",
+                        style.id()
+                    ),
+                )
+                .with("style", style.id())
+                .with("state", resolved.state.id())
+                .with("detail", f.message.as_str())
+            } else {
+                f
+            }
+        })?;
         let built = Arc::new(BuiltShape::new(&self.kernel, current, history)?);
         self.cache.insert(o.id, key, built.clone());
         Ok(Evaluated {
@@ -796,6 +937,8 @@ impl Engine {
                 Value::Json(serde_json::to_value(&sizes).unwrap_or_default()),
             ),
             ("inside_diameter".to_string(), Value::Real(d)),
+            ("thickness".to_string(), Value::Real(thickness)),
+            ("width".to_string(), Value::Real(width)),
             // Dessus extérieur du corps de bague : là où poser un chaton (z).
             ("top_z".to_string(), Value::Real(d / 2.0 + thickness)),
         ];

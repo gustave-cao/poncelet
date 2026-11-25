@@ -76,18 +76,21 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    fn new() -> Self {
+    /// Empty A4 page.
+    pub fn new() -> Self {
         Sheet {
             size: A4,
             items: Vec::new(),
         }
     }
 
-    fn line(&mut self, pts: Vec<[f64; 2]>, closed: bool, pen: Pen) {
+    /// Adds a polyline.
+    pub fn line(&mut self, pts: Vec<[f64; 2]>, closed: bool, pen: Pen) {
         self.items.push(Item::Line { pts, closed, pen });
     }
 
-    fn text(&mut self, x: f64, y: f64, size: f64, text: impl Into<String>) {
+    /// Adds a text, `size` mm high, baseline at `(x, y)`.
+    pub fn text(&mut self, x: f64, y: f64, size: f64, text: impl Into<String>) {
         self.items.push(Item::Text {
             at: [x, y],
             size,
@@ -390,7 +393,11 @@ pub fn stone_sheet(
         12.0,
         A4.1 - 8.0,
         2.2,
-        "Gustave Poncelet — feuille générée ; les proportions sont celles du modèle.",
+        if fr {
+            "Gustave Poncelet — feuille générée ; les proportions sont celles du modèle."
+        } else {
+            "Gustave Poncelet — generated sheet; the proportions are those of the model."
+        },
     );
     s
 }

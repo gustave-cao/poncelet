@@ -369,3 +369,18 @@ pub const SETTING_NEEDS_TARGET: &str = "setting.needs_target";
 /// A ring definition is impossible (unknown size, system or profile, width or
 /// thickness out of range). Params: `key`.
 pub const RING_INVALID: &str = "ring.invalid";
+/// An alert about a setting (doc 23, A-07), worded by the interface. Params: `kind`
+/// (`prong_thin`, `prong_large`, `wall_thin`, `wire_thin`, `bead_size`, `hole_small`,
+/// `stone_high`, `stone_deep`, `bead_floating`) and its values (`prong_mm`, `min_mm`…).
+pub const SETTING_ALERT: &str = "setting.alert";
+/// The kernel could not build the volumes of a setting (doc 23, E-31). Params:
+/// `style`, `state`, `detail` (the kernel message).
+pub const SETTING_BUILD_FAILED: &str = "setting.build_failed";
+/// A problem found by the casting check (doc 23, A-01). Params: `kind` and values.
+pub const CASTING_ISSUE: &str = "casting.issue";
+/// A casting export refused: a body is not closed or has a separate shell. Params:
+/// `body`, `shells`, `closed`.
+pub const CASTING_BLOCKED: &str = "casting.blocked";
+/// Something to know about a stone or an estimate (length and width swapped, trade
+/// formula out of its range…). Params: `kind`.
+pub const GEM_NOTE: &str = "gem.note";

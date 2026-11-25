@@ -542,6 +542,24 @@ struct ExportParams {
     /// Jewellery: leave the stones (design.gem bodies) out, to export the metal alone.
     #[serde(default)]
     exclude_stones: bool,
+    /// Jewellery (doc 23, A-01, A-06): export for a caster. Settings open and stones
+    /// left out unless said otherwise, and the file is refused when a body is not a
+    /// closed solid or has a separate shell (a floating bead…), unless `force`.
+    #[serde(default)]
+    for_casting: bool,
+    /// Jewellery: casting shrinkage to compensate (%, 0 to 5; default 0: most casting
+    /// houses compensate it themselves — ask yours). The model is enlarged by
+    /// 1 / (1 − shrinkage).
+    #[serde(default)]
+    shrink_pct: Option<f64>,
+    /// Jewellery: finishing allowance added on every surface (mm, 0 to 0.3; default 0;
+    /// 0.1 to 0.2 mm is removed by clean-up and polishing).
+    #[serde(default)]
+    finish_allowance: Option<f64>,
+    /// Write the casting file even when the check finds a floating shell or an open
+    /// surface.
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -562,6 +580,12 @@ struct ExportResult {
     /// Jewellery: stones left out (`exclude_stones`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     stones_left_out: Vec<String>,
+    /// Jewellery: scale applied to compensate the casting shrinkage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shrink_scale: Option<f64>,
+    /// Jewellery: finishing allowance added (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finish_allowance: Option<f64>,
     /// STEP only: B-rep faces written (coplanar triangles of a face are merged).
     #[serde(skip_serializing_if = "Option::is_none")]
     brep_faces: Option<usize>,
@@ -1785,6 +1809,24 @@ pub fn register_design_ops(r: &mut Registry) {
                 .as_deref()
                 .map(crate::jewelry::setting_state_of)
                 .transpose()?;
+            // Export pour la fonte : sertis ouverts et pierres dehors par défaut.
+            let state = if p.for_casting {
+                state.or(Some(crate::jewelry::setting::State::Open))
+            } else {
+                state
+            };
+            let mut p = p;
+            if p.for_casting {
+                p.exclude_stones = true;
+            }
+            let shrink = p.shrink_pct.unwrap_or(0.0);
+            let allowance = p.finish_allowance.unwrap_or(0.0);
+            if !(shrink.is_finite() && (0.0..=5.0).contains(&shrink)) {
+                return Err(fail("the casting shrinkage is between 0 and 5 %"));
+            }
+            if !(allowance.is_finite() && (0.0..=0.3).contains(&allowance)) {
+                return Err(fail("the finishing allowance is between 0 and 0.3 mm"));
+            }
             let mut stones_left_out = Vec::new();
             if p.body.is_some() || !bodies(&s.doc).is_empty() || occs.is_empty() {
                 // État imposé aux sertis : le document est copié, ses sertis basculés,
@@ -1825,6 +1867,53 @@ pub fn register_design_ops(r: &mut Registry) {
                     for (b, m) in data.world_meshes(&pose) {
                         items.push((format!("{}/{b}", o.name), m));
                     }
+                }
+            }
+            // Contrôle de la fonte : un corps ouvert ou en plusieurs morceaux est refusé
+            // par le fondeur (doc 23, A-01).
+            if p.for_casting && !p.force {
+                for (b, m) in &items {
+                    let closed = m.edge_stats().is_closed_manifold();
+                    let shells = crate::jewelry::inspect::shells(m).len();
+                    if !closed || shells > 1 {
+                        return Err(OpError::Failed(
+                            Fault::new(
+                                crate::codes::CASTING_BLOCKED,
+                                if closed {
+                                    format!(
+                                        "`{b}` has {shells} separate pieces (a floating bead?): \
+                                         a caster refuses it; run design.casting.check"
+                                    )
+                                } else {
+                                    format!(
+                                        "`{b}` is not a closed solid: a caster refuses it; run \
+                                         design.casting.check"
+                                    )
+                                },
+                            )
+                            .with("body", b.as_str())
+                            .with("shells", shells as i64)
+                            .with("closed", closed),
+                        ));
+                    }
+                }
+            }
+            // Surépaisseur puis retrait, autour du centre de l'ensemble (doc 23, A-06).
+            let k = crate::jewelry::casting::shrink_scale(shrink);
+            if allowance > 0.0 || shrink > 0.0 {
+                let mut all = Mesh::default();
+                for (_, m) in &items {
+                    all.append(m);
+                }
+                let bb = all.bbox();
+                let c = kernel_api::gustave_math::Point3::new(
+                    0.5 * (bb.min.x + bb.max.x),
+                    0.5 * (bb.min.y + bb.max.y),
+                    0.5 * (bb.min.z + bb.max.z),
+                );
+                for (_, m) in &mut items {
+                    let grown = crate::jewelry::casting::grow(m, allowance);
+                    *m = crate::jewelry::casting::scale_about(&grown, c, k);
                 }
             }
             let mut mesh = Mesh::default();
@@ -1886,6 +1975,8 @@ pub fn register_design_ops(r: &mut Registry) {
                 bodies: items.iter().map(|(b, _)| b.clone()).collect(),
                 setting_state: state.map(|st| st.id().to_string()),
                 stones_left_out,
+                shrink_scale: (shrink > 0.0).then_some(k),
+                finish_allowance: (allowance > 0.0).then_some(allowance),
                 brep_faces: brep_faces.map(|s| s.faces),
                 cylindrical_faces: brep_faces.map(|s| s.cylindrical_faces),
                 conical_faces: brep_faces.map(|s| s.conical_faces),

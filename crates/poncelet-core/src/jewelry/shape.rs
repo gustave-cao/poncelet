@@ -433,6 +433,29 @@ impl Measures {
     }
 }
 
+/// Total depths (mm) a stone of `cut` and `width` can have with its table and crown:
+/// pavilion angle of 25 to 60° for a brilliant, pavilion of 10 to 90 % for a step cut
+/// (doc 23, E-31: the error speaks of the depth the user typed, not of an angle).
+pub fn depth_range(cut: Cut, width: f64, p: &Proportions) -> Option<(f64, f64)> {
+    let w = width;
+    let g = p.girdle_pct / 100.0 * w;
+    match cut.family() {
+        Family::Brilliant => {
+            let rw = w / 2.0;
+            let hc = (1.0 - p.table_pct / 100.0) * rw * p.crown_angle_deg.to_radians().tan();
+            Some((
+                hc + g + rw * 25_f64.to_radians().tan(),
+                hc + g + rw * 60_f64.to_radians().tan(),
+            ))
+        }
+        Family::Step => {
+            let hc = p.crown_height_pct / 100.0 * w;
+            Some((hc + g + 0.1 * w, hc + g + 0.9 * w))
+        }
+        _ => None,
+    }
+}
+
 /// Adjusts `p` so that the stone of `cut`, `width` has the measured dimensions:
 /// the table sets the table %, the crown height the crown angle (crown height % for a
 /// step cut, dome for a cabochon), the total depth the pavilion angle (pavilion depth
@@ -478,7 +501,18 @@ pub fn apply_measures(
                         ),
                     ));
                 }
-                p.pavilion_angle_deg = (pd / rw).atan().to_degrees();
+                let angle = (pd / rw).atan().to_degrees();
+                if !(25.0..=60.0).contains(&angle) {
+                    let (lo, hi) = depth_range(cut, w, p).unwrap_or((0.0, 0.0));
+                    return Err((
+                        "depth",
+                        format!(
+                            "a depth of {d:.2} mm does not fit this stone: between {lo:.2} and \
+                             {hi:.2} mm"
+                        ),
+                    ));
+                }
+                p.pavilion_angle_deg = angle;
             }
         }
         Family::Step => {

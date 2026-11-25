@@ -238,11 +238,27 @@ pub const MATERIALS: &[Material] = &[
         ],
         category: "metal",
     },
+    // Or gris 18 ct : au palladium (le cas courant en Europe, 15,8 à 16,3 g/cm³) ou au
+    // nickel (14,8 g/cm³). Fiches d'alliage Cooksongold ; doc 23, E-07.
     Material {
         id: "gold-18k-white",
-        name: "Gold 18 kt white (750)",
-        density_g_cm3: 14.75,
-        aliases: &["or-18-gris", "or-gris", "or-blanc", "white-gold"],
+        name: "Gold 18 kt white, palladium (750)",
+        density_g_cm3: 16.0,
+        aliases: &[
+            "or-18-gris",
+            "or-gris",
+            "or-blanc",
+            "white-gold",
+            "or-gris-palladie",
+            "gold-18k-white-palladium",
+        ],
+        category: "metal",
+    },
+    Material {
+        id: "gold-18k-white-nickel",
+        name: "Gold 18 kt white, nickel (750)",
+        density_g_cm3: 14.8,
+        aliases: &["or-gris-nickel", "or-18-gris-nickel"],
         category: "metal",
     },
     Material {

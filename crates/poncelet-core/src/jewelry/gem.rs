@@ -184,7 +184,10 @@ impl Gem {
         let levels =
             |z0: f64, z1: f64, n: usize| (0..=n).map(move |k| z0 + (z1 - z0) * k as f64 / n as f64);
         let pav: Vec<f64> = levels(self.bottom, self.girdle_bottom, 12).collect();
-        let crown: Vec<f64> = levels(self.girdle_top, self.top, 8).collect();
+        // Couronne : 24 niveaux. La section décroît vers la table ; le plus large des deux
+        // bouts de chaque intervalle la contient donc sans marge, et la fraise qui suit la
+        // couronne colle à la pierre (lèvre d'un clos serti, doc 23 E-02).
+        let crown: Vec<f64> = levels(self.girdle_top, self.top, 24).collect();
         for (i, &z) in pav.iter().enumerate() {
             // Profil bombé : on prend le plus large des deux niveaux voisins.
             let next = pav.get(i + 1).copied().unwrap_or(z);
@@ -206,7 +209,7 @@ impl Gem {
             let s = self
                 .section_scale(prev - 1e-9)
                 .max(self.section_scale(z - 1e-9));
-            out.push([z, (s * 1.02).clamp(0.02, 1.0)]);
+            out.push([z, s.clamp(0.02, 1.0)]);
         }
         out
     }
@@ -274,6 +277,38 @@ impl GemSpec {
         self.shape.resolve(self.cut, self.length / self.width)
     }
 
+    /// `true` for cuts whose length is their long side (oval, pear, marquise,
+    /// emerald, baguettes, radiant, cushion, oval cabochon).
+    pub fn long_cut(cut: Cut) -> bool {
+        matches!(
+            cut,
+            Cut::Oval
+                | Cut::Pear
+                | Cut::Marquise
+                | Cut::Emerald
+                | Cut::Baguette
+                | Cut::TaperedBaguette
+                | Cut::CabochonOval
+                | Cut::Radiant
+                | Cut::Cushion
+        )
+    }
+
+    /// Swaps length and width when the width was given as the longer side of a long
+    /// cut (doc 23, E-08: the depth is taken from the width, an oval of 5 × 7 weighed
+    /// 40 % too much). Returns `true` when swapped: the stone is then turned by 90°.
+    pub fn swap_if_wider(&mut self) -> bool {
+        if Self::long_cut(self.cut) && self.width > self.length * (1.0 + 1e-9) {
+            std::mem::swap(&mut self.length, &mut self.width);
+            if self.cut == Cut::TaperedBaguette {
+                self.width2 = self.width2.min(self.width * 0.95);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     /// Checks the definition (sizes positive, proportions possible).
     pub fn check(&self) -> Result<(), GemError> {
         let p = &self.proportions;
@@ -286,6 +321,16 @@ impl GemSpec {
         }
         if self.length > 1000.0 || self.width > 1000.0 {
             return Err(bad("length", "a stone is at most 1000 mm long"));
+        }
+        // Un rond n'a qu'un diamètre (doc 23, E-24) : une largeur différente demande
+        // un ovale.
+        if matches!(self.cut, Cut::Round | Cut::Rose | Cut::CabochonRound)
+            && (self.width / self.length - 1.0).abs() > 0.01
+        {
+            return Err(bad(
+                "width",
+                "a round stone has a single diameter: for a longer stone, choose the oval",
+            ));
         }
         let family = self.cut.family();
         let pct = |key: &'static str, x: f64, lo: f64, hi: f64| {
@@ -377,8 +422,45 @@ impl GemSpec {
             Family::Rose => rose(self),
         };
         gem.corners = corners(self);
+        if self.cut.family() != Family::Briolette {
+            fit_plan_size(&mut gem, self.length, self.width);
+        }
         Ok(gem)
     }
+}
+
+/// Scales a built stone in plan so that its box is exactly `length` × `width` (doc 23,
+/// E-21: three pavilion mains, a pear, a small trillion came out up to 4 % off). An
+/// affine scaling keeps the facets planar; it is only applied for gaps of 0.2 to 10 %.
+fn fit_plan_size(gem: &mut Gem, length: f64, width: f64) {
+    let ext = |k: usize| {
+        let (lo, hi) = gem
+            .positions
+            .iter()
+            .map(|p| if k == 0 { p.x } else { p.y })
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |a, v| {
+                (a.0.min(v), a.1.max(v))
+            });
+        hi - lo
+    };
+    let (ex, ey) = (ext(0), ext(1));
+    if ex <= 1e-9 || ey <= 1e-9 {
+        return;
+    }
+    let (sx, sy) = (length / ex, width / ey);
+    let off = |s: f64| (s - 1.0).abs() > 0.002 && (s - 1.0).abs() < 0.1;
+    if !off(sx) && !off(sy) {
+        return;
+    }
+    let (sx, sy) = (
+        if off(sx) { sx } else { 1.0 },
+        if off(sy) { sy } else { 1.0 },
+    );
+    for p in &mut gem.positions {
+        p.x *= sx;
+        p.y *= sy;
+    }
+    // Le contour publié (pour les sertis) est celui qu'on voulait : il garde sa taille.
 }
 
 // ---------------------------------------------------------------------------------

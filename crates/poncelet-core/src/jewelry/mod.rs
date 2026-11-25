@@ -9,6 +9,7 @@
 //! - les fonctions de l'arbre et les opérations `design.gem*`, `design.setting*`,
 //!   `jewelry.*` qui s'appuient dessus.
 
+pub mod casting;
 pub mod compare;
 pub mod cut;
 pub mod estimate;
@@ -17,8 +18,10 @@ pub mod feature;
 pub mod fit;
 pub mod gem;
 pub mod hull;
+pub mod inspect;
 pub mod mesh;
 pub(crate) mod ops;
+pub(crate) mod ops_casting;
 pub mod photo;
 pub mod ring;
 pub use ops::{parse_number, setting_state_of, with_setting_state};
@@ -32,3 +35,6 @@ pub use feature::{GEM_KIND, GemFeature, RING_KIND, RingFeature, SETTING_KIND, Se
 pub fn is_jewelry_kind(kind: &str) -> bool {
     kind == GEM_KIND || kind == SETTING_KIND || kind == RING_KIND
 }
+
+#[cfg(test)]
+mod tests_seats;

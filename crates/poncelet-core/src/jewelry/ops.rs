@@ -443,6 +443,7 @@ impl StoneArgs {
         if let Some(w2) = self.width2 {
             spec.width2 = w2;
         }
+        spec.swap_if_wider();
         if let Some(q) = self.shape.quality()? {
             spec = spec.with_quality(q);
         }
@@ -450,8 +451,15 @@ impl StoneArgs {
         self.shape.apply(&mut spec)?;
         let m = self.measures.measures();
         if !m.is_empty() {
-            super::shape::apply_measures(spec.cut, spec.width, &mut spec.proportions, &m)
-                .map_err(|(k, msg)| gem_fault(k, msg))?;
+            let mut pr = spec.proportions;
+            super::shape::apply_measures(spec.cut, spec.width, &mut pr, &m).map_err(
+                |(k, msg)| {
+                    OpError::Failed(super::feature::depth_fault(
+                        spec.cut, spec.width, &pr, &m, k, msg,
+                    ))
+                },
+            )?;
+            spec.proportions = pr;
         }
         spec.check().map_err(|e| gem_fault(e.key, e.message))?;
         let from_weight = length.is_none();
@@ -602,6 +610,71 @@ struct SettingOpParams {
     #[serde(default, deserialize_with = "de_num")]
     #[schemars(with = "Option<serde_json::Value>")]
     splay: Option<f64>,
+    /// Open state: seat size, % of the stone (default 98, 95 for the channel of a round
+    /// stone). The setter opens the seat with a bur to the real stone.
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    seat_pct: Option<f64>,
+    /// Bead diameter of a bead setting (mm, default 12 % of the stone, 0.4 to 0.5 mm).
+    #[serde(default)]
+    bead_diameter: Option<serde_json::Value>,
+}
+
+/// A setting created, and whether its other state builds too.
+#[derive(Serialize, JsonSchema)]
+struct SettingCreated {
+    #[serde(flatten)]
+    created: crate::ops::FeatureCreated,
+    /// The setting in its other state (open when it is set, set when it is open),
+    /// computed at once (doc 23, E-05): a casting export no longer fails at the last
+    /// moment.
+    other_state: OtherState,
+}
+
+/// Outcome of the other state of a setting.
+#[derive(Serialize, JsonSchema)]
+struct OtherState {
+    /// `open` or `set`.
+    state: String,
+    /// `true` when it builds.
+    ok: bool,
+    /// Why it does not.
+    error: Option<Fault>,
+}
+
+/// Builds the other state of `setting` on a copy of the document (doc 23, E-05).
+fn other_state_check(s: &mut gustave_api::Session, setting: &str) -> OtherState {
+    let current = s
+        .doc
+        .by_name(setting)
+        .and_then(|o| match o.props.get("state") {
+            Some(Value::Text(t)) => State::parse(t),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let other = match current {
+        State::Set => State::Open,
+        State::Open => State::Set,
+    };
+    let mut copy = s.doc.clone();
+    if let Some(id) = copy.by_name(setting).map(|o| o.id) {
+        let _ = copy.transact("Other state".to_string(), "check".to_string(), |t| {
+            t.set(id, "state", Some(Value::Text(other.id().into())))?;
+            Ok::<(), gustave_document::DocError>(())
+        });
+    }
+    copy.recompute(&s.features);
+    let error = copy.by_name(setting).and_then(|o| match copy.state(o.id) {
+        gustave_document::ObjectState::Error(f) | gustave_document::ObjectState::Blocked(f) => {
+            Some(f)
+        }
+        _ => None,
+    });
+    OtherState {
+        state: other.id().into(),
+        ok: error.is_none(),
+        error,
+    }
 }
 
 /// State of a setting read from a parameter (`set`, `open`, « serti », « ouvert »).
@@ -671,6 +744,7 @@ fn op_label(e: &Estimate) -> String {
 /// Registers the jewellery operations.
 pub(crate) fn register(r: &mut Registry) {
     register_compare(r);
+    super::ops_casting::register(r);
     r.register(TypedOp::new(
         "design.gem.cuts",
         "List the gemstone cuts, gem materials and setting styles",
@@ -798,7 +872,24 @@ pub(crate) fn register(r: &mut Registry) {
                 body: &p.body,
             };
             o = crate::feature_ops::placement_props(s, o, &place, None)?;
-            for (key, v, unit) in [("x", &p.x, "mm"), ("y", &p.y, "mm"), ("angle", &p.angle, "deg")] {
+            // Largeur donnée comme grand côté : longueur et largeur échangées, pierre
+            // tournée d'un quart de tour (doc 23, E-08).
+            let swapped = GemSpec::long_cut(spec.cut)
+                && matches!(
+                    (p.stone.length.or(p.stone.diameter), p.stone.width),
+                    (Some(l), Some(w)) if w > l
+                );
+            let angle = if swapped {
+                Some(match &p.angle {
+                    None => json!(90.0),
+                    Some(serde_json::Value::Number(n)) => json!(n.as_f64().unwrap_or(0.0) + 90.0),
+                    Some(serde_json::Value::String(t)) => json!(format!("({t}) + 90 deg")),
+                    Some(other) => other.clone(),
+                })
+            } else {
+                p.angle.clone()
+            };
+            for (key, v, unit) in [("x", &p.x, "mm"), ("y", &p.y, "mm"), ("angle", &angle, "deg")] {
                 if let Some(v) = v {
                     o = o.with(key, expr_value(v, key, unit)?);
                 }
@@ -927,18 +1018,26 @@ pub(crate) fn register(r: &mut Registry) {
             if let Some(sp) = p.splay {
                 o = o.with("splay", Value::Real(sp));
             }
+            if let Some(k) = p.seat_pct {
+                o = o.with("seat_pct", Value::Real(k));
+            }
             for (key, v) in [
                 ("prong_diameter", &p.prong_diameter),
                 ("wall", &p.wall),
                 ("lip", &p.lip),
                 ("clearance", &p.clearance),
                 ("allowance", &p.allowance),
+                ("bead_diameter", &p.bead_diameter),
             ] {
                 if let Some(v) = v {
                     o = o.with(key, expr_value(v, key, "mm")?);
                 }
             }
-            add_object(s, o, label)
+            let created = add_object(s, o, label)?;
+            Ok(SettingCreated {
+                other_state: other_state_check(s, &created.name),
+                created,
+            })
         },
     ));
 
@@ -1340,7 +1439,12 @@ fn lang_fr(l: &Option<String>) -> bool {
 }
 
 /// Title and data lines of the sheet of a stone.
-fn sheet_texts(spec: &GemSpec, stone: &Stone, fr: bool) -> (String, Vec<String>) {
+fn sheet_texts(
+    spec: &GemSpec,
+    stone: &Stone,
+    measured: Option<f64>,
+    fr: bool,
+) -> (String, Vec<String>) {
     let f = |x: f64, d: usize| {
         let t = format!("{x:.d$}");
         if fr { t.replace('.', ",") } else { t }
@@ -1372,21 +1476,44 @@ fn sheet_texts(spec: &GemSpec, stone: &Stone, fr: bool) -> (String, Vec<String>)
                 f(d.table_mm, 2)
             )
         });
+        // Noms français de la matière, de la disposition et de la qualité (doc 23,
+        // E-25) ; poids pesé et écart (E-28).
+        let material = if fr {
+            super::stones::name_fr(stone.id).to_string()
+        } else {
+            stone.name.to_string()
+        };
         lines.push(if fr {
             format!(
-                "Poids du modèle {} ct ({}) ; formule du commerce {} ct",
+                "Poids du modèle {} ct ({material}) ; formule du commerce {} ct",
                 f(e.carats_model, 3),
-                stone.id,
                 e.carats_trade.map_or("—".into(), |t| f(t, 3))
             )
         } else {
             format!(
-                "Model weight {} ct ({}); trade formula {} ct",
+                "Model weight {} ct ({material}); trade formula {} ct",
                 f(e.carats_model, 3),
-                stone.id,
                 e.carats_trade.map_or("—".into(), |t| f(t, 3))
             )
         });
+        if let Some(m) = measured.filter(|m| *m > 0.0) {
+            let gap = 100.0 * (e.carats_model / m - 1.0);
+            lines.push(if fr {
+                format!(
+                    "Poids pesé {} ct ; écart du modèle {}{} %",
+                    f(m, 3),
+                    if gap >= 0.0 { "+" } else { "−" },
+                    f(gap.abs(), 1)
+                )
+            } else {
+                format!(
+                    "Weighed {} ct; model {}{} %",
+                    f(m, 3),
+                    if gap >= 0.0 { "+" } else { "−" },
+                    f(gap.abs(), 1)
+                )
+            });
+        }
         let sh = spec.shape();
         lines.push(if fr {
             format!(
@@ -1395,9 +1522,15 @@ fn sheet_texts(spec: &GemSpec, stone: &Stone, fr: bool) -> (String, Vec<String>)
                 f(sh.ends, 2),
                 f(sh.asymmetry, 2),
                 sh.pavilion_mains,
-                sh.pavilion.id(),
+                match sh.pavilion {
+                    PavilionStyle::Step => "à gradins",
+                    _ => "brillant",
+                },
                 f(sh.bulge_deg, 1),
-                spec.quality.id()
+                match spec.quality {
+                    Quality::Commercial => "commerciale",
+                    _ => "bien taillée",
+                }
             )
         } else {
             format!(
@@ -1531,7 +1664,15 @@ fn register_compare(r: &mut Registry) {
             let (spec, stone) = p.stone.resolve(s)?;
             let g = spec.build().map_err(|e| gem_fault(e.key, e.message))?;
             let fr = lang_fr(&p.lang);
-            let (title, lines) = sheet_texts(&spec, &stone, fr);
+            let measured = p.stone.stone.measures.carats_measured.or_else(|| {
+                let name = p.stone.gem.as_deref()?;
+                match s.doc.by_name(name)?.props.get("carats_measured")? {
+                    Value::Real(x) => Some(*x),
+                    Value::Int(i) => Some(*i as f64),
+                    _ => None,
+                }
+            });
+            let (title, lines) = sheet_texts(&spec, &stone, measured, fr);
             if let Some(k) = p.magnify
                 && !(1.0..=20.0).contains(&k)
             {
