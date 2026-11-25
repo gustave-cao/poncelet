@@ -233,6 +233,10 @@ struct SummaryResult {
     /// Notes: `earring_heavy` (an earring of more than 4 g, finished), `earring_very_heavy`
     /// (8 g or more), with `body` and `mass_g` (doc 23, A-15).
     notes: Vec<SummaryNote>,
+    /// French guarantee of each precious alloy (doc 23, A-23): legal title, hallmark of
+    /// guarantee required or not (3 g gold and platinum, 30 g silver), a reminder with no
+    /// legal value; the maker's mark is always required to sell.
+    legal: Vec<super::legal::LegalLine>,
 }
 
 /// A note of the summary.
@@ -444,7 +448,13 @@ fn summary(s: &mut Session, p: &SummaryParams) -> Result<SummaryResult, OpError>
         settings,
         path: None,
         notes: earring_notes(s, &fin),
+        legal: Vec::new(),
     };
+    out.legal = out
+        .metals
+        .iter()
+        .filter_map(|m| super::legal::legal_line(&m.material, m.mass_finished_g))
+        .collect();
     if let Some(path) = &p.path {
         let fr = !matches!(p.lang.as_deref().map(str::trim), Some("en" | "EN" | "En"));
         let sheet = summary_sheet(&s.doc.meta.title, &out, fr);
@@ -650,6 +660,50 @@ fn summary_sheet(title: &str, r: &SummaryResult, fr: bool) -> super::compare::Sh
         if y > 270.0 {
             break;
         }
+    }
+    // Doc 23, A-23 : titres légaux et poinçons (France), simple rappel.
+    if !r.legal.is_empty() && y < 250.0 {
+        y += 3.0;
+        sh.text(x, y, 3.5, t("Titre et poinçons (France)", "Fineness and hallmarks (France)"));
+        y += 6.0;
+        for l in &r.legal {
+            let what = match l.hallmark.as_str() {
+                "required" => t(
+                    "poinçon de garantie exigé (bureau de garantie)",
+                    "hallmark of guarantee required (assay office)",
+                ),
+                "exempt" => format!(
+                    "{} {} g",
+                    t("dispensé du poinçon de garantie : moins de", "no hallmark of guarantee: under"),
+                    n(l.threshold_g.unwrap_or(0.0), 0, fr)
+                ),
+                "not_legal" => t(
+                    "ce titre n'est pas un titre légal en France",
+                    "this fineness is not a legal title in France",
+                ),
+                _ => t(
+                    "le palladium n'est pas couvert par la garantie française",
+                    "palladium is not covered by the French guarantee",
+                ),
+            };
+            sh.text(
+                x + 2.0,
+                y,
+                2.8,
+                format!("{} ‰, {} g : {what}", l.fineness, n(l.mass_g, 2, fr)),
+            );
+            y += 5.0;
+        }
+        sh.text(
+            x + 2.0,
+            y,
+            2.5,
+            t(
+                "Pour vendre : poinçon du fabricant toujours exigé (Code de commerce, L.832-2, L.833-2, L.833-7).",
+                "To sell: the maker's mark is always required (French Code de commerce, L.832-2, L.833-2, L.833-7).",
+            ),
+        );
+        y += 5.0;
     }
     y += 4.0;
     for line in [
@@ -941,6 +995,10 @@ pub(crate) fn register(r: &mut Registry) {
          the stones grouped by cut, size and material (quantity, carats each and in all); \
          the settings (style, prongs, seat cast at 95 to 98 % of the stone). With `path` \
          (`.pdf` or `.svg`), writes it on an A4 sheet that is also the setter's brief. \
+         `legal` recalls the French guarantee of each precious alloy: legal title (gold \
+         999/916/750/585/375, silver 999/925/800, platinum 999/950/900/850), hallmark of \
+         guarantee required from 3 g (gold, platinum) or 30 g (silver), the maker's mark \
+         always required to sell (a reminder, not legal advice). \
          Nothing in the part changes; nothing is written during a dry run.",
         Risk::Read,
         vec![

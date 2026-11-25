@@ -144,4 +144,19 @@ mod tests {
         }
         assert!(!t.contains("fixed_position") && !t.contains("row_gap"), "{t}");
     }
+
+    #[test]
+    fn the_summary_recalls_the_hallmark_in_words() {
+        let r = json!({
+            "metals": [{"material": "gold-18k-yellow", "mass_cast_g": 3.4,
+                        "mass_finished_g": 3.3, "wax_g": 0.2, "resin_g": 0.25}],
+            "stones": [], "settings": [], "stone_count": 0, "carats": 0.0, "notes": [],
+            "legal": [{"material": "gold-18k-yellow", "metal": "gold", "fineness": 750,
+                       "legal_title": true, "mass_g": 3.3, "threshold_g": 3.0,
+                       "hallmark": "required"}]
+        });
+        let t = super::super::lot_bj_cast::summary_text(&r).expect("text");
+        assert!(t.contains("750"), "{t}");
+        assert!(!t.contains("required") || t.contains("required from"), "{t}");
+    }
 }

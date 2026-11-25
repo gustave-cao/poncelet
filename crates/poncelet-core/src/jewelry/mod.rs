@@ -20,6 +20,7 @@ pub mod fit;
 pub mod gem;
 pub mod hull;
 pub mod inspect;
+pub mod legal;
 pub mod mesh;
 pub(crate) mod ops;
 pub(crate) mod ops_casting;

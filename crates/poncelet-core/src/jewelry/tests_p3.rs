@@ -128,3 +128,26 @@ fn a24_a_finding_on_the_band_is_listed() {
     assert!(fixed.iter().any(|n| n["feature"] == "Finding1"), "{r}");
     assert!(r["moved"].as_array().expect("moved").is_empty());
 }
+
+#[test]
+fn a23_the_summary_recalls_the_french_title_and_hallmark() {
+    let mut s = session();
+    run(&mut s, "design.ring", json!({"size": "54", "width": 4.0, "thickness": 2.0}));
+    let r = run(&mut s, "design.jewel.summary", json!({}));
+    let l = &r["legal"][0];
+    assert_eq!(l["fineness"], json!(750), "{r}");
+    assert_eq!(l["legal_title"], json!(true));
+    let g = r["metals"][0]["mass_finished_g"].as_f64().expect("mass");
+    let expect = if g < 3.0 { "exempt" } else { "required" };
+    assert_eq!(l["hallmark"], json!(expect), "{g} g");
+    // Une bague d'argent de quelques grammes est dispensée du poinçon de garantie.
+    let mut s = session();
+    run(&mut s, "design.ring", json!({"size": "54", "material": "silver-925"}));
+    let r = run(&mut s, "design.jewel.summary", json!({}));
+    assert_eq!(r["legal"][0]["hallmark"], json!("exempt"), "{r}");
+    // Titanium : pas de ligne.
+    let mut s = session();
+    run(&mut s, "design.ring", json!({"size": "54", "material": "titanium"}));
+    let r = run(&mut s, "design.jewel.summary", json!({}));
+    assert!(r["legal"].as_array().expect("legal").is_empty(), "{r}");
+}

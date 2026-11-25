@@ -290,6 +290,22 @@ pub(crate) fn summary_text(r: &Json) -> Option<String> {
             _ => {}
         }
     }
+    // Doc 23, A-23 : titre légal et poinçons (France), simple rappel.
+    let legal = r["legal"].as_array().map_or(&[][..], Vec::as_slice);
+    for l in legal {
+        let name = metal_name(l["material"].as_str().unwrap_or_default());
+        let fineness = l["fineness"].as_u64().unwrap_or(0);
+        let threshold = number(l["threshold_g"].as_f64().unwrap_or(0.0), 0);
+        lines.push(match l["hallmark"].as_str() {
+            Some("required") => Msg::LegalRequired.fmt(&[&name, &fineness, &threshold]),
+            Some("exempt") => Msg::LegalExempt.fmt(&[&name, &fineness, &threshold]),
+            Some("not_legal") => Msg::LegalNotLegal.fmt(&[&name, &fineness]),
+            _ => Msg::LegalNotCovered.fmt(&[&name]),
+        });
+    }
+    if !legal.is_empty() {
+        lines.push(Msg::LegalMakerMark.text().to_string());
+    }
     lines.push(Msg::SummaryStones.fmt(&[
         &r["stone_count"].as_u64().unwrap_or(0),
         &number(r["carats"].as_f64().unwrap_or(0.0), 3),
