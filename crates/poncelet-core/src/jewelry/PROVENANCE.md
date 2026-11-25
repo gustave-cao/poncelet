@@ -88,7 +88,7 @@ Les URL complètes figurent dans le doc 22 §9.
 - Facteurs fixes :
   - princesse 0,0083
   - asscher 0,0080
-  - coussin 0,00815
+  - coussin 0,00815 ([1] : une seule source retrouvée, une autre donne 0,0080 ; doc 24, F-20)
   - cœur 0,0059
   - triangle 0,0057
   - baguette 0,00915 (baguette conique : largeur moyenne)
@@ -159,7 +159,7 @@ citées par une seule source ont été écartées (ovale 4×2, poire 4×2,5…).
 **Statut : brouillon.** Ces cotes sont des pratiques d'atelier, pas des normes. Elles ont
 été recoupées quand c'était possible :
 
-- **Griffe** : diamètre de 13 % de la largeur de la pierre, entre 0,45 et 1,3 mm (borne basse corrigée : voir « Revue critique »).
+- **Griffe** : diamètre de 13 % de la largeur de la pierre, entre 0,5 mm (0,45 mm sous 2 mm de large : mêlée, Stuller) et 1,3 mm (bornes corrigées : voir « Revue critique » et doc 24, F-19).
   - Repères publiés : 0,6 mm pour une pierre de 0,25 ct, 1,0 à 1,2 mm pour 6 à 8 mm.
   - Minimum de fonte : 0,5 mm.
   - Sources : `ganoksin-prong`, `jck`, `formlabs`, `cookson`, `stuller-cad`.
@@ -174,7 +174,7 @@ citées par une seule source ont été écartées (ovale 4×2, poire 4×2,5…).
 - **Serti clos** :
   - paroi de 10 % de la largeur, entre 0,45 et 1,0 mm (`stuller-cad`, `cookson`, `formlabs`) ;
   - hauteur au-dessus du rondiste de 10 % de la largeur, entre 0,4 et 0,8 mm.
-- **Jeu pierre / métal** : serti, 0,05 mm (contact ; le jeu n'évite que des faces confondues au calcul) ; ouvert, siège coulé à 98 % de la pierre, 95 % pour le rail d'un rond (corrigé : voir « Revue critique »).
+- **Jeu pierre / métal** : serti, 0,05 mm (contact ; le jeu n'évite que des faces confondues au calcul) ; ouvert, siège coulé à 98 % de la pierre, 95 % pour le rail d'un rond (corrigé : voir « Revue critique ») ; 98 % du clos [EST] et tension sans siège réduit (doc 24, F-10, F-19).
 - **Trou de lumière** : environ 75 % du diamètre pour un serti grain ou pavé (`jck`, `ganoksin`).
 - **Grain** : 0,5 mm par défaut, réglable (`bead_diameter`) ; Stuller : 0,4 à 0,5 mm quelle que soit la pierre [1].
 - **Rail** : parois de 0,5 / 0,65 / 0,8 mm selon la taille de la pierre (`stuller-cad`, relu par la revue du doc 23), recouvrement de 2,5 % de la largeur par côté (le 0,15 mm valait pour une griffe : voir « Revue critique »).
@@ -202,7 +202,7 @@ seule source, **[EST]** estimation d'ingénieur, aucune source chiffrée trouvé
 | Illusion ouverte | bord de plaque droit, pas rabattu | [EST] | `ottofrei` (principe) |
 | Grain ouvert | grain levé contre le rondiste, pas dessus ; serti : rabattu d'environ 0,1 mm | principe [1] ; chiffre [EST] | `ganoksin-lewy` |
 | Massé ouvert | trou droit, sans lèvre ; serti : lèvre brunie (97 % du contour) ; **table affleurante** (« Poser dans le métal ») | table affleurante [1] (Stuller) ; lèvre 97–98 % [1]. **Corrigé** (doc 23, E-14) : l'ancienne règle « rondiste 0,5 mm sous la surface » n'est pas une constante (la profondeur du rondiste dépend de la couronne) et n'était pas appliquée | `ganoksin-flush`, `ganoksin-flush2`, `stuller-std` |
-| Surépaisseur de reprise | 0,1 mm sur les griffes et les parois | [1] (la production enlève jusqu'à 0,2 mm) | `stuller-std` |
+| Surépaisseur de reprise | 0,1 mm sur les griffes et les parois | [EST] : Stuller dit seulement que la production enlève « jusqu'à 0,2 mm » (doc 24, F-20) ; 0,1 mm est la moitié de ce maximum | `stuller-std` |
 | Retrait de fonte | **0 par défaut** (le fondeur le compense souvent : à lui demander), applicable à l'export (`shrink_pct`) ; repères : métal 1 à 1,5 %, environ 3 % avec le polissage (Shapeways) ; moule caoutchouc 0 à 4 %, silicone vulcanisé 2,6 à 3,6 %, RTV 0 % (Ganoksin) | [2+] (pages lues le 2026-11-25). **Corrigé** (doc 23, E-15) : le « 5 à 8 % avec un moule caoutchouc » ne venait que de forums | `shapeways-silver`, `ganoksin-rubber` |
 
 Sources (titres, consultées le 2026-11-20) :
@@ -327,7 +327,7 @@ Repère : [2+] (`igs-weight`, `esslinger-w`).
 
 Exceptions :
 
-- le **rond 0,0018** n'a pas été relu par la recherche : **[1]**, à vérifier ;
+- le **rond 0,0018** : **[2+]**, confirmé par l'IGS (lu par la seconde revue, doc 24 §3) ;
 - le **diamant** garde 0,0062 pour l'ovale (`((L + l)/2)² × P`) : [2+] (`esslinger-w`, `omni`).
 
 ### Angles conseillés par matière (non appliqués automatiquement)
@@ -369,9 +369,11 @@ agents de recherche du doc 23 ; « lu » : relu pendant cette phase.
 |---|---|---|---|
 | Or gris 18 ct au palladium | 16,0 g/cm³ (fiches de quatre alliages palladiés : 15,8 ; 16,0 ; 16,2 ; 16,3) | [1] (un fabricant, quatre fiches, lues) | `cookson-alloys` |
 | Or gris 18 ct au nickel | 14,8 g/cm³ | [2+] (fiche d'alliage au nickel 14,8, lue ; forum 14,6 à 14,75, lu par la revue) | `cookson-alloys`, forum Orchid |
-| Siège coulé (état ouvert) | 98 % de la pierre (clos, massé, rail de princesse ou baguette) ; 95 % pour le rail d'un rond ; le sertisseur l'ouvre à la fraise par pas de 0,1 mm | [2+] (Stuller lu par la revue ; sertisseurs d'Orchid : sièges « plutôt petits ») | `stuller-std`, `orchid-3d` |
+| Siège coulé (état ouvert) | 98 % de la pierre (massé, rail de princesse ou baguette) ; 95 % pour le rail d'un rond (rails coulés à ce pourcentage du rondiste) ; le sertisseur l'ouvre à la fraise par pas de 0,1 mm | rail et massé [2+] (Stuller : « Girdle Scale at 98% » / 95 %, PDF lu ; sertisseurs d'Orchid : sièges « plutôt petits ») | `stuller-std`, `orchid-3d` |
+| Siège coulé du clos, du demi-clos, de l'illusion, du grain et du logement | 98 % comme le massé | **[EST]** (doc 24, F-19) : le PDF Stuller ne donne 98 % que pour le rail et le massé | — |
+| Tension ouverte | mâchoires écartées de 0,05 mm, pas de siège réduit (100 %) | [EST] (doc 24, F-10) | — |
 | Clos serti | lèvre couchée : hauteur = `lip × sin(pente de la couronne)`, environ 35 % de la couronne d'un rond | [EST] (proposition de la revue ; contact de 33 à 50 % de la couronne pour une griffe chez GIA) | `gia-qa` |
-| Griffe mini | 0,45 mm, proportionnée à la pierre ; alerte au-delà de 30 % de la largeur de la pierre | 0,45 [1] (Stuller) ; 30 % [EST] (Formlabs : 0,7 mm pour 2,5 mm, soit 28 %) | `stuller-std`, `formlabs` |
+| Griffe mini | 0,45 mm pour une pierre de moins de 2 mm (mêlée), 0,5 mm au-delà (minimum de détail de fonte) ; alerte au-delà de 30 % de la largeur de la pierre | 0,45 [1] (Stuller : « Prongs for the pinpoint setting must have a minimum prong diameter of 0.45mm », serti de mêlée seulement ; doc 24, F-19) ; 0,5 [2+] (détail mini, Stuller et Cooksongold) ; seuil de 2 mm [EST] ; 30 % [EST] (Formlabs : 0,7 mm pour 2,5 mm, soit 28 %) | `stuller-std`, `cookson`, `formlabs` |
 | Fil de galerie | 0,6 × la griffe, au moins 0,6 mm ; alerte sous 0,5 mm | 0,5 [2+] (Stuller détails 0,5 ; Shapeways fil 0,8) ; 0,6 [EST] | `stuller-std`, `shapeways-silver` |
 | Grain | 0,5 mm par défaut, réglable ; alerte hors de 0,4 à 0,7 mm | [1] (Stuller 0,4 à 0,5) | `stuller-std` |
 | Encoche CAO | 25 % de la griffe | [1] (Stuller) | `stuller-std` |
@@ -384,7 +386,7 @@ agents de recherche du doc 23 ; « lu » : relu pendant cette phase.
 | Tailles calibrées ajoutées | rond 7,5 ; mêlé de 1,0 à 3,0 mm par 0,1 ; ovales (et émeraudes) 4 × 3 et 5 × 4 | [1] (tableau mm / carats d'un négociant de diamants, lu ; le tableau d'un négociant de pierres de couleur, lu, ne les a pas) | `stuller-mmct`, `gemselect` |
 | Repères du rond | 0,50 ct = 5,2 mm, 1 ct = 6,4 mm, 2 ct = 8,0 mm (tests à ±0,1 mm) | [1] (lu) | `stuller-mmct` |
 | Cabochon | 0,0026 (dôme haut, 40 % et plus) à 0,0029 (dôme bas, 25 % et moins), interpolé | valeurs [1] (IGS, lu par la revue) ; seuils [EST] | `igs-weight` |
-| Facteur des pierres de couleur | jamais sous le facteur du diamant × densité / 3,52 | [EST] (cohérence : une pierre de couleur est taillée plus pleine) ; le coussin diamant reste à 0,00815 [2+] (deux calculateurs) | `omni`, `goodcalc` |
+| Facteur des pierres de couleur | jamais sous le facteur du diamant × densité / 3,52 | [EST] (cohérence : une pierre de couleur est taillée plus pleine) ; le coussin diamant reste à 0,00815 **[1]** (une seule source retrouvée, Omni ; une autre donne 0,0080 : doc 24, F-20) | `omni`, `goodcalc` |
 | Domaine de la formule du commerce | ovale 1,2 à 1,6 ; poire 1,25 à 2 ; navette 1,5 à 3 ; émeraude 1 à 2,5 ; radiant 1 à 1,5 ; coussin 1 à 1,25 ; cœur 0,85 à 1,15 ; baguettes 1,5 à 4 | [EST] (bornes des tables de facteurs et rapports usuels ci-dessus) | — |
 | Japon | la norme JIS S 4700 existe et suit l'ISO ; la formule donne les tailles traditionnelles | [1] (Wikipedia japonais, lu par la revue ; norme non lue) | `wiki-ja` |
 | Chant du demi-jonc | 35 % de l'épaisseur (le bord ne finit plus en lame) | [EST] (Umicore : demi-jonc mini 0,8 × 1,5 mm, lu par la revue) | `umicore` |
@@ -420,7 +422,7 @@ chiffrée). « Lu » : page ou PDF lu pendant cette phase par un agent de recher
 |---|---|---|---|
 | Écart mini entre rondistes | 0,15 mm, mesuré de rondiste à rondiste (refusé en dessous) | [1] (Stuller, PDF lu) ; RhinoArtisan donne 0,25 mm pour garder des griffes de 0,45 mm (extrait) | `stuller-std`, `ra-pave` |
 | Écart par défaut | 0,2 mm (« entraxe = diamètre + 0,1 à 0,3 mm », milieu de la plage) | [EST] (la plage elle-même n'a pas été retrouvée telle quelle) | — |
-| Nombre de pierres d'une alliance | tour au niveau du bas des rondistes ÷ (pierre + écart), arrondi par défaut ; alliance complète à pas égal | règle [EST] (calcul) ; ordre de grandeur [1] : 18 à 24 pierres de 0,04 à 0,06 ct (environ 2 mm) en taille 6–7 (Washington Diamond, lu), 26 pierres pour 1,3 ct en taille 6 (Ring Concierge, extrait) | `wd-eternity`, `rc-band` |
+| Nombre de pierres d'une alliance | tour au niveau du bas des rondistes ÷ (pierre + écart), arrondi par défaut ; alliance complète à pas égal | règle [EST] (calcul) ; ordre de grandeur [1] : 18 à 24 pierres pour **1 ct au total** en taille 6–7, soit des pierres d'environ 2,2 à 2,5 mm (Washington Diamond, lu : aucun diamètre cité ; corrigé, doc 24, F-19) ; en 2 mm, les annonces comptent 25 à 34 pierres (extraits), cohérent avec le calcul (28 en taille 54) ; 26 pierres pour 1,3 ct en taille 6 (Ring Concierge, extrait) | `wd-eternity`, `rc-band` |
 | Éternité complète non remettable à taille | note `not_resizable` | [2+] (Blue Nile, extrait ; Washington Diamond, lu ; d'autres joailliers, extraits) | `bn-resize`, `wd-eternity` |
 | Rang sur un anneau bombé | note `domed_band` : à côté des pierres, le métal finit en bords minces | [EST] (constaté sur nos essais : arêtes de quelques µm au contrôle avant la fonte) | — |
 | Grains partagés | deux grains dans chaque intervalle entre voisines, deux aux bouts d'un rang ouvert ; serti, chaque grain recule jusqu'au contact de la couronne sans y entrer | principe [1] (pavé : grains partagés, Stuller) ; placement [EST] | `stuller-std` |
@@ -472,10 +474,10 @@ chiffrée). « Lu » : page ou PDF lu pendant cette phase par un agent de recher
 
 | Valeur | Retenu | Repère | Sources |
 |---|---|---|---|
-| Bélière | diamètre intérieur = partie la plus large de la chaîne ou du fermoir + 1,75 mm (milieu de 1,5 à 2 mm) ; alerte sous + 1,5 mm | [1] (H.E. Phillips, extrait ; un autre site donne 0,5 à 1,5 mm de marge, extrait) | `hep-bail`, `usaj-bail` |
+| Bélière | diamètre intérieur = partie la plus large de la chaîne ou du fermoir + 1,75 mm (milieu de 1,5 à 2 mm) ; alerte sous + 1,5 mm | **[EST]** : le chiffre « + 1,5 à 2 mm » n'a pas été retrouvé par la seconde revue (doc 24, F-20) ; un autre site donne 0,5 à 1,5 mm de marge (extrait) | `hep-bail`, `usaj-bail` |
 | Fil de bélière | 1,0 mm par défaut, alerte sous 0,8 mm | [EST] d'après [2+] (Shapeways : fil 0,8 soutenu, 1,0 libre ; Cooksongold : parois 0,8) ; « 0,8 à 1,5 mm » non retrouvé | `shapeways-silver`, `cookson-design` |
 | Tige de boucle d'oreille | 0,8 mm (calibre 20) | [2+] (trois pages, extraits) ; longueur 10,5 mm [1] (non modélisée : la tige s'achète) | `ear-gauge` |
-| Plot et trou d'amorce | trou du diamètre de la tige, profond de 2 fois ce diamètre (règle des trous d'amorce) ; paroi de 0,5 mm (paroi de décor mini) ; la tige se soude après la fonte | règles [1] (Stuller, PDF lu) ; soudure après fonte [1] (Cooksongold, relu par la revue) ; cotes du plot [EST] (déduites) | `stuller-std`, `cookson-design` |
+| Plot et trou d'amorce | trou du diamètre de la tige, profond de 2 fois ce diamètre, le **maximum** de la règle (Stuller : « no more than double the diameter » ; doc 24, F-20) ; paroi de 0,5 mm (paroi de décor mini) ; la tige se soude après la fonte | règles [1] (Stuller, PDF lu) ; soudure après fonte [1] (Cooksongold, relu par la revue) ; cotes du plot [EST] (déduites) | `stuller-std`, `cookson-design` |
 | Poids d'une boucle d'oreille | au-delà de 4 g : tire sur le lobe ; 8 g et plus : lourde | [2+] faibles (1 à 4 g confortable, 5 à 7 g moyen, 8 g et plus lourd : deux joailliers, extraits ; forum Orchid : 5 g idéal, 10 g au plus) | `robinsons-ear`, `ajluxe-ear`, `orchid-ear` |
 
 ### Texte gravé (A-14) — non fait
@@ -529,7 +531,7 @@ complète ne se remet pas à taille une fois coulée (`bn-resize`, déjà cité 
 |---|---|---|---|
 | Code en vigueur | Code de commerce, art. L.831-1 à L.835-6, depuis le 1er juillet 2025 (ordonnance n° 2023-1210) ; plus le Code général des impôts | [2+] (lu) | `lf-ccom`, `douane-champ`, `douane-concord` |
 | Titres légaux (‰, sans tolérance en dessous) | or 999, 916, 750, 585, 375 ; argent 999, 925, 800 ; platine 999, 950, 900, 850 ; palladium absent | [2+] (C. com. L.832-2, lu ; douane, lu) | `lf-ccom`, `douane-marque` |
-| Dispense du poinçon de garantie | sous 3 g (or, platine) et 30 g (argent) ; l'ouvrage reste au titre légal et porte le poinçon du fabricant | [2+] (C. com. L.833-2 renvoie au décret ; CGI, annexe III, art. 186 ter, lu ; douane, lu) | `lf-ccom`, `lf-186ter`, `douane-poincon` |
+| Dispense du poinçon de garantie | sous 3 g (or, platine) et 30 g (argent) ; l'ouvrage reste au titre légal et porte le poinçon du fabricant | seuils [2+] (douane, lu ; C. com. L.833-2 renvoie au décret) ; **art. 186 ter de l'annexe III du CGI : [1]**, non relu par la seconde revue, son maintien après le 2025-07-01 n'est pas confirmé (doc 24, F-20) | `lf-ccom`, `lf-186ter`, `douane-poincon` |
 | Poinçon du fabricant (ou de responsabilité) | exigé pour mettre l'ouvrage sur le marché | [1] (C. com. L.833-7 à L.833-11, lu) | `lf-ccom` |
 | Masse comparée au seuil | masse finie de l'alliage dans la pièce (sertis fermés) | [EST] | — |
 | Méplat réservé au poinçon | **non fait** : la forme et la taille des poinçons sont fixées par un arrêté introuvable (la douane dit seulement des tiges « de la taille d'un stylo ») ; aucune cote inventée | — | `douane-marque` |
@@ -554,6 +556,7 @@ Aucune seconde source indépendante (Asiga, Phrozen, B9) n'a été lue.
 | Section de la tige | 70 à 150 % de celle de l'attache, « selon les auteurs » ; 100 % par défaut | [1] (E. Bell, Ganoksin, lu) | `ganoksin-sprue` |
 | Attache | sur la partie la plus épaisse | [2+] (lu) | `ganoksin-sprue`, `orchid-runner` |
 | Conicité d'une tige droite | 1,1:1 (plus large au bout) | [1] (lu) | `ganoksin-sprue` |
+| Place et largeur de la tige d'une bague | radiale, au bas de l'anneau (à l'opposé de la tête) ; diamètre au plus 75 % de la largeur de la face d'attache | [EST] (doc 24, F-13 : la tige restait sur le chant ou traversait la tête) | — |
 | Section de la pièce à l'attache | épaisseur selon la normale × largeur la plus étroite (4 directions) | [EST] | — |
 | Longueur | 6 mm par défaut, modifiable : aucune source ne donne de longueur | [EST] | — |
 | Diamètres pratiqués | 3,2 à 4,8 mm pour des bagues (forum) : non utilisés, la section suit la pièce | [1] (lu) | `orchid-runner` |
@@ -564,7 +567,7 @@ Aucune seconde source indépendante (Asiga, Phrozen, B9) n'a été lue.
 | Fait | Valeur retenue | Repère | Sources |
 |---|---|---|---|
 | Dispersion B–G | diamant 0,044 ; corindon 0,018 ; béryl 0,014 ; spinelle 0,020 ; pyrope 0,022 ; almandin 0,027 ; zircone cubique 0,060 ; moissanite 0,104 ; topaze 0,014 ; tourmaline 0,017 ; péridot 0,020 | [2+] (lu) | `wiki-disp`, `24carat-disp` |
-| Dispersion B–G | grossulaire (tsavorite) 0,020 ; quartz 0,013 | [1] (lu) | `wiki-disp` |
+| Dispersion B–G | grossulaire (tsavorite) 0,020 ; quartz 0,013 | [1] (lu) ; **à vérifier** pour la tsavorite : hessonite 0,027, tsavorite 0,028 (extrait, doc 24, F-21), valeur gardée faute d'une seconde source lue | `wiki-disp` |
 | Matières sans valeur | zircon, tanzanite, opale, chrysobéryl : une seule longueur d'onde | — | — |
 | Indices par longueur d'onde | n ± dispersion / 2 autour de l'indice typique (rouge, vert, bleu) | [EST] (approximation linéaire) | — |
 | Physique | Snell-Descartes, réflexion totale, Fresnel non polarisé | lois physiques | — |
@@ -589,7 +592,7 @@ Sources de cette section (consultées le 2026-11-25) :
 | Id | Source |
 |---|---|
 | `lf-ccom` | Légifrance, Code de commerce, livre VIII, titre III (garantie des métaux précieux), version du 2025-07-01 (lu) |
-| `lf-186ter` | Légifrance, CGI, annexe III, art. 186 ter (lu) |
+| `lf-186ter` | Légifrance, CGI, annexe III, art. 186 ter (lu par la première revue ; non relu par la seconde, doc 24) |
 | `douane-champ` | douane.gouv.fr, *Champ d'application de la garantie des métaux précieux* (lu, mise à jour du 2025-12-11) |
 | `douane-concord` | douane.gouv.fr, table de concordance CGI → Code de commerce (PDF, lu) |
 | `douane-marque` | douane.gouv.fr, *Règles de marque pour la garantie des métaux précieux* (lu) |
