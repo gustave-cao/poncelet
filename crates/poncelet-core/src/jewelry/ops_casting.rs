@@ -888,7 +888,7 @@ pub(crate) fn register(r: &mut Registry) {
          the settings (style, prongs, seat cast at 95 to 98 % of the stone). With `path` \
          (`.pdf` or `.svg`), writes it on an A4 sheet that is also the setter's brief. \
          Nothing in the part changes; nothing is written during a dry run.",
-        Risk::Write,
+        Risk::Read,
         vec![
             ("Summary", json!({})),
             (

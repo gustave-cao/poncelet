@@ -391,6 +391,9 @@ pub fn stone_in_metal(stone: &Mesh, metal: &Bvh, inset: f64) -> Penetration {
     p
 }
 
+/// Tolerance of the thickness measure (mm): faceted wires and beads.
+pub const THIN_TOLERANCE: f64 = 0.03;
+
 /// A place where the metal is thinner than asked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ThinSpot {
@@ -421,7 +424,10 @@ pub fn thin_spots(mesh: &Mesh, bvh: &Bvh, min: f64, min_area: f64) -> Vec<ThinSp
             (a.z + b.z + c.z) / 3.0,
         );
         let o = g - n * 1e-6;
-        if let Some(t) = bvh.first_hit(o, n * -1.0, min) {
+        // 30 µm de tolérance (sous l'épaisseur d'une couche d'impression de cire) : un fil
+        // ou un grain à facettes mesure un peu moins que son diamètre depuis le centre
+        // d'une facette.
+        if let Some(t) = bvh.first_hit(o, n * -1.0, min - THIN_TOLERANCE) {
             thin.push((g, t, l / 2.0));
         }
     }

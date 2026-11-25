@@ -548,7 +548,8 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         openings: p.openings.unwrap_or(0),
         bead_diameter: p
             .bead_diameter
-            .unwrap_or(clamp(0.12 * w, BEAD_MIN, BEAD_MAX)),
+            // 0,5 mm : le haut de la plage publiée, au minimum des détails de fonte.
+            .unwrap_or(BEAD_MAX),
         state: p.state.unwrap_or_default(),
         allowance: 0.0,
         splay: 0.0,
