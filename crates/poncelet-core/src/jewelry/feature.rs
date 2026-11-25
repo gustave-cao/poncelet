@@ -40,7 +40,7 @@ use kernel_mesh::MeshSolid;
 use std::sync::Arc;
 
 /// Other tessellations tried when the kernel fails on a setting.
-const VARIANTS: u32 = 4;
+const VARIANTS: u32 = 8;
 
 /// Kind of stones.
 pub const GEM_KIND: &str = "design.gem";

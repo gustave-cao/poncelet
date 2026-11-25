@@ -179,15 +179,6 @@ fn every_cut_and_setting_leaves_the_stone_whole() {
                     ) {
                         Ok(()) => {}
                         Err(e) if e.contains("needs_repair") => continue,
-                        // Navette de 1,5 × 0,75 mm : échec connu du noyau (griffes de
-                        // 0,45 mm sur une pierre de 0,75 mm : déjà « griffe trop grosse »).
-                        Err(e)
-                            if e.contains("setting.build_failed")
-                                && cut == super::cut::Cut::Marquise
-                                && len < 2.0 =>
-                        {
-                            continue;
-                        }
                         Err(e) => {
                             failures.push(format!("{} {len} {style} {state}: {e}", cut.id()));
                             continue;
@@ -241,9 +232,10 @@ fn volume_top(s: &mut Session, body: &str) -> (f64, f64) {
     (m.volume(), m.bbox().max.z)
 }
 
-/// Calibrated sizes on which the polyhedral kernel still fails (doc 23, E-04): an
-/// emerald of 27 × 20 mm set (union of the first corner prong and the gallery wire).
-const KNOWN_FAILURES: &[(&str, f64, &str)] = &[("emerald", 27.0, "set")];
+/// Calibrated sizes on which the polyhedral kernel still fails (doc 23, E-04): none
+/// since phase 2 (the emerald of 27 × 20 mm set builds; the marquise of 1.5 × 0.75 mm
+/// too, with a prong 2 to 8 % thicker as a last resort).
+const KNOWN_FAILURES: &[(&str, f64, &str)] = &[];
 
 #[test]
 fn prong_heads_build_on_every_calibrated_size_in_both_states() {

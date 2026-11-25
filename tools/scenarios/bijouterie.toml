@@ -289,4 +289,90 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
+comment = "Doc 23, phase 2 — Bijouterie › Rang de pierres : alliance autour de Ring1, nombre de pierres en direct"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Rang de pierres"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Longueur (diamètre) des pierres du rang"
+click_label = "valeur avec unité ou = expression"
+role = "TextInput"
+
+[[step]]
+text = "1,8"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-13-rang.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Apprêts › Bélière ou tige : le dialogue de la bélière"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Bélière ou tige"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-14-beliere.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Bague : le groupe « Épaulements et tête » ouvert"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Bague"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Épaulements et tête"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1130, 500], delta = [0, -600] }
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-15-epaulements.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
 dump = "ux-out/bijou-final.txt"

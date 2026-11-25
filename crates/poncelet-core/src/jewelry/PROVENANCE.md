@@ -287,7 +287,7 @@ aucune donnée n'en vient.
 | Étirer un rond ne suffit pas | l'étirement d'un rond déforme la table et serre les facettes des bouts ; à profondeur gardée, les bouts tombent à `atan(tan θ / (L/l))` : 41° sur les côtés → 33° aux bouts pour L/l = 1,33 (fenêtre pour le quartz) | principe [1] ; chiffres **[EST]** (calcul) | `pricescope-ovals`, `gemcad-readme` |
 | Diamant ovale | profondeur 60 à 68 %, table 54 à 58 % | [1] | `b4c-oval` |
 | Taille mixte | couronne brillant, pavillon à gradins (« Ceylan ») : fréquente sur les ovales et coussins de couleur | [2+] | `gia-cs`, `igs-mixed` |
-| Colette ou quille | quille fréquente sur les tailles allongées et à degrés ; pointe sur les ovales brillants soignés. **Non modélisé** : la colette reste une pointe | [2+] | `gia-cs`, `wiki-cut`, `pricescope-ovals` |
+| Colette ou quille | quille fréquente sur les tailles allongées et à degrés ; pointe sur les ovales brillants soignés. **Modélisé en phase 2** (`keel_pct`, voir « Phase 2 ») | [2+] | `gia-cs`, `wiki-cut`, `pricescope-ovals` |
 
 ### Autres tailles
 
@@ -406,3 +406,106 @@ Sources de cette section (titres, consultées le 2026-11-25 sauf mention) :
 | `umicore` | Umicore, spécifications des alliances (lu par la revue) |
 | `omni`, `goodcalc` | Omni Calculator et Good Calculators, poids du diamant (extraits de recherche) |
 
+
+## Ajouts de la phase 2 (doc 23, P2 ; 2026-11-25)
+
+**Statut : brouillon.** Mêmes repères : **[2+]** au moins deux sources concordantes,
+**[1]** une seule source, **[EST]** estimation d'ingénieur (choix ou calcul, aucune source
+chiffrée). « Lu » : page ou PDF lu pendant cette phase par un agent de recherche ;
+« extrait » : vu seulement dans un résultat de recherche.
+
+### Rangs de pierres (A-08) et halo (A-16) — `row.rs`, `ops_row.rs`
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Écart mini entre rondistes | 0,15 mm, mesuré de rondiste à rondiste (refusé en dessous) | [1] (Stuller, PDF lu) ; RhinoArtisan donne 0,25 mm pour garder des griffes de 0,45 mm (extrait) | `stuller-std`, `ra-pave` |
+| Écart par défaut | 0,2 mm (« entraxe = diamètre + 0,1 à 0,3 mm », milieu de la plage) | [EST] (la plage elle-même n'a pas été retrouvée telle quelle) | — |
+| Nombre de pierres d'une alliance | tour au niveau du bas des rondistes ÷ (pierre + écart), arrondi par défaut ; alliance complète à pas égal | règle [EST] (calcul) ; ordre de grandeur [1] : 18 à 24 pierres de 0,04 à 0,06 ct (environ 2 mm) en taille 6–7 (Washington Diamond, lu), 26 pierres pour 1,3 ct en taille 6 (Ring Concierge, extrait) | `wd-eternity`, `rc-band` |
+| Éternité complète non remettable à taille | note `not_resizable` | [2+] (Blue Nile, extrait ; Washington Diamond, lu ; d'autres joailliers, extraits) | `bn-resize`, `wd-eternity` |
+| Rang sur un anneau bombé | note `domed_band` : à côté des pierres, le métal finit en bords minces | [EST] (constaté sur nos essais : arêtes de quelques µm au contrôle avant la fonte) | — |
+| Grains partagés | deux grains dans chaque intervalle entre voisines, deux aux bouts d'un rang ouvert ; serti, chaque grain recule jusqu'au contact de la couronne sans y entrer | principe [1] (pavé : grains partagés, Stuller) ; placement [EST] | `stuller-std` |
+| Trous de lumière d'un rang | réduits pour garder 0,5 mm de cloison entre trous voisins (vers le doigt sur un anneau), supprimés sous 0,5 mm | [EST] (déduit du détail mini de 0,5 mm et du trou mini de 0,5 mm) | `stuller-std`, `formlabs` |
+| Pavé en quinconce | rangs à `pas × √3 / 2` pour des pierres rondes | [EST] (géométrie) | — |
+| Rails d'un rang | rails prolongés de `écart / 2 + 0,05 mm` au-delà de chaque pierre (au plus 0,3 mm) | [EST] (recouvrement sans entrer dans le siège voisin) | — |
+| Métal mince au bord d'un siège ou entre deux pierres | avertissement (`seat_edge`, `stone_web`) au lieu d'une erreur, à moins de 0,35 mm d'un rondiste | [EST] (l'écart de 0,15 mm entre rondistes donne par nature une cloison plus mince que le détail mini ; le sertisseur la forme) | `stuller-std` |
+| Halo | pierres sur le contour de la centrale décalé de l'écart et d'un rayon de pierre, à pas égal ; cadre = plaque illusion élargie de `écart + 2 × rayon + 0,35 mm` | [EST] ; repères de forum seulement : mêlé de 1,5 mm autour d'une pierre de 6 mm, 20 × 1 mm ou 16 × 1,35 mm autour d'une pierre de 0,9 ct (PriceScope, extraits) | `ps-halo` |
+
+### Corps de bague, tête et panier (A-09) — `ring.rs`, `setting.rs`
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Épaulements | largeur et épaisseur vont du bas (`width`, `thickness`) au haut (`top_width`, `top_thickness`) selon `((1 + cos a) / 2)²` | loi [EST] ; aucune cote bas/haut publiée trouvée. Corps mini 1,2 à 1,7 mm [1] (Stuller, PDF lu, schéma) ; 1,5 mm fini (Ganoksin, exemple, extrait) | `stuller-std`, `ganoksin-shank` |
+| Siège de la tête | dessus mis de niveau sur `seat` mm, puis pente à 45° | [EST] | — |
+| Cathédrale | arches nulles sous la tête, à leur hauteur au bord de l'ouverture `cathedral_gap` (4 mm par défaut), revenues à l'anneau 35° plus loin | [EST] (aucune hauteur d'arche publiée trouvée) | — |
+| Panier à deux galeries | seconde galerie à mi-hauteur entre le fil haut et le fil de base, si les fils gardent 0,4 mm entre eux (sinon alerte `gallery_close`) | 0,4 mm [1] (Stuller, PDF lu : « between the gallery rails ») | `stuller-std` |
+| Culasse au-dessus du doigt | 0,5 mm (contrôle avant la fonte, inchangé) | [1] (Stuller, PDF lu, relu en phase 2) | `stuller-std` |
+
+### Quille (A-10) — `facets.rs`, `shape.rs`
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Quille | colette en ligne le long de la longueur, `keel_pct` % de la longueur (0 par défaut, 40 au plus) ; chaque principale passe par le point de la quille le plus proche de son point de contact ; ovale, poire, navette, coussin, radiant | existence [2+] (GIA, Gem Society : « keel line », extraits) ; longueur **à mesurer** : aucune longueur typique publiée trouvée ; borne de 40 % [EST] | `gia-vf`, `gs-glossary` |
+
+### Fourchette de poids et profondeur des pierres de couleur (A-11) — `estimate.rs`
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Profondeur usuelle des pierres de couleur | 60 à 70 % de la largeur ; poids au commerce aux deux bornes (`carats_depth_range`), retiré quand la profondeur est mesurée | [1] (JCK, extrait ; un forum dit pareil) | `jck-colored` |
+| Qualité par défaut d'une pierre de couleur | « commerciale » (profondeur d'environ 70 % sur un ovale), écrite dans la fonction | proposition de la revue ; [EST] pour le choix du préréglage existant | — |
+| Contrôle : saphir ovale 7 × 5 | annonces de 0,67 à 1,04 ct ; tableau du négociant : 1,00 ct (rubis 1,06, émeraude 0,85) ; la fourchette du modèle tombe dedans (test) | [1] (GemSelect, tableau lu, annonces extraites) | `gemselect` |
+
+### Bord sur la photo (A-12) — `photo.rs`
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Détection | rayons depuis un point de la pierre ; bord au dernier passage à mi-chemin entre la pierre et le papier avant 6 px de papier ; profil lissé sur 3 px ; bord écarté s'il s'éloigne de plus de 15 % de ses voisins ; fond = médiane de l'image | [EST] (algorithme maison, vérifié sur photos de synthèse : à un pixel près) | — |
+
+### Ajours (A-13) — `setting.rs`
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Trou de lumière mini | 0,5 mm (alerte `hole_small` en dessous ; avant : 0,4 mm) | [2+] (Formlabs, PDF lu ; Cooksongold, extrait) | `formlabs`, `cookson-design` |
+| Trou sous une pierre | plutôt 1,5 mm (rappelé dans le dialogue) | [1] (Formlabs, PDF lu) | `formlabs` |
+| Formes | contour réduit (défaut), rond, carré, conique (demi-angle de 15°, plus large vers le dos) | formes [EST] ; angle [EST] | — |
+
+### Apprêts (A-15) — `finding.rs`
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Bélière | diamètre intérieur = partie la plus large de la chaîne ou du fermoir + 1,75 mm (milieu de 1,5 à 2 mm) ; alerte sous + 1,5 mm | [1] (H.E. Phillips, extrait ; un autre site donne 0,5 à 1,5 mm de marge, extrait) | `hep-bail`, `usaj-bail` |
+| Fil de bélière | 1,0 mm par défaut, alerte sous 0,8 mm | [EST] d'après [2+] (Shapeways : fil 0,8 soutenu, 1,0 libre ; Cooksongold : parois 0,8) ; « 0,8 à 1,5 mm » non retrouvé | `shapeways-silver`, `cookson-design` |
+| Tige de boucle d'oreille | 0,8 mm (calibre 20) | [2+] (trois pages, extraits) ; longueur 10,5 mm [1] (non modélisée : la tige s'achète) | `ear-gauge` |
+| Plot et trou d'amorce | trou du diamètre de la tige, profond de 2 fois ce diamètre (règle des trous d'amorce) ; paroi de 0,5 mm (paroi de décor mini) ; la tige se soude après la fonte | règles [1] (Stuller, PDF lu) ; soudure après fonte [1] (Cooksongold, relu par la revue) ; cotes du plot [EST] (déduites) | `stuller-std`, `cookson-design` |
+| Poids d'une boucle d'oreille | au-delà de 4 g : tire sur le lobe ; 8 g et plus : lourde | [2+] faibles (1 à 4 g confortable, 5 à 7 g moyen, 8 g et plus lourd : deux joailliers, extraits ; forum Orchid : 5 g idéal, 10 g au plus) | `robinsons-ear`, `ajluxe-ear`, `orchid-ear` |
+
+### Texte gravé (A-14) — non fait
+
+Le modeleur n'a pas de texte 3D. Règles relevées pour le jour où il en aura : lettres en
+relief de 0,3 mm d'épaisseur au moins et 0,6 mm de haut au plus, espacées de 0,3 mm ;
+lettres en creux de 0,3 mm de large au moins, profondes de 2 fois leur largeur au plus
+(Stuller, PDF lu) ; Shapeways : or 0,4 mm en relief, 0,35 mm en creux, rapport 1:1
+(extraits) ; Formlabs : gravures de 0,3 et 0,5 mm essayées (lu).
+
+Sources de cette section (consultées le 2026-11-25) :
+
+| Id | Source |
+|---|---|
+| `stuller-std` | Stuller, *Production Standards – Best Practices for CAD/CAM Services* (PDF, copie hébergée sur cdn.hackaday.io, lu) |
+| `ra-pave` | RhinoArtisan, *Master secrets for a perfect pavé* (extrait) |
+| `wd-eternity` | Washington Diamond, guide des alliances éternité 2 ct (lu) |
+| `rc-band` | Ring Concierge, alliance classique de 2,5 mm (extrait) |
+| `bn-resize` | Blue Nile, mise à taille gratuite et bagues non remettables à taille (extraits) |
+| `ps-halo` | PriceScope, fils « melee size for halo » et « ideal halo ratio » (extraits) |
+| `ganoksin-shank` | Ganoksin, *Forged ring shank* (extrait) |
+| `gia-vf` | GIA, *Value factors : gem cutting styles definitions* (extrait) |
+| `gs-glossary` | International Gem Society, glossaire de la taille (extrait) |
+| `jck-colored` | JCK, *Techniques for grading colored gemstones* (extrait) |
+| `gemselect` | GemSelect, tableau des tailles calibrées (lu) et saphirs calibrés 7 × 5 (extraits) |
+| `formlabs` | Formlabs, *Jewelry 3D printing: basic design parameters, supports, orientation* (PDF, lu) |
+| `cookson-design` | Cooksongold, règles de conception pour la fonte (extrait) |
+| `shapeways-silver` | Shapeways, matériaux argent et or (extraits) |
+| `hep-bail` | H.E. Phillips, choisir la taille d'une bélière (extrait) |
+| `usaj-bail` | USA Jewels, taille de bélière (extrait) |
+| `ear-gauge` | Ana Luisa, Atolea : calibre des tiges de boucles d'oreilles (extraits) |
+| `robinsons-ear`, `ajluxe-ear` | Robinsons Jewelers, AJ Luxe : poids des boucles d'oreilles (extraits) |
+| `orchid-ear` | Forum Orchid (Ganoksin), *Earrings – how heavy is too heavy* (extrait) |

@@ -536,3 +536,29 @@ fn a15_a_bail_on_a_pendant_and_a_post_pad_on_an_earring() {
         );
     }
 }
+
+#[test]
+fn phase1_leftovers_tiny_marquise_and_large_emerald() {
+    // Restes de la phase 1 (doc 23, E-04) : navette de 1,5 × 0,75 mm sertie à griffes,
+    // émeraude de 27 × 20 mm sertie.
+    for (cut, l, w, state) in [
+        ("marquise", 1.5, 0.75, "set"),
+        ("marquise", 1.5, 0.75, "open"),
+        ("emerald", 27.0, 20.0, "set"),
+        ("emerald", 27.0, 20.0, "open"),
+    ] {
+        let mut s = session();
+        run(
+            &mut s,
+            "design.gem",
+            json!({"cut": cut, "length": l, "width": w}),
+        );
+        run(
+            &mut s,
+            "design.setting",
+            json!({"gem": "Gem1", "style": "prong", "state": state, "seat_pct": 100}),
+        );
+        let bad = stones_in_metal(&mut s, "Setting1", &["Gem1".to_string()]);
+        assert!(bad.is_empty(), "{cut} {state}: {bad:?}");
+    }
+}

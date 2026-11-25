@@ -1260,8 +1260,15 @@ pub fn build_variant(
     };
     match r.style {
         Style::Prong => {
+            // Variantes 5 à 8 (dernier recours) : griffe épaissie de 2 à 8 % (au plus
+            // 0,04 mm sur une griffe de 0,45 mm) ; la navette de 1,5 × 0,75 mm n'a que
+            // ce moyen de passer le noyau (doc 23, reste de la phase 1).
             let d = (r.prong_diameter + 2.0 * a)
-                * [1.0, 0.997, 1.004, 0.993, 1.007][variant as usize % 5];
+                * if variant >= 5 {
+                    1.0 + 0.02 * (variant - 4) as f64
+                } else {
+                    [1.0, 0.997, 1.004, 0.993, 1.007][variant as usize % 5]
+                };
             // Fil plus fin que la griffe (pas de contact tangent entre les deux), mais d'au
             // moins 0,6 mm : au-dessus du minimum de fonte (doc 23, E-11).
             let rail_r = wire_diameter(d) / 2.0;

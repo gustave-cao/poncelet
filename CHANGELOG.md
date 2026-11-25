@@ -7,6 +7,27 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Bijouterie : ajouts utiles de la revue critique (doc 23, phase 2)
+
+- **Rangs de pierres** (A-08, A-16) : `design.gem.row` pose une alliance (complète ou
+  demi), un rail, un pavé ou un halo, avec un serti par pierre, en une étape. Nombre de
+  pierres tiré du tour et de l'écart (0,15 mm au moins), grains partagés, trous de
+  lumière qui gardent leur cloison, notes (éternité non remettable à taille, anneau
+  bombé, serti à confier). Sertis › Rang de pierres.
+- **Bague** (A-09) : épaulements (largeur et épaisseur sous la tête), siège de la tête,
+  cathédrale ; chaton en panier à deux galeries.
+- **Quille** (A-10) des ovales, poires, navettes, coussins et radiants du commerce.
+- **Pierres de couleur** (A-11) : qualité « commerciale » d'office, poids selon la
+  profondeur (60 à 70 %).
+- **Photo** (A-12) : `design.gem.photo_edge`, bouton « Détecter le bord ».
+- **Ajours** (A-13) : contour, rond, carré ou conique ; trou mini de 0,5 mm.
+- **Apprêts** (A-15) : `design.finding`, bélière et plot de tige ; boucle d'oreille de
+  plus de 4 g signalée au récapitulatif.
+- Grains sertis au contact de la couronne, sans y entrer ; métal mince entre deux
+  pierres d'un rang en avertissement au contrôle avant la fonte.
+- Restes de la phase 1 : l'émeraude 27 × 20 sertie et la navette de 1,5 × 0,75 mm à
+  griffes se construisent.
+
 ### Bijouterie : corrections de la revue critique et ajouts indispensables (doc 23, phase 1)
 
 - **Sièges justes** (E-01, E-02, E-06, E-13, E-22, A-02).

@@ -319,6 +319,9 @@ fn script_mode_builds_a_jewel() {
         "bijou-10-verifier-fonte.png",
         "bijou-11-recapitulatif.png",
         "bijou-12-poser.png",
+        "bijou-13-rang.png",
+        "bijou-14-beliere.png",
+        "bijou-15-epaulements.png",
     ] {
         let img = image::open(out.join(shot)).expect(shot).to_rgba8();
         assert_eq!(img.dimensions(), (1280, 800), "{shot}");
@@ -366,6 +369,7 @@ fn script_mode_fits_a_real_stone() {
         "pierre-1-avance.png",
         "pierre-2-infobulle.png",
         "pierre-3-photo.png",
+        "pierre-3b-bord-detecte.png",
         "pierre-4-ajustement.png",
         "pierre-5-applique.png",
         "pierre-6-dessus.png",
