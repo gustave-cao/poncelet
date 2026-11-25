@@ -7,6 +7,46 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Bijouterie : corrections de la seconde revue (doc 24)
+
+- **Vérifier avant la fonte n'accepte plus un bijou impossible** (F-02 à F-07) : un
+  fichier à plusieurs corps de métal (tête à part, flottante ou posée sur l'anneau ;
+  cadre de halo), une paroi ou une griffe mince près d'une pierre, une plaque sous la
+  paroi minimale (mesurée loin des pierres), une pierre sans serti, dans le métal ou dont
+  la pointe sort au dos, un rondiste au-dessus du métal, une griffe ou une paroi sous le
+  minimum de fonte sont des **erreurs**. Restent des avertissements, regroupés par
+  pierre : les arêtes effilées au bord d'un siège et les cloisons entre pierres d'un rang
+  (0,15 mm entre rondistes, Stuller). L'ouverture minimale vaut pour les trous de
+  lumière. Une tige de coulée modélisée est signalée.
+- **L'export pour la fonte suit le contrôle** (F-07) : refusé dès la première erreur,
+  citée dans le message (`force` passe outre).
+- **Grains partagés des rangs** (F-01) : deux par intervalle, deux à chaque bout d'une
+  ligne, un au creux de trois pierres dans un pavé en quinconce ; un serti grain sans
+  grain est une erreur. Avant, une alliance sortait sans un seul grain.
+- **Halo** (F-05) : cadre de 0,8 mm au moins, assez épais pour les culasses, bord de
+  0,6 mm ; le dialogue et le résultat disent que le cadre est à relier à l'anneau.
+- **Serti** : le dialogue propose d'office l'anneau comme corps à fusionner (F-02) ; les
+  cotes de la fonte (siège, reprise, évasement) restent réglables à l'état serti (F-16) ;
+  les alertes de la construction s'affichent (F-15). Griffe de 0,5 mm au moins (0,45 mm
+  sous 2 mm : mêlée, Stuller) (F-19). Chaton à griffes d'un cabochon ou d'une rose en
+  une pièce (F-08). Demi-clos coupé d'équerre, plaque d'illusion de 0,8 mm, rebord de
+  0,6 mm sous un dos plat, trou de lumière qui traverse plutôt que de laisser une peau
+  mince (F-09). Rail ouvert coulé à 95 / 98 % du rondiste ; tension sans siège réduit
+  (F-10). Grains : alerte hors de 0,4 à 0,5 mm (F-24).
+- **Résultats affichés** après « Changer la taille », « Rang de pierres », « Poser dans
+  le métal », « Tige de coulée » (F-12). Une mise à taille qui ferait se chevaucher les
+  pierres d'un rang est refusée (F-14). Un rang trop profond ou trop large pour
+  l'anneau est signalé (F-18).
+- **Surépaisseur de finition** : ni l'intérieur de l'anneau ni les sièges ne bougent,
+  elle ne se cumule plus avec la reprise des sertis ouverts, le volume écrit est donné
+  (F-11).
+- **Tige de coulée** radiale au bas d'une bague, pas plus large que sa face d'attache,
+  hors des poids du récapitulatif (F-13).
+- Messages : un code par cas avec le champ et la plage (F-17) ; textes et unités revus
+  (F-22, F-23, F-25 à F-27) ; marqueurs effacés à la fermeture du dialogue, case « Sans
+  les pierres » grisée pour la fonte (F-29). PROVENANCE : attributions corrigées (F-19 à
+  F-21).
+
 ### Bijouterie : ajouts « plus tard » de la revue critique (doc 23, phase 3)
 
 - **Changer la taille** d'une bague (A-24) : `design.ring.resize` ; les pierres posées
