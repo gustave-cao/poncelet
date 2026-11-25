@@ -31,19 +31,24 @@ struct CheckParams {
     #[serde(default)]
     preset: Option<String>,
     /// Smallest structural wall (mm), instead of the preset's.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::ops::de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
     wall_min: Option<f64>,
     /// Smallest detail (prong, wire, bead; mm).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::ops::de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
     detail_min: Option<f64>,
     /// Smallest opening (mm).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::ops::de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
     opening_min: Option<f64>,
     /// Smallest distance from a culet to the finger (mm, default 0.5).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::ops::de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
     finger_gap_min: Option<f64>,
     /// Smallest gap between two stones (mm, default 0.15).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::ops::de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
     stone_gap_min: Option<f64>,
     /// State of the settings checked: `open` (default, as cast) or `set`.
     #[serde(default)]
@@ -90,7 +95,8 @@ struct PlaceParams {
     how: Option<String>,
     /// `flush`: how far the table goes below the surface (mm, default 0; negative:
     /// above). `head`: gap between the culet and the band (mm, default 0.1).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::ops::de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
     depth: Option<f64>,
 }
 
@@ -113,7 +119,8 @@ struct PlaceResult {
 #[derive(Deserialize, JsonSchema)]
 struct SummaryParams {
     /// Price of the metal per gram, applied to every alloy without its own price.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::ops::de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
     price_per_gram: Option<f64>,
     /// Price per gram by alloy (`{"gold-18k-yellow": 62.0}`).
     #[serde(default)]

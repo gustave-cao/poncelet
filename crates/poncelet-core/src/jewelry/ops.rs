@@ -35,7 +35,7 @@ pub fn parse_number(text: &str) -> Option<f64> {
 /// `number` : le formulaire générique de l'interface garde alors le texte tapé (« 7 mm »,
 /// « 6,5 ») au lieu de le refuser comme nombre invalide, et la modification d'une pierre
 /// préremplie de ses cotes stockées (« 6.5 mm ») passe.
-fn de_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+pub(crate) fn de_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     use serde::de::Error;
     match Option::<serde_json::Value>::deserialize(d)? {
         None | Some(serde_json::Value::Null) => Ok(None),

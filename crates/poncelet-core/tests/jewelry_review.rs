@@ -430,7 +430,11 @@ fn a01_casting_check_finds_floating_beads_and_thin_metal() {
         "design.ring",
         json!({"size": "54", "thickness": 0.6, "width": 0.6}),
     );
-    let r = run(&mut s, "design.casting.check", json!({"detail_min": 0.7}));
+    let r = run(
+        &mut s,
+        "design.casting.check",
+        json!({"detail_min": "0,7 mm"}),
+    );
     assert_eq!(r["ok"], json!(false));
     let kinds = r["issues"].to_string();
     assert!(kinds.contains("ring_thin"), "{r}");
@@ -620,4 +624,54 @@ fn a06_casting_export_scales_grows_and_refuses_floating_pieces() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn e23_a_photo_fit_gives_its_uncertainty_and_asks_for_more_points() {
+    // Points d'une ellipse 7 × 5 bruités de 0,05 mm, 12 points : avant, exposant 1,79 et
+    // longueur 7,19 sans indication de doute.
+    let noise = [
+        0.04, -0.05, 0.03, 0.05, -0.04, 0.02, -0.05, 0.05, -0.03, 0.04, -0.02, 0.05,
+    ];
+    let points: Vec<[f64; 2]> = (0..12)
+        .map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / 12.0;
+            let (x, y) = (3.5 * a.cos(), 2.5 * a.sin());
+            let r = (x * x + y * y).sqrt();
+            let e = noise[k];
+            [x * (1.0 + e / r), y * (1.0 + e / r)]
+        })
+        .collect();
+    let mut s = session();
+    let r = run(
+        &mut s,
+        "design.gem.fit_outline",
+        json!({"cut": "oval", "length": 7, "width": 5, "points": points}),
+    );
+    assert_eq!(r["few_points"], json!(true), "{r}");
+    let u = &r["uncertainty"];
+    assert!(f(&u["length_mm"]) > 0.0, "{r}");
+    assert!(f(&u["length_mm"]) < 0.5, "{r}");
+}
+
+#[test]
+fn e32_ring_sizes_take_fractions() {
+    let mut s = session();
+    let a = run(
+        &mut s,
+        "design.ring.size",
+        json!({"system": "us", "size": "7 1/2"}),
+    );
+    let b = run(
+        &mut s,
+        "design.ring.size",
+        json!({"system": "us", "size": "7.5"}),
+    );
+    assert_eq!(a["fr"], b["fr"]);
+    let c = run(
+        &mut s,
+        "design.ring.size",
+        json!({"system": "fr", "size": "38"}),
+    );
+    assert_eq!(c["ch"], json!("—"));
 }

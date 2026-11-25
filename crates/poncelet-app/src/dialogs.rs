@@ -150,6 +150,10 @@ pub const DEDICATED: &[&str] = &[
     "design.gem.print",
     "design.gem.print3d",
     "design.gem.target",
+    // Doc 23 : contrôle avant la fonte, pose dans le métal, récapitulatif.
+    "design.casting.check",
+    "design.gem.place",
+    "design.jewel.summary",
 ];
 
 /// Measured geometry of the face picked for a thread.

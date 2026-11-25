@@ -43,7 +43,28 @@ pub struct OutlineFit {
     pub mean_mm: f64,
     /// Fitted outline in the photo frame (mm), for the overlay.
     pub outline: Vec<[f64; 2]>,
+    /// How much the fitted values move when one point is left out (jackknife standard
+    /// deviation, doc 23 E-23): a clicked point is rarely better than 0.1 mm.
+    #[serde(default)]
+    pub uncertainty: Option<FitUncertainty>,
+    /// Fewer than 16 points: click 16 to 24 points for a reliable shape.
+    #[serde(default)]
+    pub few_points: bool,
 }
+
+/// Uncertainty of an outline fit (one standard deviation).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FitUncertainty {
+    /// On the length (mm).
+    pub length_mm: f64,
+    /// On the width (mm).
+    pub width_mm: f64,
+    /// On the shoulders exponent.
+    pub shoulders: Option<f64>,
+}
+
+/// Points recommended for an outline fit.
+pub const RECOMMENDED_POINTS: usize = 16;
 
 /// Result of a profile fit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -206,8 +227,49 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 const PRIOR: f64 = 0.02;
 
 /// Fits the outline of `base` (its cut and default shape) to `points` (mm, photo
-/// frame, at least 4). `None` when there are too few points.
+/// frame, at least 4), with its uncertainty. `None` when there are too few points.
 pub fn fit_outline(base: &GemSpec, points: &[[f64; 2]]) -> Option<OutlineFit> {
+    let mut fit = fit_outline_once(base, points)?;
+    let n = points.len();
+    fit.few_points = n < RECOMMENDED_POINTS;
+    if n >= 6 {
+        // Jackknife : on refait l'ajustement sans chaque point tour à tour.
+        let mut ls = Vec::new();
+        let mut ws = Vec::new();
+        let mut ps = Vec::new();
+        for i in 0..n {
+            let rest: Vec<[f64; 2]> = points
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, p)| *p)
+                .collect();
+            if let Some(f) = fit_outline_once(base, &rest) {
+                ls.push(f.length);
+                ws.push(f.width);
+                if let Some(p) = f.shoulders {
+                    ps.push(p);
+                }
+            }
+        }
+        let sd = |v: &[f64]| {
+            let k = v.len() as f64;
+            if k < 2.0 {
+                return 0.0;
+            }
+            let m = v.iter().sum::<f64>() / k;
+            ((k - 1.0) / k * v.iter().map(|x| (x - m).powi(2)).sum::<f64>()).sqrt()
+        };
+        fit.uncertainty = Some(FitUncertainty {
+            length_mm: sd(&ls),
+            width_mm: sd(&ws),
+            shoulders: (!ps.is_empty()).then(|| sd(&ps)),
+        });
+    }
+    Some(fit)
+}
+
+fn fit_outline_once(base: &GemSpec, points: &[[f64; 2]]) -> Option<OutlineFit> {
     let cut = base.cut;
     if points.len() < 4
         || points
@@ -354,6 +416,8 @@ pub fn fit_outline(base: &GemSpec, points: &[[f64; 2]]) -> Option<OutlineFit> {
         max_mm,
         mean_mm,
         outline: poly,
+        uncertainty: None,
+        few_points: false,
     })
 }
 

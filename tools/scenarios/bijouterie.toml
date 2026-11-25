@@ -212,4 +212,81 @@ wait_idle = true
 capture = "ux-out/bijou-9-ouvert.png"
 
 [[step]]
+comment = "Bijouterie › Vérifier avant la fonte (doc 23, A-01) : contrôle et endroits marqués"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Vérifier avant la fonte"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-10-verifier-fonte.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Récapitulatif (doc 23, A-05) : poids à couler et fini, cire, pierres"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Récapitulatif"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-11-recapitulatif.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Poser dans le métal (doc 23, A-03) : le dialogue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Poser dans le métal"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-12-poser.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
 dump = "ux-out/bijou-final.txt"

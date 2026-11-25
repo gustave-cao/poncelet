@@ -891,6 +891,21 @@ fn photo_body(ui: &mut Ui, st: &mut PhotoState, params: &mut Json, spec: &GemSpe
                 &fit.asymmetry.map_or("—".into(), |v| number(v, 2)),
             ]),
         );
+        // Doc 23, E-23 : l'incertitude de l'ajustement, et assez de points.
+        if let Some(u) = &fit.uncertainty {
+            controls::muted(
+                ui,
+                Msg::PhotoUncertainty.fmt(&[
+                    &number(u.length_mm, 2),
+                    &number(u.width_mm, 2),
+                    &u.shoulders.map_or("—".into(), |v| number(v, 2)),
+                ]),
+            );
+        }
+        if fit.few_points {
+            let warning = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+            controls::colored(ui, Msg::PhotoFewPoints.text(), warning);
+        }
     }
     if st.side
         && let Some(fit) = &st.fit_side

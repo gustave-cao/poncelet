@@ -163,7 +163,7 @@ impl Bvh {
 
     /// Calls `f(t)` for every crossing of the ray `o + t·d` (`t > 0`, up to `tmax`).
     /// Returns `false` when the ray grazes an edge (parity unreliable).
-    fn cast(&self, o: Point3, d: Vec3, tmax: f64, f: &mut impl FnMut(f64)) -> bool {
+    fn cast(&self, o: Point3, d: Vec3, tmax: f64, f: &mut impl FnMut(f64, usize)) -> bool {
         if self.tris.is_empty() {
             return true;
         }
@@ -210,7 +210,7 @@ impl Bvh {
                 if u < eps || v < eps || u + v > 1.0 - eps {
                     clean = false;
                 }
-                f(t);
+                f(t, ti);
             }
         }
         clean
@@ -227,9 +227,12 @@ impl Bvh {
         let mut votes = 0;
         for d in DIRS {
             let mut hits = 0u32;
-            let clean = self.cast(p, Vec3::new(d[0], d[1], d[2]), f64::INFINITY, &mut |_| {
-                hits += 1
-            });
+            let clean = self.cast(
+                p,
+                Vec3::new(d[0], d[1], d[2]),
+                f64::INFINITY,
+                &mut |_, _| hits += 1,
+            );
             if clean {
                 return hits % 2 == 1;
             }
@@ -242,19 +245,27 @@ impl Bvh {
 
     /// Distance to the first surface along `o + t·d` (unit `d`), if any.
     pub fn first_hit(&self, o: Point3, d: Vec3, tmax: f64) -> Option<f64> {
-        let mut best: Option<f64> = None;
-        self.cast(o, d, tmax, &mut |t| {
-            if best.is_none_or(|b| t < b) {
-                best = Some(t);
+        self.first_hit_normal(o, d, tmax).map(|(t, _)| t)
+    }
+
+    /// Distance and outward unit normal of the first surface along `o + t·d`.
+    pub fn first_hit_normal(&self, o: Point3, d: Vec3, tmax: f64) -> Option<(f64, Vec3)> {
+        let mut best: Option<(f64, usize)> = None;
+        self.cast(o, d, tmax, &mut |t, ti| {
+            if best.is_none_or(|b| t < b.0) {
+                best = Some((t, ti));
             }
         });
-        best
+        let (t, ti) = best?;
+        let [a, b, c] = self.tris[ti];
+        let n = (b - a).cross(c - a).normalized()?;
+        Some((t, n))
     }
 
     /// Every crossing distance along `o + t·d` (unsorted).
     pub fn hits(&self, o: Point3, d: Vec3, tmax: f64) -> Vec<f64> {
         let mut out = Vec::new();
-        self.cast(o, d, tmax, &mut |t| out.push(t));
+        self.cast(o, d, tmax, &mut |t, _| out.push(t));
         out
     }
 }
@@ -424,6 +435,9 @@ pub fn thin_spots(mesh: &Mesh, bvh: &Bvh, min: f64, min_area: f64) -> Vec<ThinSp
             (a.z + b.z + c.z) / 3.0,
         );
         let o = g - n * 1e-6;
+        // 30 µm de tolérance (sous l'épaisseur d'une couche d'impression de cire) : un fil
+        // ou un grain à facettes mesure un peu moins que son diamètre depuis le centre
+        // d'une facette.
         // 30 µm de tolérance (sous l'épaisseur d'une couche d'impression de cire) : un fil
         // ou un grain à facettes mesure un peu moins que son diamètre depuis le centre
         // d'une facette.

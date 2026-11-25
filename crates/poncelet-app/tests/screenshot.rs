@@ -316,6 +316,9 @@ fn script_mode_builds_a_jewel() {
         "bijou-7-serti.png",
         "bijou-8-dialogue-ouvrir.png",
         "bijou-9-ouvert.png",
+        "bijou-10-verifier-fonte.png",
+        "bijou-11-recapitulatif.png",
+        "bijou-12-poser.png",
     ] {
         let img = image::open(out.join(shot)).expect(shot).to_rgba8();
         assert_eq!(img.dimensions(), (1280, 800), "{shot}");

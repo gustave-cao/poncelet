@@ -8,8 +8,12 @@
 //!   1,25 mm, une demi-lettre 0,625 mm (C = 40 mm) ; après Z : Z+1, Z+2… ;
 //! - Suisse / Italie / Espagne : circonférence − 40 ;
 //! - Allemagne : diamètre intérieur en mm ;
-//! - Japon : circonférence ≈ 39,8 + 1,047 × taille (**brouillon** : pas de règle
-//!   officielle, ajustement sur deux tableaux publiés).
+//! - Japon : tailles traditionnelles, circonférence ≈ 39,8 + 1,047 × taille (taille 1 =
+//!   13 mm de diamètre, + 1/3 mm par taille) ; la norme JIS S 4700 existe et suit l'ISO
+//!   (circonférence en mm, comme la France) : doc 23, E-16.
+//!
+//! Une taille sous la première d'un système (US 0, UK A, CH 0, JP 1) s'écrit « — » :
+//! hors table (doc 23, E-32). Les fractions sont acceptées (« 7 1/2 », « 7½ »).
 //!
 //! Le corps de bague (`design.ring`) est un anneau d'axe Y (le doigt), centré à
 //! l'origine, dont le dessus (là où se pose le chaton) est vers +Z. Son profil est plat,
@@ -55,12 +59,7 @@ impl System {
 /// Inside circumference (mm) of a size written in `system` (`None` when unreadable).
 pub fn circumference(system: System, size: &str) -> Option<f64> {
     let t = size.trim();
-    let n = || {
-        t.replace(',', ".")
-            .parse::<f64>()
-            .ok()
-            .filter(|x| x.is_finite())
-    };
+    let n = || size_number(t);
     Some(match system {
         System::Fr => n()?,
         System::Us => PI * (11.63 + 0.8128 * n()?),
@@ -89,6 +88,35 @@ pub fn circumference(system: System, size: &str) -> Option<f64> {
         }
     })
     .filter(|c| (30.0..=100.0).contains(c))
+}
+
+/// A size written as a number, with an optional fraction: `7`, `7,25`, `7 1/2`, `7½`,
+/// `7-1/4`, `7¾`.
+fn size_number(t: &str) -> Option<f64> {
+    let t = t.trim().replace(',', ".");
+    let (body, frac) = if let Some(b) = t.strip_suffix('½') {
+        (b.to_string(), 0.5)
+    } else if let Some(b) = t.strip_suffix('¼') {
+        (b.to_string(), 0.25)
+    } else if let Some(b) = t.strip_suffix('¾') {
+        (b.to_string(), 0.75)
+    } else if let Some((whole, f)) = t.rsplit_once(['/']).and_then(|(head, den)| {
+        let den: f64 = den.trim().parse().ok()?;
+        let (whole, num) = head.trim().rsplit_once([' ', '-'])?;
+        let num: f64 = num.trim().parse().ok()?;
+        (den > 0.0).then(|| (whole.trim().to_string(), num / den))
+    }) {
+        (whole, f)
+    } else {
+        (t.clone(), 0.0)
+    };
+    let b = body.trim().trim_end_matches(['-', ' ']);
+    let whole = if b.is_empty() && frac > 0.0 {
+        0.0
+    } else {
+        b.parse::<f64>().ok()?
+    };
+    Some(whole + frac).filter(|x| x.is_finite())
 }
 
 /// The size of a circumference in every system (nearest trade step).
@@ -122,7 +150,11 @@ pub fn sizes(c: f64) -> RingSizes {
     let d = c / PI;
     let half = |x: f64| (x * 2.0).round() / 2.0;
     let quarter = |x: f64| (x * 4.0).round() / 4.0;
-    let uk = {
+    // Sous la première taille d'un système : « — » (hors table).
+    const OUT: &str = "—";
+    let uk = if c < 37.5 - 0.3125 {
+        OUT.to_string()
+    } else {
         let k = half((c - 37.5) / 1.25 + 1.0).max(1.0);
         let whole = k.floor();
         let letter_index = whole as u32;
@@ -140,11 +172,25 @@ pub fn sizes(c: f64) -> RingSizes {
         circumference_mm: c,
         diameter_mm: d,
         fr: fmt(half(c)),
-        us: fmt(quarter((d - 11.63) / 0.8128).max(0.0)),
+        us: {
+            let us = quarter((d - 11.63) / 0.8128);
+            if us < -0.125 {
+                OUT.to_string()
+            } else {
+                fmt(us.max(0.0))
+            }
+        },
         uk,
-        ch: fmt(half(c - 40.0)),
+        ch: if c - 40.0 < -0.25 {
+            OUT.to_string()
+        } else {
+            fmt(half(c - 40.0).max(0.0))
+        },
         de: fmt((d * 10.0).round() / 10.0),
-        jp: fmt(((c - 39.8) / 1.047).round().max(1.0)),
+        jp: {
+            let jp = ((c - 39.8) / 1.047).round();
+            if jp < 1.0 { OUT.to_string() } else { fmt(jp) }
+        },
     }
 }
 
@@ -211,7 +257,9 @@ pub fn shank(diameter: f64, width: f64, thickness: f64, profile: Profile) -> sup
                 let bulge = inner_bulge * (1.0 - (2.0 * t - 1.0).powi(2));
                 prof.push((r_in - bulge + inner_bulge, y));
             }
-            for i in 1..n {
+            // Le dôme part d'un chant de 35 % de l'épaisseur (avant : le chant manquait,
+            // le bord de l'anneau finissait en lame ; doc 23, contrôle avant la fonte).
+            for i in 0..=n {
                 let t = i as f64 / n as f64;
                 let y = -hw + 2.0 * hw * t;
                 let dome = (1.0 - (2.0 * t - 1.0).powi(2)).max(0.0).sqrt();
@@ -253,6 +301,26 @@ mod tests {
         assert!(circumference(System::Fr, "abc").is_none());
         assert!(circumference(System::Fr, "5").is_none());
         assert_eq!(System::parse("ISO"), Some(System::Fr));
+    }
+
+    #[test]
+    fn fractions_and_sizes_out_of_the_table() {
+        // Doc 23, E-32 : « 7 1/2 » refusé en US ; FR 38 donnait CH « −2 » ; US 0 donnait
+        // UK « A » sans signe d'approximation.
+        let half = circumference(System::Us, "7.5").expect("7.5");
+        for t in ["7 1/2", "7½", "7-1/2", "7,5"] {
+            assert_eq!(circumference(System::Us, t), Some(half), "{t}");
+        }
+        assert_eq!(
+            circumference(System::Us, "6 3/4"),
+            circumference(System::Us, "6.75")
+        );
+        let s = sizes(38.0);
+        assert_eq!(s.ch, "—");
+        assert_eq!(s.jp, "—");
+        let us0 = circumference(System::Us, "0").expect("us 0");
+        assert_eq!(sizes(us0).uk, "—");
+        assert_eq!(sizes(us0).us, "0");
     }
 
     #[test]
