@@ -274,3 +274,53 @@ fn a09_a_basket_has_two_galleries_or_says_why_not() {
         "{alerts:?}"
     );
 }
+
+#[test]
+fn a10_a_trade_oval_has_a_keel_and_its_seat_follows() {
+    use super::cut::Cut;
+    use super::gem::GemSpec;
+    for pavilion in [
+        super::shape::PavilionStyle::Brilliant,
+        super::shape::PavilionStyle::Step,
+    ] {
+        let mut spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
+        spec.shape.pavilion = Some(pavilion);
+        let point = spec.build().expect("point");
+        spec.shape.keel_pct = Some(20.0);
+        let keel = spec.build().expect("keel");
+        let m = keel.mesh("K").expect("mesh");
+        assert!(m.edge_stats().is_closed_manifold(), "{pavilion:?}");
+        // La colette est une arête le long de la longueur : à peu près 20 % de 7 mm.
+        let low: Vec<f64> = m
+            .positions
+            .iter()
+            .filter(|p| p.z < keel.bottom + 0.02)
+            .map(|p| p.x)
+            .collect();
+        let span = low.iter().cloned().fold(f64::MIN, f64::max)
+            - low.iter().cloned().fold(f64::MAX, f64::min);
+        assert!((0.8..=1.6).contains(&span), "{pavilion:?}: keel {span}");
+        assert!(
+            m.volume() > point.mesh("P").expect("p").volume(),
+            "{pavilion:?}"
+        );
+    }
+    // Refus au-delà de 40 % ; pas de quille sur un rond.
+    let mut spec = GemSpec::new(Cut::Oval, 7.0, Some(5.0));
+    spec.shape.keel_pct = Some(60.0);
+    assert!(spec.build().is_err());
+    for style in ["prong", "bezel"] {
+        let mut s = session();
+        run(
+            &mut s,
+            "design.gem",
+            json!({"cut": "oval", "length": 7, "width": 5, "keel_pct": 20, "material": "corundum"}),
+        );
+        run(
+            &mut s,
+            "design.setting",
+            json!({"gem": "Gem1", "style": style}),
+        );
+        check_both_states(&mut s, "Setting1", &["Gem1".to_string()]);
+    }
+}

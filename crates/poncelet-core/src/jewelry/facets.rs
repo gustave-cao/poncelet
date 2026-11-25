@@ -254,6 +254,10 @@ pub(crate) fn planar_brilliant(spec: &GemSpec) -> Option<Gem> {
 
     // --- Pavillon.
     let culet = [0.0, 0.0, zc];
+    // Quille : la colette est une ligne le long de la longueur (doc 23, A-10). Chaque
+    // principale passe par le point de la quille le plus proche de son point de contact.
+    let kx = shape.keel_pct / 100.0 * spec.length / 2.0;
+    let keel_at = |q: [f64; 2]| [q[0].clamp(-kx, kx), 0.0, zc];
     let bulge = shape.bulge_deg.to_radians();
     match shape.pavilion {
         PavilionStyle::Brilliant => {
@@ -265,7 +269,8 @@ pub(crate) fn planar_brilliant(spec: &GemSpec) -> Option<Gem> {
             let mut mains = Vec::with_capacity(mp);
             for (k, (q, t)) in pk.iter().enumerate() {
                 let l = label(format!("pavilion[{k}]"));
-                mains.push(HalfSpace::line_point(p3(*q, zb), t3(*t), culet, inside, l)?);
+                let c = if kx > 0.0 { keel_at(*q) } else { culet };
+                mains.push(HalfSpace::line_point(p3(*q, zb), t3(*t), c, inside, l)?);
             }
             planes.extend(mains.iter().copied());
             let lh = p.lower_half_pct / 100.0;
@@ -304,10 +309,16 @@ pub(crate) fn planar_brilliant(spec: &GemSpec) -> Option<Gem> {
                 let (s1, z1) = level(j + 1);
                 for (i, (q, t)) in pts.iter().enumerate() {
                     let l = label(format!("pavilion_step[{j}][{i}]"));
+                    // Quille : les gradins se resserrent vers une ligne, pas vers un point.
+                    let to = |s: f64| {
+                        let k = [q[0].clamp(-kx, kx), 0.0];
+                        [k[0] + (q[0] - k[0]) * s, k[1] + (q[1] - k[1]) * s]
+                    };
+                    let (a, b) = (to(s0), to(s1));
                     planes.push(HalfSpace::line_point(
-                        [q[0] * s0, q[1] * s0, z0],
+                        [a[0], a[1], z0],
                         t3(*t),
-                        [q[0] * s1, q[1] * s1, z1],
+                        [b[0], b[1], z1],
                         inside,
                         l,
                     )?);

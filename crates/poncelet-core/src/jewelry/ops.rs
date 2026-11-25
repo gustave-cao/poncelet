@@ -203,6 +203,11 @@ struct ShapeArgs {
     #[serde(default, deserialize_with = "de_num")]
     #[schemars(with = "Option<serde_json::Value>")]
     bulge: Option<f64>,
+    /// Keel of an elongated brilliant (oval, pear, marquise, cushion, radiant): the
+    /// culet is a line along the length, this % of the length long (0 … 40, default 0).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    keel_pct: Option<f64>,
 }
 
 impl ShapeArgs {
@@ -243,6 +248,7 @@ impl ShapeArgs {
             (&mut sh.ends, self.ends),
             (&mut sh.asymmetry, self.asymmetry),
             (&mut sh.bulge_deg, self.bulge),
+            (&mut sh.keel_pct, self.keel_pct),
         ] {
             if v.is_some() {
                 *dst = v;
@@ -269,6 +275,7 @@ impl ShapeArgs {
             ("shoulders", self.shoulders),
             ("ends", self.ends),
             ("asymmetry", self.asymmetry),
+            ("keel_pct", self.keel_pct),
         ] {
             if let Some(v) = v {
                 out.push((k, Value::Real(v)));

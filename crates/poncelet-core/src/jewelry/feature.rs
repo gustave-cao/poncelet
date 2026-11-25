@@ -186,6 +186,7 @@ pub fn gem_spec(ctx: &EvalContext<'_>, o: &Object) -> Result<GemSpec, Fault> {
         ("shoulders", &mut sh.shoulders),
         ("ends", &mut sh.ends),
         ("asymmetry", &mut sh.asymmetry),
+        ("keel_pct", &mut sh.keel_pct),
     ] {
         if let Some(x) = number_prop(ctx, o, key)? {
             *dst = Some(x);
@@ -263,7 +264,13 @@ fn hash_spec(h: &mut StableHasher, spec: &GemSpec) {
     h.u64(u64::from(p.crown_steps))
         .u64(u64::from(p.pavilion_steps));
     let sh = spec.shape();
-    for x in [sh.shoulders, sh.ends, sh.asymmetry, sh.bulge_deg] {
+    for x in [
+        sh.shoulders,
+        sh.ends,
+        sh.asymmetry,
+        sh.bulge_deg,
+        sh.keel_pct,
+    ] {
         h.f64(x);
     }
     h.u64(u64::from(sh.pavilion_mains))

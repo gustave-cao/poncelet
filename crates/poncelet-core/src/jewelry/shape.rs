@@ -113,6 +113,10 @@ pub struct ShapeParams {
     pub pavilion_rows: Option<u32>,
     /// Bulge of the pavilion (degrees: the girdle-side facets are this much steeper).
     pub bulge_deg: Option<f64>,
+    /// Keel of an elongated stone: the culet is a line along the length, this % of the
+    /// length long (0: a point; doc 23, A-10).
+    #[serde(default)]
+    pub keel_pct: Option<f64>,
 }
 
 /// Default and limits of a shape parameter of a cut.
@@ -133,6 +137,8 @@ pub struct ShapeDefaults {
     pub pavilion_rows: u32,
     /// Bulge (degrees).
     pub bulge_deg: f64,
+    /// Keel (% of the length).
+    pub keel_pct: f64,
 }
 
 /// Resolved shape of a stone (every value set).
@@ -152,6 +158,9 @@ pub struct Shape {
     pub pavilion_rows: u32,
     /// Bulge (degrees).
     pub bulge_deg: f64,
+    /// Keel (% of the length; 0: a pointed culet).
+    #[serde(default)]
+    pub keel_pct: f64,
 }
 
 /// `true` when the cut's outline is the half-Lamé curve (oval, pear, marquise).
@@ -162,6 +171,15 @@ pub fn has_lame_outline(cut: Cut) -> bool {
 /// `true` when the shoulders parameter applies (Lamé outlines and the cushion).
 pub fn has_shoulders(cut: Cut) -> bool {
     has_lame_outline(cut) || cut == Cut::Cushion
+}
+
+/// Longest keel (% of the length).
+pub const KEEL_MAX_PCT: f64 = 40.0;
+
+/// `true` when a keel applies: the elongated planar brilliants (oval, pear, marquise,
+/// cushion, radiant), brilliant or step pavilion (doc 23, A-10).
+pub fn has_keel(cut: Cut) -> bool {
+    planar_brilliant(cut) && !matches!(cut, Cut::Round | Cut::Trillion)
 }
 
 /// `true` when the ends parameter applies (a rounded end: oval, pear).
@@ -187,6 +205,7 @@ pub fn defaults(cut: Cut) -> ShapeDefaults {
         pavilion: PavilionStyle::Brilliant,
         pavilion_rows: 3,
         bulge_deg: 0.0,
+        keel_pct: 0.0,
     };
     match cut {
         // Ovale : superellipse d'exposant 2,3 (épaules un peu plus pleines qu'une
@@ -236,6 +255,11 @@ impl ShapeParams {
             pavilion: self.pavilion.unwrap_or(d.pavilion),
             pavilion_rows: self.pavilion_rows.unwrap_or(d.pavilion_rows),
             bulge_deg: self.bulge_deg.unwrap_or(d.bulge_deg),
+            keel_pct: if has_keel(cut) {
+                self.keel_pct.unwrap_or(d.keel_pct)
+            } else {
+                0.0
+            },
         }
     }
 
@@ -286,6 +310,9 @@ pub fn check(shape: &Shape, cut: Cut) -> Result<(), (&'static str, String)> {
             return Err(("pavilion_rows", "between 1 and 6 pavilion rows".to_string()));
         }
         range("bulge", shape.bulge_deg, 0.0, 15.0)?;
+    }
+    if has_keel(cut) {
+        range("keel", shape.keel_pct, 0.0, KEEL_MAX_PCT)?;
     }
     Ok(())
 }

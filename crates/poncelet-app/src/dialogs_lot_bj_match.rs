@@ -321,6 +321,7 @@ pub(crate) fn apply_shape(spec: &mut GemSpec, params: &Json) {
         ("ends", &mut sh.ends),
         ("asymmetry", &mut sh.asymmetry),
         ("bulge", &mut sh.bulge_deg),
+        ("keel_pct", &mut sh.keel_pct),
     ] {
         if let Some(v) = num(params, key) {
             *dst = Some(v);
@@ -506,6 +507,21 @@ pub(crate) fn advanced_fields(
                 Some(Schema::Bulge),
                 params,
                 auto(b, 1),
+            );
+        }
+        // Doc 23, A-10 : quille des ovales, poires, navettes du commerce.
+        if spec.is_some_and(|s| shape::has_keel(s.cut)) {
+            let k = current.map_or(0.0, |s| s.keel_pct);
+            c |= field(
+                ui,
+                cx,
+                op,
+                "keel_pct",
+                Msg::FieldKeel,
+                Msg::TipKeel,
+                None,
+                params,
+                auto(k, 0),
             );
         }
         group_title(ui, Msg::GroupMeasures.text());
