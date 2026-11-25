@@ -48,17 +48,16 @@ pub(crate) fn resize_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
         );
     }
     let chosen = params["ring"].as_str().unwrap_or(&first).to_string();
+    // Taille actuelle, proposée d'office : l'aperçu ne change rien tant qu'on n'en tape
+    // pas une autre.
+    let mut current = None;
     if let Some((_, d)) = rings.iter().find(|r| r.0 == chosen) {
         let c = d * std::f64::consts::PI;
-        controls::label(
-            ui,
-            Msg::ResizeFrom.fmt(&[
-                &super::lot_bj::size_in(poncelet_core::jewelry::ring::System::Fr, c),
-                &number(*d, 2),
-            ]),
-        );
+        let fr = super::lot_bj::size_in(poncelet_core::jewelry::ring::System::Fr, c);
+        controls::label(ui, Msg::ResizeFrom.fmt(&[&fr, &number(*d, 2)]));
+        current = Some(fr);
     }
-    changed |= super::lot_bj::size_fields(ui, params, None);
+    changed |= super::lot_bj::size_fields(ui, params, current.as_deref());
     controls::muted(ui, Msg::ResizeHint.text());
     changed
 }

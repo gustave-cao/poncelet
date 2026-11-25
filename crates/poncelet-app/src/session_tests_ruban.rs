@@ -3,7 +3,7 @@
 //! Fichier propre au lot (inclus depuis session_tests.rs).
 
 use super::App;
-use crate::{TAB_INSPECT, TAB_JEWELRY, TAB_MODEL, TAB_SKETCH, TAB_TOOLS};
+use crate::{TAB_FABRICATION, TAB_INSPECT, TAB_JEWELRY, TAB_MODEL, TAB_SKETCH, TAB_TOOLS};
 use egui::{Event, Key, Modifiers};
 use gustave_shell::ToolEntry;
 
@@ -51,7 +51,14 @@ fn every_tool_of_the_ribbon_has_one_tab_and_one_palette_entry() {
         assert!(
             matches!(
                 *t,
-                Some(TAB_SKETCH | TAB_MODEL | TAB_JEWELRY | TAB_INSPECT | TAB_TOOLS)
+                Some(
+                    TAB_SKETCH
+                        | TAB_MODEL
+                        | TAB_JEWELRY
+                        | TAB_FABRICATION
+                        | TAB_INSPECT
+                        | TAB_TOOLS
+                )
             ),
             "{id}: {t:?}"
         );
@@ -82,7 +89,13 @@ fn the_part_shows_solid_inspect_and_tools_tabs() {
     let texts = painted(&mut app);
     assert_eq!(
         app.shell.ribbon_tabs(),
-        [TAB_MODEL, TAB_JEWELRY, TAB_INSPECT, TAB_TOOLS]
+        [
+            TAB_MODEL,
+            TAB_JEWELRY,
+            TAB_FABRICATION,
+            TAB_INSPECT,
+            TAB_TOOLS
+        ]
     );
     assert_eq!(app.shell.ribbon_tab(), Some(TAB_MODEL));
     for t in [
@@ -120,8 +133,8 @@ fn the_part_shows_solid_inspect_and_tools_tabs() {
     }
 }
 
-/// Lot BJ : l'onglet Bijouterie de la pièce, ses quatre groupes, sans repli à 1280 px ;
-/// absent de l'assemblage.
+/// Lot BJ : l'onglet Bijouterie de la pièce et l'onglet Fabrication (doc 23, phase 3),
+/// sans repli à 1280 px ; absents de l'assemblage.
 #[test]
 fn the_jewelry_tab_groups_stones_settings_rings_and_casting() {
     let mut app = App::new(crate::demo::demo_host());
@@ -138,8 +151,24 @@ fn the_jewelry_tab_groups_stones_settings_rings_and_casting() {
         "Bagues",
         "Bague",
         "Tailles de bague",
+        "Changer la taille",
+        "Voir la pierre briller",
+    ] {
+        assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
+    }
+    assert!(!texts.iter().any(|s| s.ends_with('▾')), "{texts:?}");
+    // Doc 23, phase 3 : la fabrication a son onglet, lui aussi sans repli à 1280 px.
+    assert!(app.shell.set_ribbon_tab(TAB_FABRICATION));
+    let texts = painted(&mut app);
+    for t in [
         "Fabrication",
+        "Fonte",
         "Exporter pour la fonte",
+        "Vérifier avant la fonte",
+        "Récapitulatif",
+        "Tige de coulée",
+        "Impression 3D",
+        "Conseils d'impression",
     ] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }

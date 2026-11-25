@@ -10,7 +10,9 @@
 # l'onglet « Bijouterie » du ruban (ADR-0041), chacun avec son libellé. Aucune coordonnée
 # absolue : chaque clic désigne un libellé. Le test `script_mode_builds_a_jewel` (tests/screenshot.rs) rejoue ce fichier,
 # ses captures vont dans `ux-out/`. Doc 23, phase 3 : changer la taille, voir la pierre
-# briller, conseils d'impression, tige de coulée, titre et poinçons (captures 16 à 20).
+# briller, conseils d'impression, tige de coulée, titre et poinçons (captures 16 à 20) ;
+# l'export, le contrôle, le récapitulatif, la tige et l'impression sont dans l'onglet
+# « Fabrication ».
 
 [[step]]
 wait_idle = true
@@ -213,20 +215,13 @@ wait_idle = true
 capture = "ux-out/bijou-9-ouvert.png"
 
 [[step]]
-comment = "Bijouterie › Vérifier avant la fonte (doc 23, A-01) : contrôle et endroits marqués"
-click_label = "Bijouterie"
+comment = "Fabrication › Vérifier avant la fonte (doc 23, A-01) : contrôle et endroits marqués"
+click_label = "Fabrication"
 role = "Tab"
 
 [[step]]
-comment = "À 1280 px, le groupe Fabrication est replié en un menu"
-click_label = "Fabrication"
-
-[[step]]
-wait_idle = true
-
-[[step]]
 click_label = "Vérifier avant la fonte"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -248,20 +243,13 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Récapitulatif (doc 23, A-05) : poids à couler et fini, cire, pierres"
-click_label = "Bijouterie"
+comment = "Fabrication › Récapitulatif (doc 23, A-05) : poids à couler et fini, cire, pierres"
+click_label = "Fabrication"
 role = "Tab"
 
 [[step]]
-comment = "À 1280 px, le groupe Fabrication est replié en un menu"
-click_label = "Fabrication"
-
-[[step]]
-wait_idle = true
-
-[[step]]
 click_label = "Récapitulatif"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -411,8 +399,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-click_label = "ex. 54"
+comment = "La taille actuelle (54) est proposée : tout sélectionner pour la remplacer"
+click_label = "54"
 role = "TextInput"
+
+[[step]]
+key = "A"
+mods = ["ctrl"]
 
 [[step]]
 text = "57"
@@ -454,20 +447,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Conseils d'impression (A-20) : orientation, îles marquées dans la vue"
-click_label = "Bijouterie"
+comment = "Fabrication › Conseils d'impression (A-20) : orientation, îles marquées dans la vue"
+click_label = "Fabrication"
 role = "Tab"
 
 [[step]]
-comment = "À 1280 px, le groupe Fabrication est replié en un menu"
-click_label = "Fabrication"
-
-[[step]]
-wait_idle = true
-
-[[step]]
 click_label = "Conseils d'impression"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -489,20 +475,13 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Tige de coulée (A-19) : le dialogue"
-click_label = "Bijouterie"
+comment = "Fabrication › Tige de coulée (A-19) : le dialogue"
+click_label = "Fabrication"
 role = "Tab"
 
 [[step]]
-comment = "À 1280 px, le groupe Fabrication est replié en un menu"
-click_label = "Fabrication"
-
-[[step]]
-wait_idle = true
-
-[[step]]
 click_label = "Tige de coulée"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -518,20 +497,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Récapitulatif (A-23) : titre légal et poinçons"
-click_label = "Bijouterie"
+comment = "Fabrication › Récapitulatif (A-23) : titre légal et poinçons"
+click_label = "Fabrication"
 role = "Tab"
 
 [[step]]
-comment = "À 1280 px, le groupe Fabrication est replié en un menu"
-click_label = "Fabrication"
-
-[[step]]
-wait_idle = true
-
-[[step]]
 click_label = "Récapitulatif"
-role = "MenuItem"
+role = "Button"
 
 [[step]]
 wait_idle = true

@@ -176,8 +176,9 @@ pub(super) fn resize(s: &mut Session, p: ResizeParams) -> Result<ResizeResult, O
                 .collect();
             match rings.as_slice() {
                 [one] => one.clone(),
+                // Rien à choisir encore : valeur manquante, pas une erreur rouge (R-1131).
                 _ => {
-                    return Err(resize_fault(
+                    return Err(crate::ops::missing_value(
                         "ring",
                         "give the ring shank (`ring`): the part has none or several",
                     ));
@@ -198,7 +199,8 @@ pub(super) fn resize(s: &mut Session, p: ResizeParams) -> Result<ResizeResult, O
         .or_else(|| real(outs.and_then(|o| o.get("width"))))
         .unwrap_or(2.5);
     let after = ring_sizes(&p.size)?;
-    let new_d = (after.diameter_mm * 1000.0).round() / 1000.0;
+    // Arrondi comme à la création de la bague : la taille actuelle ne change rien.
+    let new_d = super::round_mm(after.diameter_mm);
     let delta = (new_d - old_d) / 2.0;
     let before = super::super::ring::sizes(old_d * std::f64::consts::PI);
     let mass_before = ring_body_mass(s, &ring);

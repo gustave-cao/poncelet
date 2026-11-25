@@ -119,6 +119,8 @@ pub const TAB_SKETCH: &str = "sketch";
 pub const TAB_MODEL: &str = "model";
 /// Jewellery tools of the part (lot BJ, doc 22).
 pub const TAB_JEWELRY: &str = "jewelry";
+/// Ribbon tab « Fabrication » of a part (casting and printing; doc 23, phase 3).
+pub const TAB_FABRICATION: &str = "fabrication";
 /// Measures and checks.
 pub const TAB_INSPECT: &str = "inspect";
 /// Parameters, files and the buttons of plugins ([`gustave_shell::PLUGIN_TAB`]).
@@ -578,7 +580,10 @@ fn config(renderer: String) -> ShellConfig {
                 "design.finding",
                 None,
             ),
-            section(Msg::GroupFabrication, PART),
+            // Doc 23, phase 3 : l'onglet Bijouterie est plein à 1280 px (ADR-0041 : aucun
+            // groupe replié) ; la fabrication (fonte, impression) a son onglet, à côté.
+            tab(TAB_FABRICATION, Msg::GroupFabrication, PART),
+            section(Msg::GroupCasting, PART),
             // Même opération que « Exporter », préremplie pour la fonte : STL, sertis à
             // l'état ouvert, sans les pierres (le corps est celui de la sélection).
             action_with(
@@ -606,20 +611,21 @@ fn config(renderer: String) -> ShellConfig {
                 "design.jewel.summary",
                 None,
             ),
-            // Doc 23, A-20 : imprimer soi-même le modèle.
-            action(
-                Icon::ThreadPrint3d,
-                Msg::ToolPrintAdvice,
-                Msg::TipPrintAdvice,
-                "design.print.advice",
-                None,
-            ),
             // Doc 23, A-19 : couler soi-même.
             action(
                 Icon::Export,
                 Msg::ToolSprue,
                 Msg::TipSprue,
                 "design.casting.sprue",
+                None,
+            ),
+            // Doc 23, A-20 : imprimer soi-même le modèle.
+            section(Msg::GroupPrinting, PART),
+            action(
+                Icon::ThreadPrint3d,
+                Msg::ToolPrintAdvice,
+                Msg::TipPrintAdvice,
+                "design.print.advice",
                 None,
             ),
             // --- Inspecter : pièce et assemblage.

@@ -17,15 +17,17 @@ une version mineure peut rompre la compatibilité.
   fabricant (Code de commerce, depuis le 1er juillet 2025), aussi sur la fiche PDF.
 - **Conseils d'impression** (A-20) : `design.print.advice` ; meilleure orientation, îles
   à soutenir marquées dans la vue, surplombs, griffes sans dépouille, STL tourné.
-  Fabrication › Conseils d'impression.
+  Fabrication › Impression 3D › Conseils d'impression.
 - **Cœur** (A-22) : clos, demi-clos et sièges suivent le creux de la pierre.
 - **Tige de coulée** (A-19) : `design.casting.sprue` pose une tige sur la partie la plus
-  épaisse, de section proportionnée ; apprêt `sprue` modifiable. Fabrication › Tige de
-  coulée.
+  épaisse, de section proportionnée ; apprêt `sprue` modifiable. Fabrication › Fonte › Tige
+  de coulée.
 - **Voir la pierre briller** (A-18) : `design.gem.render` ; la pierre vue de dessus,
   tracée dans ses facettes avec sa dispersion, lumière rendue et fuite par le pavillon.
   Pierres › Voir la pierre briller.
 - Le type d'un apprêt s'affiche en clair dans les propriétés.
+- **Onglet Fabrication** : l'onglet Bijouterie était plein à 1280 px ; la fonte
+  (export, contrôle, récapitulatif, tige) et l'impression ont leur onglet.
 - Non faits : princesse à chevrons, radiant et tailles anciennes (angles non publiés),
   arbre de coulée, méplat de poinçon, rendu du métal.
 
