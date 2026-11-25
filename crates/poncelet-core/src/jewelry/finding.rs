@@ -45,6 +45,8 @@ pub const SPRUE_SECTION_PCT: (f64, f64, f64) = (70.0, 100.0, 150.0);
 /// Largest sprue diameter, fraction of the width of the face it joins (doc 24, F-13;
 /// estimate: the sprue stays inside the face, the kernel keeps clear of its edges).
 pub const SPRUE_FACE_MAX: f64 = 0.75;
+/// Smallest sprue diameter accepted by a finding (mm).
+pub const SPRUE_MIN_DIAMETER: f64 = 0.8;
 /// Taper of a straight sprue: far end / attachment diameter (Ganoksin).
 pub const SPRUE_TAPER: f64 = 1.1;
 /// Default sprue length (mm, [EST]: no source gives one).
@@ -129,7 +131,7 @@ pub fn dims(
             }
         }
         FindingType::Sprue => {
-            let d = check("inside", inside.unwrap_or(2.5), 0.8, 8.0)?;
+            let d = check("inside", inside.unwrap_or(2.5), SPRUE_MIN_DIAMETER, 8.0)?;
             FindingDims {
                 kind,
                 inside: d,

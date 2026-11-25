@@ -223,7 +223,9 @@ fn thickest(mesh: &kernel_api::Mesh) -> Option<([f64; 3], [f64; 3], f64, f64)> {
 }
 
 fn sprue(s: &mut gustave_api::Session, p: SprueParams) -> Result<SprueResult, OpError> {
-    use crate::jewelry::finding::{SPRUE_FACE_MAX, SPRUE_LENGTH, SPRUE_SECTION_PCT, SPRUE_TAPER};
+    use crate::jewelry::finding::{
+        SPRUE_FACE_MAX, SPRUE_LENGTH, SPRUE_MIN_DIAMETER, SPRUE_SECTION_PCT, SPRUE_TAPER,
+    };
     crate::ops::recompute(s);
     let metal: Vec<String> = crate::body::bodies(&s.doc)
         .into_iter()
@@ -288,10 +290,12 @@ fn sprue(s: &mut gustave_api::Session, p: SprueParams) -> Result<SprueResult, Op
     if pct > SPRUE_SECTION_PCT.2 {
         notes.push("section_high".into());
     }
+    // Jamais sous le diamètre minimal d'une tige (0,8 mm), même sur une face étroite.
     let d = p.diameter.unwrap_or_else(|| {
         (4.0 * section * pct / 100.0 / std::f64::consts::PI)
             .sqrt()
             .min(SPRUE_FACE_MAX * face)
+            .max(SPRUE_MIN_DIAMETER)
     });
     let d = (d * 100.0).round() / 100.0;
     let length = p.length.unwrap_or(SPRUE_LENGTH);
