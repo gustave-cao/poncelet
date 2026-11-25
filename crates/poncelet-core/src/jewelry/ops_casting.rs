@@ -979,17 +979,23 @@ pub(crate) fn register(r: &mut Registry) {
         "design.casting.check",
         "Check the piece before casting",
         "Checks what a caster will receive, on a copy of the part with every setting in \
-         `state` (`open`, as cast, by default; the part does not change): errors (a body \
-         that is not a closed solid, a separate shell such as a floating bead, metal \
-         thinner than the detail minimum, a culet closer to the finger than \
-         `finger_gap_min`, overlapping stones, a feature that cannot be built in that \
-         state, a shank under the wall minimum) and warnings (setting alerts: prong too \
-         thin or too big for its stone, thin gallery wire or wall, small light hole, \
-         stone standing out of or sunk in the metal; stones closer than \
-         `stone_gap_min`; a shank under 1.2 mm). Each issue has a stable `kind`, its \
-         values and, for a place, its position `at`. Thresholds come from a `preset` \
-         (`standard`: walls 0.8, details 0.5, openings 0.4 mm; `fine`; `robust`), each \
-         can be given. `ok` is false when there is an error.",
+         `state` (`open`, as cast, by default; the part does not change). Errors (the file \
+         or the piece would be wrong, or a stone could not be set): a body that is not a \
+         closed solid, a separate shell (floating bead), several metal bodies in the file \
+         (a head left as a separate body, touching the band or floating: join it, or \
+         check each `body` alone), metal thinner than the detail minimum (a wall or prong \
+         thin all through, even beside a stone), a plate or flat band under the wall \
+         minimum, a shank under the wall minimum, a culet closer to the finger than \
+         `finger_gap_min` or coming out of the back of its body, a stone without a \
+         setting or inside the metal once set, overlapping stones, a prong or wall under \
+         the casting minimum, a stone not held, a floating or missing bead, a feature that \
+         cannot be built. Warnings: tapered seat edges and webs between stones (grouped), \
+         other setting alerts, stones closer than `stone_gap_min`, a shank under 1.2 mm, a \
+         light hole under `opening_min`, a modelled sprue. Each issue has a stable \
+         `kind`, its values and, for a place, its position `at`. Thresholds come from a \
+         `preset` (`standard`: walls 0.8, details 0.5, light holes 0.4 mm; `fine`; \
+         `robust`), each can be given. `ok` is false when there is an error; the casting \
+         export refuses the file then.",
         Risk::Read,
         vec![
             ("Whole piece, as cast", json!({})),
