@@ -26,6 +26,7 @@ pub fn result_text(op: &str, result: &Value) -> Option<String> {
         "design.jewel.summary" => crate::dialogs::lot_bj_cast::summary_text(result),
         "design.gem.row" => crate::dialogs::lot_bj_p2::row_text(result),
         "design.ring.resize" => crate::dialogs::lot_bj_p3::resize_text(result),
+        "design.print.advice" => crate::dialogs::lot_bj_p3::print_text(result),
         _ => None,
     }
 }

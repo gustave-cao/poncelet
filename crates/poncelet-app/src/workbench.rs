@@ -2116,7 +2116,10 @@ impl PonceletWorkbench {
         }
         // Doc 23, A-01 : endroits fautifs du contrôle avant la fonte, tant que son
         // dialogue est ouvert (boule rouge : erreur ; orange : à vérifier).
-        if cx.dialog.is_some_and(|d| d.op == "design.casting.check") {
+        if cx
+            .dialog
+            .is_some_and(|d| d.op == "design.casting.check" || d.op == "design.print.advice")
+        {
             for (i, (at, error)) in crate::dialogs::lot_bj_cast::shown_markers()
                 .into_iter()
                 .enumerate()

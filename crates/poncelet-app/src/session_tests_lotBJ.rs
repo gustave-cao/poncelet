@@ -493,3 +493,24 @@ fn bj_p3_a_ring_resized_from_the_dialog() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn bj_p3_print_advice_from_the_dialog() {
+    // Doc 23, A-20 : orientation et îles, rien de créé.
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.ring".into(),
+        params: json!({"size": "54"}),
+    });
+    settle(&mut app);
+    open(&mut app, "design.print.advice");
+    app.shell.update_dialog(&json!({}), true);
+    settle(&mut app);
+    app.shell.apply_dialog();
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    let best = Msg::PrintBest.text().split("{0}").nth(1).unwrap_or("").to_string();
+    let head: String = best.chars().take(10).collect();
+    assert!(texts.iter().any(|t| t.contains(&head)), "{head} {texts:?}");
+    assert!(!crate::dialogs::lot_bj_cast::shown_markers().is_empty());
+}

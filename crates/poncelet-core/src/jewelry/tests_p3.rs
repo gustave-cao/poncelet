@@ -151,3 +151,38 @@ fn a23_the_summary_recalls_the_french_title_and_hallmark() {
     let r = run(&mut s, "design.jewel.summary", json!({}));
     assert!(r["legal"].as_array().expect("legal").is_empty(), "{r}");
 }
+
+#[test]
+fn a20_a_solitaire_prints_tilted_with_its_islands_marked() {
+    let mut s = session();
+    solitaire(&mut s);
+    let dir = std::env::temp_dir().join(format!("pc-print-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("ring.stl");
+    let r = run(
+        &mut s,
+        "design.print.advice",
+        json!({"path": path.to_string_lossy()}),
+    );
+    assert_eq!(r["body"], json!("Ring1"), "{r}");
+    let best = &r["best"];
+    // Griffes : la meilleure orientation leur laisse une dépouille.
+    assert_eq!(best["prongs_without_draft"], json!(0), "{best}");
+    assert!(r["as_is"]["prongs_without_draft"].as_u64() > Some(0), "{r}");
+    assert!(!best["minima"].as_array().expect("minima").is_empty());
+    assert!(
+        best["score"].as_f64() <= r["as_is"]["score"].as_f64(),
+        "{best} vs {}",
+        r["as_is"]
+    );
+    // Le STL tourné est fermé et posé sur z = 0.
+    let bytes = std::fs::read(&path).expect("stl");
+    let m = kernel_api::io::read_stl(&bytes, "p", &Default::default()).expect("read");
+    assert!(m.bbox().min.z.abs() < 1e-6);
+    let mut w = m.clone();
+    w.merge_vertices(1e-6);
+    assert!(w.edge_stats().is_closed_manifold());
+    let _ = std::fs::remove_dir_all(&dir);
+    // La pièce n'a pas changé : contrôle avant la fonte propre.
+    check_both_states(&mut s, "Ring1", &["Gem1".to_string()]);
+}

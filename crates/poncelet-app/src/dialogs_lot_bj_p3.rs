@@ -1,5 +1,6 @@
 //! Doc 23, phase 3 (P3) : dialogues des ajouts « plus tard » de la revue de la
-//! bijouterie — changer la taille d'une bague (`design.ring.resize`).
+//! bijouterie — changer la taille d'une bague (`design.ring.resize`), conseils pour
+//! imprimer soi-même (`design.print.advice`).
 //!
 //! Conception (français) : le dialogue rappelle la taille actuelle de la bague, reprend
 //! les champs de taille de « Bague » (système, taille, équivalents en direct) et dit
@@ -116,6 +117,98 @@ pub(crate) fn resize_text(r: &Json) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// « Conseils d'impression » (`design.print.advice`, doc 23, A-20).
+pub(crate) fn print_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    let doc = cx.doc;
+    let mut changed = false;
+    group_title(ui, Msg::GroupPrintAdvice.text());
+    let gems: Vec<String> = doc
+        .objects()
+        .filter(|o| o.kind == poncelet_core::jewelry::GEM_KIND)
+        .map(|o| o.name.clone())
+        .collect();
+    let bodies: Vec<String> = super::body_names(doc)
+        .into_iter()
+        .filter(|b| !gems.contains(b))
+        .collect();
+    if bodies.len() > 1 {
+        let opts: Vec<(&str, &str)> = bodies.iter().map(|b| (b.as_str(), b.as_str())).collect();
+        changed |= combo(
+            ui,
+            "print-body",
+            Msg::FieldPrintBody,
+            params,
+            "body",
+            &opts,
+            &bodies[0],
+        );
+    }
+    changed |= super::path_field(
+        ui,
+        params,
+        Msg::FieldPrintAdviceFile,
+        "modele-oriente.stl",
+        None,
+        &["stl"],
+        false,
+    );
+    if super::text_of(params, "path").is_empty()
+        && let Some(o) = params.as_object_mut()
+    {
+        o.remove("path");
+    }
+    controls::muted(ui, Msg::PrintHint.text());
+    changed
+}
+
+fn up_words(up: &Json) -> String {
+    let v: Vec<f64> = (0..3).map(|i| up[i].as_f64().unwrap_or(0.0)).collect();
+    format!("({} ; {} ; {})", number(v[0], 2), number(v[1], 2), number(v[2], 2))
+}
+
+/// Readable result of `design.print.advice`; marks the islands and the overhangs in the
+/// view.
+pub(crate) fn print_text(r: &Json) -> Option<String> {
+    let best = r.get("best")?;
+    let count = |o: &Json, k: &str| o[k].as_array().map_or(0, Vec::len);
+    let mut markers: Vec<([f64; 3], bool)> = Vec::new();
+    for p in best["minima"].as_array().into_iter().flatten() {
+        if let (Some(x), Some(y), Some(z)) = (p[0].as_f64(), p[1].as_f64(), p[2].as_f64()) {
+            markers.push(([x, y, z], false));
+        }
+    }
+    super::lot_bj_cast::set_markers(markers);
+    let mut lines = vec![
+        Msg::PrintBest.fmt(&[
+            &r["body"].as_str().unwrap_or("?"),
+            &up_words(&best["up"]),
+            &number(best["tilt_deg"].as_f64().unwrap_or(0.0), 0),
+        ]),
+        Msg::PrintSupports.fmt(&[
+            &count(best, "minima"),
+            &number(best["overhang_mm2"].as_f64().unwrap_or(0.0), 1),
+            &count(best, "regions"),
+        ]),
+        Msg::PrintAsIs.fmt(&[
+            &count(&r["as_is"], "minima"),
+            &number(r["as_is"]["overhang_mm2"].as_f64().unwrap_or(0.0), 1),
+        ]),
+    ];
+    for n in r["notes"].as_array().into_iter().flatten() {
+        let v = n["value"].as_f64().unwrap_or(0.0);
+        match n["kind"].as_str() {
+            Some("prong_draft") => lines.push(Msg::PrintProngDraft.fmt(&[&number(v, 0)])),
+            Some("support_tip") => lines.push(Msg::PrintSupportTip.fmt(&[&number(v, 1)])),
+            Some("no_island") => lines.push(Msg::PrintNoIsland.text().to_string()),
+            _ => {}
+        }
+    }
+    if let Some(p) = r["path"].as_str() {
+        lines.push(Msg::SummaryWritten.fmt(&[&p]));
+    }
+    Some(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +251,19 @@ mod tests {
         let t = super::super::lot_bj_cast::summary_text(&r).expect("text");
         assert!(t.contains("750"), "{t}");
         assert!(!t.contains("required") || t.contains("required from"), "{t}");
+    }
+
+    #[test]
+    fn the_print_advice_reads_in_words() {
+        let r = json!({
+            "body": "Ring1",
+            "best": {"up": [0.0, -0.71, 0.71], "tilt_deg": 45.0, "overhang_mm2": 1.5,
+                     "minima": [[0.0, 1.0, 2.0]], "regions": [], "prongs_without_draft": 0},
+            "as_is": {"minima": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "overhang_mm2": 20.0},
+            "notes": [{"kind": "support_tip", "value": 0.3, "message": ""}]
+        });
+        let t = print_text(&r).expect("text");
+        assert!(t.contains("Ring1") && t.contains("45"), "{t}");
+        assert!(!t.contains("support_tip"), "{t}");
     }
 }

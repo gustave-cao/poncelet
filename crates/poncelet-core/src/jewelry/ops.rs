@@ -799,6 +799,7 @@ pub(crate) fn register(r: &mut Registry) {
     finding_op::register(r);
     resize_op::register(r);
     super::ops_casting::register(r);
+    super::ops_print::register(r);
     r.register(TypedOp::new(
         "design.gem.cuts",
         "List the gemstone cuts, gem materials and setting styles",

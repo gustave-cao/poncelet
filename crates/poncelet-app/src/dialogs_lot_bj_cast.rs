@@ -55,6 +55,13 @@ pub(crate) fn casting_check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx
 /// is written, read by the workbench while the dialog is open).
 static MARKERS: std::sync::Mutex<Vec<([f64; 3], bool)>> = std::sync::Mutex::new(Vec::new());
 
+/// Shows `markers` in the view (casting check, print advice: doc 23, A-20).
+pub(crate) fn set_markers(markers: Vec<([f64; 3], bool)>) {
+    if let Ok(mut m) = MARKERS.lock() {
+        *m = markers;
+    }
+}
+
 /// Markers of the last casting check shown.
 pub(crate) fn shown_markers() -> Vec<([f64; 3], bool)> {
     MARKERS.lock().map(|m| m.clone()).unwrap_or_default()

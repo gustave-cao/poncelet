@@ -163,6 +163,7 @@ pub const DEDICATED: &[&str] = &[
     "design.finding",
     // Doc 23, phase 3.
     "design.ring.resize",
+    "design.print.advice",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -1181,6 +1182,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.gem.row" => changed |= lot_bj_p2::row_form(ui, params, cx),
         "design.finding" => changed |= lot_bj_p2::finding_form(ui, params, cx),
         "design.ring.resize" => changed |= lot_bj_p3::resize_form(ui, params, cx),
+        "design.print.advice" => changed |= lot_bj_p3::print_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1229,6 +1231,7 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.gem.print3d"
             | "design.gem.target"
             | "design.ring.resize"
+            | "design.print.advice"
     ) {
         return false;
     }

@@ -598,6 +598,14 @@ fn config(renderer: String) -> ShellConfig {
                 "design.jewel.summary",
                 None,
             ),
+            // Doc 23, A-20 : imprimer soi-même le modèle.
+            action(
+                Icon::ThreadPrint3d,
+                Msg::ToolPrintAdvice,
+                Msg::TipPrintAdvice,
+                "design.print.advice",
+                None,
+            ),
             // --- Inspecter : pièce et assemblage.
             tab(TAB_INSPECT, Msg::RibbonInspect, MODEL),
             section(Msg::GroupMeasure, MODEL),
