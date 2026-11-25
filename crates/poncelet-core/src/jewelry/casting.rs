@@ -814,7 +814,7 @@ fn culet_out(g: &GemInfo, bvh: &Bvh) -> Option<f64> {
             bottom = bottom.min(from - t);
         }
     }
-    (bottom.is_finite() && g.bottom < bottom - 0.05).then(|| bottom - g.bottom)
+    (bottom.is_finite() && g.bottom < bottom - 0.05).then_some(bottom - g.bottom)
 }
 
 /// Thin zones of a metal body: a tapered edge around one stone (the rim of a seat, a
@@ -985,21 +985,21 @@ fn body_contacts(out: &mut Vec<(Issue, bool)>, metal: &[(String, Mesh)]) {
         .find(|&i| find(&mut parent, i) == main)
         .map(|i| metal[i].0.clone())
         .unwrap_or_default();
-    for i in 0..n {
+    for (i, (name, mesh)) in metal.iter().enumerate() {
         if find(&mut parent, i) == main {
             continue;
         }
-        let bb = metal[i].1.bbox();
+        let bb = mesh.bbox();
         let mut issue = Issue::new(
             "error",
             "body_apart",
             format!(
                 "`{}` does not touch `{main_name}`: it would cast as a separate piece; join \
                  it, or export each body alone (`body`)",
-                metal[i].0
+                name
             ),
         )
-        .body(&metal[i].0)
+        .body(name)
         .at([
             0.5 * (bb.min.x + bb.max.x),
             0.5 * (bb.min.y + bb.max.y),
