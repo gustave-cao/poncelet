@@ -509,3 +509,97 @@ Sources de cette section (consultées le 2026-11-25) :
 | `ear-gauge` | Ana Luisa, Atolea : calibre des tiges de boucles d'oreilles (extraits) |
 | `robinsons-ear`, `ajluxe-ear` | Robinsons Jewelers, AJ Luxe : poids des boucles d'oreilles (extraits) |
 | `orchid-ear` | Forum Orchid (Ganoksin), *Earrings – how heavy is too heavy* (extrait) |
+
+## Phase 3 de la revue (doc 23, P3 ; 2026-11-25)
+
+**Statut : brouillon.** Repères : **[2+]** au moins deux sources concordantes, **[1]** une
+seule source, **[EST]** choix d'ingénieur ou calcul, sans source chiffrée. Pages consultées
+le 2026-11-25 par un agent de recherche ; « lu » : page ou PDF lu, « extrait » : vu dans un
+résultat de recherche seulement.
+
+### Mise à taille (A-24) — `ops_resize.rs`
+
+Aucune valeur saisie : le diamètre vient des formules de tailles (`ring.rs`), le
+déplacement des pierres est la moitié de la variation du diamètre (calcul). Une alliance
+complète ne se remet pas à taille une fois coulée (`bn-resize`, déjà cité en phase 2).
+
+### Titres légaux et poinçons (A-23) — `legal.rs`
+
+| Fait | Valeur retenue | Repère | Sources |
+|---|---|---|---|
+| Code en vigueur | Code de commerce, art. L.831-1 à L.835-6, depuis le 1er juillet 2025 (ordonnance n° 2023-1210) ; plus le Code général des impôts | [2+] (lu) | `lf-ccom`, `douane-champ`, `douane-concord` |
+| Titres légaux (‰, sans tolérance en dessous) | or 999, 916, 750, 585, 375 ; argent 999, 925, 800 ; platine 999, 950, 900, 850 ; palladium absent | [2+] (C. com. L.832-2, lu ; douane, lu) | `lf-ccom`, `douane-marque` |
+| Dispense du poinçon de garantie | sous 3 g (or, platine) et 30 g (argent) ; l'ouvrage reste au titre légal et porte le poinçon du fabricant | [2+] (C. com. L.833-2 renvoie au décret ; CGI, annexe III, art. 186 ter, lu ; douane, lu) | `lf-ccom`, `lf-186ter`, `douane-poincon` |
+| Poinçon du fabricant (ou de responsabilité) | exigé pour mettre l'ouvrage sur le marché | [1] (C. com. L.833-7 à L.833-11, lu) | `lf-ccom` |
+| Masse comparée au seuil | masse finie de l'alliage dans la pièce (sertis fermés) | [EST] | — |
+| Méplat réservé au poinçon | **non fait** : la forme et la taille des poinçons sont fixées par un arrêté introuvable (la douane dit seulement des tiges « de la taille d'un stylo ») ; aucune cote inventée | — | `douane-marque` |
+
+### Impression du modèle (A-20) — `print.rs`
+
+| Fait | Valeur retenue | Repère | Sources |
+|---|---|---|---|
+| Îles (minima locaux) | chacune doit être supportée | [1] (Formlabs, PDF lu) | `formlabs` |
+| Surplomb sans support | à partir de 19° sur l'horizontale (Form 2, résine Clear) ; les guides récents disent 10° (extrait) : 19° est le plus prudent | [1] (lu) | `formlabs-specs` |
+| Dépouille des griffes et parois | 5° « suffisent typiquement » | [1] (Formlabs, PDF lu) | `formlabs` |
+| Pointe de support | 0,3 mm au plus fin (PreForm) | [1] (lu) | `formlabs` |
+| Orientation | inclinée plutôt qu'à plat, sans grandes surfaces parallèles au plateau | [1] (lu) | `formlabs` |
+| Directions essayées et classement | 26 directions (faces, arêtes, coins d'un cube) ; griffes sans dépouille d'abord, puis surplomb (mm²) + 1 mm² par île | [EST] | — |
+
+Aucune seconde source indépendante (Asiga, Phrozen, B9) n'a été lue.
+
+### Tige de coulée (A-19) — `finding.rs`, `ops_finding.rs`
+
+| Fait | Valeur retenue | Repère | Sources |
+|---|---|---|---|
+| Section de la tige | 70 à 150 % de celle de l'attache, « selon les auteurs » ; 100 % par défaut | [1] (E. Bell, Ganoksin, lu) | `ganoksin-sprue` |
+| Attache | sur la partie la plus épaisse | [2+] (lu) | `ganoksin-sprue`, `orchid-runner` |
+| Conicité d'une tige droite | 1,1:1 (plus large au bout) | [1] (lu) | `ganoksin-sprue` |
+| Section de la pièce à l'attache | épaisseur selon la normale × largeur la plus étroite (4 directions) | [EST] | — |
+| Longueur | 6 mm par défaut, modifiable : aucune source ne donne de longueur | [EST] | — |
+| Diamètres pratiqués | 3,2 à 4,8 mm pour des bagues (forum) : non utilisés, la section suit la pièce | [1] (lu) | `orchid-runner` |
+| Réservoir (≥ 2 × la tige), arbre à 45° | **non faits** : forum seulement, et l'arbre se monte chez le fondeur | [1] / extrait | `orchid-sprue`, — |
+
+### Pierre vue de dessus (A-18) — `render.rs`
+
+| Fait | Valeur retenue | Repère | Sources |
+|---|---|---|---|
+| Dispersion B–G | diamant 0,044 ; corindon 0,018 ; béryl 0,014 ; spinelle 0,020 ; pyrope 0,022 ; almandin 0,027 ; zircone cubique 0,060 ; moissanite 0,104 ; topaze 0,014 ; tourmaline 0,017 ; péridot 0,020 | [2+] (lu) | `wiki-disp`, `24carat-disp` |
+| Dispersion B–G | grossulaire (tsavorite) 0,020 ; quartz 0,013 | [1] (lu) | `wiki-disp` |
+| Matières sans valeur | zircon, tanzanite, opale, chrysobéryl : une seule longueur d'onde | — | — |
+| Indices par longueur d'onde | n ± dispersion / 2 autour de l'indice typique (rouge, vert, bleu) | [EST] (approximation linéaire) | — |
+| Physique | Snell-Descartes, réflexion totale, Fresnel non polarisé | lois physiques | — |
+| Éclairage de l'image | ciel clair au-dessus de l'horizon, cône sombre de 15° autour de l'œil (luminosité 0,12), fond noir | [EST] | — |
+
+### Princesse à chevrons, radiant, tailles anciennes (A-21) — non fait
+
+Faits relevés : 2, 3 ou 4 rangs de chevrons en « V » du pavillon d'une princesse [2+]
+(`whiteflash-ags`, `gavin-chev`) ; radiant de 70 facettes, 25 à la couronne, 8 au rondiste,
+37 au pavillon [1] (`skyjems`) ; taille européenne ancienne selon le GIA : table de 53 %
+au plus, couronne de 40° au moins, demi-facettes inférieures de 60 % au plus, grande
+colette [1] (extrait) ; taille ancienne de mine : qualitatif seulement (GIA, lu). **Aucun
+angle de pavillon publié** pour les chevrons, le radiant ou les tailles anciennes : les
+nombres de facettes ne suffisent pas à construire la pierre sans inventer ses angles.
+
+### Cœur (A-22) — `mesh.rs`, `setting.rs`
+
+Aucune valeur saisie : décalage de polygone (géométrie).
+
+Sources de cette section (consultées le 2026-11-25) :
+
+| Id | Source |
+|---|---|
+| `lf-ccom` | Légifrance, Code de commerce, livre VIII, titre III (garantie des métaux précieux), version du 2025-07-01 (lu) |
+| `lf-186ter` | Légifrance, CGI, annexe III, art. 186 ter (lu) |
+| `douane-champ` | douane.gouv.fr, *Champ d'application de la garantie des métaux précieux* (lu, mise à jour du 2025-12-11) |
+| `douane-concord` | douane.gouv.fr, table de concordance CGI → Code de commerce (PDF, lu) |
+| `douane-marque` | douane.gouv.fr, *Règles de marque pour la garantie des métaux précieux* (lu) |
+| `douane-poincon` | douane.gouv.fr, *Faire marquer ou marquer vos ouvrages d'un poinçon de garantie* (lu) |
+| `formlabs-specs` | Formlabs, *Design specifications* (Form 2, résine Clear, lu) |
+| `ganoksin-sprue` | E. Bell, Ganoksin, *The Sprue System Design* (lu) |
+| `orchid-runner` | Forum Orchid (Ganoksin), *Casting rings: ideal runner size* (lu) |
+| `orchid-sprue` | Forum Orchid (Ganoksin), *Sprues and gates* (lu) |
+| `wiki-disp` | Wikipedia (en), *Dispersion (optics)* (lu) |
+| `24carat-disp` | 24carat.co.uk, *Dispersion* (lu) |
+| `whiteflash-ags` | Whiteflash, *AGS princess cut grading* (lu) |
+| `gavin-chev` | Brian Gavin, *Count the chevron facets of a princess cut diamond* (lu) |
+| `skyjems` | Skyjems, *Encyclopedia: radiant cut* (lu) |

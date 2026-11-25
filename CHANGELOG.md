@@ -7,6 +7,28 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Bijouterie : ajouts « plus tard » de la revue critique (doc 23, phase 3)
+
+- **Changer la taille** d'une bague (A-24) : `design.ring.resize` ; les pierres posées
+  sur l'anneau suivent, la liste dit ce qui ne suit pas et ce que le contrôle avant la
+  fonte voit à la nouvelle taille. Bagues › Changer la taille.
+- **Titre et poinçons** (A-23) : le récapitulatif rappelle le titre légal en France,
+  le poinçon de garantie (dès 3 g d'or ou de platine, 30 g d'argent) et le poinçon du
+  fabricant (Code de commerce, depuis le 1er juillet 2025), aussi sur la fiche PDF.
+- **Conseils d'impression** (A-20) : `design.print.advice` ; meilleure orientation, îles
+  à soutenir marquées dans la vue, surplombs, griffes sans dépouille, STL tourné.
+  Fabrication › Conseils d'impression.
+- **Cœur** (A-22) : clos, demi-clos et sièges suivent le creux de la pierre.
+- **Tige de coulée** (A-19) : `design.casting.sprue` pose une tige sur la partie la plus
+  épaisse, de section proportionnée ; apprêt `sprue` modifiable. Fabrication › Tige de
+  coulée.
+- **Voir la pierre briller** (A-18) : `design.gem.render` ; la pierre vue de dessus,
+  tracée dans ses facettes avec sa dispersion, lumière rendue et fuite par le pavillon.
+  Pierres › Voir la pierre briller.
+- Le type d'un apprêt s'affiche en clair dans les propriétés.
+- Non faits : princesse à chevrons, radiant et tailles anciennes (angles non publiés),
+  arbre de coulée, méplat de poinçon, rendu du métal.
+
 ### Bijouterie : ajouts utiles de la revue critique (doc 23, phase 2)
 
 - **Rangs de pierres** (A-08, A-16) : `design.gem.row` pose une alliance (complète ou
