@@ -51,37 +51,37 @@ pub(crate) fn casting_check_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx
     changed
 }
 
-/// Places shown in the view for the last casting check result (set when the result
-/// is written, read by the workbench while the dialog is open).
-static MARKERS: std::sync::Mutex<Vec<([f64; 3], bool)>> = std::sync::Mutex::new(Vec::new());
+thread_local! {
+    /// Places shown in the view for the last casting check result (set when the result
+    /// is written, read by the workbench while the dialog is open). Per thread: the
+    /// interface runs on one thread, and tests in parallel do not see each other's.
+    static MARKERS: std::cell::RefCell<Vec<([f64; 3], bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// Shows `markers` in the view (casting check, print advice: doc 23, A-20).
 pub(crate) fn set_markers(markers: Vec<([f64; 3], bool)>) {
-    if let Ok(mut m) = MARKERS.lock() {
-        *m = markers;
-    }
+    MARKERS.with(|m| *m.borrow_mut() = markers);
 }
 
 /// Forgets the markers (the dialog that showed them is closed: doc 24, F-29).
 pub(crate) fn clear_markers() {
-    if let Ok(mut m) = MARKERS.lock()
-        && !m.is_empty()
-    {
-        m.clear();
-    }
+    MARKERS.with(|m| {
+        if !m.borrow().is_empty() {
+            m.borrow_mut().clear();
+        }
+    });
 }
 
 /// Markers of the last casting check shown.
 pub(crate) fn shown_markers() -> Vec<([f64; 3], bool)> {
-    MARKERS.lock().map(|m| m.clone()).unwrap_or_default()
+    MARKERS.with(|m| m.borrow().clone())
 }
 
 /// Readable result of `design.casting.check`: verdict, counts, one line per issue.
 pub(crate) fn casting_check_text(r: &Json) -> Option<String> {
     let ok = r.get("ok")?.as_bool()?;
-    if let Ok(mut m) = MARKERS.lock() {
-        *m = casting_markers(r);
-    }
+    set_markers(casting_markers(r));
     let mut lines = Vec::new();
     lines.push(if ok {
         Msg::CastingOk.text().to_string()

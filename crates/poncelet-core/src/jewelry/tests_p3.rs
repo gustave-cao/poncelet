@@ -116,7 +116,12 @@ fn a24_an_eternity_band_says_what_cannot_follow() {
         json!({"system": "us", "size": "5"}),
     )
     .expect("resize");
-    assert!(r["issues"].to_string().contains("stones_close"), "{r}");
+    let close = r["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .any(|i| i["kind"] == "stones_close");
+    assert!(close, "{r}");
     run(&mut s, "core.history.undo", json!({}));
     // Bien plus petit : les pierres se chevaucheraient ; la mise à taille est refusée et
     // la bague reste à sa taille (doc 24, F-14).
