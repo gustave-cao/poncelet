@@ -9,7 +9,8 @@
 # sertis passés à l'état ouvert (avant sertissage). Fenêtre 1280x800 : les outils sont dans
 # l'onglet « Bijouterie » du ruban (ADR-0041), chacun avec son libellé. Aucune coordonnée
 # absolue : chaque clic désigne un libellé. Le test `script_mode_builds_a_jewel` (tests/screenshot.rs) rejoue ce fichier,
-# ses captures vont dans `ux-out/`.
+# ses captures vont dans `ux-out/`. Doc 23, phase 3 : changer la taille, voir la pierre
+# briller, conseils d'impression, tige de coulée, titre et poinçons (captures 16 à 20).
 
 [[step]]
 wait_idle = true
@@ -217,8 +218,15 @@ click_label = "Bijouterie"
 role = "Tab"
 
 [[step]]
+comment = "À 1280 px, le groupe Fabrication est replié en un menu"
+click_label = "Fabrication"
+
+[[step]]
+wait_idle = true
+
+[[step]]
 click_label = "Vérifier avant la fonte"
-role = "Button"
+role = "MenuItem"
 
 [[step]]
 wait_idle = true
@@ -245,8 +253,15 @@ click_label = "Bijouterie"
 role = "Tab"
 
 [[step]]
+comment = "À 1280 px, le groupe Fabrication est replié en un menu"
+click_label = "Fabrication"
+
+[[step]]
+wait_idle = true
+
+[[step]]
 click_label = "Récapitulatif"
-role = "Button"
+role = "MenuItem"
 
 [[step]]
 wait_idle = true
@@ -379,6 +394,160 @@ capture = "ux-out/bijou-15-epaulements.png"
 [[step]]
 click_label = "Annuler"
 role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Doc 23, phase 3 — Bijouterie › Changer la taille (A-24) : la bague passe en 57, la pierre suit"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Changer la taille"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "ex. 54"
+role = "TextInput"
+
+[[step]]
+text = "57"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-16-changer-taille.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Voir la pierre briller (A-18) : aperçu tracé dans le dialogue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Voir la pierre briller"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-17-pierre-brille.png"
+
+[[step]]
+comment = "Dialogue de lecture : « Fermer » (« Annuler » serait l'annulation de la barre)"
+click_label = "Fermer"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Conseils d'impression (A-20) : orientation, îles marquées dans la vue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "À 1280 px, le groupe Fabrication est replié en un menu"
+click_label = "Fabrication"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Conseils d'impression"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-18-impression.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Tige de coulée (A-19) : le dialogue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "À 1280 px, le groupe Fabrication est replié en un menu"
+click_label = "Fabrication"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Tige de coulée"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-19-tige.png"
+
+[[step]]
+click_label = "Annuler"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Récapitulatif (A-23) : titre légal et poinçons"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "À 1280 px, le groupe Fabrication est replié en un menu"
+click_label = "Fabrication"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Récapitulatif"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-20-recap-poincons.png"
+
+[[step]]
+key = "Escape"
 
 [[step]]
 wait_idle = true

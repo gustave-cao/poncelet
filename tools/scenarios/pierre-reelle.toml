@@ -206,4 +206,27 @@ role = "Button"
 wait_idle = true
 
 [[step]]
+comment = "Doc 23, A-18 — Bijouterie › Voir la pierre briller : la pierre ajustée, tracée dans ses facettes"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+click_label = "Voir la pierre briller"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/pierre-9-brille.png"
+
+[[step]]
+comment = "Dialogue de lecture : « Fermer » (« Annuler » serait l'annulation de la barre)"
+click_label = "Fermer"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
 dump = "ux-out/pierre-final.txt"
