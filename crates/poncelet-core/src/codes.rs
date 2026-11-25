@@ -381,4 +381,3 @@ pub const CASTING_ISSUE: &str = "casting.issue";
 /// A casting export refused: a body is not closed or has a separate shell. Params:
 /// `body`, `shells`, `closed`.
 pub const CASTING_BLOCKED: &str = "casting.blocked";
-

@@ -224,3 +224,76 @@ fn match_the_model_to_a_real_stone_from_the_command_line() {
     let ops = poncelet(&["ops", "describe", "design.gem.print3d"]);
     assert!(ops.to_string().contains("clearance"));
 }
+
+/// Doc 23 : les ajouts P1 depuis la ligne de commande — contrôle avant la fonte, pose
+/// dans le métal, récapitulatif en PDF, export pour la fonte avec retrait ; et une sortie
+/// coupée (`| head`) ne fait plus paniquer (E-38).
+#[test]
+fn casting_check_place_summary_and_export_from_the_command_line() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("plaque.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    poncelet(&["new", d]);
+    for (op, p) in [
+        (
+            "design.plate",
+            r#"{"name":"Plate","width":20,"height":20,"thickness":3}"#,
+        ),
+        (
+            "design.gem",
+            r#"{"cut":"round","diameter":3,"x":10,"y":10,"plane_offset":3}"#,
+        ),
+        (
+            "design.setting",
+            r#"{"gem":"Gem1","style":"bead","target":"Plate"}"#,
+        ),
+    ] {
+        poncelet(&["run", op, "-d", d, "-p", p]);
+    }
+    let r = poncelet(&[
+        "run",
+        "design.gem.place",
+        "-d",
+        d,
+        "-p",
+        r#"{"gem":"Gem1"}"#,
+    ]);
+    assert_eq!(r["result"]["how"], "flush", "{r}");
+    let c = poncelet(&["run", "design.casting.check", "-d", d, "-p", "{}"]);
+    assert_eq!(c["result"]["ok"], true, "{c}");
+    let pdf = dir.path().join("recap.pdf");
+    let s = poncelet(&[
+        "run",
+        "design.jewel.summary",
+        "-d",
+        d,
+        "-p",
+        &format!(r#"{{"price_per_gram":1.2,"path":"{}"}}"#, pdf.display()),
+    ]);
+    assert_eq!(s["result"]["stone_count"], 1, "{s}");
+    assert!(std::fs::read(&pdf).expect("pdf").starts_with(b"%PDF"));
+    let stl = dir.path().join("fonte.stl");
+    let e = poncelet(&[
+        "run",
+        "design.export",
+        "-d",
+        d,
+        "-p",
+        &format!(
+            r#"{{"path":"{}","for_casting":true,"shrink_pct":1.5}}"#,
+            stl.display()
+        ),
+    ]);
+    assert!(e["result"]["shrink_scale"].as_f64().expect("scale") > 1.0);
+    // E-38 : `ops describe … | head` — la sortie se ferme avant la fin.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_poncelet-cli"))
+        .args(["ops", "describe", "design.casting.check"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    drop(child.stdout.take());
+    let out = child.wait_with_output().expect("wait");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+}
