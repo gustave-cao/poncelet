@@ -68,7 +68,7 @@ fn cut_name(c: Cut) -> &'static str {
     }
 }
 
-fn style_name(s: Style) -> &'static str {
+pub(crate) fn style_name(s: Style) -> &'static str {
     if lang() == Lang::En {
         s.name_en()
     } else {
@@ -104,7 +104,7 @@ fn material_choice(
 
 /// The stone described by the fields, as the operation will read it (`None` when the
 /// fields do not describe a stone yet).
-fn spec_of(params: &Json) -> Option<(GemSpec, bool)> {
+pub(crate) fn spec_of(params: &Json) -> Option<(GemSpec, bool)> {
     let cut = Cut::parse(&text_of(params, "cut"))?;
     let length = num(params, "length").or_else(|| num(params, "diameter"));
     let mut spec = GemSpec::new(cut, length.unwrap_or(1.0), num(params, "width"));
@@ -233,7 +233,7 @@ pub(crate) fn estimate_text(result: &Json) -> Option<String> {
 }
 
 /// Fields shared by the stone and estimate dialogs.
-fn stone_fields(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+pub(crate) fn stone_fields(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let doc = cx.doc;
     let mut changed = false;
     group_title(ui, Msg::GroupStone.text());
@@ -518,32 +518,32 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             ui,
             "prongs",
             Msg::FieldProngs,
-            h(auto.map(|a| f64::from(a.prongs)), 0),
+            h(auto.as_ref().map(|a| f64::from(a.prongs)), 0),
         );
         changed |= field(
             ui,
             "prong_diameter",
             Msg::FieldProngDiameter,
-            h(auto.map(|a| a.prong_diameter), 2),
+            h(auto.as_ref().map(|a| a.prong_diameter), 2),
         );
     } else if !style.on_target() {
-        changed |= field(ui, "wall", Msg::FieldWall, h(auto.map(|a| a.wall), 2));
+        changed |= field(ui, "wall", Msg::FieldWall, h(auto.as_ref().map(|a| a.wall), 2));
         if matches!(style, Style::Bezel | Style::HalfBezel | Style::Channel) {
-            changed |= field(ui, "lip", Msg::FieldLip, h(auto.map(|a| a.lip), 2));
+            changed |= field(ui, "lip", Msg::FieldLip, h(auto.as_ref().map(|a| a.lip), 2));
         }
     }
     changed |= field(
         ui,
         "clearance",
         Msg::FieldGemClearance,
-        h(auto.map(|a| a.clearance), 2),
+        h(auto.as_ref().map(|a| a.clearance), 2),
     );
     if !matches!(style, Style::Prong | Style::Tension) {
         changed |= field(
             ui,
             "hole_pct",
             Msg::FieldHolePct,
-            h(auto.map(|a| a.hole_pct), 0),
+            h(auto.as_ref().map(|a| a.hole_pct), 0),
         );
     }
     if matches!(style, Style::Bezel | Style::HalfBezel) {
@@ -554,7 +554,7 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             ui,
             "bead_diameter",
             Msg::FieldBeadDiameter,
-            h(auto.map(|a| a.bead_diameter), 2),
+            h(auto.as_ref().map(|a| a.bead_diameter), 2),
         );
     }
     if open {
@@ -562,10 +562,10 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             ui,
             "allowance",
             Msg::FieldAllowance,
-            h(auto.map(|a| a.allowance), 2),
+            h(auto.as_ref().map(|a| a.allowance), 2),
         );
         if style == Style::Prong {
-            changed |= field(ui, "splay", Msg::FieldSplay, h(auto.map(|a| a.splay), 0));
+            changed |= field(ui, "splay", Msg::FieldSplay, h(auto.as_ref().map(|a| a.splay), 0));
         }
         // Siège coulé plus petit que la pierre (doc 23, E-06).
         if style != Style::Seat {
@@ -573,7 +573,7 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
                 ui,
                 "seat_pct",
                 Msg::FieldSeatPct,
-                h(auto.map(|a| a.seat_pct), 0),
+                h(auto.as_ref().map(|a| a.seat_pct), 0),
             );
             controls::muted(ui, Msg::SeatPctHint.text());
         }

@@ -81,27 +81,27 @@ fn thresholds(p: &CheckParams) -> Result<Thresholds, OpError> {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct PlaceParams {
+pub(super) struct PlaceParams {
     /// The stone to place (a design.gem feature).
-    gem: String,
+    pub(super) gem: String,
     /// Body whose surface the stone is placed against (default: the body its setting
     /// cuts or joins, else the only ring of the part).
     #[serde(default)]
-    target: Option<String>,
+    pub(super) target: Option<String>,
     /// `flush`: table level with the metal surface (bead, flush and seat settings);
     /// `head`: a prong or bezel head on a ring, its culet just above the band; `auto`
     /// (default): from the setting of the stone.
     #[serde(default)]
-    how: Option<String>,
+    pub(super) how: Option<String>,
     /// `flush`: how far the table goes below the surface (mm, default 0; negative:
     /// above). `head`: gap between the culet and the band (mm, default 0.1).
     #[serde(default, deserialize_with = "super::ops::de_num")]
     #[schemars(with = "Option<serde_json::Value>")]
-    depth: Option<f64>,
+    pub(super) depth: Option<f64>,
 }
 
 #[derive(Serialize, JsonSchema)]
-struct PlaceResult {
+pub(super) struct PlaceResult {
     /// Stone moved.
     gem: String,
     /// Body used.
@@ -109,9 +109,9 @@ struct PlaceResult {
     /// `flush` or `head`.
     how: String,
     /// New `plane_offset` of the stone (mm).
-    plane_offset: f64,
+    pub(super) plane_offset: f64,
     /// Displacement along the stone axis (mm; positive: up).
-    moved_mm: f64,
+    pub(super) moved_mm: f64,
     /// Distance from the culet to the finger after the move (mm), when on a ring.
     culet_to_finger_mm: Option<f64>,
 }
@@ -390,7 +390,7 @@ fn summary(s: &mut Session, p: &SummaryParams) -> Result<SummaryResult, OpError>
                 _ => None,
             }
             .unwrap_or_default();
-            let style = resolved.map_or(Style::Prong, |r| r.style);
+            let style = resolved.as_ref().map_or(Style::Prong, |r| r.style);
             // Siège de l'état ouvert, tel que la fonte le livre.
             let open_seat = o
                 .props
@@ -407,10 +407,10 @@ fn summary(s: &mut Session, p: &SummaryParams) -> Result<SummaryResult, OpError>
                 name: o.name.clone(),
                 style: style.id().into(),
                 gem,
-                state: resolved.map_or("set", |r| r.state.id()).into(),
+                state: resolved.as_ref().map_or("set", |r| r.state.id()).into(),
                 seat_pct: open_seat,
-                prongs: resolved.map_or(0, |r| r.prongs),
-                prong_diameter: resolved.map_or(0.0, |r| r.prong_diameter),
+                prongs: resolved.as_ref().map_or(0, |r| r.prongs),
+                prong_diameter: resolved.as_ref().map_or(0.0, |r| r.prong_diameter),
                 alerts: alerts.into_iter().map(|a| a.kind).collect(),
             }
         })
@@ -667,7 +667,7 @@ fn surface_around(info: &GemInfo, target: &kernel_api::Mesh, ring: f64) -> Optio
     Some(hits[hits.len() / 2])
 }
 
-fn place(s: &mut Session, p: &PlaceParams) -> Result<PlaceResult, OpError> {
+pub(super) fn place(s: &mut Session, p: &PlaceParams) -> Result<PlaceResult, OpError> {
     crate::ops::recompute(s);
     let gem = s.doc.resolve(&p.gem)?.clone();
     if gem.kind != GEM_KIND {

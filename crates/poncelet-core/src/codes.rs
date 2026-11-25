@@ -381,3 +381,5 @@ pub const CASTING_ISSUE: &str = "casting.issue";
 /// A casting export refused: a body is not closed or has a separate shell. Params:
 /// `body`, `shells`, `closed`.
 pub const CASTING_BLOCKED: &str = "casting.blocked";
+/// A row of stones cannot be laid out (doc 23, A-08). Params: `key`.
+pub const ROW_INVALID: &str = "row.invalid";

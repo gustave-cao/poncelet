@@ -24,6 +24,7 @@ pub(crate) mod ops;
 pub(crate) mod ops_casting;
 pub mod photo;
 pub mod ring;
+pub mod row;
 pub use ops::{parse_number, setting_state_of, with_setting_state};
 pub mod setting;
 pub mod shape;
@@ -36,5 +37,7 @@ pub fn is_jewelry_kind(kind: &str) -> bool {
     kind == GEM_KIND || kind == SETTING_KIND || kind == RING_KIND
 }
 
+#[cfg(test)]
+mod tests_p2;
 #[cfg(test)]
 mod tests_seats;

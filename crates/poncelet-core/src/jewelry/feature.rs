@@ -320,7 +320,51 @@ impl Engine {
         } else {
             Transform3::IDENTITY
         };
-        let transform = placement_transform(&frame, at, angle, &local);
+        // Décalage dans le repère posé (pierres d'un halo autour de leur pierre
+        // centrale, qui suivent son placement : doc 23, A-16).
+        let shift = [
+            quantity_prop(ctx, o, "offset_x", Dimension::LENGTH, "1 mm", true)?.unwrap_or(0.0),
+            quantity_prop(ctx, o, "offset_y", Dimension::LENGTH, "1 mm", true)?.unwrap_or(0.0),
+            quantity_prop(ctx, o, "offset_z", Dimension::LENGTH, "1 mm", true)?.unwrap_or(0.0),
+        ];
+        let spin = quantity_prop(ctx, o, "spin", Dimension::ANGLE, "30 deg", true)?.unwrap_or(0.0);
+        let local = if shift == [0.0; 3] && spin == 0.0 {
+            local
+        } else {
+            Transform3::rotation(Vec3::new(0.0, 0.0, 1.0), spin)
+                .then(&Transform3::translation(Vec3::new(
+                    shift[0], shift[1], shift[2],
+                )))
+                .then(&local)
+        };
+        // Pierre qui suit une autre pierre (halo, doc 23, A-16) : posée dans son repère,
+        // décalée de `offset_*` et tournée de `spin`.
+        let follow = match o.props.get("follow") {
+            Some(Value::Ref(id)) => {
+                let base: GemInfo = match ctx.output(*id, "gem") {
+                    Some(Value::Json(j)) => serde_json::from_value(j.clone())
+                        .map_err(|e| format!("the followed stone is unreadable: {e}"))?,
+                    _ => return Err("the followed stone has no geometry".into()),
+                };
+                Some(transform_of(&base.transform))
+            }
+            _ => None,
+        };
+        let transform = match &follow {
+            Some(base) => Transform3::rotation(Vec3::new(0.0, 0.0, 1.0), angle)
+                .then(&local)
+                .then(base),
+            None => placement_transform(&frame, at, angle, &local),
+        };
+        // Rotation autour de l'axe Y passant par l'origine, l'axe du doigt d'un
+        // `design.ring` : les pierres d'une alliance (doc 23, A-08).
+        let orbit =
+            quantity_prop(ctx, o, "orbit", Dimension::ANGLE, "15 deg", true)?.unwrap_or(0.0);
+        let transform = if orbit == 0.0 || follow.is_some() {
+            transform
+        } else {
+            transform.then(&Transform3::rotation(Vec3::new(0.0, 1.0, 0.0), orbit))
+        };
         let gem = spec.build().map_err(|e| invalid(e.key, e.message))?;
         let sg = base_to_g_cm3(material.1);
         let info = GemInfo {
@@ -488,6 +532,15 @@ impl Engine {
             splay: number_prop(ctx, o, "splay")?,
             seat_pct: number_prop(ctx, o, "seat_pct")?,
             bead_diameter: len("bead_diameter")?,
+            rail_ext: len("rail_ext")?,
+            galleries: count_prop(ctx, o, "galleries")?,
+            beads: match o.props.get("beads") {
+                Some(Value::Json(j)) => Some(serde_json::from_value(j.clone()).map_err(|e| {
+                    Fault::new(codes::SETTING_INVALID, format!("unreadable `beads`: {e}"))
+                        .with("key", "beads")
+                })?),
+                _ => None,
+            },
         };
         let resolved = resolve(style, &info, &params)
             .map_err(|e| Fault::new(codes::SETTING_INVALID, e.message).with("key", e.key))?;
@@ -552,7 +605,7 @@ impl Engine {
             ("gem_name".to_string(), Value::Text(gem_name.clone())),
             (
                 "setting".to_string(),
-                Value::Json(serde_json::to_value(resolved).unwrap_or_default()),
+                Value::Json(serde_json::to_value(&resolved).unwrap_or_default()),
             ),
             (
                 "warnings".to_string(),
@@ -920,6 +973,33 @@ impl Engine {
             )
             .with("key", "profile")
         })?;
+        // Épaulements, siège de la tête, cathédrale (doc 23, A-09).
+        let opt = |key: &str| quantity_prop(ctx, o, key, Dimension::LENGTH, "2 mm", true);
+        let sh = super::ring::Shoulders {
+            top_width: opt("top_width")?,
+            top_thickness: opt("top_thickness")?,
+            seat: opt("seat")?.unwrap_or(0.0),
+            cathedral: opt("cathedral")?.unwrap_or(0.0),
+            cathedral_gap: opt("cathedral_gap")?.unwrap_or(super::ring::CATHEDRAL_GAP_DEFAULT),
+        };
+        for (k, v, lo, hi) in [
+            ("top_width", sh.top_width, 0.5, 40.0),
+            ("top_thickness", sh.top_thickness, 0.5, 15.0),
+            ("seat", Some(sh.seat), 0.0, 20.0),
+            ("cathedral", Some(sh.cathedral), 0.0, 8.0),
+            ("cathedral_gap", Some(sh.cathedral_gap), 1.0, 30.0),
+        ] {
+            if let Some(v) = v
+                && !(lo..=hi).contains(&v)
+            {
+                return Err(Fault::new(
+                    codes::RING_INVALID,
+                    format!("`{k}` must be between {lo} and {hi} mm"),
+                )
+                .with("key", k));
+            }
+        }
+        let top_thickness = sh.top_thickness.unwrap_or(thickness);
         let material = material_of(ctx, o, None)?;
         let mut h = StableHasher::new();
         h.str(&o.kind)
@@ -928,7 +1008,8 @@ impl Engine {
             .f64(d)
             .f64(width)
             .f64(thickness)
-            .str(profile.id());
+            .str(profile.id())
+            .str(&serde_json::to_string(&sh).unwrap_or_default());
         let key = h.finish();
         let sizes = super::ring::sizes(d * std::f64::consts::PI);
         let extra = vec![
@@ -940,7 +1021,11 @@ impl Engine {
             ("thickness".to_string(), Value::Real(thickness)),
             ("width".to_string(), Value::Real(width)),
             // Dessus extérieur du corps de bague : là où poser un chaton (z).
-            ("top_z".to_string(), Value::Real(d / 2.0 + thickness)),
+            ("top_z".to_string(), Value::Real(d / 2.0 + top_thickness)),
+            (
+                "top_width".to_string(),
+                Value::Real(sh.top_width.unwrap_or(width)),
+            ),
         ];
         if let Some(shape) = self.cache.get(o.id, key) {
             return Ok(Evaluated {
@@ -953,7 +1038,7 @@ impl Engine {
                 extra,
             });
         }
-        let mesh = super::ring::shank(d, width, thickness, profile)
+        let mesh = super::ring::shank_with(d, width, thickness, profile, &sh)
             .mesh(&o.name, 0)
             .map_err(Fault::generic)?;
         let history = TopoHistory {

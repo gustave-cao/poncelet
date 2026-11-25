@@ -536,6 +536,14 @@ fn config(renderer: String) -> ShellConfig {
                 "design.gem.place",
                 None,
             ),
+            // Doc 23, A-08 et A-16 : alliance, rail, pavé, halo.
+            action(
+                Icon::Gem,
+                Msg::ToolGemRow,
+                Msg::TipGemRow,
+                "design.gem.row",
+                None,
+            ),
             section(Msg::GroupRing, PART),
             action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
             action(

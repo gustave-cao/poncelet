@@ -97,6 +97,8 @@ pub(crate) mod lot_bj;
 pub(crate) mod lot_bj_cast;
 #[path = "dialogs_lot_bj_match.rs"]
 pub(crate) mod lot_bj_match;
+#[path = "dialogs_lot_bj_p2.rs"]
+pub(crate) mod lot_bj_p2;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -154,6 +156,8 @@ pub const DEDICATED: &[&str] = &[
     "design.casting.check",
     "design.gem.place",
     "design.jewel.summary",
+    // Doc 23, phase 2 : rangs de pierres.
+    "design.gem.row",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -1169,6 +1173,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.casting.check" => changed |= lot_bj_cast::casting_check_form(ui, params, cx),
         "design.gem.place" => changed |= lot_bj_cast::place_form(ui, params, cx),
         "design.jewel.summary" => changed |= lot_bj_cast::summary_form(ui, params, cx),
+        "design.gem.row" => changed |= lot_bj_p2::row_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1211,6 +1216,7 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.casting.check"
             | "design.gem.place"
             | "design.jewel.summary"
+            | "design.gem.row"
             | "design.setting.state"
             | "design.gem.print"
             | "design.gem.print3d"

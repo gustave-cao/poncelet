@@ -227,12 +227,51 @@ impl Profile {
     }
 }
 
+/// Shape of a shank beyond its plain band (doc 23, A-09): shoulders that widen and
+/// thicken towards the top, a flat seat for the head, cathedral arches.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Shoulders {
+    /// Width at the top (mm; `None`: the width of the band).
+    pub top_width: Option<f64>,
+    /// Thickness at the top (mm; `None`: the thickness of the band).
+    pub top_thickness: Option<f64>,
+    /// Flat seat for the head on the top, its length along the band (mm; 0: none).
+    pub seat: f64,
+    /// Height of the cathedral arches above the top of the band (mm; 0: none).
+    pub cathedral: f64,
+    /// Opening between the two arches, where the head sits (mm).
+    pub cathedral_gap: f64,
+}
+
+/// Default opening between cathedral arches (mm): the girdle of a 1 ct round (6.5 mm)
+/// less the prongs.
+pub const CATHEDRAL_GAP_DEFAULT: f64 = 4.0;
+/// Angular reach of a cathedral arch beyond the head (degrees).
+pub const CATHEDRAL_SPAN_DEG: f64 = 35.0;
+
+impl Shoulders {
+    /// `true` when the shank is a plain band.
+    pub fn is_plain(&self) -> bool {
+        self.top_width.is_none()
+            && self.top_thickness.is_none()
+            && self.seat <= 0.0
+            && self.cathedral <= 0.0
+    }
+}
+
+/// Weight of the top at angle `a` from the top (1 at the top, 0 at the bottom), smooth.
+fn top_weight(a: f64) -> f64 {
+    ((1.0 + a.cos()) / 2.0).powi(2)
+}
+
 /// Closed mesh of a ring shank (axis Y, top towards +Z): inside diameter, width (along
 /// Y) and thickness (radial), in mm.
 pub fn shank(diameter: f64, width: f64, thickness: f64, profile: Profile) -> super::mesh::Piece {
-    use kernel_api::gustave_math::Point3;
-    let r_in = diameter / 2.0;
-    // Profil dans le plan (r, y), parcouru dans le sens trigonométrique.
+    shank_with(diameter, width, thickness, profile, &Shoulders::default())
+}
+
+/// Profile of a band section in the plane (r, y), counter-clockwise.
+fn section(r_in: f64, width: f64, thickness: f64, profile: Profile) -> Vec<(f64, f64)> {
     let n = 12;
     let mut prof: Vec<(f64, f64)> = Vec::new();
     let hw = width / 2.0;
@@ -267,11 +306,59 @@ pub fn shank(diameter: f64, width: f64, thickness: f64, profile: Profile) -> sup
             }
         }
     }
-    let segments = 96;
+    prof
+}
+
+/// [`shank`] with shoulders, a head seat and cathedral arches (doc 23, A-09): the width
+/// and thickness go smoothly from the band (bottom) to `top_*` (top); the seat flattens
+/// the top over its length; the arches rise on both sides of the opening
+/// `cathedral_gap` and come back to the band `CATHEDRAL_SPAN_DEG` further.
+pub fn shank_with(
+    diameter: f64,
+    width: f64,
+    thickness: f64,
+    profile: Profile,
+    sh: &Shoulders,
+) -> super::mesh::Piece {
+    use kernel_api::gustave_math::Point3;
+    let r_in = diameter / 2.0;
+    let tw = sh.top_width.unwrap_or(width);
+    let tt = sh.top_thickness.unwrap_or(thickness);
+    let top_z = r_in + tt;
+    // Assez de sections pour suivre les arches et le siège.
+    let segments = if sh.is_plain() { 96 } else { 192 };
+    let half_gap = (sh.cathedral_gap / 2.0).min(0.9 * top_z);
+    let a_gap = (half_gap / top_z).asin();
+    let span = CATHEDRAL_SPAN_DEG.to_radians();
     let rings: Vec<Vec<Point3>> = (0..segments)
         .map(|k| {
             let a = 2.0 * PI * k as f64 / segments as f64;
-            prof.iter()
+            let a_abs = if a > PI { 2.0 * PI - a } else { a };
+            let w = top_weight(a_abs);
+            let width_a = width + (tw - width) * w;
+            let mut th = thickness + (tt - thickness) * w;
+            // Siège plat : le dessus est mis de niveau sur sa longueur (le métal est
+            // ajouté sous le plat), puis redescend à 45°.
+            if sh.seat > 0.0 && a_abs < PI / 2.0 {
+                let x = top_z * a_abs.tan();
+                let flat = top_z / a_abs.cos() - (x - sh.seat / 2.0).max(0.0);
+                th = th.max(flat - r_in);
+            }
+            // Arches de la cathédrale : nulles sous la tête, à leur hauteur au bord de
+            // l'ouverture, revenues à l'anneau `span` plus loin.
+            if sh.cathedral > 0.0 {
+                let bump = if a_abs < a_gap {
+                    (a_abs / a_gap).powi(2)
+                } else if a_abs < a_gap + span {
+                    let t = (a_abs - a_gap) / span;
+                    (0.5 * (1.0 + (PI * t).cos())).powi(2)
+                } else {
+                    0.0
+                };
+                th += sh.cathedral * bump;
+            }
+            section(r_in, width_a, th, profile)
+                .iter()
                 .map(|&(r, y)| Point3::new(r * a.sin(), y, r * a.cos()))
                 .collect()
         })

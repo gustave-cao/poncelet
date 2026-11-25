@@ -189,6 +189,37 @@ fn tip_mesh(s: &mut Session, b: &Body) -> Option<Mesh> {
         .map(|sh| sh.solid.mesh().clone())
 }
 
+/// Distance from a girdle (in plan) within which thin metal is the edge of a seat (mm).
+pub const SEAT_EDGE_REACH: f64 = 0.35;
+
+/// Number of stones whose girdle is within `reach` (in plan) of the world point `w`, at
+/// a height between their culet and just above their table.
+pub fn near_stones(gems: &[GemInfo], w: [f64; 3], reach: f64) -> usize {
+    gems.iter()
+        .filter(|g| {
+            let t = &g.transform;
+            let d = [w[0] - t[0][3], w[1] - t[1][3], w[2] - t[2][3]];
+            let q: Vec<f64> = (0..3)
+                .map(|j| (0..3).map(|i| t[i][j] * d[i]).sum())
+                .collect();
+            if q[2] < g.bottom - 0.2 || q[2] > g.top + 1.0 {
+                return false;
+            }
+            let rho = q[0].hypot(q[1]);
+            if rho < 1e-9 {
+                return true;
+            }
+            let r = g
+                .outline
+                .iter()
+                .map(|p| (p[0] * q[0] + p[1] * q[1]) / rho)
+                .fold(0.0, f64::max);
+            // Au-dessus du rondiste : le bord du siège ; dessous, dans le cône du pavillon.
+            rho < r + reach
+        })
+        .count()
+}
+
 /// Stone info (`gem` output) of a `design.gem` feature.
 pub fn gem_info(s: &Session, name: &str) -> Option<GemInfo> {
     let o = s.doc.by_name(name)?;
@@ -241,6 +272,12 @@ pub fn check_as_is(s: &mut Session, only: Option<&str>, t: &Thresholds) -> Vec<(
         .collect();
     let mut stones: Vec<(String, Mesh)> = Vec::new();
     let mut reports = Vec::new();
+    let gems: Vec<GemInfo> = s
+        .doc
+        .objects()
+        .filter(|o| o.kind == GEM_KIND)
+        .filter_map(|o| gem_info(s, &o.name))
+        .collect();
     for b in &list {
         let Some(mesh) = tip_mesh(s, b) else { continue };
         if is_stone_body(s, b) {
@@ -294,21 +331,53 @@ pub fn check_as_is(s: &mut Session, only: Option<&str>, t: &Thresholds) -> Vec<(
         } else {
             Vec::new()
         };
-        for z in thin.iter().take(12) {
-            out.push((
-                Issue::new(
+        let mut kept = 0;
+        for z in &thin {
+            // Bord d'un siège ou cloison entre deux pierres d'un rang (0,15 mm au moins
+            // entre rondistes, Stuller) : le métal y est mince par nature, le sertisseur
+            // le reprend. Avertissement, pas erreur (doc 23, A-08).
+            let near = near_stones(&gems, z.at, SEAT_EDGE_REACH);
+            let (severity, kind, message) = match near {
+                0 => (
                     "error",
                     "thin",
                     format!(
                         "`{}` is only {:.2} mm thick here (minimum {} mm)",
                         b.name, z.thickness_mm, t.detail_min
                     ),
-                )
-                .body(&b.name)
-                .at(z.at)
-                .value("thickness_mm", z.thickness_mm)
-                .value("min_mm", t.detail_min),
-                true,
+                ),
+                1 => (
+                    "warning",
+                    "seat_edge",
+                    format!(
+                        "the edge of a seat of `{}` is {:.2} mm thick: the setter forms it",
+                        b.name, z.thickness_mm
+                    ),
+                ),
+                _ => (
+                    "warning",
+                    "stone_web",
+                    format!(
+                        "the metal between two stones of `{}` is {:.2} mm thick: usual in \
+                         pavé and rows, set by a setter",
+                        b.name, z.thickness_mm
+                    ),
+                ),
+            };
+            if kept >= 12 && severity == "warning" {
+                continue;
+            }
+            if kept >= 24 {
+                break;
+            }
+            kept += 1;
+            out.push((
+                Issue::new(severity, kind, message)
+                    .body(&b.name)
+                    .at(z.at)
+                    .value("thickness_mm", z.thickness_mm)
+                    .value("min_mm", t.detail_min),
+                severity == "error",
             ));
         }
         reports.push(BodyReport {

@@ -328,7 +328,7 @@ pub fn default_seat_pct(style: Style, gem: &GemInfo) -> f64 {
 }
 
 /// Parameters of a setting; `None` takes the default derived from the stone.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SettingParams {
     /// Number of prongs (prong head).
     pub prongs: Option<u32>,
@@ -355,10 +355,24 @@ pub struct SettingParams {
     pub seat_pct: Option<f64>,
     /// Bead diameter (bead setting, mm).
     pub bead_diameter: Option<f64>,
+    /// Channel: how far the rails go past the ends of the stone (mm; default the
+    /// wall). A row of stones shortens them so that neighbouring rails overlap without
+    /// entering the next seat (doc 23, A-08).
+    #[serde(default)]
+    pub rail_ext: Option<f64>,
+    /// Bead setting: places of the beads (`[x, y, dx, dy]` in the stone frame: start of
+    /// the set bead and the direction it moves back along until it clears the crown);
+    /// default: at the corners or the four diagonals. Shared beads of a row.
+    #[serde(default)]
+    pub beads: Option<Vec<[f64; 4]>>,
+    /// Prong head: gallery rails (1 default, 2: a basket with an upper and a lower
+    /// gallery, doc 23, A-09).
+    #[serde(default)]
+    pub galleries: Option<u32>,
 }
 
 /// Parameters actually used (defaults filled in).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Resolved {
     /// Style identifier.
     pub style: Style,
@@ -388,7 +402,24 @@ pub struct Resolved {
     pub splay: f64,
     /// Seat size, % of the stone (100 when set; 95 to 98 open by default).
     pub seat_pct: f64,
+    /// Channel: rails past the stone ends (mm; `None`: the wall).
+    #[serde(default)]
+    pub rail_ext: Option<f64>,
+    /// Bead places given by a row (see [`SettingParams::beads`]).
+    #[serde(default)]
+    pub beads: Option<Vec<[f64; 4]>>,
+    /// Gallery rails of a prong head (1 or 2).
+    #[serde(default = "one")]
+    pub galleries: u32,
 }
+
+fn one() -> u32 {
+    1
+}
+
+/// Smallest gap between two gallery rails of a basket (mm; Stuller: 0.4 mm between the
+/// gallery rails).
+pub const GALLERY_GAP_MIN: f64 = 0.4;
 
 /// Geometry of a setting in the stone frame.
 #[derive(Debug, Clone, Default)]
@@ -481,6 +512,24 @@ fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
     x.max(lo).min(hi)
 }
 
+/// Distance from the point (`r`, `z`) of a half section to the stone profile `prof`
+/// (`(radius, z)` from culet to table).
+fn profile_distance(prof: &[(f64, f64)], r: f64, z: f64) -> f64 {
+    prof.windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+            let l2 = dx * dx + dz * dz;
+            let t = if l2 < 1e-18 {
+                0.0
+            } else {
+                (((r - a.0) * dx + (z - a.1) * dz) / l2).clamp(0.0, 1.0)
+            };
+            (r - a.0 - t * dx).hypot(z - a.1 - t * dz)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
 /// Fills the defaults from the stone and checks the values.
 pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolved, ParamError> {
     let w = gem.width();
@@ -554,6 +603,9 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         allowance: 0.0,
         splay: 0.0,
         seat_pct: 100.0,
+        rail_ext: p.rail_ext,
+        beads: p.beads.clone(),
+        galleries: p.galleries.unwrap_or(1),
     };
     let mut r = r;
     if r.state == State::Open {
@@ -573,6 +625,14 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         return Err(ParamError {
             key: "bead_diameter",
             message: "`bead_diameter` must be between 0.2 and 2 mm".into(),
+        });
+    }
+    if let Some(e) = r.rail_ext
+        && !(e.is_finite() && (0.05..=5.0).contains(&e))
+    {
+        return Err(ParamError {
+            key: "rail_ext",
+            message: "`rail_ext` must be between 0.05 and 5 mm".into(),
         });
     }
     if !(r.allowance.is_finite() && (0.0..=0.5).contains(&r.allowance)) {
@@ -616,6 +676,12 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         return Err(ParamError {
             key: "prongs",
             message: "a prong head has 3 to 12 prongs".into(),
+        });
+    }
+    if !(1..=2).contains(&r.galleries) {
+        return Err(ParamError {
+            key: "galleries",
+            message: "a prong head has 1 or 2 gallery rails".into(),
         });
     }
     if r.openings > 12 {
@@ -1186,6 +1252,39 @@ pub fn build_variant(
                 true,
                 false,
             ));
+            // Panier : une seconde galerie entre le fil haut et le fil de base, si les
+            // fils gardent 0,4 mm entre eux (Stuller ; doc 23, A-09).
+            if r.galleries >= 2 {
+                let z_mid = 0.5 * (z_rail + z_base);
+                let free = (z_rail - z_mid) - 2.0 * rail_r;
+                if free >= GALLERY_GAP_MIN {
+                    let s_rail = gem.scale_at(z_rail);
+                    let s_mid = (0.5 * (s_rail + 0.45)).max(gem.scale_at(z_mid));
+                    let mid_loop = wire_loop(
+                        &scaled(outline, s_mid),
+                        0.25 + rail_r,
+                        1.6 * rail_r,
+                        phase + 0.11,
+                    );
+                    g.add.push(tube(
+                        &ring(&mid_loop, z_mid),
+                        rail_r,
+                        wire_sides,
+                        true,
+                        false,
+                    ));
+                } else {
+                    g.warnings.push(Alert::new(
+                        "gallery_close",
+                        &[("gap_mm", free.max(0.0)), ("min_mm", GALLERY_GAP_MIN)],
+                        format!(
+                            "no room for a second gallery: the rails would be {:.2} mm apart \
+                             (at least {GALLERY_GAP_MIN} mm)",
+                            free.max(0.0)
+                        ),
+                    ));
+                }
+            }
             if open {
                 g.cuts.push(cutter(
                     gem,
@@ -1284,7 +1383,7 @@ pub fn build_variant(
             // (sa base, le long de Y, mesure la longueur) ; doc 23, E-22.
             let half = |k: usize| outline.iter().map(|p| p[k].abs()).fold(0.0, f64::max);
             let (l, wd) = (2.0 * half(0), 2.0 * half(1));
-            let ext = r.wall + a;
+            let ext = r.rail_ext.unwrap_or(r.wall) + a;
             // Rail ouvert : les parois sont écartées (rien au-dessus du rondiste), le
             // sertisseur les resserre sur la pierre.
             let y_in = if open {
@@ -1416,32 +1515,81 @@ pub fn build_variant(
             }
             if r.style == Style::Bead {
                 let rb = r.bead_diameter / 2.0;
-                let n = if gem.corners.len() >= 3 {
-                    gem.corners.len()
-                } else {
-                    4
+                // Places des grains : (départ, direction de recul). Par défaut aux coins
+                // (ou aux quatre diagonales) ; dans un rang, des grains partagés entre deux
+                // pierres voisines, donnés par l'opération du rang (doc 23, A-08).
+                let starts: Vec<([f64; 2], [f64; 2])> = match &r.beads {
+                    Some(list) => list
+                        .iter()
+                        .map(|b| {
+                            let d = {
+                                let l = b[2].hypot(b[3]).max(1e-12);
+                                [b[2] / l, b[3] / l]
+                            };
+                            let k = if open { 0.75 * rb } else { 0.0 };
+                            ([b[0] + d[0] * k, b[1] + d[1] * k], d)
+                        })
+                        .collect(),
+                    None => {
+                        let n = if gem.corners.len() >= 3 {
+                            gem.corners.len()
+                        } else {
+                            4
+                        };
+                        (0..n)
+                            .map(|k| {
+                                let u = if gem.corners.len() >= 3 {
+                                    let a = gem.corners[k].at;
+                                    let l = (a[0] * a[0] + a[1] * a[1]).sqrt().max(1e-12);
+                                    [a[0] / l, a[1] / l]
+                                } else {
+                                    dir(std::f64::consts::FRAC_PI_4
+                                        + std::f64::consts::FRAC_PI_2 * k as f64)
+                                };
+                                // Ouvert : le grain est levé à côté de la pierre, pas encore
+                                // rabattu sur le rondiste. Serti : 70 % du grain visible
+                                // (Stuller), poussé sur le bord de la pierre.
+                                let rr = if open {
+                                    reach(u) + c + rb
+                                } else {
+                                    reach(u) + c + 0.25 * rb
+                                };
+                                ([u[0] * rr, u[1] * rr], u)
+                            })
+                            .collect()
+                    }
                 };
-                for k in 0..n {
-                    let u = if gem.corners.len() >= 3 {
-                        let a = gem.corners[k].at;
-                        let l = (a[0] * a[0] + a[1] * a[1]).sqrt().max(1e-12);
-                        [a[0] / l, a[1] / l]
-                    } else {
-                        dir(std::f64::consts::FRAC_PI_4 + std::f64::consts::FRAC_PI_2 * k as f64)
+                // Les grains sont posés sur la surface du métal à leur place, et non plus
+                // à la hauteur de la table : un grain ne flotte plus et ne disparaît plus
+                // (doc 23, E-03).
+                let lift = if open { 0.2 * rb } else { -0.4 * rb };
+                let need = rb + c.max(0.01);
+                let clear = |p: [f64; 2], z: f64| {
+                    let rho = p[0].hypot(p[1]);
+                    if rho < 1e-9 {
+                        return 0.0;
+                    }
+                    let u = [p[0] / rho, p[1] / rho];
+                    let ru = reach(u);
+                    let prof: Vec<(f64, f64)> =
+                        gem.envelope.iter().map(|e| (ru * e[1], e[0])).collect();
+                    profile_distance(&prof, rho, z)
+                };
+                for (k, (start, d)) in starts.into_iter().enumerate() {
+                    let at_z = |p: [f64; 2]| {
+                        surface.and_then(|f| f(p)).or(level).unwrap_or(gem.top) + lift
                     };
-                    // Ouvert : le grain est levé à côté de la pierre, pas encore rabattu
-                    // sur le rondiste.
-                    // Les grains sont posés sur la surface du métal à leur place, et non
-                    // plus à la hauteur de la table : un grain ne flotte plus et ne
-                    // disparaît plus (doc 23, E-03). Serti : 70 % du grain visible
-                    // (Stuller), poussé sur le bord de la pierre ; ouvert : levé à côté.
-                    let (rr, lift) = if open {
-                        (reach(u) + c + rb, 0.2 * rb)
-                    } else {
-                        (reach(u) + c + 0.25 * rb, -0.4 * rb)
-                    };
-                    let z_s = surface.and_then(|f| f([u[0] * rr, u[1] * rr])).or(level);
-                    let z = match z_s {
+                    // Le grain recule tant qu'il touche la pierre : au contact de la
+                    // couronne, sans y entrer (doc 23, phase 2 : aucune pierre dans le
+                    // métal, serti ou ouvert).
+                    let mut p = start;
+                    for _ in 0..400 {
+                        if clear(p, at_z(p)) >= need {
+                            break;
+                        }
+                        p = [p[0] + 0.005 * d[0], p[1] + 0.005 * d[1]];
+                    }
+                    let z = match surface.and_then(|f| f(p)).or(level) {
                         Some(z_s) => z_s + lift,
                         None => {
                             g.warnings.push(Alert::new(
@@ -1455,8 +1603,7 @@ pub fn build_variant(
                             gem.top + lift
                         }
                     };
-                    g.extra
-                        .push(sphere(Point3::new(u[0] * rr, u[1] * rr, z), rb, 16));
+                    g.extra.push(sphere(Point3::new(p[0], p[1], z), rb, 16));
                 }
             }
         }

@@ -399,3 +399,31 @@ fn bj_casting_check_place_and_summary_dialogs() {
     assert!(text.contains(&prefix(Msg::SummaryStones)), "{text}");
     assert_eq!(r["stone_count"], json!(1), "{r}");
 }
+
+#[test]
+fn bj_p2_a_row_of_stones_round_the_ring_from_the_dialog() {
+    // Doc 23, A-08 : alliance, le nombre de pierres dit en direct ; tout en une étape.
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.ring".into(),
+        params: json!({"size": "54", "width": 3, "thickness": 2, "profile": "flat"}),
+    });
+    settle(&mut app);
+    open(&mut app, "design.gem.row");
+    app.shell.update_dialog(
+        &json!({"layout": "ring", "cut": "round", "length": "1,8", "arc": "90", "style": "seat"}),
+        true,
+    );
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    let live = Msg::RowLive.text().split("{0}").next().unwrap_or("").to_string();
+    assert!(texts.iter().any(|t| t.starts_with(&live)), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("design.") || t.contains("row_")), "{texts:?}");
+    apply(&mut app);
+    let doc = app.shell.host().doc();
+    let stones = doc
+        .objects()
+        .filter(|o| o.kind == poncelet_core::jewelry::GEM_KIND)
+        .count();
+    assert!(stones >= 3, "{stones}");
+}

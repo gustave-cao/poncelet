@@ -522,7 +522,7 @@ struct CutsResult {
 struct Empty {}
 
 #[derive(Deserialize, JsonSchema)]
-struct GemParams {
+pub(super) struct GemParams {
     /// Feature name (default `Gem1`, `Gem2`…).
     #[serde(default)]
     name: Option<String>,
@@ -553,10 +553,14 @@ struct GemParams {
     /// Table down.
     #[serde(default)]
     flip: bool,
+    /// Rotation of the posed stone about the Y axis through the origin — the finger
+    /// axis of a design.ring (degrees or expression): the stones of a band.
+    #[serde(default)]
+    orbit: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct SettingOpParams {
+pub(super) struct SettingOpParams {
     /// Feature name (default `Setting1`…).
     #[serde(default)]
     name: Option<String>,
@@ -618,6 +622,18 @@ struct SettingOpParams {
     /// Bead diameter of a bead setting (mm, default 12 % of the stone, 0.4 to 0.5 mm).
     #[serde(default)]
     bead_diameter: Option<serde_json::Value>,
+    /// Channel: how far the rails go past the ends of the stone (mm, default the wall).
+    #[serde(default, deserialize_with = "de_num")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    rail_ext: Option<f64>,
+    /// Bead setting: places of the beads, `[x, y, dx, dy]` in the stone frame (start of
+    /// the bead and the direction it moves back along to clear the crown). Default: at
+    /// the corners or the diagonals. Given by design.gem.row for shared beads.
+    #[serde(default)]
+    beads: Option<Vec<[f64; 4]>>,
+    /// Prong head: gallery rails, 1 (default) or 2 (a basket: upper and lower gallery).
+    #[serde(default)]
+    galleries: Option<u32>,
 }
 
 /// A setting created, and whether its other state builds too.
@@ -742,8 +758,12 @@ fn op_label(e: &Estimate) -> String {
 }
 
 /// Registers the jewellery operations.
+#[path = "ops_row.rs"]
+mod row_op;
+
 pub(crate) fn register(r: &mut Registry) {
     register_compare(r);
+    row_op::register(r);
     super::ops_casting::register(r);
     r.register(TypedOp::new(
         "design.gem.cuts",
@@ -837,68 +857,7 @@ pub(crate) fn register(r: &mut Registry) {
                 json!({"cut": "pear", "carats": 0.5, "table_pct": 60}),
             ),
         ],
-        |s, p: GemParams| {
-            let (spec, stone, _) = p.stone.spec()?;
-            let e = estimate(&spec, &stone, None).map_err(|e| gem_fault(e.key, e.message))?;
-            let name = crate::ops::new_name(s, p.name.clone(), "Gem")?;
-            let label = format!("Gem {} {}", spec.cut.info().name_fr, op_label(&e));
-            let mut o = Object::new(GEM_KIND, name)
-                .with("cut", Value::Text(spec.cut.id().into()))
-                .with(
-                    "length",
-                    expr_value(&json!(round_mm(spec.length)), "length", "mm")?,
-                )
-                .with("material", Value::Text(stone.id.into()))
-                .with("operation", Value::Text(Operation::New.as_str().into()));
-            if !spec.cut.is_symmetric() || p.stone.width.is_some() {
-                o = o.with("width", expr_value(&json!(round_mm(spec.width)), "width", "mm")?);
-            }
-            if spec.cut == Cut::TaperedBaguette {
-                o = o.with("width2", expr_value(&json!(round_mm(spec.width2)), "width2", "mm")?);
-            }
-            for (k, v) in p.stone.proportions.props() {
-                o = o.with(k, v);
-            }
-            for (k, v) in p.stone.shape.props()? {
-                o = o.with(k, v);
-            }
-            for (k, v) in p.stone.measures.props()? {
-                o = o.with(k, v);
-            }
-            let place = PlacementArgs {
-                plane: &p.plane,
-                plane_offset: &p.plane_offset,
-                face: &p.face,
-                body: &p.body,
-            };
-            o = crate::feature_ops::placement_props(s, o, &place, None)?;
-            // Largeur donnée comme grand côté : longueur et largeur échangées, pierre
-            // tournée d'un quart de tour (doc 23, E-08).
-            let swapped = GemSpec::long_cut(spec.cut)
-                && matches!(
-                    (p.stone.length.or(p.stone.diameter), p.stone.width),
-                    (Some(l), Some(w)) if w > l
-                );
-            let angle = if swapped {
-                Some(match &p.angle {
-                    None => json!(90.0),
-                    Some(serde_json::Value::Number(n)) => json!(n.as_f64().unwrap_or(0.0) + 90.0),
-                    Some(serde_json::Value::String(t)) => json!(format!("({t}) + 90 deg")),
-                    Some(other) => other.clone(),
-                })
-            } else {
-                p.angle.clone()
-            };
-            for (key, v, unit) in [("x", &p.x, "mm"), ("y", &p.y, "mm"), ("angle", &angle, "deg")] {
-                if let Some(v) = v {
-                    o = o.with(key, expr_value(v, key, unit)?);
-                }
-            }
-            if p.flip {
-                o = o.with("flip", Value::Bool(true));
-            }
-            add_object(s, o, label)
-        },
+        create_gem,
     ));
 
     r.register(TypedOp::new(
@@ -930,110 +889,7 @@ pub(crate) fn register(r: &mut Registry) {
             ),
         ],
         |s, p: SettingOpParams| {
-            let gem = s.doc.resolve(&p.gem)?;
-            if gem.kind != GEM_KIND {
-                return Err(fail(format!(
-                    "`{}` is a {}, not a stone (create one with design.gem)",
-                    p.gem, gem.kind
-                )));
-            }
-            let gem_id = gem.id;
-            let style_text = p.style.clone().unwrap_or_else(|| "prong".into());
-            let style = Style::parse(&style_text).ok_or_else(|| {
-                OpError::Failed(
-                    Fault::new(
-                        crate::codes::SETTING_UNKNOWN_STYLE,
-                        format!("unknown setting style `{style_text}`"),
-                    )
-                    .with("style", style_text.as_str()),
-                )
-            })?;
-            let op = if style.on_target() {
-                Operation::Join
-            } else {
-                match p.operation.as_deref() {
-                    None => {
-                        if p.target.is_some() {
-                            Operation::Join
-                        } else {
-                            Operation::New
-                        }
-                    }
-                    Some(t) => t.parse::<Operation>().map_err(fail)?,
-                }
-            };
-            if !matches!(op, Operation::New | Operation::Join) {
-                return Err(fail(
-                    "a setting is a new body (`new`) or joins a body (`join`)",
-                ));
-            }
-            if style.on_target() && p.target.is_none() {
-                return Err(OpError::Failed(
-                    Fault::new(
-                        crate::codes::SETTING_NEEDS_TARGET,
-                        format!("a {} setting is cut into a body: give `target`", style.id()),
-                    )
-                    .with("style", style.id()),
-                ));
-            }
-            check_material(&p.material)?;
-            let target_id = resolve_target(&s.doc, op, p.target.as_deref(), None)?;
-            if target_id.is_some_and(|t| {
-                crate::body::find_body(&s.doc, &p.gem)
-                    .ok()
-                    .and_then(|b| b.tip_id())
-                    == Some(t)
-            }) {
-                return Err(fail("the setting cannot be joined to its own stone"));
-            }
-            let name = crate::ops::new_name(s, p.name.clone(), "Setting")?;
-            let label = format!("{} {}", style.name_fr(), p.gem);
-            let mut o = Object::new(SETTING_KIND, name)
-                .with("style", Value::Text(style.id().into()))
-                .with("gem", Value::Ref(gem_id))
-                .with("operation", Value::Text(op.as_str().into()));
-            if let Some(t) = target_id {
-                o = o.with("target", Value::Ref(t));
-            }
-            if !style.on_target() {
-                o = o.with(
-                    "material",
-                    Value::Text(p.material.clone().unwrap_or_else(|| DEFAULT_METAL.into())),
-                );
-            } else if let Some(m) = &p.material {
-                o = o.with("material", Value::Text(m.clone()));
-            }
-            if let Some(n) = p.prongs {
-                o = o.with("prongs", Value::Int(i64::from(n)));
-            }
-            if let Some(n) = p.openings {
-                o = o.with("openings", Value::Int(i64::from(n)));
-            }
-            if let Some(h) = p.hole_pct {
-                o = o.with("hole_pct", Value::Real(h));
-            }
-            if let Some(t) = &p.state {
-                o = o.with("state", Value::Text(parse_state(t)?.id().into()));
-            }
-            if let Some(sp) = p.splay {
-                o = o.with("splay", Value::Real(sp));
-            }
-            if let Some(k) = p.seat_pct {
-                o = o.with("seat_pct", Value::Real(k));
-            }
-            for (key, v) in [
-                ("prong_diameter", &p.prong_diameter),
-                ("wall", &p.wall),
-                ("lip", &p.lip),
-                ("clearance", &p.clearance),
-                ("allowance", &p.allowance),
-                ("bead_diameter", &p.bead_diameter),
-            ] {
-                if let Some(v) = v {
-                    o = o.with(key, expr_value(v, key, "mm")?);
-                }
-            }
-            let created = add_object(s, o, label)?;
+            let created = create_setting(s, p)?;
             Ok(SettingCreated {
                 other_state: other_state_check(s, &created.name),
                 created,
@@ -1144,7 +1000,10 @@ pub(crate) fn register(r: &mut Registry) {
          2.5 mm), its `thickness` (default 1.8 mm) and `profile` (`flat`, \
          `half_round` default, `comfort`). Material: 18 kt yellow gold by default; its \
          `mass` output is the metal weight. Output `top_z` is the height of the top of \
-         the band, to pose a stone and its setting.",
+         the band, to pose a stone and its setting. Shoulders (`top_width`, \
+         `top_thickness`: the band widens and thickens smoothly towards the top), a flat \
+         `seat` for the head and `cathedral` arches (height, `cathedral_gap` between \
+         them) shape a solitaire shank.",
         Risk::Write,
         vec![
             ("A French size 54 band", json!({"size": "54"})),
@@ -1168,7 +1027,15 @@ pub(crate) fn register(r: &mut Registry) {
                     "material",
                     Value::Text(p.material.clone().unwrap_or_else(|| DEFAULT_METAL.into())),
                 );
-            for (key, v) in [("width", &p.width), ("thickness", &p.thickness)] {
+            for (key, v) in [
+                ("width", &p.width),
+                ("thickness", &p.thickness),
+                ("top_width", &p.top_width),
+                ("top_thickness", &p.top_thickness),
+                ("seat", &p.seat),
+                ("cathedral", &p.cathedral),
+                ("cathedral_gap", &p.cathedral_gap),
+            ] {
                 if let Some(v) = v {
                     o = o.with(key, expr_value(v, key, "mm")?);
                 }
@@ -1185,6 +1052,206 @@ pub(crate) fn register(r: &mut Registry) {
             add_object(s, o, label)
         },
     ));
+}
+
+/// Creates a `design.gem` feature (operation `design.gem`, also used by the rows of
+/// stones, doc 23, A-08).
+pub(super) fn create_gem(
+    s: &mut gustave_api::Session,
+    p: GemParams,
+) -> Result<crate::ops::FeatureCreated, OpError> {
+    let (spec, stone, _) = p.stone.spec()?;
+    let e = estimate(&spec, &stone, None).map_err(|e| gem_fault(e.key, e.message))?;
+    let name = crate::ops::new_name(s, p.name.clone(), "Gem")?;
+    let label = format!("Gem {} {}", spec.cut.info().name_fr, op_label(&e));
+    let mut o = Object::new(GEM_KIND, name)
+        .with("cut", Value::Text(spec.cut.id().into()))
+        .with(
+            "length",
+            expr_value(&json!(round_mm(spec.length)), "length", "mm")?,
+        )
+        .with("material", Value::Text(stone.id.into()))
+        .with("operation", Value::Text(Operation::New.as_str().into()));
+    if !spec.cut.is_symmetric() || p.stone.width.is_some() {
+        o = o.with(
+            "width",
+            expr_value(&json!(round_mm(spec.width)), "width", "mm")?,
+        );
+    }
+    if spec.cut == Cut::TaperedBaguette {
+        o = o.with(
+            "width2",
+            expr_value(&json!(round_mm(spec.width2)), "width2", "mm")?,
+        );
+    }
+    for (k, v) in p.stone.proportions.props() {
+        o = o.with(k, v);
+    }
+    for (k, v) in p.stone.shape.props()? {
+        o = o.with(k, v);
+    }
+    for (k, v) in p.stone.measures.props()? {
+        o = o.with(k, v);
+    }
+    let place = PlacementArgs {
+        plane: &p.plane,
+        plane_offset: &p.plane_offset,
+        face: &p.face,
+        body: &p.body,
+    };
+    o = crate::feature_ops::placement_props(s, o, &place, None)?;
+    // Largeur donnée comme grand côté : longueur et largeur échangées, pierre
+    // tournée d'un quart de tour (doc 23, E-08).
+    let swapped = GemSpec::long_cut(spec.cut)
+        && matches!(
+            (p.stone.length.or(p.stone.diameter), p.stone.width),
+            (Some(l), Some(w)) if w > l
+        );
+    let angle = if swapped {
+        Some(match &p.angle {
+            None => json!(90.0),
+            Some(serde_json::Value::Number(n)) => json!(n.as_f64().unwrap_or(0.0) + 90.0),
+            Some(serde_json::Value::String(t)) => json!(format!("({t}) + 90 deg")),
+            Some(other) => other.clone(),
+        })
+    } else {
+        p.angle.clone()
+    };
+    for (key, v, unit) in [
+        ("x", &p.x, "mm"),
+        ("y", &p.y, "mm"),
+        ("angle", &angle, "deg"),
+        ("orbit", &p.orbit, "deg"),
+    ] {
+        if let Some(v) = v {
+            o = o.with(key, expr_value(v, key, unit)?);
+        }
+    }
+    if p.flip {
+        o = o.with("flip", Value::Bool(true));
+    }
+    add_object(s, o, label)
+}
+
+/// Creates a `design.setting` feature (operation `design.setting`, also used by the
+/// rows of stones).
+pub(super) fn create_setting(
+    s: &mut gustave_api::Session,
+    p: SettingOpParams,
+) -> Result<crate::ops::FeatureCreated, OpError> {
+    let gem = s.doc.resolve(&p.gem)?;
+    if gem.kind != GEM_KIND {
+        return Err(fail(format!(
+            "`{}` is a {}, not a stone (create one with design.gem)",
+            p.gem, gem.kind
+        )));
+    }
+    let gem_id = gem.id;
+    let style_text = p.style.clone().unwrap_or_else(|| "prong".into());
+    let style = Style::parse(&style_text).ok_or_else(|| {
+        OpError::Failed(
+            Fault::new(
+                crate::codes::SETTING_UNKNOWN_STYLE,
+                format!("unknown setting style `{style_text}`"),
+            )
+            .with("style", style_text.as_str()),
+        )
+    })?;
+    let op = if style.on_target() {
+        Operation::Join
+    } else {
+        match p.operation.as_deref() {
+            None => {
+                if p.target.is_some() {
+                    Operation::Join
+                } else {
+                    Operation::New
+                }
+            }
+            Some(t) => t.parse::<Operation>().map_err(fail)?,
+        }
+    };
+    if !matches!(op, Operation::New | Operation::Join) {
+        return Err(fail(
+            "a setting is a new body (`new`) or joins a body (`join`)",
+        ));
+    }
+    if style.on_target() && p.target.is_none() {
+        return Err(OpError::Failed(
+            Fault::new(
+                crate::codes::SETTING_NEEDS_TARGET,
+                format!("a {} setting is cut into a body: give `target`", style.id()),
+            )
+            .with("style", style.id()),
+        ));
+    }
+    check_material(&p.material)?;
+    let target_id = resolve_target(&s.doc, op, p.target.as_deref(), None)?;
+    if target_id.is_some_and(|t| {
+        crate::body::find_body(&s.doc, &p.gem)
+            .ok()
+            .and_then(|b| b.tip_id())
+            == Some(t)
+    }) {
+        return Err(fail("the setting cannot be joined to its own stone"));
+    }
+    let name = crate::ops::new_name(s, p.name.clone(), "Setting")?;
+    let label = format!("{} {}", style.name_fr(), p.gem);
+    let mut o = Object::new(SETTING_KIND, name)
+        .with("style", Value::Text(style.id().into()))
+        .with("gem", Value::Ref(gem_id))
+        .with("operation", Value::Text(op.as_str().into()));
+    if let Some(t) = target_id {
+        o = o.with("target", Value::Ref(t));
+    }
+    if !style.on_target() {
+        o = o.with(
+            "material",
+            Value::Text(p.material.clone().unwrap_or_else(|| DEFAULT_METAL.into())),
+        );
+    } else if let Some(m) = &p.material {
+        o = o.with("material", Value::Text(m.clone()));
+    }
+    if let Some(n) = p.prongs {
+        o = o.with("prongs", Value::Int(i64::from(n)));
+    }
+    if let Some(n) = p.galleries {
+        o = o.with("galleries", Value::Int(i64::from(n)));
+    }
+    if let Some(n) = p.openings {
+        o = o.with("openings", Value::Int(i64::from(n)));
+    }
+    if let Some(h) = p.hole_pct {
+        o = o.with("hole_pct", Value::Real(h));
+    }
+    if let Some(t) = &p.state {
+        o = o.with("state", Value::Text(parse_state(t)?.id().into()));
+    }
+    if let Some(sp) = p.splay {
+        o = o.with("splay", Value::Real(sp));
+    }
+    if let Some(b) = &p.beads {
+        o = o.with("beads", Value::Json(json!(b)));
+    }
+    if let Some(k) = p.rail_ext {
+        o = o.with("rail_ext", Value::Real(k));
+    }
+    if let Some(k) = p.seat_pct {
+        o = o.with("seat_pct", Value::Real(k));
+    }
+    for (key, v) in [
+        ("prong_diameter", &p.prong_diameter),
+        ("wall", &p.wall),
+        ("lip", &p.lip),
+        ("clearance", &p.clearance),
+        ("allowance", &p.allowance),
+        ("bead_diameter", &p.bead_diameter),
+    ] {
+        if let Some(v) = v {
+            o = o.with(key, expr_value(v, key, "mm")?);
+        }
+    }
+    add_object(s, o, label)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1224,6 +1291,23 @@ struct RingParams {
     /// Metal (default `gold-18k-yellow`).
     #[serde(default)]
     material: Option<String>,
+    /// Shoulders: width at the top, under the head (mm; default the band width). The
+    /// band widens smoothly from the bottom to the top.
+    #[serde(default)]
+    top_width: Option<serde_json::Value>,
+    /// Shoulders: thickness at the top (mm; default the band thickness).
+    #[serde(default)]
+    top_thickness: Option<serde_json::Value>,
+    /// Flat seat for the head on the top, its length along the band (mm; default none).
+    #[serde(default)]
+    seat: Option<serde_json::Value>,
+    /// Cathedral arches: their height above the band beside the head (mm; default
+    /// none).
+    #[serde(default)]
+    cathedral: Option<serde_json::Value>,
+    /// Opening between the cathedral arches, where the head sits (mm, default 4).
+    #[serde(default)]
+    cathedral_gap: Option<serde_json::Value>,
 }
 
 fn ring_sizes(p: &RingSizeParams) -> Result<super::ring::RingSizes, OpError> {

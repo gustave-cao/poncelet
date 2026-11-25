@@ -1,0 +1,197 @@
+//! Phase 2 of the jewellery review (doc 23, P2): rows of stones, shoulders and heads,
+//! keel, weight range… Every addition: closed geometry, no stone in the metal in both
+//! states, a clean casting check on the nominal cases.
+
+use super::inspect::{Bvh, shells, stone_in_metal};
+use super::tests_seats::{body_mesh, exec, run, session};
+use gustave_api::Session;
+use serde_json::{Value as J, json};
+
+/// Stones of `stones` inside the metal of `body` (points 0.02 mm inside the stone).
+fn stones_in_metal(s: &mut Session, body: &str, stones: &[String]) -> Vec<String> {
+    let metal = body_mesh(s, body).unwrap_or_else(|| panic!("{body} in error"));
+    assert!(metal.edge_stats().is_closed_manifold(), "{body} not closed");
+    assert_eq!(shells(&metal).len(), 1, "{body} in pieces");
+    let bvh = Bvh::new(&metal);
+    stones
+        .iter()
+        .filter_map(|g| {
+            let m = body_mesh(s, g).expect("stone");
+            let p = stone_in_metal(&m, &bvh, 0.02);
+            (p.inside > 0 && p.depth_mm > 0.025).then(|| format!("{g}: {p:?}"))
+        })
+        .collect()
+}
+
+fn names(v: &J) -> Vec<String> {
+    v.as_array()
+        .expect("names")
+        .iter()
+        .map(|n| n.as_str().expect("name").to_string())
+        .collect()
+}
+
+/// Both states: closed, one piece, no stone in the metal; casting check without
+/// errors.
+fn check_both_states(s: &mut Session, body: &str, stones: &[String]) {
+    for state in ["set", "open"] {
+        run(s, "design.setting.state", json!({"state": state}));
+        if state == "open" {
+            // Siège ouvert à 100 % pour ce contrôle : à 95–98 %, il est volontairement
+            // plus petit que la pierre (repris à la fraise), comme pour E-22.
+            let settings: Vec<String> = s
+                .doc
+                .objects()
+                .filter(|o| o.kind == super::SETTING_KIND)
+                .map(|o| o.name.clone())
+                .collect();
+            for n in settings {
+                run(
+                    s,
+                    "core.property.set",
+                    json!({"object": n, "key": "seat_pct", "value": 100}),
+                );
+            }
+        }
+        let bad = stones_in_metal(s, body, stones);
+        assert!(bad.is_empty(), "{state}: {bad:#?}");
+    }
+    let r = run(s, "design.casting.check", json!({}));
+    let errors: Vec<&J> = r["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter(|i| i["severity"] == "error")
+        .collect();
+    let short: Vec<String> = errors
+        .iter()
+        .map(|i| format!("{} {} {} at {}", i["kind"], i["body"], i["values"], i["at"]))
+        .collect();
+    assert!(errors.is_empty(), "{} errors: {short:#?}", errors.len());
+}
+
+#[test]
+fn a08_full_eternity_band() {
+    // US 7 (17,3 mm), anneau plat de 3 × 2 mm, ronds de 2 mm sertis grain.
+    let mut s = session();
+    run(
+        &mut s,
+        "design.ring",
+        json!({"system": "us", "size": "7", "width": 3.2, "thickness": 2.0, "profile": "flat"}),
+    );
+    let r = run(
+        &mut s,
+        "design.gem.row",
+        json!({"layout": "ring", "cut": "round", "diameter": 2.0}),
+    );
+    let n = r["count"].as_u64().expect("count") as usize;
+    // Tour au niveau des rondistes ÷ (2 + 0,2 mm).
+    let expect = (r["length_mm"].as_f64().expect("len") / 2.2).floor() as usize;
+    assert!(n.abs_diff(expect) <= 1, "{n} vs {expect}");
+    assert!(r["gap_mm"].as_f64().expect("gap") >= 0.2 - 1e-6, "{r}");
+    assert!(r["notes"].to_string().contains("not_resizable"), "{r}");
+    let stones = names(&r["stones"]);
+    assert_eq!(stones.len(), n);
+    assert_eq!(names(&r["settings"]).len(), n);
+    // Une étape d'annulation.
+    run(&mut s, "core.history.undo", json!({}));
+    assert!(s.doc.by_name("Gem1").is_none());
+    run(&mut s, "core.history.redo", json!({}));
+    check_both_states(&mut s, "Ring1", &stones);
+}
+
+#[test]
+fn a08_half_eternity_and_too_many_stones() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.ring",
+        json!({"size": "54", "width": 3.0, "thickness": 2.0, "profile": "flat"}),
+    );
+    let r = run(
+        &mut s,
+        "design.gem.row",
+        json!({"cut": "round", "diameter": 1.8, "arc": 120, "style": "seat"}),
+    );
+    assert!(!r["notes"].to_string().contains("domed_band"), "{r}");
+    assert_eq!(r["layout"], json!("ring"));
+    assert!(!r["notes"].to_string().contains("not_resizable"));
+    let stones = names(&r["stones"]);
+    check_both_states(&mut s, "Ring1", &stones);
+    // Écart sous 0,15 mm et trop de pierres : refusés, rien n'est créé.
+    let before = s.doc.objects().count();
+    for p in [
+        json!({"cut": "round", "diameter": 1.8, "gap": 0.1}),
+        json!({"cut": "round", "diameter": 1.8, "count": 80}),
+    ] {
+        let e = exec(&mut s, "design.gem.row", p).expect_err("refused");
+        assert!(e.contains("row.invalid"), "{e}");
+    }
+    assert_eq!(s.doc.objects().count(), before);
+}
+
+#[test]
+fn a08_simple_pave_in_a_plate() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.plate",
+        json!({"name": "Plate", "width": 12, "height": 10, "thickness": 2.5}),
+    );
+    let r = run(
+        &mut s,
+        "design.gem.row",
+        json!({"layout": "grid", "cut": "round", "diameter": 1.5, "count": 4, "rows": 3,
+               "stagger": true, "x": 3, "y": 5, "target": "Plate"}),
+    );
+    assert_eq!(r["count"], json!(12));
+    let stones = names(&r["stones"]);
+    check_both_states(&mut s, "Plate", &stones);
+}
+
+#[test]
+fn a08_channel_rail_on_a_ring() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.ring",
+        json!({"size": "54", "width": 3.0, "thickness": 1.8, "profile": "flat"}),
+    );
+    let r = run(
+        &mut s,
+        "design.gem.row",
+        json!({"cut": "round", "diameter": 2.0, "arc": 90, "style": "channel"}),
+    );
+    let stones = names(&r["stones"]);
+    check_both_states(&mut s, "Ring1", &stones);
+}
+
+#[test]
+fn a16_halo_round_a_centre_stone() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.gem",
+        json!({"cut": "round", "diameter": 6.5}),
+    );
+    let r = run(
+        &mut s,
+        "design.gem.row",
+        json!({"layout": "halo", "around": "Gem1", "cut": "round", "diameter": 1.2}),
+    );
+    let n = r["count"].as_u64().expect("count");
+    assert!((16..=24).contains(&n), "{r}");
+    let frame = r["frame"].as_str().expect("frame").to_string();
+    let mut stones = names(&r["stones"]);
+    stones.push("Gem1".into());
+    check_both_states(&mut s, &frame, &stones);
+    // Le halo suit la pierre centrale.
+    let before = body_mesh(&mut s, "Gem2").expect("gem2").bbox().min.x;
+    run(
+        &mut s,
+        "core.property.set",
+        json!({"object": "Gem1", "key": "x", "value": "5 mm"}),
+    );
+    let after = body_mesh(&mut s, "Gem2").expect("gem2").bbox().min.x;
+    assert!((after - before - 5.0).abs() < 1e-6, "{before} → {after}");
+}

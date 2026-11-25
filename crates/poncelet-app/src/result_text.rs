@@ -24,6 +24,7 @@ pub fn result_text(op: &str, result: &Value) -> Option<String> {
         "design.casting.check" => crate::dialogs::lot_bj_cast::casting_check_text(result),
         "design.gem.place" => crate::dialogs::lot_bj_cast::place_text(result),
         "design.jewel.summary" => crate::dialogs::lot_bj_cast::summary_text(result),
+        "design.gem.row" => crate::dialogs::lot_bj_p2::row_text(result),
         _ => None,
     }
 }
