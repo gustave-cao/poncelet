@@ -539,7 +539,7 @@ fn row(s: &mut Session, p: RowParams) -> Result<RowResult, OpError> {
             })
             .collect::<Result<_, _>>()?;
         let n = stones.len();
-        let (pairs, cyclic_rows): (Vec<(usize, usize)>, Vec<(usize, usize, bool)>) = match kind {
+        let (pairs, cyclic_rows): (Vec<(usize, usize)>, Vec<RowSpan>) = match kind {
             Kind::Ring => {
                 let full = p.arc.unwrap_or(360.0) > 359.999 && n > 2;
                 (neighbours(0, n, full), vec![(0, n, full)])
@@ -678,6 +678,9 @@ fn row(s: &mut Session, p: RowParams) -> Result<RowResult, OpError> {
         }
     }
 }
+
+/// A line of a row: first stone, number of stones, closed on itself.
+type RowSpan = (usize, usize, bool);
 
 /// Neighbouring pairs of a line of `len` stones from index `start` (`cyclic`: the last
 /// one touches the first).

@@ -3,8 +3,8 @@
 //!
 //! Conception (français) : une fonction `design.finding` (`type` = `bail` ou `post`),
 //! corps à part ou fusionné avec `target`. Règles (PROVENANCE.md, « Apprêts ») :
-//! - bélière : diamètre intérieur = partie la plus large de la chaîne (ou du fermoir)
-//!   + 1,5 à 2 mm (1,75 par défaut) ; fil de 1,0 mm par défaut (fil libre de 1,0 mm au
+//! - bélière : diamètre intérieur = partie la plus large de la chaîne (ou du fermoir),
+//!   plus 1,5 à 2 mm (1,75 par défaut) ; fil de 1,0 mm par défaut (fil libre de 1,0 mm au
 //!   moins chez Shapeways), alerte sous 0,8 mm. La boucle est dans le plan YZ (la
 //!   chaîne passe le long de X), son pied au point `x`, `y`, `z`, noyé d'un demi-fil ;
 //! - plot de tige : la tige (0,8 mm, calibre 20) se soude après la fonte (Cooksongold) ;
