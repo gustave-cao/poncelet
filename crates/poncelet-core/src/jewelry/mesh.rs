@@ -129,6 +129,104 @@ pub fn offset(poly: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// `true` when a counter-clockwise polygon has a reflex vertex (the cleft of a heart).
+pub fn is_concave(poly: &[[f64; 2]]) -> bool {
+    let n = poly.len();
+    (0..n).any(|i| {
+        let (p, q, r) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
+        let cross = (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]);
+        let l = ((q[0] - p[0]).hypot(q[1] - p[1])) * ((r[0] - q[0]).hypot(r[1] - q[1]));
+        cross < -1e-6 * l.max(1e-12)
+    })
+}
+
+/// Signed distance from `p` to a polygon (negative inside).
+fn signed_distance(poly: &[[f64; 2]], p: [f64; 2]) -> f64 {
+    let n = poly.len();
+    let mut best = f64::INFINITY;
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let e = [b[0] - a[0], b[1] - a[1]];
+        let ee = (e[0] * e[0] + e[1] * e[1]).max(1e-24);
+        let t = (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / ee).clamp(0.0, 1.0);
+        let d = (p[0] - a[0] - t * e[0]).hypot(p[1] - a[1] - t * e[1]);
+        best = best.min(d);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if p[0] < x {
+                inside = !inside;
+            }
+        }
+    }
+    if inside { -best } else { best }
+}
+
+/// Offset of a polygon star-shaped about the origin (doc 23, A-22: the cleft of a
+/// heart), outward by `d` (negative: inward): for the direction of each vertex and of
+/// the middle of each edge, the point of that ray at signed distance `d` from the
+/// polygon. The result is star-shaped too, so it never crosses itself (the miter
+/// offset of a reflex vertex makes small loops); outward, the corners come out round,
+/// as the true parallel. Twice as many vertices as `poly`, in the same directions for
+/// every polygon scaled from it, so lofts between such rings stay aligned.
+pub fn star_offset(poly: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
+    let n = poly.len();
+    let mut dirs = Vec::with_capacity(2 * n);
+    for i in 0..n {
+        let (p, q) = (poly[i], poly[(i + 1) % n]);
+        let a0 = p[1].atan2(p[0]);
+        let mut a1 = q[1].atan2(q[0]);
+        if a1 < a0 {
+            a1 += std::f64::consts::TAU;
+        }
+        dirs.push(a0);
+        dirs.push(0.5 * (a0 + a1));
+    }
+    let reach = poly
+        .iter()
+        .map(|p| p[0].hypot(p[1]))
+        .fold(0.0, f64::max);
+    dirs.into_iter()
+        .map(|a| {
+            let u = [a.cos(), a.sin()];
+            let f = |t: f64| signed_distance(poly, [u[0] * t, u[1] * t]) - d;
+            // Dernier point du rayon à la distance voulue : on part de loin.
+            let (mut lo, mut hi) = (0.0, reach + d.abs() + 1.0);
+            if f(lo) > 0.0 {
+                return [0.0, 0.0];
+            }
+            // Le bord est le dernier changement de signe : pas de 1/64 depuis le bout.
+            let steps = 64;
+            for k in (0..steps).rev() {
+                let t = hi * k as f64 / steps as f64;
+                if f(t) <= 0.0 {
+                    lo = t;
+                    hi = t + (reach + d.abs() + 1.0) / steps as f64;
+                    break;
+                }
+            }
+            for _ in 0..40 {
+                let m = 0.5 * (lo + hi);
+                if f(m) <= 0.0 {
+                    lo = m;
+                } else {
+                    hi = m;
+                }
+            }
+            [u[0] * lo, u[1] * lo]
+        })
+        .collect()
+}
+
+/// [`offset`] for a convex polygon, [`star_offset`] for one with a reflex vertex.
+pub fn offset_any(poly: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
+    if is_concave(poly) {
+        star_offset(poly, d)
+    } else {
+        offset(poly, d)
+    }
+}
+
 /// Ring at height `z` from a plan polygon.
 pub fn ring(poly: &[[f64; 2]], z: f64) -> Vec<Point3> {
     poly.iter().map(|q| Point3::new(q[0], q[1], z)).collect()

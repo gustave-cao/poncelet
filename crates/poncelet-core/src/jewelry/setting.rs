@@ -19,7 +19,7 @@
 //! la pierre (doc 22 §5, sources dans `PROVENANCE.md`) et se modifient une à une.
 
 use super::gem::{Corner, GemDims};
-use super::mesh::{Piece, cuboid, loft, offset, prism, ring, scaled, sphere, tube};
+use super::mesh::{Piece, cuboid, loft, offset, offset_any, prism, ring, scaled, sphere, tube};
 use kernel_api::gustave_math::Point3;
 use serde::{Deserialize, Serialize};
 
@@ -837,7 +837,7 @@ fn cutter(
     }
     let rings: Vec<_> = kept
         .iter()
-        .map(|&[z, s]| ring(&offset(&scaled(poly, s), c), z))
+        .map(|&[z, s]| ring(&offset_any(&scaled(poly, s), c), z))
         .collect();
     loft(&rings, false)
 }
@@ -1189,10 +1189,15 @@ pub fn build_variant(
     let c = r.clearance + 0.003 * variant as f64;
     let (gt, gb) = (gem.girdle_top, gem.girdle_bottom);
     let (crown, pav) = (gem.crown(), gem.pavilion());
-    // Contour convexe (le creux d'un cœur est comblé) : décalages et fraise restent
-    // sans recoupement ; le métal ne suit pas le creux.
+    // Fils et griffes : contour convexe (le creux d'un cœur est comblé, un fil n'y
+    // descend pas). Clos, demi-clos et sièges creusés suivent le vrai contour, creux
+    // compris, par un décalage sans recoupement (doc 23, A-22).
     let hull = convex_hull(&gem.outline);
-    let outline = &hull;
+    let follows_cleft = matches!(
+        r.style,
+        Style::Bezel | Style::HalfBezel | Style::Bead | Style::Flush | Style::Seat
+    );
+    let outline = if follows_cleft { &gem.outline } else { &hull };
     let reach = |u: [f64; 2]| GemInfo::reach_of(outline, u);
     let v = variant as usize;
     let sides = [16, 17, 15, 18, 14][v % 5];
@@ -1412,7 +1417,7 @@ pub fn build_variant(
             };
             if open {
                 // Clos droit qui dépasse du rondiste, pas encore bruni.
-                g.add.push(prism(&offset(outline, c + wall), z0, z1));
+                g.add.push(prism(&offset_any(outline, c + wall), z0, z1));
                 g.cuts.push(cutter(
                     gem,
                     seat_poly,
@@ -1431,9 +1436,9 @@ pub fn build_variant(
                 let s_top = gem.scale_at(z1.min(gem.top));
                 g.add.push(loft(
                     &[
-                        ring(&offset(outline, c + wall), z0),
-                        ring(&offset(outline, c + wall), gt),
-                        ring(&offset(&scaled(outline, s_top), c + wall), z1),
+                        ring(&offset_any(outline, c + wall), z0),
+                        ring(&offset_any(outline, c + wall), gt),
+                        ring(&offset_any(&scaled(outline, s_top), c + wall), z1),
                     ],
                     false,
                 ));

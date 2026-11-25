@@ -186,3 +186,62 @@ fn a20_a_solitaire_prints_tilted_with_its_islands_marked() {
     // La pièce n'a pas changé : contrôle avant la fonte propre.
     check_both_states(&mut s, "Ring1", &["Gem1".to_string()]);
 }
+
+/// Distance from the stone axis to the stone and to the metal, towards −X (the cleft of
+/// a heart pointing to +X), at the middle of the girdle.
+fn cleft_reach(s: &mut Session, metal: &str) -> (f64, f64) {
+    use super::inspect::Bvh;
+    use kernel_api::gustave_math::{Point3, Vec3};
+    let info = super::casting::gem_info(s, "Gem1").expect("gem");
+    let t = info.transform;
+    let z = 0.5 * (info.girdle_top + info.girdle_bottom);
+    let o = Point3::new(t[0][3], t[1][3], t[2][3] + z);
+    let stone = Bvh::new(&body_mesh(s, "Gem1").expect("stone"));
+    let metal = Bvh::new(&body_mesh(s, metal).expect("metal"));
+    let d = Vec3::new(-1.0, 0.0, 0.0);
+    let gem = stone.first_hit(o, d, 50.0).expect("stone hit");
+    let hits = metal.hits(o, d, 50.0);
+    let m = hits.into_iter().filter(|h| *h > 0.0).fold(f64::INFINITY, f64::min);
+    (gem, m)
+}
+
+#[test]
+fn a22_a_heart_bezel_follows_the_cleft() {
+    // Le demi-clos d'un cœur garde des arêtes minces au bout des coupes (0,2 à 0,3 mm,
+    // déjà avant A-22) : son creux est vérifié, pas le contrôle avant la fonte.
+    for style in ["bezel", "half_bezel"] {
+        let mut s = session();
+        run(&mut s, "design.gem", json!({"cut": "heart", "length": 7.0, "width": 7.0}));
+        run(&mut s, "design.setting", json!({"gem": "Gem1", "style": style}));
+        let (gem, metal) = cleft_reach(&mut s, "Setting1");
+        // Le métal entre dans le creux : au jeu près (0,05 mm), pas à la corde des lobes.
+        assert!(metal - gem < 0.15, "{style}: stone {gem}, metal {metal}");
+        if style == "bezel" {
+            check_both_states(&mut s, "Setting1", &["Gem1".to_string()]);
+        }
+    }
+}
+
+#[test]
+fn a22_heart_seats_in_a_plate_follow_the_cleft() {
+    for style in ["seat", "flush", "bead"] {
+        let mut s = session();
+        run(
+            &mut s,
+            "design.plate",
+            json!({"name": "Plate", "width": 14, "height": 14, "thickness": 3.0}),
+        );
+        run(
+            &mut s,
+            "design.gem",
+            json!({"cut": "heart", "length": 5.0, "width": 5.0, "x": 7, "y": 7}),
+        );
+        run(
+            &mut s,
+            "design.setting",
+            json!({"gem": "Gem1", "style": style, "target": "Plate"}),
+        );
+        run(&mut s, "design.gem.place", json!({"gem": "Gem1", "how": "flush"}));
+        check_both_states(&mut s, "Plate", &["Gem1".to_string()]);
+    }
+}
