@@ -194,6 +194,10 @@ pub(crate) fn estimate_lines(e: &Estimate, spec: Option<(&GemSpec, bool)>) -> Ve
             Msg::EstimateRange.fmt(&[&number(e.carats_range[0], 2), &number(e.carats_range[1], 2)]),
         );
     }
+    // Doc 23, A-11 : pierre de couleur de profondeur inconnue.
+    if let Some([a, b]) = e.carats_depth_range {
+        out.push(Msg::EstimateDepthRange.fmt(&[&number(a, 2), &number(b, 2)]));
+    }
     if e.notes.iter().any(|n| n == "model_trade_disagree")
         && let Some(g) = e.model_vs_trade_pct
     {
@@ -554,6 +558,17 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
     if matches!(style, Style::Bezel | Style::HalfBezel) {
         changed |= field(ui, "openings", Msg::FieldOpenings, h(Some(0.0), 0));
     }
+    // Doc 23, A-13 : forme de l'ajour sous la pierre.
+    let hole_shapes = if matches!(style, Style::Prong | Style::Tension) {
+        None
+    } else {
+        Some([
+            ("outline", Msg::HoleOutline.text()),
+            ("round", Msg::HoleRound.text()),
+            ("square", Msg::HoleSquare.text()),
+            ("cone", Msg::HoleCone.text()),
+        ])
+    };
     if style == Style::Bead {
         changed |= field(
             ui,
@@ -607,6 +622,18 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             }
             changed = true;
         }
+    }
+    if let Some(shapes) = hole_shapes {
+        changed |= combo(
+            ui,
+            "setting-hole-shape",
+            Msg::FieldHoleShape,
+            params,
+            "hole_shape",
+            &shapes,
+            "outline",
+        );
+        controls::muted(ui, Msg::HoleShapeHint.text());
     }
     changed |= state_changed;
     // Alertes des cotes tapées, avant la validation (doc 23, A-07).

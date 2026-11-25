@@ -416,6 +416,16 @@ impl StoneArgs {
         })
     }
 
+    /// `true` when a coloured stone takes the commercial proportions by default (no
+    /// quality given, not a diamond).
+    fn coloured_default(&self, stone: &Stone) -> bool {
+        self.shape
+            .quality
+            .as_deref()
+            .is_none_or(|t| t.trim().is_empty())
+            && stone.id != DEFAULT_STONE
+    }
+
     fn stone(&self) -> Result<Stone, OpError> {
         let name = self.material.as_deref().unwrap_or(DEFAULT_STONE);
         stone(name).ok_or_else(|| fail(crate::material::unknown_material(name)))
@@ -453,6 +463,10 @@ impl StoneArgs {
         spec.swap_if_wider();
         if let Some(q) = self.shape.quality()? {
             spec = spec.with_quality(q);
+        } else if self.coloured_default(&stone) {
+            // Pierre de couleur sans qualité donnée : proportions du commerce, plus
+            // profondes que celles du diamant (JCK : 60 à 70 % ; doc 23, A-11).
+            spec = spec.with_quality(Quality::Commercial);
         }
         self.proportions.apply(&mut spec);
         self.shape.apply(&mut spec)?;
@@ -641,6 +655,10 @@ pub(super) struct SettingOpParams {
     /// Prong head: gallery rails, 1 (default) or 2 (a basket: upper and lower gallery).
     #[serde(default)]
     galleries: Option<u32>,
+    /// Shape of the light hole (ajour) under the stone: `outline` (default, the outline
+    /// of the stone reduced), `round`, `square`, `cone` (wider towards the back).
+    #[serde(default)]
+    hole_shape: Option<String>,
 }
 
 /// A setting created, and whether its other state builds too.
@@ -764,6 +782,8 @@ fn op_label(e: &Estimate) -> String {
     }
 }
 
+#[path = "ops_photo.rs"]
+mod photo_op;
 /// Registers the jewellery operations.
 #[path = "ops_row.rs"]
 mod row_op;
@@ -771,6 +791,7 @@ mod row_op;
 pub(crate) fn register(r: &mut Registry) {
     register_compare(r);
     row_op::register(r);
+    photo_op::register(r);
     super::ops_casting::register(r);
     r.register(TypedOp::new(
         "design.gem.cuts",
@@ -830,8 +851,12 @@ pub(crate) fn register(r: &mut Registry) {
         ],
         |_s, p: EstimateParams| {
             let (spec, stone, from_weight) = p.stone.spec()?;
-            let e = estimate_with(&spec, &stone, p.stone.measures.carats_measured)
+            let mut e = estimate_with(&spec, &stone, p.stone.measures.carats_measured)
                 .map_err(|e| gem_fault(e.key, e.message))?;
+            // Profondeur mesurée : la fourchette selon la profondeur n'a plus lieu d'être.
+            if p.stone.measures.depth.is_some() {
+                e.carats_depth_range = None;
+            }
             Ok(EstimateResult {
                 from_weight,
                 length: spec.length,
@@ -1097,6 +1122,11 @@ pub(super) fn create_gem(
     for (k, v) in p.stone.shape.props()? {
         o = o.with(k, v);
     }
+    // Qualité du commerce prise d'office pour une pierre de couleur : écrite dans la
+    // fonction, pour que la pierre reste la même (doc 23, A-11).
+    if p.stone.coloured_default(&stone) {
+        o = o.with("quality", Value::Text(Quality::Commercial.id().into()));
+    }
     for (k, v) in p.stone.measures.props()? {
         o = o.with(k, v);
     }
@@ -1221,6 +1251,18 @@ pub(super) fn create_setting(
     }
     if let Some(n) = p.prongs {
         o = o.with("prongs", Value::Int(i64::from(n)));
+    }
+    if let Some(t) = &p.hole_shape {
+        let h = super::setting::HoleShape::parse(t).ok_or_else(|| {
+            OpError::Failed(
+                Fault::new(
+                    crate::codes::SETTING_INVALID,
+                    format!("unknown hole shape `{t}` (outline, round, square, cone)"),
+                )
+                .with("key", "hole_shape"),
+            )
+        })?;
+        o = o.with("hole_shape", Value::Text(h.id().into()));
     }
     if let Some(n) = p.galleries {
         o = o.with("galleries", Value::Int(i64::from(n)));

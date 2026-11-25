@@ -108,6 +108,10 @@ struct RowParams {
     #[serde(default, deserialize_with = "super::de_num")]
     #[schemars(with = "Option<serde_json::Value>")]
     bead_diameter: Option<f64>,
+    /// Shape of the light holes (ajours) under the stones: `outline` (default), `round`,
+    /// `square`, `cone`.
+    #[serde(default)]
+    hole_shape: Option<String>,
     /// Metal of joined settings (channel, prong) and of a halo frame (default: the
     /// metal of the body).
     #[serde(default)]
@@ -622,6 +626,7 @@ fn row(s: &mut Session, p: RowParams) -> Result<RowResult, OpError> {
                 }
                 if matches!(st, Style::Bead | Style::Seat | Style::Flush) {
                     sp.hole_pct = Some((hole_pct * 10.0).round() / 10.0);
+                    sp.hole_shape = p.hole_shape.clone();
                 }
                 if st == Style::Bead {
                     let k = stones.iter().position(|x| x == g).unwrap_or(0);

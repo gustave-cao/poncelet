@@ -510,7 +510,14 @@ pub struct Estimate {
     pub notes: Vec<String>,
     /// Usual length / width ratios of the cut, when the trade formula has a range.
     pub ratio_range: Option<[f64; 2]>,
+    /// Coloured stone of unknown depth: trade weight at a total depth of 60 and 70 % of
+    /// the width, the usual depths of coloured stones (JCK; doc 23, A-11). `None` for a
+    /// diamond, a cut without a trade formula, or once the depth is measured.
+    pub carats_depth_range: Option<[f64; 2]>,
 }
+
+/// Usual total depth of coloured stones, % of the width (JCK: 60 to 70 %).
+pub const COLOURED_DEPTH_PCT: [f64; 2] = [60.0, 70.0];
 
 /// Estimates the full dimensions and the weight of a stone. `depth` is a measured
 /// total depth (mm): the pavilion angle (pavilion depth of a step cut) is solved so that
@@ -593,6 +600,26 @@ pub fn estimate_with(
         model_vs_trade_pct: gap,
         notes,
         ratio_range: range.map(|(a, b)| [a, b]),
+        carats_depth_range: if stone.id == "diamond" {
+            None
+        } else {
+            let at = |pct: f64| {
+                trade_carats(
+                    spec.cut,
+                    spec.length,
+                    spec.width,
+                    spec.width2,
+                    pct / 100.0 * spec.width,
+                    stone.sg,
+                    false,
+                )
+                .map(|t| t.carats)
+            };
+            match (at(COLOURED_DEPTH_PCT[0]), at(COLOURED_DEPTH_PCT[1])) {
+                (Some(a), Some(b)) => Some([a.min(b), a.max(b)]),
+                _ => None,
+            }
+        },
     })
 }
 

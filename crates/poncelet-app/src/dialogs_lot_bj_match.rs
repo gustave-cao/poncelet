@@ -305,11 +305,20 @@ fn num(params: &Json, key: &str) -> Option<f64> {
     }
 }
 
+/// `true` when the fields describe a coloured stone (any material but the diamond).
+pub(crate) fn coloured(params: &Json) -> bool {
+    let m = text_of(params, "material");
+    !m.is_empty() && m != poncelet_core::jewelry::stones::DEFAULT_STONE
+}
+
 /// Applies the advanced fields (quality, shape, measures) to a stone definition, as the
 /// operation will.
 pub(crate) fn apply_advanced(spec: &mut GemSpec, params: &Json) {
     if let Some(q) = Quality::parse(&text_of(params, "quality")) {
         *spec = spec.with_quality(q);
+    } else if coloured(params) {
+        // Pierre de couleur : proportions du commerce d'office, comme le cœur (A-11).
+        *spec = spec.with_quality(Quality::Commercial);
     }
 }
 
@@ -404,9 +413,16 @@ pub(crate) fn advanced_fields(
             params,
             "quality",
             &q,
-            "precision",
+            if coloured(params) {
+                "commercial"
+            } else {
+                "precision"
+            },
             Msg::ComboChoose,
         );
+        if coloured(params) && text_of(params, "quality").is_empty() {
+            controls::muted(ui, Msg::QualityColouredDefault.text());
+        }
         let d = shape::defaults(cut);
         let current = spec.map(GemSpec::shape);
         let auto = |x: f64, digits: usize| Some(Msg::AutoValue.fmt(&[&number(x, digits)]));
@@ -699,6 +715,30 @@ fn auto_scale(st: &mut PhotoState) {
     }
 }
 
+/// Replaces the clicked points by the edge found on the photo (doc 23, A-12): from the
+/// single point clicked inside the stone, else from the stone found on the photo.
+pub(crate) fn detect_points(st: &mut PhotoState) -> bool {
+    let Some(p) = &st.photo else {
+        return false;
+    };
+    let (w, h) = (p.size[0], p.size[1]);
+    let seed = match st.points.as_slice() {
+        [one] => Some(*one),
+        _ => poncelet_core::jewelry::photo::find_stone_seed(w, h, &p.luma),
+    };
+    let Some(seed) = seed else {
+        return false;
+    };
+    match poncelet_core::jewelry::photo::detect_edge(w, h, &p.luma, seed, 36) {
+        Some(e) => {
+            st.points = e.points_px;
+            st.error = None;
+            true
+        }
+        None => false,
+    }
+}
+
 /// Runs the fit of the clicked points.
 pub(crate) fn run_fit(st: &mut PhotoState, spec: &GemSpec) {
     let Some(k) = st.px_per_mm else {
@@ -863,7 +903,22 @@ fn photo_body(ui: &mut Ui, st: &mut PhotoState, params: &mut Json, spec: &GemSpe
             Msg::PhotoStepPoints.text()
         },
     );
+    if !st.side {
+        controls::muted(ui, Msg::PhotoDetectHint.text());
+    }
     ui.horizontal(|ui| {
+        // Doc 23, A-12 : le bord trouvé tout seul (un clic dans la pierre pour aider).
+        if !st.side
+            && controls::Button::new(Msg::PhotoDetect.text())
+                .show(ui)
+                .clicked()
+        {
+            if detect_points(st) {
+                run_fit(st, spec);
+            } else {
+                st.error = Some(Msg::PhotoDetectFailed.text().to_string());
+            }
+        }
         if controls::Button::new(Msg::PhotoFit.text())
             .primary()
             .show(ui)
@@ -1374,5 +1429,15 @@ mod tests {
         assert!(apply_fit(&st, &mut params));
         let l = poncelet_core::jewelry::parse_number(&text_of(&params, "length")).expect("l");
         assert!((l - 7.4).abs() < 0.1, "{params}");
+        // Doc 23, A-12 : le bord trouvé tout seul, sans clic, à 0,1 mm près.
+        st.points.clear();
+        assert!(detect_points(&mut st));
+        assert!(st.points.len() >= 24, "{}", st.points.len());
+        run_fit(&mut st, &GemSpec::new(Cut::Oval, 7.0, Some(5.0)));
+        let fit = st.fit_top.as_ref().expect("fit");
+        assert!(
+            (fit.length - 7.4).abs() < 0.1 && (fit.width - 5.2).abs() < 0.1 && fit.max_mm < 0.15,
+            "{fit:?}"
+        );
     }
 }

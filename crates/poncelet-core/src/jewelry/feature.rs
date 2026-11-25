@@ -541,6 +541,16 @@ impl Engine {
             bead_diameter: len("bead_diameter")?,
             rail_ext: len("rail_ext")?,
             galleries: count_prop(ctx, o, "galleries")?,
+            hole_shape: match text_prop(o, "hole_shape")? {
+                None => None,
+                Some(t) => Some(super::setting::HoleShape::parse(&t).ok_or_else(|| {
+                    Fault::new(
+                        codes::SETTING_INVALID,
+                        format!("unknown hole shape `{t}` (outline, round, square, cone)"),
+                    )
+                    .with("key", "hole_shape")
+                })?),
+            },
             beads: match o.props.get("beads") {
                 Some(Value::Json(j)) => Some(serde_json::from_value(j.clone()).map_err(|e| {
                     Fault::new(codes::SETTING_INVALID, format!("unreadable `beads`: {e}"))

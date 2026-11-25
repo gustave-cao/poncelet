@@ -324,3 +324,159 @@ fn a10_a_trade_oval_has_a_keel_and_its_seat_follows() {
         check_both_states(&mut s, "Setting1", &["Gem1".to_string()]);
     }
 }
+
+#[test]
+fn a11_coloured_stones_take_trade_depths_and_a_depth_range() {
+    let mut s = session();
+    let sap = run(
+        &mut s,
+        "design.gem.estimate",
+        json!({"cut": "oval", "length": 7, "width": 5, "material": "corundum"}),
+    );
+    // Profondeur des pierres de couleur : 60 à 70 % (JCK) ; la qualité « commerciale »
+    // est au haut de la plage (environ 70 %).
+    let d = sap["dimensions"]["depth_pct"].as_f64().expect("depth");
+    assert!((60.0..=71.0).contains(&d), "{d}");
+    let r = &sap["carats_depth_range"];
+    let (lo, hi) = (r[0].as_f64().expect("lo"), r[1].as_f64().expect("hi"));
+    // Saphir ovale 7 × 5 du commerce : 0,67 à 1,04 ct (GemSelect) ; la fourchette du
+    // modèle tombe dedans.
+    assert!(lo > 0.6 && hi < 1.1 && hi > lo, "{lo} … {hi}");
+    // Le diamant garde les proportions bien taillées, sans fourchette de profondeur.
+    let dia = run(
+        &mut s,
+        "design.gem.estimate",
+        json!({"cut": "oval", "length": 7, "width": 5}),
+    );
+    assert!(dia["carats_depth_range"].is_null());
+    assert!(dia["dimensions"]["depth_pct"].as_f64().expect("d") < d);
+    // Profondeur mesurée : plus de fourchette.
+    let m = run(
+        &mut s,
+        "design.gem.estimate",
+        json!({"cut": "oval", "length": 7, "width": 5, "material": "corundum", "depth": 3.2}),
+    );
+    assert!(m["carats_depth_range"].is_null());
+    // La pierre créée garde la qualité prise d'office, et une qualité donnée l'emporte.
+    run(
+        &mut s,
+        "design.gem",
+        json!({"cut": "oval", "length": 7, "width": 5, "material": "corundum"}),
+    );
+    let q = s
+        .doc
+        .by_name("Gem1")
+        .and_then(|o| o.props.get("quality").cloned());
+    assert_eq!(q, Some(gustave_document::Value::Text("commercial".into())));
+    let p = run(
+        &mut s,
+        "design.gem.estimate",
+        json!({"cut": "oval", "length": 7, "width": 5, "material": "corundum", "quality": "precision"}),
+    );
+    assert!(p["dimensions"]["depth_pct"].as_f64().expect("p") < d);
+}
+
+#[test]
+fn a13_openings_under_the_stones_take_four_shapes() {
+    let mut volumes = Vec::new();
+    for shape in ["outline", "round", "square", "cone"] {
+        let mut s = session();
+        run(
+            &mut s,
+            "design.gem",
+            json!({"cut": "round", "diameter": 5.0}),
+        );
+        run(
+            &mut s,
+            "design.setting",
+            json!({"gem": "Gem1", "style": "bezel", "hole_pct": 50, "hole_shape": shape}),
+        );
+        volumes.push(body_mesh(&mut s, "Setting1").expect("bezel").volume());
+        check_both_states(&mut s, "Setting1", &["Gem1".to_string()]);
+    }
+    // Le carré (côté = diamètre) enlève plus que le rond ; le cône plus que le rond.
+    assert!(
+        volumes[2] < volumes[1] && volumes[3] < volumes[1],
+        "{volumes:?}"
+    );
+    // Un ajour de 0,4 mm est sous le minimum de 0,5 mm.
+    let mut s = session();
+    run(
+        &mut s,
+        "design.gem",
+        json!({"cut": "round", "diameter": 2.0}),
+    );
+    run(
+        &mut s,
+        "design.setting",
+        json!({"gem": "Gem1", "style": "bezel", "hole_pct": 20, "hole_shape": "round"}),
+    );
+    let o = s.doc.by_name("Setting1").expect("setting");
+    let alerts = s
+        .doc
+        .outputs(o.id)
+        .and_then(|out| out.get("alerts"))
+        .cloned();
+    assert!(format!("{alerts:?}").contains("hole_small"), "{alerts:?}");
+    assert!(
+        exec(
+            &mut s,
+            "design.setting",
+            json!({"gem": "Gem1", "style": "bezel", "hole_shape": "star"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a12_the_edge_is_found_on_a_target_photo_and_fitted() {
+    // Mire (carré noir de 20 mm) à 15 px/mm, ovale 7,4 × 5,2 mm sombre avec un reflet.
+    let (w, h, k) = (900u32, 560u32, 15.0);
+    let (cx, cy) = (620.0, 280.0);
+    let img = image::GrayImage::from_fn(w, h, |x, y| {
+        let (xf, yf) = (f64::from(x), f64::from(y));
+        let mut v = if x % 15 == 0 || y % 15 == 0 { 200 } else { 236 };
+        if (60.0..360.0).contains(&xf) && (130.0..430.0).contains(&yf) {
+            v = 15;
+        }
+        let e = ((xf - cx) / (3.7 * k)).powi(2) + ((yf - cy) / (2.6 * k)).powi(2);
+        if e <= 1.0 {
+            v = if e < 0.05 { 200 } else { 45 };
+        }
+        image::Luma([v])
+    });
+    let dir = std::env::temp_dir().join(format!("bj-p2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("ovale.png");
+    img.save(&path).expect("png");
+    let mut s = session();
+    let r = run(
+        &mut s,
+        "design.gem.photo_edge",
+        json!({"path": path.to_string_lossy(), "cut": "oval"}),
+    );
+    let scale = r["px_per_mm"].as_f64().expect("scale");
+    assert!((scale - k).abs() < 0.2, "{scale}");
+    assert!(r["points"].as_array().expect("points").len() >= 24, "{r}");
+    let (l, wd) = (
+        r["fit"]["length"].as_f64().expect("l"),
+        r["fit"]["width"].as_f64().expect("w"),
+    );
+    assert!(
+        (l - 7.4).abs() < 0.1 && (wd - 5.2).abs() < 0.1,
+        "{l} × {wd}"
+    );
+    assert!(r["apply"]["length"].is_number());
+    // Une photo sans pierre : refusée avec un message.
+    let blank = image::GrayImage::from_pixel(200, 200, image::Luma([236]));
+    let p2 = dir.join("vide.png");
+    blank.save(&p2).expect("png");
+    assert!(
+        exec(
+            &mut s,
+            "design.gem.photo_edge",
+            json!({"path": p2.to_string_lossy(), "px_per_mm": 10})
+        )
+        .is_err()
+    );
+}

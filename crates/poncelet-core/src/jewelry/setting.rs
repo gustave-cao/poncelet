@@ -369,6 +369,9 @@ pub struct SettingParams {
     /// gallery, doc 23, A-09).
     #[serde(default)]
     pub galleries: Option<u32>,
+    /// Shape of the light hole (default: the outline of the stone, reduced).
+    #[serde(default)]
+    pub hole_shape: Option<HoleShape>,
 }
 
 /// Parameters actually used (defaults filled in).
@@ -411,11 +414,59 @@ pub struct Resolved {
     /// Gallery rails of a prong head (1 or 2).
     #[serde(default = "one")]
     pub galleries: u32,
+    /// Shape of the light hole.
+    #[serde(default)]
+    pub hole_shape: HoleShape,
 }
 
 fn one() -> u32 {
     1
 }
+
+/// Shape of the light hole (ajour) under a stone (doc 23, A-13).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HoleShape {
+    /// The outline of the stone, reduced (default).
+    #[default]
+    Outline,
+    /// A round hole.
+    Round,
+    /// A square hole.
+    Square,
+    /// A cone, wider towards the back (easier to clean and to cast).
+    Cone,
+}
+
+impl HoleShape {
+    /// Stable identifier.
+    pub fn id(self) -> &'static str {
+        match self {
+            HoleShape::Outline => "outline",
+            HoleShape::Round => "round",
+            HoleShape::Square => "square",
+            HoleShape::Cone => "cone",
+        }
+    }
+
+    /// Parses `outline`, `round`, `square`, `cone` (French names accepted).
+    pub fn parse(text: &str) -> Option<HoleShape> {
+        Some(match super::cut::normalise(text).as_str() {
+            "outline" | "contour" | "forme" => HoleShape::Outline,
+            "round" | "rond" | "ronde" => HoleShape::Round,
+            "square" | "carre" | "carree" => HoleShape::Square,
+            "cone" | "conique" => HoleShape::Cone,
+            _ => return None,
+        })
+    }
+}
+
+/// Half-angle of a conical light hole (degrees): wider towards the back.
+pub const CONE_HOLE_DEG: f64 = 15.0;
+/// Smallest light hole (mm, diameter; Formlabs and Cooksongold: 0.5 mm).
+pub const LIGHT_HOLE_MIN: f64 = 0.5;
 
 /// Smallest gap between two gallery rails of a basket (mm; Stuller: 0.4 mm between the
 /// gallery rails).
@@ -606,6 +657,7 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         rail_ext: p.rail_ext,
         beads: p.beads.clone(),
         galleries: p.galleries.unwrap_or(1),
+        hole_shape: p.hole_shape.unwrap_or_default(),
     };
     let mut r = r;
     if r.state == State::Open {
@@ -1096,11 +1148,13 @@ fn alerts(gem: &GemInfo, r: &Resolved, out: &mut Vec<Alert>) {
         ));
     }
     let hole = r.hole_pct / 100.0 * w;
-    if r.hole_pct > 0.0 && hole < OPENING_MIN {
+    if r.hole_pct > 0.0 && hole < LIGHT_HOLE_MIN {
         out.push(Alert::new(
             "hole_small",
-            &[("hole_mm", hole), ("min_mm", OPENING_MIN)],
-            format!("a light hole of {hole:.2} mm is under the {OPENING_MIN} mm casting minimum"),
+            &[("hole_mm", hole), ("min_mm", LIGHT_HOLE_MIN)],
+            format!(
+                "a light hole of {hole:.2} mm is under the {LIGHT_HOLE_MIN} mm casting minimum"
+            ),
         ));
     }
 }
@@ -1168,6 +1222,42 @@ pub fn build_variant(
         )
     };
     alerts(gem, r, &mut g.warnings);
+    // Ajour d'une autre forme que le contour (doc 23, A-13) : la fraise n'a plus de trou,
+    // une pièce à part le creuse du dos jusque sous le rondiste.
+    let hole_pct = if r.hole_shape == HoleShape::Outline {
+        r.hole_pct
+    } else {
+        0.0
+    };
+    let hole_piece = |below: f64| -> Option<Piece> {
+        if r.hole_shape == HoleShape::Outline || r.hole_pct <= 0.0 {
+            return None;
+        }
+        let d = r.hole_pct / 100.0 * w;
+        let (z0, z1) = (gem.bottom - below, gem.girdle_bottom - 0.01);
+        let circle = |rad: f64| -> Vec<[f64; 2]> {
+            (0..32)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * (k as f64 + 0.5) / 32.0;
+                    [rad * a.cos(), rad * a.sin()]
+                })
+                .collect()
+        };
+        Some(match r.hole_shape {
+            HoleShape::Square => {
+                let h = d / 2.0;
+                prism(&[[-h, -h], [h, -h], [h, h], [-h, h]], z0, z1)
+            }
+            HoleShape::Cone => {
+                let wide = d / 2.0 + (z1 - z0) * CONE_HOLE_DEG.to_radians().tan();
+                loft(
+                    &[ring(&circle(wide), z0), ring(&circle(d / 2.0), z1)],
+                    false,
+                )
+            }
+            _ => prism(&circle(d / 2.0), z0, z1),
+        })
+    };
     match r.style {
         Style::Prong => {
             let d = (r.prong_diameter + 2.0 * a)
@@ -1320,13 +1410,14 @@ pub fn build_variant(
                     gem,
                     seat_poly,
                     c,
-                    r.hole_pct,
+                    hole_pct,
                     false,
                     1.0,
                     2.0 + r.lip,
                     1.0 + gb - z0,
                     None,
                 ));
+                g.cuts.extend(hole_piece(1.0 + gb - z0));
             } else {
                 // Clos bruni : le haut de la paroi est rabattu sur la couronne (son
                 // contour suit celui de la couronne à cette hauteur).
@@ -1343,13 +1434,14 @@ pub fn build_variant(
                     gem,
                     seat_poly,
                     c,
-                    r.hole_pct,
+                    hole_pct,
                     true,
                     1.0,
                     2.0 + r.lip,
                     1.0 + gb - z0,
                     None,
                 ));
+                g.cuts.extend(hole_piece(1.0 + gb - z0));
             }
             if r.style == Style::HalfBezel {
                 let (l, big) = (gem.dims.length_mm, 2.0 * w + 10.0);
@@ -1411,19 +1503,21 @@ pub fn build_variant(
                 [l / 2.0 + ext - 0.2, y_out - 0.2, floor_top],
             ));
             if open {
-                g.cuts.push(seat_only(r.hole_pct, 0.05, 1.0 + r.wall));
+                g.cuts.push(seat_only(hole_pct, 0.05, 1.0 + r.wall));
+                g.cuts.extend(hole_piece(1.0 + r.wall));
             } else {
                 g.cuts.push(cutter(
                     gem,
                     seat_poly,
                     c,
-                    r.hole_pct,
+                    hole_pct,
                     true,
                     1.0,
                     2.0,
                     1.0 + r.wall,
                     None,
                 ));
+                g.cuts.extend(hole_piece(1.0 + r.wall));
             }
         }
         Style::Tension => {
@@ -1465,8 +1559,9 @@ pub fn build_variant(
             g.add.push(prism(&offset(outline, c + r.wall + a), z0, z1));
             // Ouvert : le bord de la plaque est droit, pas encore rabattu sur la couronne.
             g.cuts.push(cutter(
-                gem, seat_poly, c, r.hole_pct, !open, 1.0, 2.0, 1.0, None,
+                gem, seat_poly, c, hole_pct, !open, 1.0, 2.0, 1.0, None,
             ));
+            g.cuts.extend(hole_piece(1.0));
         }
         Style::Bead | Style::Flush | Style::Seat => {
             // Massé : la lèvre brunie sur le rondiste n'existe qu'une fois serti.
@@ -1476,8 +1571,9 @@ pub fn build_variant(
                 1.0
             };
             g.cuts.push(cutter(
-                gem, seat_poly, c, r.hole_pct, false, top_scale, 3.0, 3.0, None,
+                gem, seat_poly, c, hole_pct, false, top_scale, 3.0, 3.0, None,
             ));
+            g.cuts.extend(hole_piece(3.0));
             // Hauteur de la surface du métal au bord de la pierre (doc 23, E-03, A-03).
             let level = surface.and_then(|f| {
                 let probes: Vec<f64> = (0..8)

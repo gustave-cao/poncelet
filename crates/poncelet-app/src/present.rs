@@ -595,6 +595,7 @@ pub fn jewel_label(kind: &str, key: &str) -> Option<&'static str> {
         "offset_z" => pick("Décalage en hauteur", "Height offset"),
         "spin" => pick("Rotation sur elle-même", "Spin"),
         "follow" => pick("Suit la pierre", "Follows the stone"),
+        "hole_shape" => pick("Forme de l'ajour", "Opening shape"),
         "keel_pct" => pick("Quille, % de la longueur", "Keel, % of the length"),
         "rail_ext" => pick("Prolongement des rails", "Rail extension"),
         "beads" => pick("Places des grains", "Bead places"),

@@ -3093,6 +3093,7 @@ dependencies = [
  "gustave-storage",
  "gustave-units",
  "gustave-vcs",
+ "image",
  "kernel-api",
  "kernel-mesh",
  "kernel-step",
