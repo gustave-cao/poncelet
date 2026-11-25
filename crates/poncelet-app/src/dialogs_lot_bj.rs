@@ -111,6 +111,8 @@ fn spec_of(params: &Json) -> Option<(GemSpec, bool)> {
     if let Some(w2) = num(params, "width2") {
         spec.width2 = w2;
     }
+    // Largeur tapée comme grand côté : échangée, comme le fait le cœur (doc 23, E-08).
+    spec.swap_if_wider();
     super::lot_bj_match::apply_advanced(&mut spec, params);
     let p = &mut spec.proportions;
     for (key, dst) in [
@@ -324,6 +326,15 @@ fn stone_fields(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
     let current = spec_of(params).map(|(s, _)| s);
     changed |= super::lot_bj_match::advanced_fields(ui, op, params, cx, current.as_ref());
     group_title(ui, Msg::GroupEstimate.text());
+    if let (Some(c), Some(l), Some(w)) = (
+        Cut::parse(&text_of(params, "cut")),
+        num(params, "length").or_else(|| num(params, "diameter")),
+        num(params, "width"),
+    ) && GemSpec::long_cut(c)
+        && w > l
+    {
+        controls::muted(ui, Msg::GemSwapped.text());
+    }
     match live_estimate(params) {
         Some((e, spec, from_weight)) => {
             for line in estimate_lines(&e, Some((&spec, from_weight))) {

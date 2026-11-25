@@ -16,7 +16,7 @@
   - poids d'une autre pierre que le diamant : le facteur « diamant » est multiplié par
     `densité / 3,52` ;
   - poids du modèle : volume × densité, avec 1 ct = 0,2 g ;
-  - tailles de bague (`ring.rs`, doc 22 §6), tirées de formules recoupées ; le Japon reste **brouillon** (pas de règle officielle).
+  - tailles de bague (`ring.rs`, doc 22 §6), tirées de formules recoupées ; pour le Japon, la formule donne les tailles traditionnelles ; la norme JIS S 4700 suit l'ISO (voir « Revue critique »).
 - Chaque valeur saisie a été **recoupée sur au moins deux sources**. Une valeur qui n'en a
   qu'une porte la mention **brouillon** ci-dessous.
 - Les statuts possibles sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Aucune
@@ -130,7 +130,7 @@ Métaux (`sobling`, `ganoksin`, `stuller-density`) :
 
 - or 24 ct : 19,32
 - or 22 ct : 17,75
-- or 18 ct : jaune 15,5, gris 14,75, rose 15,15
+- or 18 ct : jaune 15,5, rose 15,15 ; gris au palladium 16,0 et gris au nickel 14,8 (voir « Revue critique », E-07 ; l'ancienne valeur unique de 14,75 ne valait que pour le gris au nickel)
 - or 14 ct : jaune 13,1, gris 12,7
 - or 9 ct : 11,1
 - argent 925 : 10,4
@@ -159,25 +159,25 @@ citées par une seule source ont été écartées (ovale 4×2, poire 4×2,5…).
 **Statut : brouillon.** Ces cotes sont des pratiques d'atelier, pas des normes. Elles ont
 été recoupées quand c'était possible :
 
-- **Griffe** : diamètre de 13 % de la largeur de la pierre, entre 0,6 et 1,3 mm.
+- **Griffe** : diamètre de 13 % de la largeur de la pierre, entre 0,45 et 1,3 mm (borne basse corrigée : voir « Revue critique »).
   - Repères publiés : 0,6 mm pour une pierre de 0,25 ct, 1,0 à 1,2 mm pour 6 à 8 mm.
   - Minimum de fonte : 0,5 mm.
   - Sources : `ganoksin-prong`, `jck`, `formlabs`, `cookson`, `stuller-cad`.
-- **Encoche dans la griffe** : 30 % du diamètre. Les sources donnent 25 à 33 % (`stuller-cad`, `ganoksin-prong`).
+- **Encoche dans la griffe** : 25 % du diamètre en CAO (Stuller : « 25 % au plus ») ; 40 à 50 % une fois sertie, par le sertisseur (GIA, JCK). Corrigé : voir « Revue critique ».
 - **Griffes en V** aux pointes (`ganoksin-prong`).
 - **Hauteur de griffe** : 80 % de la couronne au-dessus du rondiste (`jck`, `stuller-cad`).
 - **Nombre de griffes** : 4, ou 6 au-delà de 6 mm environ (1 ct).
 - **Galerie** :
   - fil à mi-hauteur du pavillon (`ganoksin-prong`) ;
   - jeu de 0,25 mm avec le pavillon : 0,2 à 0,3 mm pour un diamant ;
-  - fil de 0,3 × le diamètre de griffe. Ce choix est le nôtre, pour éviter les contacts tangents dans le noyau.
+  - fil de 0,6 × le diamètre de griffe, **au moins 0,6 mm** (corrigé : 0,3 × donnait 0,39 mm, sous le minimum de fonte ; voir « Revue critique »).
 - **Serti clos** :
   - paroi de 10 % de la largeur, entre 0,45 et 1,0 mm (`stuller-cad`, `cookson`, `formlabs`) ;
   - hauteur au-dessus du rondiste de 10 % de la largeur, entre 0,4 et 0,8 mm.
-- **Jeu pierre / métal** : 0,05 mm. **une source** (documentation d'un logiciel de CAO de bijouterie).
+- **Jeu pierre / métal** : serti, 0,05 mm (contact ; le jeu n'évite que des faces confondues au calcul) ; ouvert, siège coulé à 98 % de la pierre, 95 % pour le rail d'un rond (corrigé : voir « Revue critique »).
 - **Trou de lumière** : environ 75 % du diamètre pour un serti grain ou pavé (`jck`, `ganoksin`).
-- **Grain** : 0,4 à 0,7 mm. Les sources donnent 0,4 à 0,5 mm, une seule source (`stuller-cad`).
-- **Rail** : parois de 0,5 / 0,65 / 0,8 mm selon la taille de la pierre (`stuller-cad`, à vérifier sur la fiche d'origine), recouvrement de 0,15 mm.
+- **Grain** : 0,5 mm par défaut, réglable (`bead_diameter`) ; Stuller : 0,4 à 0,5 mm quelle que soit la pierre [1].
+- **Rail** : parois de 0,5 / 0,65 / 0,8 mm selon la taille de la pierre (`stuller-cad`, relu par la revue du doc 23), recouvrement de 2,5 % de la largeur par côté (le 0,15 mm valait pour une griffe : voir « Revue critique »).
 - **Tension** : encoche de 0,3 mm. **aucune source chiffrée**.
 
 ### `setting.rs` — sertis ouverts (avant sertissage)
@@ -190,7 +190,7 @@ seule source, **[EST]** estimation d'ingénieur, aucune source chiffrée trouvé
 |---|---|---|---|
 | Bout des griffes non coupées | 0,8 mm au-dessus de la table | [EST] (Revere : « laisser les griffes plus longues », sans chiffre ; RhinoArtisan : 1,0 mm au-dessus du rondiste par défaut) | `jck-prong`, `jck-six`, `ra-peghead` |
 | Évasement des griffes | 5° vers l'extérieur | [EST] (angle fini de 70 à 80° sur l'horizontale : [1]) | `gia-qa` |
-| Encoche (« bearing ») préparée | 22 % du diamètre de la griffe (45 % pour une griffe en V) ; le sertisseur l'approfondit à 33–50 % | [2+] pour 33–50 % fini ; « 25 % au plus » en CAO : [1] | `gia-qa`, `ganoksin-mann`, `jck-prong`, `stuller-std` |
+| Encoche (« bearing ») préparée | 22 % du diamètre de la griffe (45 % pour une griffe en V) ; le sertisseur l'approfondit à 40–50 % | [2+] pour 40–50 % fini (GIA, JCK, relu par la revue du doc 23) ; « 25 % au plus » en CAO : [1] | `gia-qa`, `ganoksin-mann`, `jck-prong`, `stuller-std` |
 | Hauteur de l'encoche | 25 % de la couronne au-dessus du rondiste | [EST] | — |
 | Griffe sertie | coupée à 80 % de la couronne, 30 à 50 % de la couronne couverte | [2+] | `gia-qa`, `ganoksin-mann`, `jck-prong` |
 | Clos : hauteur au-dessus du rondiste | 10 % de la largeur, 0,4 à 0,8 mm (inchangé ; tutoriels de CAO : 0,4 à 0,6 mm) | [2+] (faible : tutoriels et forum) | `ra-bezel-tuto`, `jck-square`, `pricescope` |
@@ -201,9 +201,9 @@ seule source, **[EST]** estimation d'ingénieur, aucune source chiffrée trouvé
 | Tension ouverte | mâchoires écartées de 0,05 mm au-delà du rondiste (plus le jeu) ; encoche de 0,3 mm | principe [2+] (on ouvre l'anneau juste assez pour que la pierre passe) ; chiffres [EST] | `kretchmer`, `wiki-tension` |
 | Illusion ouverte | bord de plaque droit, pas rabattu | [EST] | `ottofrei` (principe) |
 | Grain ouvert | grain levé contre le rondiste, pas dessus ; serti : rabattu d'environ 0,1 mm | principe [1] ; chiffre [EST] | `ganoksin-lewy` |
-| Massé ouvert | trou droit, sans lèvre ; serti : lèvre brunie (97 % du contour) ; rondiste 0,5 mm sous la surface | 0,5 mm [2+] ; lèvre 97–98 % [1] | `ganoksin-flush`, `ganoksin-flush2`, `stuller-std` |
+| Massé ouvert | trou droit, sans lèvre ; serti : lèvre brunie (97 % du contour) ; **table affleurante** (« Poser dans le métal ») | table affleurante [1] (Stuller) ; lèvre 97–98 % [1]. **Corrigé** (doc 23, E-14) : l'ancienne règle « rondiste 0,5 mm sous la surface » n'est pas une constante (la profondeur du rondiste dépend de la couronne) et n'était pas appliquée | `ganoksin-flush`, `ganoksin-flush2`, `stuller-std` |
 | Surépaisseur de reprise | 0,1 mm sur les griffes et les parois | [1] (la production enlève jusqu'à 0,2 mm) | `stuller-std` |
-| Retrait de fonte | **non appliqué** ; repères : environ 1 % en fonte directe (cire ou résine imprimée), 5 à 8 % avec un moule caoutchouc | [2+] | `orchid-shrink`, `orchid-pt`, `imaterialise` |
+| Retrait de fonte | **0 par défaut** (le fondeur le compense souvent : à lui demander), applicable à l'export (`shrink_pct`) ; repères : métal 1 à 1,5 %, environ 3 % avec le polissage (Shapeways) ; moule caoutchouc 0 à 4 %, silicone vulcanisé 2,6 à 3,6 %, RTV 0 % (Ganoksin) | [2+] (pages lues le 2026-11-25). **Corrigé** (doc 23, E-15) : le « 5 à 8 % avec un moule caoutchouc » ne venait que de forums | `shapeways-silver`, `ganoksin-rubber` |
 
 Sources (titres, consultées le 2026-11-20) :
 
@@ -358,3 +358,51 @@ Repères :
   - Sources : fabricants de gabarits, Esslinger, IGS.
 - **Feuille 1:1, photo sur papier millimétré, profil photographié et maquette imprimée en
   3D** : **[EST]**, aucune source publiée.
+
+## Revue critique (doc 23), corrections et ajouts de la phase 1 (2026-11-25)
+
+**Statut : brouillon.** Repères : **[2+]** au moins deux sources concordantes, **[1]** une
+seule source, **[EST]** estimation d'ingénieur. « Lu par la revue » : relevé par les
+agents de recherche du doc 23 ; « lu » : relu pendant cette phase.
+
+| Valeur | Retenu | Repère | Sources |
+|---|---|---|---|
+| Or gris 18 ct au palladium | 16,0 g/cm³ (fiches de quatre alliages palladiés : 15,8 ; 16,0 ; 16,2 ; 16,3) | [1] (un fabricant, quatre fiches, lues) | `cookson-alloys` |
+| Or gris 18 ct au nickel | 14,8 g/cm³ | [2+] (fiche d'alliage au nickel 14,8, lue ; forum 14,6 à 14,75, lu par la revue) | `cookson-alloys`, forum Orchid |
+| Siège coulé (état ouvert) | 98 % de la pierre (clos, massé, rail de princesse ou baguette) ; 95 % pour le rail d'un rond ; le sertisseur l'ouvre à la fraise par pas de 0,1 mm | [2+] (Stuller lu par la revue ; sertisseurs d'Orchid : sièges « plutôt petits ») | `stuller-std`, `orchid-3d` |
+| Clos serti | lèvre couchée : hauteur = `lip × sin(pente de la couronne)`, environ 35 % de la couronne d'un rond | [EST] (proposition de la revue ; contact de 33 à 50 % de la couronne pour une griffe chez GIA) | `gia-qa` |
+| Griffe mini | 0,45 mm, proportionnée à la pierre ; alerte au-delà de 30 % de la largeur de la pierre | 0,45 [1] (Stuller) ; 30 % [EST] (Formlabs : 0,7 mm pour 2,5 mm, soit 28 %) | `stuller-std`, `formlabs` |
+| Fil de galerie | 0,6 × la griffe, au moins 0,6 mm ; alerte sous 0,5 mm | 0,5 [2+] (Stuller détails 0,5 ; Shapeways fil 0,8) ; 0,6 [EST] | `stuller-std`, `shapeways-silver` |
+| Grain | 0,5 mm par défaut, réglable ; alerte hors de 0,4 à 0,7 mm | [1] (Stuller 0,4 à 0,5) | `stuller-std` |
+| Encoche CAO | 25 % de la griffe | [1] (Stuller) | `stuller-std` |
+| Rail | recouvrement de 2,5 % de la largeur par côté (fraise à 95 %) | [1] (Stuller, lu par la revue) | `stuller-std` |
+| Contrôle avant la fonte, « standard » | parois 0,8 mm, détails 0,5 mm, ouvertures 0,4 mm, pointe à 0,5 mm du doigt, 0,15 mm entre pierres, anneau 1,2 mm (alerte) | [2+] (Stuller, Cooksongold, Shapeways : parois 0,6 à 0,8, lu ; Stuller : culasse à 0,5 du doigt, pavé 0,15) | `stuller-std`, `cookson-design`, `shapeways-silver` |
+| Préréglages « fine » et « robuste » | fine : 0,6 / 0,4 / 0,3 ; robuste : 1,0 / 0,8 / 0,5 | [EST] (Formlabs : 0,3 se déforme, 0,5 se remplit ; Shapeways : fil 0,8 soutenu, 1,0 libre) | `formlabs`, `shapeways-silver` |
+| Mesure d'épaisseur | rayon vers l'intérieur depuis chaque triangle ; tolérance de 30 µm (facettes des fils et des grains) ; zones de moins de 0,02 mm² ignorées | [EST] | — |
+| Cire et résine | cire 0,97 g/cm³ (des rapports cire/métal de l'IGS : argent 10,5, or 18 ct 16, platine 22) ; résine calcinable 1,18 g/cm³ | cire [EST] d'après [1] ; résine [1] (Formlabs) | `igs-wax`, `formlabs-density` |
+| Masselotte | non comptée ; « environ 10 % de plus » est rappelé | [1] (extrait de recherche de la revue) | — |
+| Tailles calibrées ajoutées | rond 7,5 ; mêlé de 1,0 à 3,0 mm par 0,1 ; ovales (et émeraudes) 4 × 3 et 5 × 4 | [1] (tableau mm / carats d'un négociant de diamants, lu ; le tableau d'un négociant de pierres de couleur, lu, ne les a pas) | `stuller-mmct`, `gemselect` |
+| Repères du rond | 0,50 ct = 5,2 mm, 1 ct = 6,4 mm, 2 ct = 8,0 mm (tests à ±0,1 mm) | [1] (lu) | `stuller-mmct` |
+| Cabochon | 0,0026 (dôme haut, 40 % et plus) à 0,0029 (dôme bas, 25 % et moins), interpolé | valeurs [1] (IGS, lu par la revue) ; seuils [EST] | `igs-weight` |
+| Facteur des pierres de couleur | jamais sous le facteur du diamant × densité / 3,52 | [EST] (cohérence : une pierre de couleur est taillée plus pleine) ; le coussin diamant reste à 0,00815 [2+] (deux calculateurs) | `omni`, `goodcalc` |
+| Domaine de la formule du commerce | ovale 1,2 à 1,6 ; poire 1,25 à 2 ; navette 1,5 à 3 ; émeraude 1 à 2,5 ; radiant 1 à 1,5 ; coussin 1 à 1,25 ; cœur 0,85 à 1,15 ; baguettes 1,5 à 4 | [EST] (bornes des tables de facteurs et rapports usuels ci-dessus) | — |
+| Japon | la norme JIS S 4700 existe et suit l'ISO ; la formule donne les tailles traditionnelles | [1] (Wikipedia japonais, lu par la revue ; norme non lue) | `wiki-ja` |
+| Chant du demi-jonc | 35 % de l'épaisseur (le bord ne finit plus en lame) | [EST] (Umicore : demi-jonc mini 0,8 × 1,5 mm, lu par la revue) | `umicore` |
+
+Sources de cette section (titres, consultées le 2026-11-25 sauf mention) :
+
+| Id | Source |
+|---|---|
+| `cookson-alloys` | Cooksongold, fiches de propriétés d'alliages 18 ct gris (18ctMW, 18ctSW, 18ctNF, 18ctAA225, 18ctWNC) |
+| `cookson-design` | Cooksongold, règles de conception pour la fonte (lu par la revue) |
+| `shapeways-silver` | Shapeways, page du matériau argent (retrait, épaisseurs) |
+| `ganoksin-rubber` | Ganoksin, *Natural rubber, silicone rubber* (retrait des moules) |
+| `stuller-mmct` | Stuller, tableau millimètres / carats (PDF, 2025) |
+| `stuller-std` | Stuller, *Production Standards – Best Practices for CAD/CAM Services* (lu par la revue) |
+| `orchid-3d` | Forum Orchid, sertir dans un modèle 3D (lu par la revue) |
+| `igs-wax` | IGS, formules cire / métal (lu par la revue) |
+| `formlabs-density` | Formlabs, densité des résines (lu par la revue) |
+| `wiki-ja` | Wikipedia japonais, 指輪 (lu par la revue) |
+| `umicore` | Umicore, spécifications des alliances (lu par la revue) |
+| `omni`, `goodcalc` | Omni Calculator et Good Calculators, poids du diamant (extraits de recherche) |
+

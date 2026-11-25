@@ -381,6 +381,4 @@ pub const CASTING_ISSUE: &str = "casting.issue";
 /// A casting export refused: a body is not closed or has a separate shell. Params:
 /// `body`, `shells`, `closed`.
 pub const CASTING_BLOCKED: &str = "casting.blocked";
-/// Something to know about a stone or an estimate (length and width swapped, trade
-/// formula out of its range…). Params: `kind`.
-pub const GEM_NOTE: &str = "gem.note";
+
