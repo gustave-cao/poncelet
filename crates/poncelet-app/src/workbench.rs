@@ -1846,7 +1846,11 @@ impl PonceletWorkbench {
             ..self.filter.pick_filter()
         };
         let found = pick_in_rect(scene, frame, b.rect, b.mode, filter);
-        let real = |key: &str| !key.starts_with("ghost:") && !key.starts_with("interference:");
+        let real = |key: &str| {
+            !key.starts_with("ghost:")
+                && !key.starts_with("interference:")
+                && !key.starts_with("casting:")
+        };
         let mut picked: Vec<Picked> = Vec::new();
         if self.filter == SelFilter::Bodies {
             for &i in &found.items {
@@ -2107,6 +2111,34 @@ impl PonceletWorkbench {
                 let mut it = SceneItem::solid(format!("interference:{i}"), m.clone());
                 it.pickable = false;
                 it.color = Some(rgba(cx.theme.palette.danger));
+                scene.items.push(it);
+            }
+        }
+        // Doc 23, A-01 : endroits fautifs du contrôle avant la fonte, tant que son
+        // dialogue est ouvert (boule rouge : erreur ; orange : à vérifier).
+        if cx.dialog.is_some_and(|d| d.op == "design.casting.check") {
+            for (i, (at, error)) in crate::dialogs::lot_bj_cast::shown_markers()
+                .into_iter()
+                .enumerate()
+            {
+                let Ok(m) = poncelet_core::jewelry::mesh::sphere(
+                    poncelet_core::kernel_api::gustave_math::Point3::new(at[0], at[1], at[2]),
+                    0.3,
+                    12,
+                )
+                .mesh("casting", 0) else {
+                    continue;
+                };
+                let mut it = SceneItem::solid(
+                    format!("casting:{i}"),
+                    std::sync::Arc::new(crate::model::view_mesh_of(&m)),
+                );
+                it.pickable = false;
+                it.color = Some(rgba(if error {
+                    cx.theme.palette.danger
+                } else {
+                    cx.theme.palette.warning
+                }));
                 scene.items.push(it);
             }
         }
@@ -3908,7 +3940,10 @@ impl PonceletWorkbench {
     /// the face coordinates of the hit point.
     fn element_pick(&self, scene: &Scene, h: &PickHit) -> Option<(Picked, Option<[f64; 2]>)> {
         let it = scene.items.get(h.pick.item)?;
-        if it.key.starts_with("ghost:") || it.key.starts_with("interference:") {
+        if it.key.starts_with("ghost:")
+            || it.key.starts_with("interference:")
+            || it.key.starts_with("casting:")
+        {
             return None;
         }
         let (kind, name) = match h.pick.element {
@@ -4830,7 +4865,7 @@ impl Workbench for PonceletWorkbench {
                         op: "design.export".into(),
                         params: json!({"body": body, "format": "stl",
                                        "path": path.display().to_string(),
-                                       "setting_state": "open", "exclude_stones": true}),
+                                       "setting_state": "open", "exclude_stones": true, "for_casting": true}),
                         preview: false,
                     });
                 }

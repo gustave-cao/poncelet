@@ -9,7 +9,7 @@ use gustave_document::{Document, Object, Value};
 use gustave_shell::ObjectPresenter;
 use gustave_shell::doc_view::default_property_row;
 use gustave_widgets::Msg;
-use gustave_widgets::i18n::enum_label;
+use gustave_widgets::i18n::{Lang, enum_label, lang};
 use gustave_widgets::property_grid::{PropRow, PropValue};
 
 /// Business label of a feature property (`None`: unknown key, shown as is).
@@ -176,8 +176,24 @@ impl ObjectPresenter for PonceletPresenter {
             ("design.thread" | "design.hole", "profile") => Msg::FieldThreadProfileProp.text(),
             ("design.thread", "depth") => Msg::FieldProfileDepth.text(),
             ("design.hole", "base") => Msg::PropBaseDesignation.text(),
+            (kind, _) if jewel_label(kind, key).is_some() => {
+                jewel_label(kind, key).unwrap_or_default()
+            }
             _ => field_label(key).map_or(key, |m| m.text()),
         };
+        // Bijouterie (doc 23, E-29, E-30) : libellés et valeurs en clair (« Profil :
+        // Demi-jonc », « Taille : Ovale »), jamais « half_round » ni « Autre propriété ».
+        if jewel_label(&object.kind, key).is_some() {
+            if let Value::Text(t) = value {
+                let text = jewel_value(key, t).unwrap_or_else(|| t.clone());
+                return Some(vec![PropRow::read_only(key, label, PropValue::Text(text))]);
+            }
+            if !matches!(value, Value::Ref(_) | Value::Refs(_)) {
+                let mut row = default_property_row(key, value);
+                row.label = label.to_string();
+                return Some(vec![row]);
+            }
+        }
         match (key, value) {
             // Corps de départ : le nom du corps, pas celui de la fonction qui en porte
             // la version (« Plate » et non « Fillet1 ») ; la fonction en infobulle (R-404).
@@ -558,4 +574,111 @@ mod tests {
         let j = serde_json::json!({"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]});
         assert!(placement_text(&j).contains(Msg::PlacementNoRotation.text()));
     }
+}
+
+/// Label of a property of a stone, a setting or a ring (doc 23, E-29, E-30): « Taille »,
+/// « Profil », « Qualité de taille »… (`None`: the common label).
+pub fn jewel_label(kind: &str, key: &str) -> Option<&'static str> {
+    if !poncelet_core::jewelry::is_jewelry_kind(kind) {
+        return None;
+    }
+    let en = lang() == Lang::En;
+    let pick = |fr: &'static str, e: &'static str| Some(if en { e } else { fr });
+    match key {
+        "profile" => pick("Profil", "Profile"),
+        "material" => pick("Matière", "Material"),
+        "size" => pick("Taille du doigt", "Finger size"),
+        "system" => pick("Système de taille", "Size system"),
+        "gem" => pick("Pierre", "Stone"),
+        "style" => pick("Type de serti", "Setting type"),
+        "state" => pick("État du serti", "Setting state"),
+        "seat_pct" => pick("Siège ouvert, % de la pierre", "Open seat, % of the stone"),
+        "bead_diameter" => pick("Diamètre des grains", "Bead diameter"),
+        "cut" => pick("Taille", "Cut"),
+        "width" => pick("Largeur", "Width"),
+        "width2" => pick("Largeur du petit bout", "Narrow end width"),
+        "quality" => pick("Qualité de taille", "Cutting quality"),
+        "shoulders" => pick("Épaules", "Shoulders"),
+        "ends" => pick("Extrémités", "Ends"),
+        "asymmetry" => pick("Asymétrie", "Asymmetry"),
+        "pavilion" => pick("Disposition du pavillon", "Pavilion layout"),
+        "pavilion_mains" => pick("Principales du pavillon", "Pavilion mains"),
+        "pavilion_rows" => pick("Rangs de gradins", "Rows of steps"),
+        "bulge" => pick("Bombé du pavillon", "Pavilion bulge"),
+        "depth" => pick("Profondeur mesurée", "Measured depth"),
+        "crown_height" => pick("Hauteur de couronne mesurée", "Measured crown height"),
+        "table_width" => pick("Largeur de table mesurée", "Measured table width"),
+        "carats_measured" => pick("Poids pesé", "Weighed weight"),
+        "table_pct" => pick("Table", "Table"),
+        "crown_angle" => pick("Angle de couronne", "Crown angle"),
+        "pavilion_angle" => pick("Angle de pavillon", "Pavilion angle"),
+        "girdle_pct" => pick("Rondiste", "Girdle"),
+        "crown_height_pct" => pick("Hauteur de couronne", "Crown height"),
+        "pavilion_depth_pct" => pick("Profondeur du pavillon", "Pavilion depth"),
+        "prongs" => pick("Nombre de griffes", "Number of prongs"),
+        "prong_diameter" => pick("Diamètre des griffes", "Prong diameter"),
+        "wall" => pick("Épaisseur de paroi", "Wall thickness"),
+        "lip" => pick("Hauteur au-dessus du rondiste", "Height above the girdle"),
+        "hole_pct" => pick("Trou de lumière", "Light hole"),
+        "openings" => pick("Ajours", "Openings"),
+        "allowance" => pick("Surépaisseur de reprise", "Clean-up allowance"),
+        "splay" => pick("Évasement des griffes", "Prong splay"),
+        "clearance" => pick("Jeu entre pierre et métal", "Stone clearance"),
+        _ => None,
+    }
+}
+
+/// Words of a text value of a jewellery property (`oval` → « Ovale », `half_round` →
+/// « Demi-jonc », `gold-18k-yellow` → « Or 18 carats jaune »).
+pub fn jewel_value(key: &str, value: &str) -> Option<String> {
+    let en = lang() == Lang::En;
+    use poncelet_core::jewelry::{cut::Cut, ring::Profile, setting::State, setting::Style};
+    Some(match key {
+        "cut" => {
+            let c = Cut::parse(value)?;
+            if en {
+                c.info().name_en
+            } else {
+                c.info().name_fr
+            }
+            .to_string()
+        }
+        "style" => {
+            let s = Style::parse(value)?;
+            if en { s.name_en() } else { s.name_fr() }.to_string()
+        }
+        "state" => match State::parse(value)? {
+            State::Set => Msg::SettingStateSet.text().to_string(),
+            State::Open => Msg::SettingStateOpen.text().to_string(),
+        },
+        "profile" => match Profile::parse(value)? {
+            Profile::Flat => Msg::RingProfileFlat.text().to_string(),
+            Profile::HalfRound => Msg::RingProfileHalfRound.text().to_string(),
+            Profile::Comfort => Msg::RingProfileComfort.text().to_string(),
+        },
+        "quality" => match value {
+            "commercial" => Msg::QualityCommercial.text().to_string(),
+            "precision" => Msg::QualityPrecision.text().to_string(),
+            _ => return None,
+        },
+        "pavilion" => match value {
+            "step" => Msg::PavilionStep.text().to_string(),
+            "brilliant" => Msg::PavilionBrilliant.text().to_string(),
+            _ => return None,
+        },
+        "material" => {
+            let m = poncelet_core::material(value)?;
+            crate::properties::material_label(m.id, m.name).to_string()
+        }
+        "system" => match value {
+            "fr" => Msg::RingSystemFr.text().to_string(),
+            "us" => Msg::RingSystemUs.text().to_string(),
+            "uk" => Msg::RingSystemUk.text().to_string(),
+            "ch" => Msg::RingSystemCh.text().to_string(),
+            "de" => Msg::RingSystemDe.text().to_string(),
+            "jp" => Msg::RingSystemJp.text().to_string(),
+            _ => return None,
+        },
+        _ => return None,
+    })
 }

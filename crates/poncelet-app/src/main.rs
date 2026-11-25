@@ -528,6 +528,14 @@ fn config(renderer: String) -> ShellConfig {
                 "design.setting.state",
                 None,
             ),
+            // Doc 23, A-03 : la pierre à la bonne hauteur, sans calcul.
+            action(
+                Icon::Gem,
+                Msg::ToolGemPlace,
+                Msg::TipGemPlace,
+                "design.gem.place",
+                None,
+            ),
             section(Msg::GroupRing, PART),
             action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
             action(
@@ -546,7 +554,23 @@ fn config(renderer: String) -> ShellConfig {
                 Msg::ToolExportCasting,
                 Msg::ExportCastingHint,
                 "design.export",
-                json!({"format": "stl", "setting_state": "open", "exclude_stones": true}),
+                json!({"format": "stl", "setting_state": "open", "exclude_stones": true,
+                       "for_casting": true}),
+                None,
+            ),
+            // Doc 23, A-01 et A-05 : contrôle avant la fonte, récapitulatif du bijou.
+            action(
+                Icon::Verify,
+                Msg::ToolCastingCheck,
+                Msg::TipCastingCheck,
+                "design.casting.check",
+                None,
+            ),
+            action(
+                Icon::Report,
+                Msg::ToolJewelSummary,
+                Msg::TipJewelSummary,
+                "design.jewel.summary",
                 None,
             ),
             // --- Inspecter : pièce et assemblage.

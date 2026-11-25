@@ -21,6 +21,9 @@ pub fn result_text(op: &str, result: &Value) -> Option<String> {
         "design.assembly.bom" => Some(crate::dialogs::lot_l2::bom_text(result)),
         "design.gem.estimate" => crate::dialogs::lot_bj::estimate_text(result),
         "design.ring.size" => crate::dialogs::lot_bj::ring_size_text(result),
+        "design.casting.check" => crate::dialogs::lot_bj_cast::casting_check_text(result),
+        "design.gem.place" => crate::dialogs::lot_bj_cast::place_text(result),
+        "design.jewel.summary" => crate::dialogs::lot_bj_cast::summary_text(result),
         _ => None,
     }
 }

@@ -344,7 +344,62 @@ fn jewelry_options(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
         let warning = theme(ui.ctx()).palette.warning;
         controls::colored(ui, Msg::ExportSetForCasting.text(), warning);
     }
+    // Doc 23, A-01 et A-06 : fichier contrôlé pour la fonte, retrait et surépaisseur.
+    if !settings.is_empty() || has_gems || params["for_casting"].as_bool().unwrap_or(false) {
+        let mut casting = params["for_casting"].as_bool().unwrap_or(false);
+        if controls::checkbox(ui, &mut casting, Msg::ExportForCasting.text()).changed() {
+            params["for_casting"] = json!(casting);
+            changed = true;
+        }
+        if casting {
+            changed |= number_input(ui, params, "shrink_pct", Msg::FieldShrinkPct, "0");
+            controls::muted(ui, Msg::ShrinkHint.text());
+            changed |= number_input(
+                ui,
+                params,
+                "finish_allowance",
+                Msg::FieldFinishAllowance,
+                "0",
+            );
+            controls::muted(ui, Msg::AllowanceHint.text());
+        }
+    }
     changed
+}
+
+/// A number typed in a text field (« 1,5 »), stored as a number in `key` (removed when
+/// empty); the text being typed is kept between frames.
+fn number_input(
+    ui: &mut egui::Ui,
+    params: &mut Json,
+    key: &str,
+    label: Msg,
+    placeholder: &str,
+) -> bool {
+    controls::label(ui, label.text());
+    let id = egui::Id::unique(("export-number", key));
+    let stored = params[key].as_f64();
+    let mut text = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| {
+            stored.map_or_else(String::new, |v| gustave_widgets::numfmt::number(v, 2))
+        });
+    let before = text.clone();
+    controls::text_input(ui, &mut text, placeholder, 120.0);
+    if text == before {
+        return false;
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, text.clone()));
+    match poncelet_core::jewelry::parse_number(&text) {
+        Some(v) => params[key] = json!(v),
+        None => {
+            if let Some(o) = params.as_object_mut() {
+                o.remove(key);
+            }
+        }
+    }
+    true
 }
 
 /// `true` when an export meant for casting (stones left out, mesh format) writes closed

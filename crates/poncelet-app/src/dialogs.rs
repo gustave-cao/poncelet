@@ -93,6 +93,8 @@ pub(crate) mod lot_l3;
 // Lot BJ (bijouterie, doc 22, ADR-0040) : pierre, estimation, serti.
 #[path = "dialogs_lot_bj.rs"]
 pub(crate) mod lot_bj;
+#[path = "dialogs_lot_bj_cast.rs"]
+pub(crate) mod lot_bj_cast;
 #[path = "dialogs_lot_bj_match.rs"]
 pub(crate) mod lot_bj_match;
 #[cfg(test)]
@@ -1160,6 +1162,9 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.gem.print" => changed |= lot_bj_match::print_form(ui, params, cx),
         "design.gem.print3d" => changed |= lot_bj_match::print3d_form(ui, params, cx),
         "design.gem.target" => changed |= lot_bj_match::target_form(ui, params, cx),
+        "design.casting.check" => changed |= lot_bj_cast::casting_check_form(ui, params, cx),
+        "design.gem.place" => changed |= lot_bj_cast::place_form(ui, params, cx),
+        "design.jewel.summary" => changed |= lot_bj_cast::summary_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1198,6 +1203,10 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             // Lot BJ : une estimation, une conversion de tailles ne créent rien.
             | "design.gem.estimate"
             | "design.ring.size"
+            // Doc 23 : contrôle, pose et récapitulatif ne créent pas de fonction.
+            | "design.casting.check"
+            | "design.gem.place"
+            | "design.jewel.summary"
             | "design.setting.state"
             | "design.gem.print"
             | "design.gem.print3d"

@@ -49,7 +49,7 @@ pub(crate) enum Schema {
     Weight,
 }
 
-fn stroke(ui: &Ui, w: f32) -> Stroke {
+pub(crate) fn stroke(ui: &Ui, w: f32) -> Stroke {
     let p = gustave_widgets::style::theme(ui.ctx()).palette;
     Stroke::new(w, Color32::from(p.text))
 }
@@ -238,7 +238,7 @@ pub(crate) fn draw_schema(ui: &mut Ui, schema: Schema) {
 
 /// Draws `poly` in the frame that fits `frame` into `rect` (two drawings at the same
 /// scale).
-fn draw_scaled(ui: &Ui, rect: Rect, poly: &[[f64; 2]], frame: &[[f64; 2]], s: Stroke) {
+pub(crate) fn draw_scaled(ui: &Ui, rect: Rect, poly: &[[f64; 2]], frame: &[[f64; 2]], s: Stroke) {
     let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
     for q in frame.iter().chain(poly) {
         x0 = x0.min(q[0]);

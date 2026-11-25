@@ -22,9 +22,9 @@
 //!   largeur, épaisseur, métal) et affiche le poids du métal (volume du maillage de
 //!   l'anneau × densité de l'alliage) et la hauteur de son dessus ;
 //! - le dialogue de la pierre propose « Poser sur la bague » pour chaque corps de bague de
-//!   la pièce : centre au-dessus de l'anneau, rondiste à 0,4 × la largeur de la pierre
-//!   au-dessus du dessus de l'anneau (doc 22 §6 : le fil de base d'un chaton fusionné
-//!   avec la bague est alors noyé dans le métal).
+//!   la pièce : centre au-dessus de l'anneau, pointe de la pierre à 0,1 mm au-dessus du
+//!   dessus de l'anneau (doc 23, A-03 : le fil de base d'un chaton fusionné avec la bague
+//!   est alors noyé dans le métal).
 
 use super::{
     FormCx, checkbox, combo, combo_with, element_picker, expr, expr_hinted, plane_options,
@@ -186,6 +186,22 @@ pub(crate) fn estimate_lines(e: &Estimate, spec: Option<(&GemSpec, bool)>) -> Ve
         out.push(Msg::EstimateCorrected.fmt(&[&number(c, 2)]));
     }
     out.push(Msg::EstimateModel.fmt(&[&number(e.carats_model, 2)]));
+    // Doc 23, E-12 et E-20 : une fourchette, et ce qui la rend incertaine.
+    if e.carats_range[1] - e.carats_range[0] > 0.005 {
+        out.push(
+            Msg::EstimateRange.fmt(&[&number(e.carats_range[0], 2), &number(e.carats_range[1], 2)]),
+        );
+    }
+    if e.notes.iter().any(|n| n == "model_trade_disagree")
+        && let Some(g) = e.model_vs_trade_pct
+    {
+        out.push(Msg::EstimateDisagree.fmt(&[&number(g.abs(), 0)]));
+    }
+    if e.notes.iter().any(|n| n == "ratio_out_of_range")
+        && let Some([a, b]) = e.ratio_range
+    {
+        out.push(Msg::EstimateRatioOut.fmt(&[&number(d.ratio, 2), &number(a, 2), &number(b, 2)]));
+    }
     if let Some(w) = &e.weight_check {
         let conf = match w.confidence {
             poncelet_core::jewelry::shape::Confidence::Good => Msg::ConfidenceGood,
@@ -416,6 +432,7 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
         "prong",
     );
     let style = Style::parse(&text_of(params, "style")).unwrap_or(Style::Prong);
+    super::lot_bj_cast::setting_picture(ui, style);
     let info = gem_info(doc, &text_of(params, "gem"));
     if let Some(i) = &info
         && incompatibility(style, i).is_some()
@@ -521,6 +538,14 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
     if matches!(style, Style::Bezel | Style::HalfBezel) {
         changed |= field(ui, "openings", Msg::FieldOpenings, h(Some(0.0), 0));
     }
+    if style == Style::Bead {
+        changed |= field(
+            ui,
+            "bead_diameter",
+            Msg::FieldBeadDiameter,
+            h(auto.map(|a| a.bead_diameter), 2),
+        );
+    }
     if open {
         changed |= field(
             ui,
@@ -531,9 +556,19 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
         if style == Style::Prong {
             changed |= field(ui, "splay", Msg::FieldSplay, h(auto.map(|a| a.splay), 0));
         }
+        // Siège coulé plus petit que la pierre (doc 23, E-06).
+        if style != Style::Seat {
+            changed |= field(
+                ui,
+                "seat_pct",
+                Msg::FieldSeatPct,
+                h(auto.map(|a| a.seat_pct), 0),
+            );
+            controls::muted(ui, Msg::SeatPctHint.text());
+        }
     } else {
         // Cotes propres à l'état ouvert : sans objet une fois serti.
-        for key in ["allowance", "splay"] {
+        for key in ["allowance", "splay", "seat_pct"] {
             if !params.get(key).is_none_or(Json::is_null) {
                 remove(params, key);
                 changed = true;
@@ -541,7 +576,54 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
         }
     }
     changed |= state_changed;
+    // Alertes des cotes tapées, avant la validation (doc 23, A-07).
+    if let Some(i) = &info {
+        group_title(ui, Msg::GroupSettingAlerts.text());
+        let typed = SettingParams {
+            prongs: num(params, "prongs").map(|x| x.round().max(0.0) as u32),
+            prong_diameter: num(params, "prong_diameter"),
+            wall: num(params, "wall"),
+            lip: num(params, "lip"),
+            clearance: num(params, "clearance"),
+            hole_pct: num(params, "hole_pct"),
+            bead_diameter: num(params, "bead_diameter"),
+            seat_pct: num(params, "seat_pct"),
+            state: Some(if open { State::Open } else { State::Set }),
+            ..SettingParams::default()
+        };
+        match resolve(style, i, &typed) {
+            Ok(r) => {
+                let alerts = poncelet_core::jewelry::setting::dimension_alerts(i, &r);
+                if alerts.is_empty() {
+                    controls::muted(ui, Msg::SettingNoAlert.text());
+                }
+                let warning = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+                for a in alerts {
+                    controls::colored(ui, alert_text(&a), warning);
+                }
+            }
+            Err(e) => {
+                let f =
+                    gustave_document::Fault::new("setting.invalid", e.message).with("key", e.key);
+                let danger = gustave_widgets::style::theme(ui.ctx()).palette.danger;
+                controls::colored(ui, gustave_shell::doc_view::fault_text(&f), danger);
+            }
+        }
+        if matches!(style, Style::Bead | Style::Channel | Style::Tension) {
+            controls::muted(ui, Msg::SettingOutsourced.text());
+        }
+    }
     changed
+}
+
+/// Words of a setting alert in the interface language (code `setting.alert`).
+pub(crate) fn alert_text(a: &poncelet_core::jewelry::setting::Alert) -> String {
+    let mut f = gustave_document::Fault::new("setting.alert", a.message.clone())
+        .with("kind", a.kind.as_str());
+    for (k, v) in &a.values {
+        f = f.with(k, *v);
+    }
+    gustave_shell::doc_view::fault_text(&f)
 }
 
 /// Setting states offered by the dialogs (value, label).
@@ -604,10 +686,14 @@ fn rings_of(doc: &Document) -> Vec<(String, f64)> {
         .collect()
 }
 
-/// Height of the girdle centre of a stone `width` wide posed on a ring whose top is at
-/// `top_z` (doc 22 §6: 2.6 mm above the top for a 6.5 mm round).
-pub(crate) fn girdle_height_on_ring(top_z: f64, width: f64) -> f64 {
-    top_z + 0.4 * width
+/// Height of the girdle centre of a stone posed on a ring whose top is at `top_z`: its
+/// point 0.1 mm above the band, as « Poser dans le métal » does for a head (doc 23,
+/// A-03; before: 0.4 × the width above the top, the point sank 0.3 mm into the band).
+pub(crate) fn girdle_height_on_ring(top_z: f64, spec: &GemSpec) -> f64 {
+    match spec.build() {
+        Ok(g) => top_z + 0.1 - g.bottom,
+        Err(_) => top_z + 0.4 * spec.width,
+    }
 }
 
 /// « Poser sur la bague » buttons of the stone dialog (one per ring of the part).
@@ -630,7 +716,7 @@ fn pose_on_ring(ui: &mut Ui, doc: &Document, params: &mut Json) -> bool {
             super::set(params, "plane", Json::from("XY"));
             super::set(params, "x", Json::from(0));
             super::set(params, "y", Json::from(0));
-            let z = (girdle_height_on_ring(top, spec.width) * 100.0).round() / 100.0;
+            let z = (girdle_height_on_ring(top, &spec) * 100.0).round() / 100.0;
             super::set(params, "plane_offset", Json::from(format!("{} mm", z)));
             remove(params, "flip");
             changed = true;
@@ -952,6 +1038,8 @@ mod tests {
         assert!(wide.grams > gold.grams);
         assert!(ring_figures(&json!({"thickness": 0.1}), d).is_none());
         assert!(ring_figures(&json!({"width": "=w"}), d).is_none());
-        assert!((girdle_height_on_ring(10.4, 6.5) - 13.0).abs() < 1e-9);
+        let spec = GemSpec::new(Cut::Round, 6.5, None);
+        let bottom = spec.build().expect("gem").bottom;
+        assert!((girdle_height_on_ring(10.4, &spec) - (10.5 - bottom)).abs() < 1e-9);
     }
 }

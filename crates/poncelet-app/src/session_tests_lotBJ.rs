@@ -196,7 +196,14 @@ fn bj_the_stone_is_posed_on_the_ring_then_set_and_joined() {
     assert!(texts.iter().any(|t| t == &pose), "{texts:?}");
     // Le bouton écrit la position que le dialogue montre ensuite.
     let top = 54.0 / std::f64::consts::PI / 2.0 + 1.8;
-    let z = crate::dialogs::lot_bj::girdle_height_on_ring(top, 6.5);
+    let z = crate::dialogs::lot_bj::girdle_height_on_ring(
+        top,
+        &poncelet_core::jewelry::gem::GemSpec::new(
+            poncelet_core::jewelry::cut::Cut::Round,
+            6.5,
+            None,
+        ),
+    );
     app.shell.update_dialog(
         &json!({"plane": "XY", "x": 0, "y": 0, "plane_offset": format!("{z:.2} mm")}),
         true,
@@ -339,4 +346,56 @@ fn bj_every_setting_is_opened_at_once_and_exported_open_for_casting() {
         texts.iter().any(|t| t == Msg::ExportStateSet.text()),
         "{texts:?}"
     );
+}
+
+/// Doc 23 : « Vérifier avant la fonte », « Poser dans le métal » et « Récapitulatif »
+/// s'ouvrent depuis l'onglet Bijouterie, agissent et rédigent leur résultat en français.
+#[test]
+fn bj_casting_check_place_and_summary_dialogs() {
+    let mut app = App::new(empty_part());
+    for (op, params) in [
+        (
+            "design.plate",
+            json!({"name": "Plate", "width": 20, "height": 20, "thickness": 3}),
+        ),
+        (
+            "design.gem",
+            json!({"cut": "round", "diameter": 3, "x": 10, "y": 10, "plane_offset": 3}),
+        ),
+        (
+            "design.setting",
+            json!({"gem": "Gem1", "style": "bead", "target": "Plate"}),
+        ),
+    ] {
+        app.shell.request(ShellRequest::Execute {
+            op: op.into(),
+            params,
+        });
+        settle(&mut app);
+    }
+    // Le dialogue du serti dit que la pierre dépasse.
+    open(&mut app, "design.gem.place");
+    app.shell.update_dialog(&json!({"gem": "Gem1"}), true);
+    settle(&mut app);
+    apply(&mut app);
+    let doc = app.shell.host().doc();
+    let gem = doc.by_name("Gem1").expect("gem");
+    assert!(gem.props.contains_key("plane_offset"));
+    // Contrôle : rien de bloquant, résultat rédigé.
+    open(&mut app, "design.casting.check");
+    app.shell.apply_dialog();
+    settle(&mut app);
+    let d = app.shell.dialog().expect("dialog stays with its result");
+    let r = d.result().expect("result").clone();
+    let text = crate::result_text::result_text("design.casting.check", &r).expect("text");
+    assert!(text.starts_with(Msg::CastingOk.text()), "{text}");
+    // Récapitulatif : une pierre, le poids du métal.
+    open(&mut app, "design.jewel.summary");
+    app.shell.apply_dialog();
+    settle(&mut app);
+    let d = app.shell.dialog().expect("dialog stays with its result");
+    let r = d.result().expect("result").clone();
+    let text = crate::result_text::result_text("design.jewel.summary", &r).expect("text");
+    assert!(text.contains(&prefix(Msg::SummaryStones)), "{text}");
+    assert_eq!(r["stone_count"], json!(1), "{r}");
 }

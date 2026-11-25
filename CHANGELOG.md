@@ -7,6 +7,56 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Bijouterie : corrections de la revue critique et ajouts indispensables (doc 23, phase 1)
+
+- **Sièges justes** (E-01, E-02, E-06, E-13, E-22, A-02).
+  - Sous une pierre à dos plat (cabochon, rose), la fraise a une portée plate : elle ne
+    coupe plus la pierre.
+  - Le clos serti d'un cabochon passe au-dessus du bord de la pierre et la tient.
+  - La lèvre sertie d'un clos est couchée sur la couronne : environ 35 % de la couronne
+    d'un rond, au lieu de 62 %.
+  - À l'état ouvert, le siège est coulé à 98 % de la pierre (95 % pour le rail d'un
+    rond) : le sertisseur l'ouvre à la fraise (`seat_pct`). Serti : au contact.
+  - Les griffes ouvertes ne recouvrent plus la couronne ; le rail du triangle suit son
+    vrai contour.
+- **Grains posés sur le métal** (E-03) : leur hauteur suit la surface de la cible ; une
+  pierre qui dépasse ou trop enfoncée est signalée.
+- **Chaton fiable** (E-04, E-05, A-04) : fils de galerie aux coins arrondis, griffes
+  décalées des fils, autres découpages essayés si le noyau échoue. Le chaton se construit
+  sur toutes les tailles calibrées dans les deux états, sauf l'émeraude 27 × 20 sertie
+  (message clair). L'autre état est calculé dès la création (`other_state`).
+- **Alertes de sertis** (E-09 à E-11, E-17, E-18, A-07) : griffe trop grosse pour sa
+  pierre, griffe, fil, paroi ou trou de lumière sous le minimum de fonte, grains hors de
+  0,4–0,5 mm, pierre qui dépasse ou trop enfoncée. Griffe mini 0,45 mm, fil de galerie
+  d'au moins 0,6 mm, grain réglable (`bead_diameter`), encoche à 25 %, recouvrement du
+  rail à 2,5 %. Sortie `alerts`, affichées dans le dialogue avant la validation.
+- **Données** : or gris 18 ct au palladium (16,0 g/cm³) et au nickel (14,8 g/cm³)
+  (E-07) ; longueur et largeur échangées quand la largeur est le grand côté (E-08) ; un
+  rond n'accepte qu'un diamètre (E-24) ; la pierre a exactement la largeur demandée
+  (E-21) ; fourchette de poids, alerte quand modèle et formule divergent ou que le
+  rapport sort de l'usage, facteur couleur jamais sous celui du diamant (E-12, E-20) ;
+  cabochon selon la hauteur du dôme (E-35) ; mêlé au 0,1 mm, rond 7,5, ovales 4 × 3 et
+  5 × 4 (E-34).
+- **Textes** : feuille 1:1 en français sans identifiant anglais, pied de page traduit,
+  poids pesé et écart imprimés (E-25, E-26, E-28) ; « mm » en double retiré (E-27) ;
+  Propriétés d'une pierre, d'un serti, d'une bague en clair (E-29, E-30) ; erreurs dans
+  les mots de l'utilisateur (E-31) ; un dessin et une ligne d'usage par type de serti
+  (E-39) ; `poncelet-cli … | head` ne panique plus (E-38).
+- **Vérifier avant la fonte** (A-01, `design.casting.check`) : coques flottantes,
+  maillage ouvert, métal plus fin que le minimum de détail, pointe de pierre trop près du
+  doigt, pierres qui se touchent, anneau mince, alertes de sertis ; préréglages
+  `standard`, `fine`, `robust`. Les endroits fautifs sont marqués dans la vue.
+- **Poser dans le métal** (A-03, `design.gem.place`) : table au ras de la surface
+  (grain, massé, logement) ou pointe juste au-dessus de l'anneau (chaton).
+- **Récapitulatif du bijou** (A-05, `design.jewel.summary`) : poids à couler et fini par
+  alliage, cire, résine, prix au gramme, pierres groupées ; fiche PDF pour le sertisseur.
+- **Export pour la fonte** (A-06) : `for_casting` refuse un corps ouvert ou en
+  plusieurs morceaux ; retrait à compenser (`shrink_pct`) et surépaisseur de polissage
+  (`finish_allowance`).
+- Interface : onglet Bijouterie › Sertis › **Poser dans le métal** ; Fabrication ›
+  **Vérifier avant la fonte**, **Récapitulatif** ; le dialogue d'export pour la fonte
+  propose le retrait et la surépaisseur.
+
 ### Ruban à onglets (ADR-0041)
 
 - Le ruban n'est plus une seule rangée de sections : une rangée d'onglets, puis les
