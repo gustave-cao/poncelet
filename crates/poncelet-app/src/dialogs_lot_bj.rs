@@ -475,7 +475,22 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             changed = true;
         }
     } else {
-        changed |= combo_with(
+        // Doc 24, F-02 : une tête se fond d'office dans l'anneau de la bague (une tête
+        // en corps à part sortirait de la fonte en deux pièces). « Aucun » reste au choix
+        // et s'écrit `""`, pour ne pas être remplacé au tour suivant.
+        if cx.editing.is_none() && params.get("target").is_none() {
+            let ring = doc
+                .objects()
+                .filter(|o| o.kind == poncelet_core::jewelry::RING_KIND)
+                .find_map(|o| poncelet_core::find_body(doc, &o.name).ok())
+                .map(|b| b.name);
+            if let Some(r) = ring {
+                params["target"] = serde_json::json!(r);
+                changed = true;
+            }
+        }
+        let had = !text_of(params, "target").is_empty();
+        let c = combo_with(
             ui,
             "setting-join",
             Msg::FieldJoinBody,
@@ -485,6 +500,10 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             "",
             Msg::JoinNone,
         );
+        if c && had && params.get("target").is_none() {
+            params["target"] = serde_json::json!("");
+        }
+        changed |= c;
         changed |= material_choice(
             ui,
             "setting-metal",
@@ -577,40 +596,44 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
             h(auto.as_ref().map(|a| a.bead_diameter), 2),
         );
     }
-    if open {
+    // Cotes de l'état ouvert, celui qui part à la fonte : réglables quel que soit l'état
+    // affiché (l'export pour la fonte ouvre une copie et les relit ; doc 24, F-16).
+    if style != Style::Seat {
+        group_title(ui, Msg::GroupForCasting.text());
+        let cast = info.as_ref().and_then(|i| {
+            let p = SettingParams {
+                state: Some(State::Open),
+                ..SettingParams::default()
+            };
+            resolve(style, i, &p).ok()
+        });
         changed |= field(
             ui,
             "allowance",
             Msg::FieldAllowance,
-            h(auto.as_ref().map(|a| a.allowance), 2),
+            h(cast.as_ref().map(|a| a.allowance), 2),
         );
         if style == Style::Prong {
             changed |= field(
                 ui,
                 "splay",
                 Msg::FieldSplay,
-                h(auto.as_ref().map(|a| a.splay), 0),
+                h(cast.as_ref().map(|a| a.splay), 0),
             );
         }
-        // Siège coulé plus petit que la pierre (doc 23, E-06).
-        if style != Style::Seat {
+        // Siège coulé plus petit que la pierre (doc 23, E-06) ; le rail et la tension
+        // n'ont pas de siège coulé réduit (doc 24, F-10).
+        if !matches!(style, Style::Tension) {
             changed |= field(
                 ui,
                 "seat_pct",
                 Msg::FieldSeatPct,
-                h(auto.as_ref().map(|a| a.seat_pct), 0),
+                h(cast.as_ref().map(|a| a.seat_pct), 0),
             );
             controls::muted(ui, Msg::SeatPctHint.text());
         }
-    } else {
-        // Cotes propres à l'état ouvert : sans objet une fois serti.
-        for key in ["allowance", "splay", "seat_pct"] {
-            if !params.get(key).is_none_or(Json::is_null) {
-                remove(params, key);
-                changed = true;
-            }
-        }
     }
+    let _ = open;
     if style == Style::Prong {
         // Doc 23, A-09 : panier à deux galeries.
         let mut basket = num(params, "galleries").is_some_and(|g| g >= 1.5);
@@ -654,7 +677,21 @@ pub(crate) fn setting_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) 
         };
         match resolve(style, i, &typed) {
             Ok(r) => {
-                let alerts = poncelet_core::jewelry::setting::dimension_alerts(i, &r);
+                let mut alerts = poncelet_core::jewelry::setting::dimension_alerts(i, &r);
+                // Doc 24, F-15 : un serti modifié montre aussi les alertes de sa
+                // construction (pierre trop haute, grain qui ne touche rien…).
+                if let Some(o) = cx.editing.and_then(|n| doc.by_name(n))
+                    && let Some(Value::Json(j)) = doc.outputs(o.id).and_then(|m| m.get("alerts"))
+                    && let Ok(built) = serde_json::from_value::<
+                        Vec<poncelet_core::jewelry::setting::Alert>,
+                    >(j.clone())
+                {
+                    for a in built {
+                        if !alerts.iter().any(|x| x.kind == a.kind) {
+                            alerts.push(a);
+                        }
+                    }
+                }
                 if alerts.is_empty() {
                     controls::muted(ui, Msg::SettingNoAlert.text());
                 }
@@ -696,7 +733,7 @@ fn state_options() -> [(&'static str, &'static str); 2] {
 }
 
 /// « État » of a setting (`state`, `set` by default): `(changed, open)`.
-fn state_field(ui: &mut Ui, params: &mut Json) -> (bool, bool) {
+pub(crate) fn state_field(ui: &mut Ui, params: &mut Json) -> (bool, bool) {
     let opts = state_options();
     let changed = combo(
         ui,

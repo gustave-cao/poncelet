@@ -2116,10 +2116,14 @@ impl PonceletWorkbench {
         }
         // Doc 23, A-01 : endroits fautifs du contrôle avant la fonte, tant que son
         // dialogue est ouvert (boule rouge : erreur ; orange : à vérifier).
-        if cx
+        let marking = cx
             .dialog
-            .is_some_and(|d| d.op == "design.casting.check" || d.op == "design.print.advice")
-        {
+            .is_some_and(|d| d.op == "design.casting.check" || d.op == "design.print.advice");
+        if !marking {
+            // Dialogue fermé : ses marqueurs ne reparaissent pas au suivant (doc 24, F-29).
+            crate::dialogs::lot_bj_cast::clear_markers();
+        }
+        if marking {
             for (i, (at, error)) in crate::dialogs::lot_bj_cast::shown_markers()
                 .into_iter()
                 .enumerate()
@@ -4626,6 +4630,11 @@ impl Workbench for PonceletWorkbench {
     ) -> Option<Vec<gustave_shell::ResultToast>> {
         if result.op == "design.export" {
             return Some(crate::export_dialog::export_toasts(&result.result));
+        }
+        // Doc 24, F-12 : le résultat rédigé des opérations de bijouterie qui modifient la
+        // pièce (ce qui ne suit pas une mise à taille, l'écart réel d'un rang…).
+        if let Some(t) = crate::result_text::write_toasts(&result.op, &result.result) {
+            return Some(t);
         }
         // Lot L1 : élément enregistré (et où), mis à jour.
         let project = crate::dialogs::lot_l1::project_dir(self.doc_path.as_deref());

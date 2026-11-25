@@ -670,6 +670,14 @@ pub fn jewel_value(key: &str, value: &str) -> Option<String> {
                 Msg::FindingSprue.text().to_string()
             }
         },
+        // Doc 24, F-27 : forme de l'ajour dans le panneau Propriétés.
+        "hole_shape" => match value {
+            "outline" => Msg::HoleOutline.text().to_string(),
+            "round" => Msg::HoleRound.text().to_string(),
+            "square" => Msg::HoleSquare.text().to_string(),
+            "cone" => Msg::HoleCone.text().to_string(),
+            _ => return None,
+        },
         "system" => match value {
             "fr" => Msg::RingSystemFr.text().to_string(),
             "us" => Msg::RingSystemUs.text().to_string(),

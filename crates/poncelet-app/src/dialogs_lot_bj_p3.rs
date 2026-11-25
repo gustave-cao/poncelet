@@ -163,12 +163,16 @@ pub(crate) fn print_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) ->
 
 fn up_words(up: &Json) -> String {
     let v: Vec<f64> = (0..3).map(|i| up[i].as_f64().unwrap_or(0.0)).collect();
-    format!(
-        "({} ; {} ; {})",
-        number(v[0], 2),
-        number(v[1], 2),
-        number(v[2], 2)
-    )
+    // Doc 24, F-27 : un axe se dit par son nom (« +Z »), une direction quelconque par
+    // ses composantes.
+    for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
+        let others = (0..3).filter(|&j| j != i).all(|j| v[j].abs() < 1e-3);
+        if others && v[i].abs() > 0.999 {
+            let sign = if v[i] > 0.0 { "+" } else { "−" };
+            return Msg::PrintUpAxis.fmt(&[&format!("{sign}{axis}")]);
+        }
+    }
+    Msg::PrintUpVector.fmt(&[&number(v[0], 2), &number(v[1], 2), &number(v[2], 2)])
 }
 
 /// Readable result of `design.print.advice`; marks the islands and the overhangs in the

@@ -62,6 +62,15 @@ pub(crate) fn set_markers(markers: Vec<([f64; 3], bool)>) {
     }
 }
 
+/// Forgets the markers (the dialog that showed them is closed: doc 24, F-29).
+pub(crate) fn clear_markers() {
+    if let Ok(mut m) = MARKERS.lock()
+        && !m.is_empty()
+    {
+        m.clear();
+    }
+}
+
 /// Markers of the last casting check shown.
 pub(crate) fn shown_markers() -> Vec<([f64; 3], bool)> {
     MARKERS.lock().map(|m| m.clone()).unwrap_or_default()
@@ -346,12 +355,17 @@ pub(crate) fn summary_text(r: &Json) -> Option<String> {
         let style =
             poncelet_core::jewelry::setting::Style::parse(se["style"].as_str().unwrap_or_default())
                 .map_or("?", |s| if en { s.name_en() } else { s.name_fr() });
-        lines.push(Msg::SummarySetting.fmt(&[
-            &se["name"].as_str().unwrap_or_default(),
-            &style,
-            &se["gem"].as_str().unwrap_or_default(),
-            &number(se["seat_pct"].as_f64().unwrap_or(100.0), 0),
-        ]));
+        let pct = se["seat_pct"].as_f64().unwrap_or(100.0);
+        let (name, gem) = (
+            se["name"].as_str().unwrap_or_default(),
+            se["gem"].as_str().unwrap_or_default(),
+        );
+        // Doc 24, F-26 : à 100 %, rien à ouvrir à la fraise.
+        lines.push(if pct >= 99.95 {
+            Msg::SummarySettingFull.fmt(&[&name, &style, &gem])
+        } else {
+            Msg::SummarySetting.fmt(&[&name, &style, &gem, &number(pct, 0)])
+        });
     }
     if let Some(p) = r["path"].as_str() {
         lines.push(Msg::SummaryWritten.fmt(&[&p]));

@@ -104,6 +104,13 @@ pub fn export_toasts(result: &Json) -> Vec<gustave_shell::ResultToast> {
     if cones > 0 {
         done = format!("{done} · {}", Msg::ExportCones.fmt(&[&cones]));
     }
+    // Doc 24, F-11 : volume du métal écrit pour la fonte (surépaisseur comprise).
+    if let Some(v) = result["volume_mm3"].as_f64() {
+        done = format!(
+            "{done} · {}",
+            Msg::ExportCastVolume.fmt(&[&gustave_widgets::numfmt::number(v, 1)])
+        );
+    }
     let mut out = vec![(ToastKind::Success, done, Some(path.display().to_string()))];
     // Filetages cosmétiques absents du fichier (revue doc 19, lot H2, R-1563).
     let cosmetic = result["cosmetic_threads"].as_u64().unwrap_or(0);
@@ -334,8 +341,16 @@ fn jewelry_options(ui: &mut egui::Ui, params: &mut Json, doc: &Document) -> bool
         });
     }
     if has_gems {
-        let mut exclude = params["exclude_stones"].as_bool().unwrap_or(false);
-        if controls::checkbox(ui, &mut exclude, Msg::ExportExcludeStones.text()).changed() {
+        // Pour la fonte, les pierres restent toujours dehors : la case est grisée et
+        // cochée (doc 24, F-29).
+        let for_casting = params["for_casting"].as_bool().unwrap_or(false);
+        let mut exclude = for_casting || params["exclude_stones"].as_bool().unwrap_or(false);
+        let r = ui
+            .add_enabled_ui(!for_casting, |ui| {
+                controls::checkbox(ui, &mut exclude, Msg::ExportExcludeStones.text())
+            })
+            .inner;
+        if !for_casting && r.changed() {
             params["exclude_stones"] = json!(exclude);
             changed = true;
         }

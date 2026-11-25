@@ -71,6 +71,46 @@ pub(crate) fn live_ring(
     Some((l.places.len(), l.gap_mm, l.pitch_mm))
 }
 
+/// Stones too deep or too wide for the band, worded (doc 24, F-18): the same rule as
+/// the notes of `design.gem.row`.
+fn ring_fit(params: &Json, doc: &gustave_document::Document) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some((spec, _)) = super::lot_bj::spec_of(params) else {
+        return out;
+    };
+    let Ok(gem) = spec.build() else { return out };
+    let ring = match text_of(params, "ring").as_str() {
+        "" => doc.objects().find(|o| o.kind == RING_KIND),
+        name => doc.by_name(name),
+    };
+    let Some(outs) = ring.and_then(|r| doc.outputs(r.id)) else {
+        return out;
+    };
+    let real = |k: &str| match outs.get(k) {
+        Some(Value::Real(x)) => Some(*x),
+        _ => None,
+    };
+    let depth = num(params, "depth").unwrap_or(0.0);
+    let finger =
+        poncelet_core::jewelry::casting::preset("standard").map_or(0.5, |t| t.finger_gap_min);
+    if let Some(th) = real("thickness") {
+        let gap = th - depth - (gem.top - gem.bottom);
+        if gap < finger {
+            out.push(Msg::RowStoneTooDeep.fmt(&[&number(gap, 2), &number(finger, 2)]));
+        }
+    }
+    if let Some(w) = real("width") {
+        let angle = num(params, "angle").unwrap_or(0.0);
+        let across = 2.0 * half_extent(&gem.outline, (90.0 - angle).to_radians());
+        let side = 0.5 * (w - across);
+        let min = poncelet_core::jewelry::setting::CAST_DETAIL_MIN;
+        if side < min {
+            out.push(Msg::RowStoneTooWide.fmt(&[&number(side, 2), &number(min, 2)]));
+        }
+    }
+    out
+}
+
 /// « Rang de pierres » (`design.gem.row`).
 pub(crate) fn row_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let op = "design.gem.row";
@@ -123,6 +163,8 @@ pub(crate) fn row_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> b
             );
             changed |= expr(ui, doc, op, "arc", Msg::FieldRowArc, params);
             controls::muted(ui, Msg::RowArcHint.text());
+            // Doc 24, F-28 : quart de tour d'une baguette en travers de l'anneau.
+            changed |= expr(ui, doc, op, "angle", Msg::FieldRotation, params);
         }
         "halo" => {
             let opts: Vec<(&str, &str)> = gems.iter().map(|g| (g.as_str(), g.as_str())).collect();
@@ -193,6 +235,27 @@ pub(crate) fn row_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> b
     let style = text_of(params, "style");
     if let Some(st) = Style::parse(if style.is_empty() { "bead" } else { &style }) {
         super::lot_bj_cast::setting_picture(ui, st);
+        // Doc 24, F-28 : forme des ajours et état des sertis du rang.
+        if matches!(st, Style::Bead | Style::Seat | Style::Flush) {
+            let shapes = [
+                ("outline", Msg::HoleOutline.text()),
+                ("round", Msg::HoleRound.text()),
+                ("square", Msg::HoleSquare.text()),
+                ("cone", Msg::HoleCone.text()),
+            ];
+            changed |= combo(
+                ui,
+                "row-hole-shape",
+                Msg::FieldHoleShape,
+                params,
+                "hole_shape",
+                &shapes,
+                "outline",
+            );
+        }
+        if st != Style::Seat {
+            changed |= super::lot_bj::state_field(ui, params).0;
+        }
     }
     // Ce qui compte avant de valider.
     let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
@@ -217,6 +280,14 @@ pub(crate) fn row_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> b
         if !flat && !rings.is_empty() && style != "none" {
             controls::colored(ui, Msg::RowDomed.text(), warn);
         }
+    }
+    if layout == "ring" && style != "none" && style != "prong" {
+        for t in ring_fit(params, doc) {
+            controls::colored(ui, t, warn);
+        }
+    }
+    if layout == "halo" && !rings.is_empty() && text_of(params, "target").is_empty() {
+        controls::colored(ui, Msg::RowHaloUnsupported.text(), warn);
     }
     if matches!(style.as_str(), "" | "bead" | "channel") {
         controls::muted(ui, Msg::RowSubcontract.text());
@@ -244,6 +315,15 @@ pub(crate) fn row_text(r: &Json) -> Option<String> {
             }
             Some("subcontract") => Msg::RowSubcontract.text().to_string(),
             Some("domed_band") => Msg::RowDomed.text().to_string(),
+            Some("stone_too_deep") => Msg::RowStoneTooDeep.fmt(&[
+                &number(n["values"]["gap_mm"].as_f64().unwrap_or(0.0), 2),
+                &number(n["values"]["min_mm"].as_f64().unwrap_or(0.0), 2),
+            ]),
+            Some("stone_too_wide") => Msg::RowStoneTooWide.fmt(&[
+                &number(n["values"]["side_mm"].as_f64().unwrap_or(0.0), 2),
+                &number(n["values"]["min_mm"].as_f64().unwrap_or(0.0), 2),
+            ]),
+            Some("halo_unsupported") => Msg::RowHaloUnsupported.text().to_string(),
             _ => continue,
         };
         lines.push(t);
