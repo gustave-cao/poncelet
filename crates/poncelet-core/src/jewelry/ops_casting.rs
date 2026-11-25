@@ -230,6 +230,20 @@ struct SummaryResult {
     price: Option<f64>,
     /// File written.
     path: Option<String>,
+    /// Notes: `earring_heavy` (an earring of more than 4 g, finished), `earring_very_heavy`
+    /// (8 g or more), with `body` and `mass_g` (doc 23, A-15).
+    notes: Vec<SummaryNote>,
+}
+
+/// A note of the summary.
+#[derive(Serialize, JsonSchema, Debug, Clone)]
+struct SummaryNote {
+    /// Kind of note.
+    kind: String,
+    /// Body concerned.
+    body: String,
+    /// Its finished weight (g).
+    mass_g: f64,
 }
 
 /// Volume of each metal body (bodies that are not stones) in the current document.
@@ -429,6 +443,7 @@ fn summary(s: &mut Session, p: &SummaryParams) -> Result<SummaryResult, OpError>
         stones,
         settings,
         path: None,
+        notes: earring_notes(s, &fin),
     };
     if let Some(path) = &p.path {
         let fr = !matches!(p.lang.as_deref().map(str::trim), Some("en" | "EN" | "En"));
@@ -448,6 +463,38 @@ fn summary(s: &mut Session, p: &SummaryParams) -> Result<SummaryResult, OpError>
         out.path = Some(path.clone());
     }
     Ok(out)
+}
+
+/// Earrings of the part (bodies holding a post pad) heavier than is comfortable.
+fn earring_notes(s: &Session, fin: &[(String, String, f64, f64)]) -> Vec<SummaryNote> {
+    use super::finding::{EARRING_COMFORT_G, EARRING_HEAVY_G, FINDING_KIND};
+    let mut out = Vec::new();
+    let posts: Vec<String> = s
+        .doc
+        .objects()
+        .filter(|o| o.kind == FINDING_KIND)
+        .filter(|o| matches!(o.props.get("type"), Some(Value::Text(t)) if t == "post"))
+        .filter_map(|o| crate::find_body(&s.doc, &o.name).ok().map(|b| b.name))
+        .collect();
+    for (body, _, density, v) in fin {
+        if !posts.contains(body) {
+            continue;
+        }
+        let g = v * density / 1000.0;
+        let kind = if g >= EARRING_HEAVY_G {
+            "earring_very_heavy"
+        } else if g > EARRING_COMFORT_G {
+            "earring_heavy"
+        } else {
+            continue;
+        };
+        out.push(SummaryNote {
+            kind: kind.into(),
+            body: body.clone(),
+            mass_g: g,
+        });
+    }
+    out
 }
 
 /// Density of modelling wax (g/cm³): the metal / wax ratios of the trade (silver 10.5,

@@ -437,3 +437,25 @@ fn bj_p2_a_row_of_stones_round_the_ring_from_the_dialog() {
         .count();
     assert!(stones >= 3, "{stones}");
 }
+
+#[test]
+fn bj_p2_a_bail_from_the_dialog() {
+    // Doc 23, A-15 : bélière d'après la chaîne, fusionnée au pendentif.
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.plate".into(),
+        params: json!({"name": "Pendant", "width": 12, "height": 16, "thickness": 1.5}),
+    });
+    settle(&mut app);
+    open(&mut app, "design.finding");
+    app.shell.update_dialog(
+        &json!({"type": "bail", "chain": "2,5", "target": "Pendant", "x": 6, "y": 16, "z": "0,75"}),
+        true,
+    );
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    assert!(texts.iter().any(|t| t.contains("4,25")), "{texts:?}");
+    apply(&mut app);
+    let doc = app.shell.host().doc();
+    assert!(doc.by_name("Finding1").is_some());
+}

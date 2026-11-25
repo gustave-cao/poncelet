@@ -553,6 +553,15 @@ fn config(renderer: String) -> ShellConfig {
                 "design.ring.size",
                 None,
             ),
+            // Doc 23, A-15 : bélière, plot de tige.
+            section(Msg::GroupFindings, PART),
+            action(
+                Icon::Ring,
+                Msg::ToolFinding,
+                Msg::TipFinding,
+                "design.finding",
+                None,
+            ),
             section(Msg::GroupFabrication, PART),
             // Même opération que « Exporter », préremplie pour la fonte : STL, sertis à
             // l'état ouvert, sans les pierres (le corps est celui de la sélection).

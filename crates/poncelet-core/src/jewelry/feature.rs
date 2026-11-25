@@ -1076,3 +1076,133 @@ impl Engine {
         })
     }
 }
+
+feature_type!(
+    FindingFeature,
+    super::finding::FINDING_KIND,
+    "Evaluator of `design.finding` features (bails, earring post pads)."
+);
+
+impl Engine {
+    /// Evaluates a `design.finding` feature (doc 23, A-15).
+    pub(crate) fn evaluate_finding(
+        &self,
+        ctx: &EvalContext<'_>,
+        o: &Object,
+        depth: usize,
+    ) -> Result<Evaluated, Fault> {
+        use super::finding::{FindingType, alerts, dims, pieces};
+        let operation = operation_of(o)?;
+        if !matches!(operation, Operation::New | Operation::Join) {
+            return Err("a finding is a new body (`new`) or joins a body (`join`)".into());
+        }
+        let type_text = text_prop(o, "type")?.unwrap_or_else(|| "bail".into());
+        let kind = FindingType::parse(&type_text).ok_or_else(|| {
+            Fault::new(
+                codes::SETTING_INVALID,
+                format!("unknown finding `{type_text}` (bail, post)"),
+            )
+            .with("key", "type")
+        })?;
+        let len = |key: &str| quantity_prop(ctx, o, key, Dimension::LENGTH, "1 mm", true);
+        let chain = len("chain")?;
+        let d = dims(kind, chain, len("inside")?, len("wire")?)
+            .map_err(|(k, m)| Fault::new(codes::SETTING_INVALID, m).with("key", k))?;
+        let at = [
+            len("x")?.unwrap_or(0.0),
+            len("y")?.unwrap_or(0.0),
+            len("z")?.unwrap_or(0.0),
+        ];
+        let target = target_input(ctx, o, operation)?;
+        let material = material_of(ctx, o, target.as_ref())?;
+        let warnings = alerts(&d, chain);
+        let mut h = StableHasher::new();
+        h.str(&o.kind)
+            .str(&o.id.to_string())
+            .str(&o.name)
+            .str(&serde_json::to_string(&d).unwrap_or_default())
+            .f64(at[0])
+            .f64(at[1])
+            .f64(at[2])
+            .str(operation.as_str())
+            .u64(target.as_ref().map_or(0, |t| t.key));
+        let key = h.finish();
+        let body = target
+            .as_ref()
+            .map_or_else(|| o.name.clone(), |t| t.body.clone());
+        let extra = vec![
+            ("type".to_string(), Value::Text(kind.id().into())),
+            (
+                "finding".to_string(),
+                Value::Json(serde_json::to_value(d).unwrap_or_default()),
+            ),
+            ("inside_diameter".to_string(), Value::Real(d.inside)),
+            (
+                "alerts".to_string(),
+                Value::Json(serde_json::to_value(&warnings).unwrap_or_default()),
+            ),
+            (
+                "warnings".to_string(),
+                Value::List(
+                    warnings
+                        .iter()
+                        .map(|w| Value::Text(w.message.clone()))
+                        .collect(),
+                ),
+            ),
+        ];
+        if let Some(shape) = self.cache.get(o.id, key) {
+            return Ok(Evaluated {
+                shape,
+                key,
+                body,
+                operation,
+                material,
+                cached: true,
+                extra,
+            });
+        }
+        let (add, cut) = pieces(&d, at);
+        let mut history = TopoHistory::default();
+        let mut solid_of = |p: &super::mesh::Piece, i: u32| -> Result<MeshSolid, Fault> {
+            let m = p.mesh(&o.name, i).map_err(Fault::generic)?;
+            history.generated.extend(m.faces.iter().cloned());
+            MeshSolid::from_mesh(m).map_err(|e| Fault::generic(kernel_error(e)))
+        };
+        let add = solid_of(&add, 0)?;
+        let cut = cut.map(|c| solid_of(&c, 1)).transpose()?;
+        let mut current = match &target {
+            Some(t) => {
+                let base = self.target_shape(ctx, t, depth)?;
+                let r = self
+                    .kernel
+                    .boolean(&base.solid, &add, BooleanKind::Union, &o.name)
+                    .map_err(|e| {
+                        boolean_fault(e, Operation::Join, &body, Some((&base.solid, &add)))
+                    })?;
+                history.extend(r.history);
+                r.shape
+            }
+            None => add,
+        };
+        if let Some(c) = cut {
+            let r = self
+                .kernel
+                .boolean(&current, &c, BooleanKind::Difference, &o.name)
+                .map_err(|e| boolean_fault(e, Operation::Cut, &body, Some((&current, &c))))?;
+            history.extend(r.history);
+            current = r.shape;
+        }
+        let built = Arc::new(BuiltShape::new(&self.kernel, current, history)?);
+        self.cache.insert(o.id, key, built.clone());
+        Ok(Evaluated {
+            shape: built,
+            key,
+            body,
+            operation,
+            material,
+            cached: false,
+            extra,
+        })
+    }
+}

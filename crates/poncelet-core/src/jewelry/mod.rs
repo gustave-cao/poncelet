@@ -15,6 +15,7 @@ pub mod cut;
 pub mod estimate;
 pub mod facets;
 pub mod feature;
+pub mod finding;
 pub mod fit;
 pub mod gem;
 pub mod hull;
@@ -30,11 +31,14 @@ pub mod setting;
 pub mod shape;
 pub mod stones;
 
-pub use feature::{GEM_KIND, GemFeature, RING_KIND, RingFeature, SETTING_KIND, SettingFeature};
+pub use feature::{
+    FindingFeature, GEM_KIND, GemFeature, RING_KIND, RingFeature, SETTING_KIND, SettingFeature,
+};
+pub use finding::FINDING_KIND;
 
 /// `true` for the jewellery feature kinds (stones and settings).
 pub fn is_jewelry_kind(kind: &str) -> bool {
-    kind == GEM_KIND || kind == SETTING_KIND || kind == RING_KIND
+    kind == GEM_KIND || kind == SETTING_KIND || kind == RING_KIND || kind == FINDING_KIND
 }
 
 #[cfg(test)]

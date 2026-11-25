@@ -34,8 +34,11 @@ fn names(v: &J) -> Vec<String> {
 /// Both states: closed, one piece, no stone in the metal; casting check without
 /// errors.
 fn check_both_states(s: &mut Session, body: &str, stones: &[String]) {
+    let has_settings = s.doc.objects().any(|o| o.kind == super::SETTING_KIND);
     for state in ["set", "open"] {
-        run(s, "design.setting.state", json!({"state": state}));
+        if has_settings {
+            run(s, "design.setting.state", json!({"state": state}));
+        }
         if state == "open" {
             // Siège ouvert à 100 % pour ce contrôle : à 95–98 %, il est volontairement
             // plus petit que la pierre (repris à la fraise), comme pour E-22.
@@ -479,4 +482,57 @@ fn a12_the_edge_is_found_on_a_target_photo_and_fitted() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn a15_a_bail_on_a_pendant_and_a_post_pad_on_an_earring() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.plate",
+        json!({"name": "Pendant", "width": 12, "height": 16, "thickness": 1.5}),
+    );
+    // Bélière au milieu du haut de la plaque, chaîne de 2,5 mm.
+    let r = run(
+        &mut s,
+        "design.finding",
+        json!({"type": "bail", "chain": 2.5, "x": 6, "y": 16, "z": 0.75, "target": "Pendant"}),
+    );
+    assert_eq!(r["body"], json!("Pendant"));
+    let o = s.doc.by_name("Finding1").expect("bail");
+    let d = s
+        .doc
+        .outputs(o.id)
+        .and_then(|out| out.get("inside_diameter").cloned());
+    assert_eq!(d, Some(gustave_document::Value::Real(4.25)));
+    let m = body_mesh(&mut s, "Pendant").expect("pendant");
+    assert!(m.edge_stats().is_closed_manifold());
+    assert_eq!(shells(&m).len(), 1);
+    assert!(m.bbox().max.y > 16.0 + 4.25, "{:?}", m.bbox());
+    check_both_states(&mut s, "Pendant", &[]);
+    // Boucle d'oreille : plot de tige au dos ; lourde, elle est signalée.
+    for (t, heavy) in [(1.0, false), (6.0, true)] {
+        let mut s = session();
+        run(
+            &mut s,
+            "design.plate",
+            json!({"name": "Earring", "width": 10, "height": 10, "thickness": t}),
+        );
+        run(
+            &mut s,
+            "design.finding",
+            json!({"type": "post", "x": 5, "y": 5, "z": 0, "target": "Earring"}),
+        );
+        let m = body_mesh(&mut s, "Earring").expect("earring");
+        assert!(m.edge_stats().is_closed_manifold());
+        assert_eq!(shells(&m).len(), 1);
+        assert!(m.bbox().min.z < -1.5, "{:?}", m.bbox());
+        check_both_states(&mut s, "Earring", &[]);
+        let sum = run(&mut s, "design.jewel.summary", json!({}));
+        assert_eq!(
+            sum["notes"].to_string().contains("earring_heavy"),
+            heavy,
+            "{sum}"
+        );
+    }
 }

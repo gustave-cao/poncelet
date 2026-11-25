@@ -122,6 +122,7 @@ pub fn editable(kind: &str) -> bool {
             | "design.gem"
             | "design.setting"
             | "design.ring"
+            | "design.finding"
     )
 }
 

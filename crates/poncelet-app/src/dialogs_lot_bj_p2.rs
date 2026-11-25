@@ -251,10 +251,111 @@ pub(crate) fn row_text(r: &Json) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// « Bélière ou tige » (`design.finding`, doc 23, A-15).
+pub(crate) fn finding_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
+    use poncelet_core::jewelry::finding::{FindingType, alerts, dims};
+    let op = "design.finding";
+    let doc = cx.doc;
+    let mut changed = false;
+    group_title(ui, Msg::FieldFindingType.text());
+    let types = [
+        ("bail", Msg::FindingBail.text()),
+        ("post", Msg::FindingPost.text()),
+    ];
+    changed |= combo(
+        ui,
+        "finding-type",
+        Msg::FieldFindingType,
+        params,
+        "type",
+        &types,
+        "bail",
+    );
+    let kind = FindingType::parse(&text_of(params, "type")).unwrap_or(FindingType::Bail);
+    let gems: Vec<String> = doc
+        .objects()
+        .filter(|o| o.kind == GEM_KIND)
+        .map(|o| o.name.clone())
+        .collect();
+    let bodies: Vec<String> = super::body_names(doc)
+        .into_iter()
+        .filter(|b| !gems.contains(b))
+        .collect();
+    let body_opts: Vec<(&str, &str)> = bodies.iter().map(|b| (b.as_str(), b.as_str())).collect();
+    changed |= combo_with(
+        ui,
+        "finding-target",
+        Msg::FieldJoinBody,
+        params,
+        "target",
+        &body_opts,
+        "",
+        Msg::JoinNone,
+    );
+    match kind {
+        FindingType::Bail => {
+            changed |= expr(ui, doc, op, "chain", Msg::FieldFindingChain, params);
+            changed |= expr(ui, doc, op, "inside", Msg::FieldFindingInside, params);
+            changed |= expr(ui, doc, op, "wire", Msg::FieldFindingWire, params);
+        }
+        FindingType::Post => {
+            changed |= expr(ui, doc, op, "inside", Msg::FieldFindingPost, params);
+        }
+    }
+    for (key, label) in [
+        ("x", Msg::FieldFindingX),
+        ("y", Msg::FieldFindingY),
+        ("z", Msg::FieldFindingZ),
+    ] {
+        changed |= expr(ui, doc, op, key, label, params);
+    }
+    let chain = num(params, "chain");
+    if let Ok(d) = dims(kind, chain, num(params, "inside"), num(params, "wire")) {
+        let line = match kind {
+            FindingType::Bail => {
+                Msg::FindingBailLive.fmt(&[&number(d.inside, 2), &number(d.wire, 2)])
+            }
+            FindingType::Post => Msg::FindingPostLive.fmt(&[
+                &number(d.wire, 2),
+                &number(d.inside, 2),
+                &number(d.height, 2),
+            ]),
+        };
+        controls::label(ui, line);
+        let warn = gustave_widgets::style::theme(ui.ctx()).palette.warning;
+        for a in alerts(&d, chain) {
+            controls::colored(ui, super::lot_bj::alert_text(&a), warn);
+        }
+    }
+    controls::muted(
+        ui,
+        match kind {
+            FindingType::Bail => Msg::FindingBailHint.text(),
+            FindingType::Post => Msg::FindingPostHint.text(),
+        },
+    );
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_bail_is_sized_from_the_chain_in_the_dialog_words() {
+        use poncelet_core::jewelry::finding::{FindingType, dims};
+        let d = dims(
+            FindingType::Bail,
+            num(&json!({"chain": "2,5"}), "chain"),
+            None,
+            None,
+        )
+        .expect("bail");
+        assert!((d.inside - 4.25).abs() < 1e-9);
+        let t = Msg::FindingBailLive.fmt(&[&number(d.inside, 2), &number(d.wire, 2)]);
+        assert!(t.contains("4,25") || t.contains("4.25"), "{t}");
+    }
 
     #[test]
     fn the_row_result_reads_in_words() {

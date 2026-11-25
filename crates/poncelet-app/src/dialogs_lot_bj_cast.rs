@@ -278,6 +278,18 @@ pub(crate) fn summary_text(r: &Json) -> Option<String> {
     if let Some(p) = r["price"].as_f64() {
         lines.push(Msg::SummaryPrice.fmt(&[&number(p, 2)]));
     }
+    // Doc 23, A-15 : boucle d'oreille lourde.
+    for n in r["notes"].as_array().into_iter().flatten() {
+        let g = number(n["mass_g"].as_f64().unwrap_or(0.0), 1);
+        let body = n["body"].as_str().unwrap_or_default();
+        match n["kind"].as_str() {
+            Some("earring_heavy") => lines.push(Msg::SummaryEarringHeavy.fmt(&[&body, &g])),
+            Some("earring_very_heavy") => {
+                lines.push(Msg::SummaryEarringVeryHeavy.fmt(&[&body, &g]))
+            }
+            _ => {}
+        }
+    }
     lines.push(Msg::SummaryStones.fmt(&[
         &r["stone_count"].as_u64().unwrap_or(0),
         &number(r["carats"].as_f64().unwrap_or(0.0), 3),

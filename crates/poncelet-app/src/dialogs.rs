@@ -158,6 +158,7 @@ pub const DEDICATED: &[&str] = &[
     "design.jewel.summary",
     // Doc 23, phase 2 : rangs de pierres.
     "design.gem.row",
+    "design.finding",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -1174,6 +1175,7 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.gem.place" => changed |= lot_bj_cast::place_form(ui, params, cx),
         "design.jewel.summary" => changed |= lot_bj_cast::summary_form(ui, params, cx),
         "design.gem.row" => changed |= lot_bj_p2::row_form(ui, params, cx),
+        "design.finding" => changed |= lot_bj_p2::finding_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
