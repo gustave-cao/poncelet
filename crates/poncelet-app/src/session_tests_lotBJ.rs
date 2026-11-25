@@ -467,7 +467,10 @@ fn bj_p3_a_ring_resized_from_the_dialog() {
     for (op, params) in [
         ("design.ring", json!({"size": "54"})),
         ("design.gem", json!({"cut": "round", "diameter": 5.0})),
-        ("design.setting", json!({"gem": "Gem1", "style": "prong", "target": "Ring1"})),
+        (
+            "design.setting",
+            json!({"gem": "Gem1", "style": "prong", "target": "Ring1"}),
+        ),
         ("design.gem.place", json!({"gem": "Gem1", "how": "head"})),
     ] {
         app.shell.request(ShellRequest::Execute {
@@ -482,7 +485,12 @@ fn bj_p3_a_ring_resized_from_the_dialog() {
     settle(&mut app);
     let texts = shown_texts(&mut app);
     let current = Msg::ResizeFrom.text().split("{0}").next().unwrap_or("");
-    assert!(texts.iter().any(|t| t.starts_with(current) && t.contains("54")), "{texts:?}");
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with(current) && t.contains("54")),
+        "{texts:?}"
+    );
     apply(&mut app);
     let doc = app.shell.host().doc();
     let ring = doc.by_name("Ring1").expect("ring");
@@ -509,7 +517,12 @@ fn bj_p3_print_advice_from_the_dialog() {
     app.shell.apply_dialog();
     settle(&mut app);
     let texts = shown_texts(&mut app);
-    let best = Msg::PrintBest.text().split("{0}").nth(1).unwrap_or("").to_string();
+    let best = Msg::PrintBest
+        .text()
+        .split("{0}")
+        .nth(1)
+        .unwrap_or("")
+        .to_string();
     let head: String = best.chars().take(10).collect();
     assert!(texts.iter().any(|t| t.contains(&head)), "{head} {texts:?}");
     assert!(!crate::dialogs::lot_bj_cast::shown_markers().is_empty());
@@ -555,5 +568,8 @@ fn bj_p3_the_stone_sparkles_in_the_dialog() {
         .chars()
         .take(12)
         .collect();
-    assert!(texts.iter().any(|t| t.starts_with(&head)), "{head} {texts:?}");
+    assert!(
+        texts.iter().any(|t| t.starts_with(&head)),
+        "{head} {texts:?}"
+    );
 }

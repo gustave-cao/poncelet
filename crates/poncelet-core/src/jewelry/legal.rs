@@ -147,11 +147,29 @@ mod tests {
 
     #[test]
     fn the_hallmark_thresholds_are_3_and_30_g() {
-        assert_eq!(legal_line("gold-18k-yellow", 2.9).expect("g").hallmark, "exempt");
-        assert_eq!(legal_line("gold-18k-yellow", 3.0).expect("g").hallmark, "required");
-        assert_eq!(legal_line("platinum-950", 4.0).expect("p").hallmark, "required");
-        assert_eq!(legal_line("silver-925", 29.0).expect("s").hallmark, "exempt");
-        assert_eq!(legal_line("silver-925", 31.0).expect("s").hallmark, "required");
-        assert_eq!(legal_line("palladium-950", 9.0).expect("pd").hallmark, "not_covered");
+        assert_eq!(
+            legal_line("gold-18k-yellow", 2.9).expect("g").hallmark,
+            "exempt"
+        );
+        assert_eq!(
+            legal_line("gold-18k-yellow", 3.0).expect("g").hallmark,
+            "required"
+        );
+        assert_eq!(
+            legal_line("platinum-950", 4.0).expect("p").hallmark,
+            "required"
+        );
+        assert_eq!(
+            legal_line("silver-925", 29.0).expect("s").hallmark,
+            "exempt"
+        );
+        assert_eq!(
+            legal_line("silver-925", 31.0).expect("s").hallmark,
+            "required"
+        );
+        assert_eq!(
+            legal_line("palladium-950", 9.0).expect("pd").hallmark,
+            "not_covered"
+        );
     }
 }

@@ -150,7 +150,10 @@ pub fn evaluate(mesh: &Mesh, up: Vec3, prongs: &[Vec3]) -> Orientation {
         let (mut area, mut c) = (0.0, [0.0; 3]);
         while let Some(k) = stack.pop() {
             let t = tris[k];
-            let a = (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).length() / 2.0;
+            let a = (pts[t[1]] - pts[t[0]])
+                .cross(pts[t[2]] - pts[t[0]])
+                .length()
+                / 2.0;
             area += a;
             for &i in &t {
                 c[0] += a * pts[i].x / 3.0;

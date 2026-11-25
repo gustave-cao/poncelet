@@ -246,7 +246,9 @@ fn sprue(s: &mut gustave_api::Session, p: SprueParams) -> Result<SprueResult, Op
         },
     };
     let b = crate::find_body(&s.doc, &body).map_err(fail)?;
-    let tip = b.tip_id().ok_or_else(|| fail(format!("`{body}` has no geometry")))?;
+    let tip = b
+        .tip_id()
+        .ok_or_else(|| fail(format!("`{body}` has no geometry")))?;
     let mesh = crate::ops::shape(s, tip)?.solid.mesh().clone();
     let (at, dir, t, section) =
         thickest(&mesh).ok_or_else(|| fail(format!("`{body}` has no thickness to measure")))?;
@@ -301,7 +303,10 @@ pub(super) fn register(r: &mut Registry) {
         Risk::Write,
         vec![
             ("Sprue the only body", json!({})),
-            ("A thinner, longer sprue", json!({"section_pct": 80, "length": 8})),
+            (
+                "A thinner, longer sprue",
+                json!({"section_pct": 80, "length": 8}),
+            ),
         ],
         sprue,
     ));

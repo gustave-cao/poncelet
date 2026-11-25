@@ -269,7 +269,7 @@ pub(super) fn resize(s: &mut Session, p: ResizeParams) -> Result<ResizeResult, O
             continue;
         }
         let targets_ring = matches!(o.props.get("target"), Some(Value::Ref(t)) if *t == ro.id);
-        let in_body = ring_body.features.iter().any(|f| *f == o.name) && o.id != ro.id;
+        let in_body = ring_body.features.contains(&o.name) && o.id != ro.id;
         if (o.kind == FINDING_KIND && targets_ring)
             || (in_body && !super::super::is_jewelry_kind(&o.kind))
         {
@@ -311,17 +311,15 @@ pub(super) fn resize(s: &mut Session, p: ResizeParams) -> Result<ResizeResult, O
     let ring_id = ro.id;
     let diameter = expr_value(&json!(new_d), "diameter", "mm")?;
     let origin = s.origin.clone();
-    let applied = s.doc.transact(
-        format!("Resize {ring}"),
-        origin.clone(),
-        |t| {
+    let applied = s
+        .doc
+        .transact(format!("Resize {ring}"), origin.clone(), |t| {
             t.set(ring_id, "diameter", Some(diameter))?;
             for (id, _, v) in &moves {
                 t.set(*id, "plane_offset", Some(v.clone()))?;
             }
             Ok::<(), gustave_document::DocError>(())
-        },
-    );
+        });
     if let Err(e) = applied {
         let _ = s.doc.abort_group(mark);
         return Err(e.into());
@@ -332,7 +330,13 @@ pub(super) fn resize(s: &mut Session, p: ResizeParams) -> Result<ResizeResult, O
     crate::ops::recompute(s);
     let t = casting::preset("standard").ok_or_else(|| fail("no casting preset"))?;
     let body = ring_body.name.clone();
-    let keep = ["stones_overlap", "stones_close", "finger", "feature_error", "shells"];
+    let keep = [
+        "stones_overlap",
+        "stones_close",
+        "finger",
+        "feature_error",
+        "shells",
+    ];
     let mut issues: Vec<casting::Issue> = casting::check_as_is(s, None, &t)
         .into_iter()
         .map(|(i, _)| i)
@@ -386,10 +390,7 @@ pub(super) fn register(r: &mut Registry) {
          changing anything.",
         Risk::Write,
         vec![
-            (
-                "The ring at a French 56",
-                json!({"size": "56"}),
-            ),
+            ("The ring at a French 56", json!({"size": "56"})),
             (
                 "Ring2 at a US 6½",
                 json!({"ring": "Ring2", "system": "us", "size": "6 1/2"}),

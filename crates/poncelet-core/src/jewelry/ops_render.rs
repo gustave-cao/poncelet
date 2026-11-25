@@ -80,8 +80,11 @@ fn run(s: &mut Session, p: RenderParams) -> Result<RenderResult, OpError> {
     };
     let (spec, material) = gem_spec(s, &name).ok_or_else(|| {
         OpError::Failed(
-            Fault::new(crate::codes::GEM_INVALID, format!("`{name}` is not a stone"))
-                .with("key", "gem"),
+            Fault::new(
+                crate::codes::GEM_INVALID,
+                format!("`{name}` is not a stone"),
+            )
+            .with("key", "gem"),
         )
     })?;
     let px = p.size.unwrap_or(400.0).clamp(64.0, 1200.0) as u32;
@@ -91,8 +94,9 @@ fn run(s: &mut Session, p: RenderParams) -> Result<RenderResult, OpError> {
             return Err(fail(format!("`{path}`: write a .png file")));
         }
         if !s.dry_run {
-            let img = image::RgbImage::from_raw(rendered.size[0], rendered.size[1], rendered.rgb.clone())
-                .ok_or_else(|| fail("bad picture size"))?;
+            let img =
+                image::RgbImage::from_raw(rendered.size[0], rendered.size[1], rendered.rgb.clone())
+                    .ok_or_else(|| fail("bad picture size"))?;
             img.save(path).map_err(|e| fail(format!("{path}: {e}")))?;
         }
     }
@@ -120,7 +124,10 @@ pub(super) fn register(r: &mut Registry) {
         Risk::Read,
         vec![
             ("The only stone", json!({})),
-            ("A picture of Gem2", json!({"gem": "Gem2", "path": "gem2.png", "size": 600})),
+            (
+                "A picture of Gem2",
+                json!({"gem": "Gem2", "path": "gem2.png", "size": 600}),
+            ),
         ],
         run,
     ));

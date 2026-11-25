@@ -130,7 +130,11 @@ fn trace_inside(bvh: &Bvh, o: Point3, d: Vec3, n: f64, w: f64, depth: usize) -> 
             let (s, u, dn) = trace_inside(bvh, p, reflected, n, w * r, depth + 1);
             let leave = w * (1.0 - r);
             // Par la couronne (face tournée vers le haut) ou par le pavillon.
-            let (up, down) = if normal.z > 0.0 { (leave, 0.0) } else { (0.0, leave) };
+            let (up, down) = if normal.z > 0.0 {
+                (leave, 0.0)
+            } else {
+                (0.0, leave)
+            };
             (s + leave * sky(out), u + up, dn + down)
         }
     }
@@ -236,15 +240,25 @@ mod tests {
         assert!((total - 1.0).abs() < 0.03, "{r:?}");
         // Une pierre bien taillée rend la plus grande part de la lumière.
         assert!(r.light_return > 0.5, "{r:?}");
-        let mut shallow = ideal.clone();
+        let mut shallow = ideal;
         shallow.proportions.pavilion_angle_deg = 32.0;
         let s = render(&mesh_of(&shallow), 2.418, dispersion("diamond"), 80);
-        assert!(s.leakage > r.leakage + 0.05, "{} vs {}", s.leakage, r.leakage);
+        assert!(
+            s.leakage > r.leakage + 0.05,
+            "{} vs {}",
+            s.leakage,
+            r.leakage
+        );
         // Trop creux aussi (centre sombre).
-        let mut deep = ideal.clone();
+        let mut deep = ideal;
         deep.proportions.pavilion_angle_deg = 46.0;
         let d = render(&mesh_of(&deep), 2.418, dispersion("diamond"), 80);
-        assert!(d.leakage > r.leakage + 0.05, "{} vs {}", d.leakage, r.leakage);
+        assert!(
+            d.leakage > r.leakage + 0.05,
+            "{} vs {}",
+            d.leakage,
+            r.leakage
+        );
         // Le quartz, d'indice bas, fuit davantage taillé comme un diamant.
         let q = render(&mesh_of(&ideal), 1.548, dispersion("quartz"), 80);
         assert!(q.leakage > r.leakage, "{} vs {}", q.leakage, r.leakage);

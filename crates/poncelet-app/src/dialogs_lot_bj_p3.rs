@@ -164,7 +164,12 @@ pub(crate) fn print_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) ->
 
 fn up_words(up: &Json) -> String {
     let v: Vec<f64> = (0..3).map(|i| up[i].as_f64().unwrap_or(0.0)).collect();
-    format!("({} ; {} ; {})", number(v[0], 2), number(v[1], 2), number(v[2], 2))
+    format!(
+        "({} ; {} ; {})",
+        number(v[0], 2),
+        number(v[1], 2),
+        number(v[2], 2)
+    )
 }
 
 /// Readable result of `design.print.advice`; marks the islands and the overhangs in the
@@ -302,7 +307,15 @@ pub(crate) fn render_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     let first = gems[0].clone();
     if gems.len() > 1 {
         let opts: Vec<(&str, &str)> = gems.iter().map(|g| (g.as_str(), g.as_str())).collect();
-        changed |= combo(ui, "render-gem", Msg::FieldRenderGem, params, "gem", &opts, &first);
+        changed |= combo(
+            ui,
+            "render-gem",
+            Msg::FieldRenderGem,
+            params,
+            "gem",
+            &opts,
+            &first,
+        );
     }
     let gem = params["gem"].as_str().unwrap_or(&first).to_string();
     changed |= super::path_field(
@@ -336,8 +349,7 @@ pub(crate) fn render_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -
     if let Some((spec, material, key)) = spec_of() {
         let stale = PREVIEW.with(|p| p.borrow().as_ref().is_none_or(|p| p.key != key));
         if stale
-            && let Ok(r) =
-                poncelet_core::jewelry::render::render_spec(&spec, &material, PREVIEW_PX)
+            && let Ok(r) = poncelet_core::jewelry::render::render_spec(&spec, &material, PREVIEW_PX)
         {
             let size = [r.size[0] as usize, r.size[1] as usize];
             let image = egui::ColorImage::from_rgb(size, &r.rgb);
@@ -426,7 +438,10 @@ mod tests {
         for part in ["Ring1", "54", "58", "Gem1", "Setting1", "Finding1"] {
             assert!(t.contains(part), "{part}: {t}");
         }
-        assert!(!t.contains("fixed_position") && !t.contains("row_gap"), "{t}");
+        assert!(
+            !t.contains("fixed_position") && !t.contains("row_gap"),
+            "{t}"
+        );
     }
 
     #[test]
@@ -441,7 +456,10 @@ mod tests {
         });
         let t = super::super::lot_bj_cast::summary_text(&r).expect("text");
         assert!(t.contains("750"), "{t}");
-        assert!(!t.contains("required") || t.contains("required from"), "{t}");
+        assert!(
+            !t.contains("required") || t.contains("required from"),
+            "{t}"
+        );
     }
 
     #[test]

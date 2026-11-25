@@ -193,10 +193,16 @@ pub fn sprue_diameter(t: f64, pct: f64) -> f64 {
 pub fn pieces(d: &FindingDims, at: [f64; 3], dir: [f64; 3]) -> (Piece, Option<Piece>) {
     match d.kind {
         FindingType::Sprue => {
-            let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-12);
+            let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
+                .sqrt()
+                .max(1e-12);
             let u = [dir[0] / l, dir[1] / l, dir[2] / l];
             // Repère autour de l'axe.
-            let a = if u[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+            let a = if u[2].abs() < 0.9 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
             let cross = |p: [f64; 3], q: [f64; 3]| {
                 [
                     p[1] * q[2] - p[2] * q[1],

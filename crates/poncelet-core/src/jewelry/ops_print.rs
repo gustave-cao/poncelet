@@ -97,7 +97,9 @@ fn advice_in(s: &mut Session, p: &PrintParams) -> Result<PrintResult, OpError> {
         },
     };
     let b = crate::find_body(&s.doc, &body).map_err(fail)?;
-    let tip = b.tip_id().ok_or_else(|| fail(format!("`{body}` has no geometry")))?;
+    let tip = b
+        .tip_id()
+        .ok_or_else(|| fail(format!("`{body}` has no geometry")))?;
     if s.doc.state(tip) != ObjectState::Ok {
         return Err(print_fault("body", format!("`{body}` is in error")));
     }

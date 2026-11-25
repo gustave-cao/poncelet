@@ -182,10 +182,7 @@ pub fn star_offset(poly: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
         dirs.push(a0);
         dirs.push(0.5 * (a0 + a1));
     }
-    let reach = poly
-        .iter()
-        .map(|p| p[0].hypot(p[1]))
-        .fold(0.0, f64::max);
+    let reach = poly.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f64::max);
     dirs.into_iter()
         .map(|a| {
             let u = [a.cos(), a.sin()];

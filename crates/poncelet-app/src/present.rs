@@ -660,8 +660,12 @@ pub fn jewel_value(key: &str, value: &str) -> Option<String> {
         }
         // Doc 23, A-15 et A-19 : type d'apprêt.
         "type" => match poncelet_core::jewelry::finding::FindingType::parse(value)? {
-            poncelet_core::jewelry::finding::FindingType::Bail => Msg::FindingBail.text().to_string(),
-            poncelet_core::jewelry::finding::FindingType::Post => Msg::FindingPost.text().to_string(),
+            poncelet_core::jewelry::finding::FindingType::Bail => {
+                Msg::FindingBail.text().to_string()
+            }
+            poncelet_core::jewelry::finding::FindingType::Post => {
+                Msg::FindingPost.text().to_string()
+            }
             poncelet_core::jewelry::finding::FindingType::Sprue => {
                 Msg::FindingSprue.text().to_string()
             }

@@ -1126,8 +1126,9 @@ impl Engine {
             len("dz")?.unwrap_or(-1.0),
         ];
         if kind == FindingType::Sprue && dir.iter().map(|v| v * v).sum::<f64>() < 1e-12 {
-            return Err(Fault::new(codes::SETTING_INVALID, "the sprue direction is zero")
-                .with("key", "dx"));
+            return Err(
+                Fault::new(codes::SETTING_INVALID, "the sprue direction is zero").with("key", "dx"),
+            );
         }
         let warnings = alerts(&d, chain);
         let mut h = StableHasher::new();

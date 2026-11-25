@@ -664,7 +664,15 @@ fn summary_sheet(title: &str, r: &SummaryResult, fr: bool) -> super::compare::Sh
     // Doc 23, A-23 : titres légaux et poinçons (France), simple rappel.
     if !r.legal.is_empty() && y < 250.0 {
         y += 3.0;
-        sh.text(x, y, 3.5, t("Titre et poinçons (France)", "Fineness and hallmarks (France)"));
+        sh.text(
+            x,
+            y,
+            3.5,
+            t(
+                "Titre et poinçons (France)",
+                "Fineness and hallmarks (France)",
+            ),
+        );
         y += 6.0;
         for l in &r.legal {
             let what = match l.hallmark.as_str() {
@@ -674,7 +682,10 @@ fn summary_sheet(title: &str, r: &SummaryResult, fr: bool) -> super::compare::Sh
                 ),
                 "exempt" => format!(
                     "{} {} g",
-                    t("dispensé du poinçon de garantie : moins de", "no hallmark of guarantee: under"),
+                    t(
+                        "dispensé du poinçon de garantie : moins de",
+                        "no hallmark of guarantee: under"
+                    ),
                     n(l.threshold_g.unwrap_or(0.0), 0, fr)
                 ),
                 "not_legal" => t(

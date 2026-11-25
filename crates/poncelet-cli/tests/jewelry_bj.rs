@@ -309,12 +309,22 @@ fn phase3_resize_print_sprue_render_and_hallmark_from_the_command_line() {
     for (op, p) in [
         ("design.ring", r#"{"size":"54"}"#),
         ("design.gem", r#"{"cut":"round","diameter":5}"#),
-        ("design.setting", r#"{"gem":"Gem1","style":"prong","target":"Ring1"}"#),
+        (
+            "design.setting",
+            r#"{"gem":"Gem1","style":"prong","target":"Ring1"}"#,
+        ),
         ("design.gem.place", r#"{"gem":"Gem1","how":"head"}"#),
     ] {
         poncelet(&["run", op, "-d", d, "-p", p]);
     }
-    let r = poncelet(&["run", "design.ring.resize", "-d", d, "-p", r#"{"size":"57"}"#]);
+    let r = poncelet(&[
+        "run",
+        "design.ring.resize",
+        "-d",
+        d,
+        "-p",
+        r#"{"size":"57"}"#,
+    ]);
     assert_eq!(r["result"]["after"]["fr"], "57", "{r}");
     let png = dir.path().join("pierre.png");
     let g = poncelet(&[
