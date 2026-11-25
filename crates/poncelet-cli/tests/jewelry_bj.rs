@@ -297,3 +297,42 @@ fn casting_check_place_summary_and_export_from_the_command_line() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!err.contains("panicked"), "{err}");
 }
+
+#[test]
+fn phase3_resize_print_sprue_render_and_hallmark_from_the_command_line() {
+    // Doc 23, P3 : chaque ajout passe par la ligne de commande (et donc par MCP, qui
+    // expose le même registre d'opérations).
+    let dir = tempfile::tempdir().expect("tmp");
+    let doc = dir.path().join("p3.gustaveproj");
+    let d = doc.to_str().expect("utf8");
+    poncelet(&["new", d]);
+    for (op, p) in [
+        ("design.ring", r#"{"size":"54"}"#),
+        ("design.gem", r#"{"cut":"round","diameter":5}"#),
+        ("design.setting", r#"{"gem":"Gem1","style":"prong","target":"Ring1"}"#),
+        ("design.gem.place", r#"{"gem":"Gem1","how":"head"}"#),
+    ] {
+        poncelet(&["run", op, "-d", d, "-p", p]);
+    }
+    let r = poncelet(&["run", "design.ring.resize", "-d", d, "-p", r#"{"size":"57"}"#]);
+    assert_eq!(r["result"]["after"]["fr"], "57", "{r}");
+    let png = dir.path().join("pierre.png");
+    let g = poncelet(&[
+        "run",
+        "design.gem.render",
+        "-d",
+        d,
+        "-p",
+        &format!(r#"{{"size":64,"path":"{}"}}"#, png.display()),
+    ]);
+    assert!(g["result"]["light_return"].as_f64() > Some(0.4), "{g}");
+    assert!(std::fs::read(&png).expect("png").starts_with(b"\x89PNG"));
+    let p = poncelet(&["run", "design.print.advice", "-d", d, "-p", "{}"]);
+    assert_eq!(p["result"]["body"], "Ring1", "{p}");
+    let s = poncelet(&["run", "design.jewel.summary", "-d", d, "-p", "{}"]);
+    assert_eq!(s["result"]["legal"][0]["fineness"], 750, "{s}");
+    let t = poncelet(&["run", "design.casting.sprue", "-d", d, "-p", "{}"]);
+    assert_eq!(t["result"]["body"], "Ring1", "{t}");
+    let c = poncelet(&["run", "design.casting.check", "-d", d, "-p", "{}"]);
+    assert_eq!(c["result"]["ok"], true, "{c}");
+}
