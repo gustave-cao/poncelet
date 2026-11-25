@@ -247,7 +247,7 @@ struct SummaryNote {
 }
 
 /// Volume of each metal body (bodies that are not stones) in the current document.
-fn metal_volumes(s: &mut Session) -> Vec<(String, String, f64, f64)> {
+pub(crate) fn metal_volumes(s: &mut Session) -> Vec<(String, String, f64, f64)> {
     crate::ops::recompute(s);
     let mut out = Vec::new();
     for b in bodies(&s.doc) {

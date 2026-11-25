@@ -44,4 +44,6 @@ pub fn is_jewelry_kind(kind: &str) -> bool {
 #[cfg(test)]
 mod tests_p2;
 #[cfg(test)]
+mod tests_p3;
+#[cfg(test)]
 mod tests_seats;

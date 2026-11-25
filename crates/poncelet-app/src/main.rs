@@ -553,6 +553,14 @@ fn config(renderer: String) -> ShellConfig {
                 "design.ring.size",
                 None,
             ),
+            // Doc 23, A-24 : la même bague à une autre taille.
+            action(
+                Icon::RingSize,
+                Msg::ToolRingResize,
+                Msg::TipRingResize,
+                "design.ring.resize",
+                None,
+            ),
             // Doc 23, A-15 : bélière, plot de tige.
             section(Msg::GroupFindings, PART),
             action(

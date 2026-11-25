@@ -459,3 +459,37 @@ fn bj_p2_a_bail_from_the_dialog() {
     let doc = app.shell.host().doc();
     assert!(doc.by_name("Finding1").is_some());
 }
+
+#[test]
+fn bj_p3_a_ring_resized_from_the_dialog() {
+    // Doc 23, A-24 : la taille actuelle est rappelée, la pierre suit l'anneau.
+    let mut app = App::new(empty_part());
+    for (op, params) in [
+        ("design.ring", json!({"size": "54"})),
+        ("design.gem", json!({"cut": "round", "diameter": 5.0})),
+        ("design.setting", json!({"gem": "Gem1", "style": "prong", "target": "Ring1"})),
+        ("design.gem.place", json!({"gem": "Gem1", "how": "head"})),
+    ] {
+        app.shell.request(ShellRequest::Execute {
+            op: op.into(),
+            params,
+        });
+        settle(&mut app);
+    }
+    open(&mut app, "design.ring.resize");
+    app.shell
+        .update_dialog(&json!({"system": "fr", "size": "57"}), true);
+    settle(&mut app);
+    let texts = shown_texts(&mut app);
+    let current = Msg::ResizeFrom.text().split("{0}").next().unwrap_or("");
+    assert!(texts.iter().any(|t| t.starts_with(current) && t.contains("54")), "{texts:?}");
+    apply(&mut app);
+    let doc = app.shell.host().doc();
+    let ring = doc.by_name("Ring1").expect("ring");
+    match doc.outputs(ring.id).and_then(|o| o.get("inside_diameter")) {
+        Some(gustave_document::Value::Real(d)) => {
+            assert!((d - 57.0 / std::f64::consts::PI).abs() < 0.01, "{d}")
+        }
+        other => panic!("{other:?}"),
+    }
+}

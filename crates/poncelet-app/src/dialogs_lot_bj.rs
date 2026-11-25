@@ -737,7 +737,7 @@ pub(crate) fn setting_state_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx
 }
 
 /// Rings of the part with the height of their top (`top_z` output).
-fn rings_of(doc: &Document) -> Vec<(String, f64)> {
+pub(crate) fn rings_of(doc: &Document) -> Vec<(String, f64)> {
     doc.objects()
         .filter(|o| o.kind == RING_KIND)
         .filter_map(|o| match doc.outputs(o.id)?.get("top_z")? {
@@ -797,7 +797,7 @@ const SYSTEMS: &[(&str, Msg)] = &[
 ];
 
 /// Decimal separator of the interface language.
-fn local(text: &str) -> String {
+pub(crate) fn local(text: &str) -> String {
     if lang() == Lang::En {
         text.to_string()
     } else {
@@ -874,7 +874,7 @@ pub(crate) fn ring_size_text(result: &Json) -> Option<String> {
 
 /// « Taille du doigt » group of the ring dialogs: system (converting the typed size
 /// when it changes), size (`default` written when absent), live equivalents.
-fn size_fields(ui: &mut Ui, params: &mut Json, default: Option<&str>) -> bool {
+pub(crate) fn size_fields(ui: &mut Ui, params: &mut Json, default: Option<&str>) -> bool {
     let mut changed = false;
     group_title(ui, Msg::GroupFingerSize.text());
     // Absente seulement : un champ vidé (`null`) reste vide.

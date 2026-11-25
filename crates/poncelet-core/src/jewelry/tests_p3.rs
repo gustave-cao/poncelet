@@ -1,0 +1,130 @@
+//! Phase 3 of the jewellery review (doc 23, P3): resizing, legal marks, printing,
+//! sprues… Every addition: closed geometry and a clean casting check on the nominal
+//! cases.
+
+use super::tests_p2::{check_both_states, has_note, names};
+use super::tests_seats::{body_mesh, exec, run, session};
+use gustave_api::{ExecOptions, Session};
+use serde_json::{Value as J, json};
+
+fn dry(s: &mut Session, op: &str, p: J) -> J {
+    crate::registry()
+        .execute(
+            s,
+            op,
+            p,
+            ExecOptions {
+                dry_run: true,
+                confirmed: true,
+            },
+        )
+        .map(|r| r.result)
+        .unwrap_or_else(|e| panic!("{op}: {:?}", e.fault()))
+}
+
+fn notes_of(r: &J, kind: &str) -> Vec<J> {
+    r["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .filter(|n| n["kind"] == kind)
+        .cloned()
+        .collect()
+}
+
+fn solitaire(s: &mut Session) {
+    run(
+        s,
+        "design.ring",
+        json!({"size": "54", "width": 2.0, "thickness": 1.6, "top_width": 3.0,
+               "top_thickness": 2.0}),
+    );
+    run(s, "design.gem", json!({"cut": "round", "diameter": 6.0}));
+    run(
+        s,
+        "design.setting",
+        json!({"gem": "Gem1", "style": "prong", "target": "Ring1"}),
+    );
+    run(s, "design.gem.place", json!({"gem": "Gem1", "how": "head"}));
+}
+
+#[test]
+fn a24_a_solitaire_resized_keeps_its_stone_on_the_metal() {
+    let mut s = session();
+    solitaire(&mut s);
+    let z0 = body_mesh(&mut s, "Gem1").expect("gem").bbox().min.z;
+    // L'essai à blanc ne change rien.
+    let d = dry(&mut s, "design.ring.resize", json!({"size": "58"}));
+    assert_eq!(names(&d["moved"]), vec!["Gem1".to_string()], "{d}");
+    let z = body_mesh(&mut s, "Gem1").expect("gem").bbox().min.z;
+    assert!((z - z0).abs() < 1e-9);
+    let r = run(&mut s, "design.ring.resize", json!({"size": "58"}));
+    let delta = 4.0 / std::f64::consts::PI / 2.0;
+    assert!((r["radial_mm"].as_f64().expect("radial") - delta).abs() < 2e-3, "{r}");
+    assert_eq!(r["after"]["fr"], json!("58"));
+    assert!(!notes_of(&r, "rebuilt").is_empty(), "{r}");
+    assert!(r["mass_after_g"].as_f64() > r["mass_before_g"].as_f64(), "{r}");
+    assert!(r["issues"].as_array().expect("issues").is_empty(), "{r}");
+    let z1 = body_mesh(&mut s, "Gem1").expect("gem").bbox().min.z;
+    assert!((z1 - z0 - delta).abs() < 2e-3, "{z0} → {z1}");
+    // Une seule étape d'annulation.
+    run(&mut s, "core.history.undo", json!({}));
+    let z2 = body_mesh(&mut s, "Gem1").expect("gem").bbox().min.z;
+    assert!((z2 - z0).abs() < 1e-6, "{z0} → {z2}");
+    run(&mut s, "core.history.redo", json!({}));
+    check_both_states(&mut s, "Ring1", &["Gem1".to_string()]);
+}
+
+#[test]
+fn a24_an_eternity_band_says_what_cannot_follow() {
+    let mut s = session();
+    run(
+        &mut s,
+        "design.ring",
+        json!({"system": "us", "size": "7", "width": 3.2, "thickness": 2.0, "profile": "flat"}),
+    );
+    let row = run(
+        &mut s,
+        "design.gem.row",
+        json!({"layout": "ring", "cut": "round", "diameter": 2.0}),
+    );
+    let stones = names(&row["stones"]);
+    // Plus grand : les pierres suivent, l'écart grandit, le rang ne se remet pas à taille.
+    let r = run(&mut s, "design.ring.resize", json!({"system": "us", "size": "7 1/2"}));
+    assert_eq!(names(&r["moved"]).len(), stones.len(), "{r}");
+    assert!(has_note(&r["notes"], "not_resizable"), "{r}");
+    let gap = notes_of(&r, "row_gap");
+    assert!(
+        gap[0]["values"]["gap_change_mm"].as_f64().expect("gap") > 0.0,
+        "{r}"
+    );
+    check_both_states(&mut s, "Ring1", &stones);
+    // Bien plus petit : les pierres se chevauchent, le contrôle le dit.
+    let r = exec(&mut s, "design.ring.resize", json!({"system": "us", "size": "5"}))
+        .expect("resize");
+    let kinds: Vec<&str> = r["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter_map(|i| i["kind"].as_str())
+        .collect();
+    assert!(
+        kinds.contains(&"stones_overlap") || kinds.contains(&"stones_close"),
+        "{kinds:?}"
+    );
+}
+
+#[test]
+fn a24_a_finding_on_the_band_is_listed() {
+    let mut s = session();
+    run(&mut s, "design.ring", json!({"size": "54"}));
+    run(
+        &mut s,
+        "design.finding",
+        json!({"type": "bail", "chain": 2.0, "target": "Ring1", "z": 10.0}),
+    );
+    let r = run(&mut s, "design.ring.resize", json!({"size": "60"}));
+    let fixed = notes_of(&r, "fixed_position");
+    assert!(fixed.iter().any(|n| n["feature"] == "Finding1"), "{r}");
+    assert!(r["moved"].as_array().expect("moved").is_empty());
+}

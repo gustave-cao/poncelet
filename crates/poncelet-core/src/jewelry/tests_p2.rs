@@ -8,7 +8,7 @@ use gustave_api::Session;
 use serde_json::{Value as J, json};
 
 /// Stones of `stones` inside the metal of `body` (points 0.02 mm inside the stone).
-fn stones_in_metal(s: &mut Session, body: &str, stones: &[String]) -> Vec<String> {
+pub(super) fn stones_in_metal(s: &mut Session, body: &str, stones: &[String]) -> Vec<String> {
     let metal = body_mesh(s, body).unwrap_or_else(|| panic!("{body} in error"));
     assert!(metal.edge_stats().is_closed_manifold(), "{body} not closed");
     assert_eq!(shells(&metal).len(), 1, "{body} in pieces");
@@ -24,13 +24,13 @@ fn stones_in_metal(s: &mut Session, body: &str, stones: &[String]) -> Vec<String
 }
 
 /// `true` when the list of notes has one of `kind` (its stable kind, not a text).
-fn has_note(notes: &J, kind: &str) -> bool {
+pub(super) fn has_note(notes: &J, kind: &str) -> bool {
     notes
         .as_array()
         .is_some_and(|a| a.iter().any(|n| n["kind"] == kind))
 }
 
-fn names(v: &J) -> Vec<String> {
+pub(super) fn names(v: &J) -> Vec<String> {
     v.as_array()
         .expect("names")
         .iter()
@@ -40,7 +40,7 @@ fn names(v: &J) -> Vec<String> {
 
 /// Both states: closed, one piece, no stone in the metal; casting check without
 /// errors.
-fn check_both_states(s: &mut Session, body: &str, stones: &[String]) {
+pub(super) fn check_both_states(s: &mut Session, body: &str, stones: &[String]) {
     let has_settings = s.doc.objects().any(|o| o.kind == super::SETTING_KIND);
     for state in ["set", "open"] {
         if has_settings {
