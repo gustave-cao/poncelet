@@ -75,7 +75,8 @@ pub(crate) fn live_ring(
 pub(crate) fn row_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> bool {
     let op = "design.gem.row";
     let doc = cx.doc;
-    let mut changed = false;
+    // La pierre d'abord (comme le dialogue « Pierre »), puis la disposition.
+    let mut changed = super::lot_bj::stone_fields(ui, op, params, cx);
     group_title(ui, Msg::GroupRowLayout.text());
     let rings: Vec<String> = doc
         .objects()
@@ -168,7 +169,6 @@ pub(crate) fn row_form(ui: &mut Ui, params: &mut Json, cx: &mut FormCx<'_>) -> b
     }
     changed |= expr(ui, doc, op, "count", Msg::FieldRowCount, params);
     changed |= expr(ui, doc, op, "gap", Msg::FieldRowGap, params);
-    changed |= super::lot_bj::stone_fields(ui, op, params, cx);
     group_title(ui, Msg::FieldRowStyle.text());
     let styles: Vec<(&str, &str)> = [
         Style::Bead,

@@ -315,7 +315,8 @@ wait_idle = true
 capture = "ux-out/bijou-13-rang.png"
 
 [[step]]
-key = "Escape"
+click_label = "Annuler"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -336,7 +337,8 @@ wait_idle = true
 capture = "ux-out/bijou-14-beliere.png"
 
 [[step]]
-key = "Escape"
+click_label = "Annuler"
+role = "Button"
 
 [[step]]
 wait_idle = true
@@ -349,6 +351,12 @@ role = "Tab"
 [[step]]
 click_label = "Bague"
 role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1130, 500], delta = [0, -600] }
 
 [[step]]
 wait_idle = true
@@ -369,7 +377,8 @@ wait_idle = true
 capture = "ux-out/bijou-15-epaulements.png"
 
 [[step]]
-key = "Escape"
+click_label = "Annuler"
+role = "Button"
 
 [[step]]
 wait_idle = true
