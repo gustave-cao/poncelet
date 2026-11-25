@@ -559,7 +559,7 @@ impl Engine {
                 _ => None,
             },
         };
-        let resolved = resolve(style, &info, &params)
+        let mut resolved = resolve(style, &info, &params)
             .map_err(|e| Fault::new(codes::SETTING_INVALID, e.message).with("key", e.key))?;
         let operation = operation_of(o)?;
         if style.on_target() && operation != Operation::Join {
@@ -602,6 +602,17 @@ impl Engine {
             .as_ref()
             .filter(|_| style.on_target())
             .map(|b| super::inspect::Bvh::new(b.solid.mesh()));
+        // Métal sous la pointe, dans la cible pleine : le trou de lumière la traverse
+        // plutôt que d'y laisser une peau mince (doc 24, F-09).
+        if let Some(bvh) = &target_bvh {
+            let culet = transform.apply_point(Point3::new(0.0, 0.0, info.bottom));
+            let d = transform.apply_vec(Vec3::new(0.0, 0.0, -1.0));
+            if let Some(u) = d.normalized()
+                && bvh.contains(culet)
+            {
+                resolved.floor = bvh.first_hit(culet, u, 60.0);
+            }
+        }
         let surface = |p: [f64; 2]| -> Option<f64> {
             let bvh = target_bvh.as_ref()?;
             let from = info.top + 20.0;
@@ -1043,6 +1054,8 @@ impl Engine {
                 "top_width".to_string(),
                 Value::Real(sh.top_width.unwrap_or(width)),
             ),
+            // Épaisseur sous la tête, contrôlée avant la fonte (doc 24, F-06).
+            ("top_thickness".to_string(), Value::Real(top_thickness)),
         ];
         if let Some(shape) = self.cache.get(o.id, key) {
             return Ok(Evaluated {
@@ -1099,7 +1112,7 @@ impl Engine {
         let type_text = text_prop(o, "type")?.unwrap_or_else(|| "bail".into());
         let kind = FindingType::parse(&type_text).ok_or_else(|| {
             Fault::new(
-                codes::SETTING_INVALID,
+                codes::FINDING_INVALID,
                 format!("unknown finding `{type_text}` (bail, post, sprue)"),
             )
             .with("key", "type")
@@ -1112,7 +1125,7 @@ impl Engine {
             len("wire")?
         };
         let d = dims(kind, chain, len("inside")?, fourth)
-            .map_err(|(k, m)| Fault::new(codes::SETTING_INVALID, m).with("key", k))?;
+            .map_err(|(k, m)| Fault::new(codes::FINDING_INVALID, m).with("key", k))?;
         let at = [
             len("x")?.unwrap_or(0.0),
             len("y")?.unwrap_or(0.0),
@@ -1127,7 +1140,7 @@ impl Engine {
         ];
         if kind == FindingType::Sprue && dir.iter().map(|v| v * v).sum::<f64>() < 1e-12 {
             return Err(
-                Fault::new(codes::SETTING_INVALID, "the sprue direction is zero").with("key", "dx"),
+                Fault::new(codes::FINDING_INVALID, "the sprue direction is zero").with("key", "dx"),
             );
         }
         let warnings = alerts(&d, chain);

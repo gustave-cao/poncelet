@@ -309,18 +309,36 @@ pub const OPEN_TENSION_SPREAD: f64 = 0.05;
 /// Clearance between the stone and the metal of a set (closed) setting (mm): the
 /// metal touches the stone, this gap only keeps the boolean operations apart.
 pub const SET_CLEARANCE: f64 = 0.05;
-/// Smallest default prong diameter (mm; Stuller: 0.45 mm, in proportion to the
-/// stone).
-pub const PRONG_MIN: f64 = 0.45;
+/// Smallest default prong diameter of a stone of 2 mm or more (mm): the casting detail
+/// minimum (doc 24, F-19).
+pub const PRONG_MIN: f64 = 0.5;
+/// Smallest prong diameter of a mêlée stone, under [`MELEE_MAX`] (mm; Stuller: « Prongs
+/// for the pinpoint setting must have a minimum prong diameter of 0.45mm »).
+pub const PRONG_MIN_MELEE: f64 = 0.45;
+/// Stones narrower than this are mêlée for the prong minimum (mm).
+pub const MELEE_MAX: f64 = 2.0;
+
+/// Smallest prong diameter for a stone `w` mm wide (doc 24, F-19).
+pub fn prong_min(w: f64) -> f64 {
+    if w < MELEE_MAX {
+        PRONG_MIN_MELEE
+    } else {
+        PRONG_MIN
+    }
+}
 /// Default bead diameter bounds (mm; Stuller: 0.4 to 0.5 mm whatever the stone).
 pub const BEAD_MIN: f64 = 0.4;
 /// See [`BEAD_MIN`].
 pub const BEAD_MAX: f64 = 0.5;
 /// Seat of an open (as cast) setting, % of the stone: 98 % for bezels, flush seats and
-/// princess / baguette channels, 95 % for the channel of round stones (Stuller). The
-/// setter opens the seat with a bur to the real stone.
+/// princess / baguette channels, 95 % for the channel of round stones (Stuller: rails
+/// at 95 / 98 % of the girdle); 100 % for a tension setting, whose jaws are spread
+/// instead. The setter opens the seat with a bur to the real stone.
 pub fn default_seat_pct(style: Style, gem: &GemInfo) -> f64 {
-    if style == Style::Channel && gem.family != "step" && gem.corners.is_empty() {
+    if style == Style::Tension {
+        // Mâchoires écartées à l'état ouvert : pas de siège coulé réduit (doc 24, F-10).
+        100.0
+    } else if style == Style::Channel && gem.family != "step" && gem.corners.is_empty() {
         95.0
     } else {
         98.0
@@ -417,6 +435,10 @@ pub struct Resolved {
     /// Shape of the light hole.
     #[serde(default)]
     pub hole_shape: HoleShape,
+    /// Metal under the culet in the target body before the seat is cut (mm; set when
+    /// the setting is built in a target).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<f64>,
 }
 
 fn one() -> u32 {
@@ -491,7 +513,7 @@ pub struct SettingGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Alert {
     /// `prong_thin`, `prong_large`, `wall_thin`, `wire_thin`, `bead_size`, `hole_small`,
-    /// `stone_high`, `stone_deep`, `bead_floating`.
+    /// `stone_high`, `stone_deep`, `bead_floating`, `bead_missing`, `gallery_close`.
     pub kind: String,
     /// Values of the alert (`prong_mm`, `min_mm`, `stone_mm`…).
     pub values: std::collections::BTreeMap<String, f64>,
@@ -509,6 +531,9 @@ impl Alert {
     }
 }
 
+/// Smallest thickness of an illusion plate or a halo frame (mm): the structural wall
+/// of the standard casting preset (Stuller: walls 0.8 mm).
+pub const ILLUSION_PLATE_MIN: f64 = 0.8;
 /// Smallest prong or detail of a casting (mm; Stuller, Cooksongold).
 pub const CAST_DETAIL_MIN: f64 = 0.5;
 /// Smallest bezel wall (mm; Stuller: 0.45 mm for a bezel, structural walls 0.8 mm).
@@ -613,7 +638,9 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         } else {
             0
         },
-        prong_diameter: p.prong_diameter.unwrap_or(clamp(0.13 * w, PRONG_MIN, 1.3)),
+        prong_diameter: p
+            .prong_diameter
+            .unwrap_or(clamp(0.13 * w, prong_min(w), 1.3)),
         wall: p.wall.unwrap_or(match style {
             Style::Channel => {
                 if w < 1.8 {
@@ -632,6 +659,8 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
             // Recouvrement du rondiste par chaque paroi : 2,5 % de la largeur de la pierre
             // par côté (doc 23, E-18 ; le 0,15 mm de Stuller vaut pour une griffe).
             Style::Channel => (0.025 * w).max(0.05),
+            // Illusion : épaisseur de la plaque (doc 24, F-05, F-09).
+            Style::Illusion => ILLUSION_PLATE_MIN,
             _ => clamp(0.1 * w, 0.4, 0.8).min(0.7 * gem.crown().max(0.6)),
         }),
         clearance: p.clearance.unwrap_or(if p.state == Some(State::Open) {
@@ -658,6 +687,7 @@ pub fn resolve(style: Style, gem: &GemInfo, p: &SettingParams) -> Result<Resolve
         beads: p.beads.clone(),
         galleries: p.galleries.unwrap_or(1),
         hole_shape: p.hole_shape.unwrap_or_default(),
+        floor: None,
     };
     let mut r = r;
     if r.state == State::Open {
@@ -1096,12 +1126,13 @@ pub fn dimension_alerts(gem: &GemInfo, r: &Resolved) -> Vec<Alert> {
 fn alerts(gem: &GemInfo, r: &Resolved, out: &mut Vec<Alert>) {
     let w = gem.width();
     if r.style == Style::Prong {
-        if r.prong_diameter < CAST_DETAIL_MIN {
+        let min = prong_min(w);
+        if r.prong_diameter < min - 1e-9 {
             out.push(Alert::new(
                 "prong_thin",
-                &[("prong_mm", r.prong_diameter), ("min_mm", CAST_DETAIL_MIN)],
+                &[("prong_mm", r.prong_diameter), ("min_mm", min)],
                 format!(
-                    "prongs of {:.2} mm are thinner than the {CAST_DETAIL_MIN} mm casting minimum",
+                    "prongs of {:.2} mm are thinner than the {min} mm casting minimum",
                     r.prong_diameter
                 ),
             ));
@@ -1137,7 +1168,7 @@ fn alerts(gem: &GemInfo, r: &Resolved, out: &mut Vec<Alert>) {
             ),
         ));
     }
-    if r.style == Style::Bead && !(BEAD_MIN - 1e-9..=BEAD_MAX + 0.2).contains(&r.bead_diameter) {
+    if r.style == Style::Bead && !(BEAD_MIN - 1e-9..=BEAD_MAX + 1e-9).contains(&r.bead_diameter) {
         out.push(Alert::new(
             "bead_size",
             &[("bead_mm", r.bead_diameter)],
@@ -1157,6 +1188,28 @@ fn alerts(gem: &GemInfo, r: &Resolved, out: &mut Vec<Alert>) {
             ),
         ));
     }
+}
+
+/// Point of a closed outline (counter-clockwise) at `x = x0` on the side of `sign · y`
+/// (the farthest one), and the outward normal there.
+fn side_point(outline: &[[f64; 2]], x0: f64, sign: f64) -> Option<([f64; 2], [f64; 2])> {
+    let n = outline.len();
+    let mut best: Option<([f64; 2], [f64; 2])> = None;
+    for i in 0..n {
+        let (p, q) = (outline[i], outline[(i + 1) % n]);
+        if (p[0] - x0) * (q[0] - x0) > 0.0 || (q[0] - p[0]).abs() < 1e-12 {
+            continue;
+        }
+        let t = (x0 - p[0]) / (q[0] - p[0]);
+        let at = [x0, p[1] + t * (q[1] - p[1])];
+        let d = [q[0] - p[0], q[1] - p[1]];
+        let l = d[0].hypot(d[1]);
+        let nrm = [d[1] / l, -d[0] / l];
+        if best.is_none_or(|(b, _)| sign * at[1] > sign * b[1]) {
+            best = Some((at, nrm));
+        }
+    }
+    best.filter(|(at, _)| sign * at[1] > 0.0)
 }
 
 /// Builds the setting in the stone frame.
@@ -1291,7 +1344,13 @@ pub fn build_variant(
                 1.6 * rail_r,
                 phase,
             );
-            let z_base = gem.bottom - 0.4 - rail_r;
+            // Dos plat : le fil haut passe sous la pierre ; le fil de base reste sous lui,
+            // sinon la griffe le manque et il flotte (doc 24, F-08).
+            let z_base = if gem.flat_back() {
+                (gem.bottom - 0.4 - rail_r).min(z_rail - 2.0 * rail_r - GALLERY_GAP_MIN)
+            } else {
+                gem.bottom - 0.4 - rail_r
+            };
             let base_loop = wire_loop(&scaled(outline, 0.45), rail_r, 1.6 * rail_r, phase + 0.21);
             let tip_lift = if gem.family == "cabochon" || gem.family == "rose" {
                 0.45
@@ -1406,6 +1465,14 @@ pub fn build_variant(
         }
         Style::Bezel | Style::HalfBezel => {
             let z0 = gb - (0.6 * pav).max(0.8);
+            // Pointe juste au-dessus du fond : elle y laisserait une peau mince. Le fond
+            // descend et garde le minimum de détail sous la pointe (doc 24, F-09).
+            let z0 =
+                if !gem.flat_back() && (0.0..CAST_DETAIL_MIN + 0.1).contains(&(gem.bottom - z0)) {
+                    gem.bottom - (CAST_DETAIL_MIN + 0.1)
+                } else {
+                    z0
+                };
             let wall = r.wall + a;
             // Serti, la lèvre est couchée sur la couronne : sa hauteur est
             // `lip × sin(pente de la couronne)`, environ 35 % de la couronne d'un rond
@@ -1456,15 +1523,44 @@ pub fn build_variant(
                 g.cuts.extend(hole_piece(1.0 + gb - z0));
             }
             if r.style == Style::HalfBezel {
+                // Deux secteurs ôtés sur les grands côtés : les bouts de la paroi sont
+                // coupés suivant le rayon, d'équerre avec elle (une coupe parallèle à
+                // l'axe laissait des lames de 0,07 mm ; doc 24, F-09).
                 let (l, big) = (gem.dims.length_mm, 2.0 * w + 10.0);
                 for s in [1.0, -1.0] {
-                    let (y0, y1) = if s > 0.0 {
-                        (0.25 * w, big)
+                    // Bouts de la coupe sur le contour, à ±30 % de la longueur, chacun
+                    // coupé suivant la normale du contour en ce point.
+                    let ends: Vec<([f64; 2], [f64; 2])> = [0.3 * l, -0.3 * l]
+                        .iter()
+                        .filter_map(|&x0| side_point(outline, x0, s))
+                        .collect();
+                    let poly = if let [(a, na), (b, nb)] = ends.as_slice() {
+                        let d_in = 0.3 * w;
+                        let mut poly = vec![
+                            [a[0] - na[0] * d_in, a[1] - na[1] * d_in],
+                            [a[0] + na[0] * big, a[1] + na[1] * big],
+                            [b[0] + nb[0] * big, b[1] + nb[1] * big],
+                            [b[0] - nb[0] * d_in, b[1] - nb[1] * d_in],
+                        ];
+                        let area: f64 = (0..4)
+                            .map(|i| {
+                                let (p, q) = (poly[i], poly[(i + 1) % 4]);
+                                p[0] * q[1] - q[0] * p[1]
+                            })
+                            .sum();
+                        if area < 0.0 {
+                            poly.reverse();
+                        }
+                        poly
                     } else {
-                        (-big, -0.25 * w)
+                        let (y0, y1) = if s > 0.0 {
+                            (0.25 * w, big)
+                        } else {
+                            (-big, -0.25 * w)
+                        };
+                        vec![[-0.3 * l, y0], [0.3 * l, y0], [0.3 * l, y1], [-0.3 * l, y1]]
                     };
-                    g.cuts
-                        .push(cuboid([-0.3 * l, y0, gb], [0.3 * l, y1, z1 + 1.0]));
+                    g.cuts.push(prism(&poly, gb, z1 + 1.0));
                 }
             }
             if r.openings > 0 && gb - z0 > 0.5 {
@@ -1490,7 +1586,12 @@ pub fn build_variant(
             let ext = r.rail_ext.unwrap_or(r.wall) + a;
             // Rail ouvert : les parois sont écartées (rien au-dessus du rondiste), le
             // sertisseur les resserre sur la pierre.
-            let y_in = if open {
+            // Ouvert à moins de 100 % : les rails sont coulés à `seat_pct` du rondiste
+            // (Stuller : 95 % pour des ronds, 98 % pour des pierres à pans), le
+            // sertisseur y fraise la rainure (doc 24, F-10).
+            let y_in = if open && r.seat_pct < 99.95 {
+                r.seat_pct / 100.0 * wd / 2.0
+            } else if open {
                 wd / 2.0 + c + OPEN_CHANNEL_GAP
             } else {
                 wd / 2.0 - r.lip
@@ -1566,8 +1667,16 @@ pub fn build_variant(
                 .push(cutter(gem, seat_poly, c, 0.0, true, 1.0, 2.0, 0.0, None));
         }
         Style::Illusion => {
-            let z0 = gb - 0.2;
+            // Plaque d'au moins 0,8 mm (paroi de structure, Stuller) : à 0,46 mm, celle
+            // d'une pierre de 2 mm ou d'un halo ne coulait pas (doc 24, F-05, F-09).
             let z1 = gt + 0.35 * crown + a;
+            // Dos plat : la pierre repose sur un rebord d'au moins le minimum de détail.
+            let ledge = if gem.flat_back() {
+                CAST_DETAIL_MIN + 0.1
+            } else {
+                0.2
+            };
+            let z0 = (gb - ledge).min(z1 - r.lip);
             g.add.push(prism(&offset(outline, c + r.wall + a), z0, z1));
             // Ouvert : le bord de la plaque est droit, pas encore rabattu sur la couronne.
             g.cuts.push(cutter(
@@ -1582,10 +1691,16 @@ pub fn build_variant(
             } else {
                 1.0
             };
+            // Trou de lumière : 3 mm sous la pointe, ou à travers le métal quand il en
+            // resterait moins de 1 mm (doc 24, F-09 : peau de 0,43 mm sous un triangle).
+            let below = match r.floor {
+                Some(f) if f < 4.0 => (f + 0.5).max(3.0),
+                _ => 3.0,
+            };
             g.cuts.push(cutter(
-                gem, seat_poly, c, hole_pct, false, top_scale, 3.0, 3.0, None,
+                gem, seat_poly, c, hole_pct, false, top_scale, 3.0, below, None,
             ));
-            g.cuts.extend(hole_piece(3.0));
+            g.cuts.extend(hole_piece(below));
             // Hauteur de la surface du métal au bord de la pierre (doc 23, E-03, A-03).
             let level = surface.and_then(|f| {
                 let probes: Vec<f64> = (0..8)
@@ -1667,6 +1782,14 @@ pub fn build_variant(
                             .collect()
                     }
                 };
+                if starts.is_empty() {
+                    // Doc 24, F-01 : un serti grain sans grain ne tient pas la pierre.
+                    g.warnings.push(Alert::new(
+                        "bead_missing",
+                        &[],
+                        "this bead setting has no bead: nothing holds the stone".into(),
+                    ));
+                }
                 // Les grains sont posés sur la surface du métal à leur place, et non plus
                 // à la hauteur de la table : un grain ne flotte plus et ne disparaît plus
                 // (doc 23, E-03).
@@ -1691,14 +1814,21 @@ pub fn build_variant(
                     // couronne, sans y entrer (doc 23, phase 2 : aucune pierre dans le
                     // métal, serti ou ouvert).
                     let mut p = start;
+                    // Grain au creux de trois pierres (pavé en quinconce) : il se lève.
+                    let raise = d[0].hypot(d[1]) < 0.5;
+                    let mut dz = 0.0;
                     for _ in 0..400 {
-                        if clear(p, at_z(p)) >= need {
+                        if clear(p, at_z(p) + dz) >= need {
                             break;
                         }
-                        p = [p[0] + 0.005 * d[0], p[1] + 0.005 * d[1]];
+                        if raise {
+                            dz += 0.005;
+                        } else {
+                            p = [p[0] + 0.005 * d[0], p[1] + 0.005 * d[1]];
+                        }
                     }
                     let z = match surface.and_then(|f| f(p)).or(level) {
-                        Some(z_s) => z_s + lift,
+                        Some(z_s) => z_s + lift + dz,
                         None => {
                             g.warnings.push(Alert::new(
                                 "bead_floating",

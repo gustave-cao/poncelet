@@ -122,7 +122,9 @@ struct RowParams {
 #[derive(Serialize, JsonSchema, Debug, Clone)]
 pub(crate) struct RowNote {
     /// `not_resizable` (full eternity), `gap_wider` (stones spread to share the full
-    /// circle), `subcontract` (bead and channel setting is usually left to a setter).
+    /// circle), `stone_too_deep`, `stone_too_wide` (stones too big for the band; doc 24,
+    /// F-18), `halo_unsupported` (a halo frame joined to nothing, F-05), `domed_band`,
+    /// `subcontract` (bead and channel setting is usually left to a setter).
     kind: String,
     /// Values (`gap_mm`…).
     values: std::collections::BTreeMap<String, f64>,
@@ -347,6 +349,42 @@ fn row(s: &mut Session, p: RowParams) -> Result<RowResult, OpError> {
                          a flat band suits a row of set stones better",
                     ));
                 }
+                // Doc 24, F-18 : pierre trop profonde ou trop large pour l'anneau.
+                if on_target {
+                    let thick = output(s, &ring, "thickness").unwrap_or(f64::INFINITY);
+                    let gap_finger = thick - depth - (gem.top - gem.bottom);
+                    let min =
+                        super::super::casting::preset("standard").map_or(0.5, |t| t.finger_gap_min);
+                    if gap_finger < min {
+                        notes.push(note(
+                            "stone_too_deep",
+                            &[
+                                ("gap_mm", gap_finger),
+                                ("min_mm", min),
+                                ("thickness_mm", thick),
+                            ],
+                            format!(
+                                "the culets come {gap_finger:.2} mm from the finger in a \
+                                 {thick:.2} mm band (at least {min} mm): smaller stones or a \
+                                 thicker band"
+                            ),
+                        ));
+                    }
+                    let band = output(s, &ring, "width").unwrap_or(f64::INFINITY);
+                    let across = 2.0 * row::half_extent(&gem.outline, (90.0 - angle).to_radians());
+                    let side = 0.5 * (band - across);
+                    let min = super::super::setting::CAST_DETAIL_MIN;
+                    if side < min {
+                        notes.push(note(
+                            "stone_too_wide",
+                            &[("side_mm", side), ("min_mm", min), ("width_mm", band)],
+                            format!(
+                                "stones {across:.2} mm across leave {side:.2} mm of metal on \
+                                 each side of a {band:.2} mm band (at least {min} mm)"
+                            ),
+                        ));
+                    }
+                }
                 let full = p.arc.unwrap_or(360.0) > 359.999;
                 let layout = row::around_ring(
                     half,
@@ -470,14 +508,32 @@ fn row(s: &mut Session, p: RowParams) -> Result<RowResult, OpError> {
                 let target = match &p.target {
                     Some(t) => t.clone(),
                     None => {
+                        // Bord du cadre au-delà des pierres du halo : le minimum de détail
+                        // (0,5 mm) et le jeu ; plaque assez épaisse pour leurs culasses.
+                        let rim = super::super::setting::CAST_DETAIL_MIN + 0.1;
+                        let plate = (gem.top - gem.bottom + depth + 0.25)
+                            .max(super::super::setting::ILLUSION_PLATE_MIN);
                         let mut sp: SettingOpParams = serde_json::from_value(json!({
                             "gem": centre.name,
                             "style": "illusion",
-                            "wall": ((gap + 2.0 * small + 0.35) * 1000.0).round() / 1000.0,
+                            "wall": ((gap + 2.0 * small + rim) * 1000.0).round() / 1000.0,
+                            "lip": (plate * 1000.0).round() / 1000.0,
                         }))
                         .map_err(fail)?;
                         sp.material = p.metal.clone();
                         sp.state = p.state.clone();
+                        // Doc 24, F-05 : le cadre est une pièce à part, posée sur la
+                        // pierre centrale ; rien ne le relie encore à l'anneau (le
+                        // contrôle avant la fonte le signale). Le dire tout de suite.
+                        if s.doc.objects().any(|o| o.kind == RING_KIND) {
+                            notes.push(note(
+                                "halo_unsupported",
+                                &[],
+                                "the halo frame is a separate piece joined to nothing: model \
+                                 a head or a gallery from the frame down to the band, and \
+                                 join them, before casting",
+                            ));
+                        }
                         let f = create_setting(s, sp)?;
                         frame_name = Some(f.name.clone());
                         f.body
@@ -714,7 +770,9 @@ fn local(t: &[[f64; 4]; 3], w: [f64; 3]) -> [f64; 3] {
 /// Shared beads of a row (doc 23, A-08): two beads in each gap between neighbours
 /// (owned by the first stone of the pair), two at the outer end of an open line. Each
 /// bead is `[x, y, dx, dy]` in its stone's frame: start of the set bead and the way it
-/// moves back to clear the crown. Beads that would fall on another stone are dropped.
+/// moves back to clear the crown (`dx = dy = 0`: a bead in the hollow between three
+/// stones of a staggered pavé, raised instead). Beads that would fall on another stone
+/// are dropped.
 fn shared_beads(
     infos: &[GemInfo],
     pairs: &[(usize, usize)],
@@ -729,14 +787,26 @@ fn shared_beads(
     };
     let mut out: Vec<Vec<[f64; 4]>> = vec![Vec::new(); infos.len()];
     let c = super::super::setting::SET_CLEARANCE;
-    let mut push = |k: usize, b: [f64; 4]| {
-        // Grain sur une autre pierre (rangs voisins d'un pavé) : écarté.
+    // Grain sur une autre pierre (rangs voisins d'un pavé) : écarté. La voisine avec qui
+    // le grain est partagé n'est pas testée (il la touche par construction : doc 24,
+    // F-01), ni les pierres tournées de plus de 60° (l'autre côté d'un anneau), ni celles
+    // dont le grain est loin au-dessus ou au-dessous.
+    let axis = |g: &GemInfo| [g.transform[0][2], g.transform[1][2], g.transform[2][2]];
+    let mut push = |k: usize, partners: &[usize], b: [f64; 4]| {
         let w = world(&infos[k].transform, [b[0], b[1], 0.0]);
+        let ak = axis(&infos[k]);
         let blocked = infos.iter().enumerate().any(|(j, g)| {
-            if j == k {
+            if j == k || partners.contains(&j) {
+                return false;
+            }
+            let aj = axis(g);
+            if ak[0] * aj[0] + ak[1] * aj[1] + ak[2] * aj[2] < 0.5 {
                 return false;
             }
             let q = local(&g.transform, w);
+            if q[2] < g.bottom - rb || q[2] > g.top + rb {
+                return false;
+            }
             let rho = q[0].hypot(q[1]);
             rho < 1e-9 || rho < reach(g, [q[0] / rho, q[1] / rho]) + rb + c + 0.05
         });
@@ -756,9 +826,34 @@ fn shared_beads(
         let m = d / 2.0;
         let r = reach(&infos[k], e) + c + 0.25 * rb;
         let y0 = (r * r - m * m).max((0.3 * rb).powi(2)).sqrt();
+        let ak = axis(&infos[k]);
         for sgn in [1.0, -1.0] {
+            // Pavé en quinconce : une troisième pierre ferme le creux de ce côté. Le grain
+            // va au centre du creux, à égale distance des trois pierres, et se lève au
+            // lieu de reculer (il tient les trois).
+            let third = infos.iter().enumerate().find_map(|(q, g)| {
+                if q == k || q == j {
+                    return None;
+                }
+                let aq = axis(g);
+                if ak[0] * aq[0] + ak[1] * aq[1] + ak[2] * aq[2] < 0.5 {
+                    return None;
+                }
+                let u = local(&infos[k].transform, world(&g.transform, [0.0; 3]));
+                let side = (u[0] * n[0] + u[1] * n[1]) * sgn;
+                let dk = u[0].hypot(u[1]);
+                let dj = (u[0] - v[0]).hypot(u[1] - v[1]);
+                (side > 0.0 && dk < 1.25 * d && dj < 1.25 * d).then_some((q, [u[0], u[1]]))
+            });
+            if let Some((q, u)) = third
+                && let Some(cc) = circumcentre([0.0, 0.0], [v[0], v[1]], u)
+            {
+                push(k, &[j, q], [cc[0], cc[1], 0.0, 0.0]);
+                continue;
+            }
             push(
                 k,
+                &[j],
                 [
                     e[0] * m + sgn * n[0] * y0,
                     e[1] * m + sgn * n[1] * y0,
@@ -798,11 +893,28 @@ fn shared_beads(
                 let (s, co) = a.to_radians().sin_cos();
                 let u = [away[0] * co - away[1] * s, away[0] * s + away[1] * co];
                 let rr = reach(&infos[k], u) + c + 0.25 * rb;
-                push(k, [u[0] * rr, u[1] * rr, u[0], u[1]]);
+                push(k, &[], [u[0] * rr, u[1] * rr, u[0], u[1]]);
             }
         }
     }
     out
+}
+
+/// Centre of the circle through three plan points (`None` when they are aligned).
+fn circumcentre(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<[f64; 2]> {
+    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let (a2, b2, c2) = (
+        a[0] * a[0] + a[1] * a[1],
+        b[0] * b[0] + b[1] * b[1],
+        c[0] * c[0] + c[1] * c[1],
+    );
+    Some([
+        (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d,
+        (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d,
+    ])
 }
 
 /// Convex hull of an outline (the hollow of a heart is bridged).

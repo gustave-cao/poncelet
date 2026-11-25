@@ -421,7 +421,16 @@ fn a01_casting_check_finds_floating_beads_and_thin_metal() {
         "design.plate",
         json!({"name": "Far", "width": 1, "height": 1, "thickness": 1}),
     );
+    // Deux corps de métal dans un même fichier : deux pièces pour le fondeur, une
+    // erreur (doc 24, F-02) ; chaque corps seul est bon.
     let r = run(&mut s, "design.casting.check", json!({}));
+    assert_eq!(r["ok"], json!(false), "{r}");
+    let kinds = r["issues"].to_string();
+    assert!(
+        kinds.contains("body_apart") || kinds.contains("bodies_unjoined"),
+        "{r}"
+    );
+    let r = run(&mut s, "design.casting.check", json!({"body": "Plate"}));
     assert_eq!(r["ok"], json!(true), "{r}");
     // Un corps de bague trop mince : erreur ; un fil de 0,4 mm : métal trop mince.
     let mut s = session();

@@ -30,7 +30,7 @@ pub mod print;
 pub mod render;
 pub mod ring;
 pub mod row;
-pub use ops::{parse_number, setting_state_of, with_setting_state};
+pub use ops::{parse_number, reduce_open_allowance, setting_state_of, with_setting_state};
 pub mod setting;
 pub mod shape;
 pub mod stones;
@@ -49,5 +49,7 @@ pub fn is_jewelry_kind(kind: &str) -> bool {
 mod tests_p2;
 #[cfg(test)]
 mod tests_p3;
+#[cfg(test)]
+mod tests_p4;
 #[cfg(test)]
 mod tests_seats;

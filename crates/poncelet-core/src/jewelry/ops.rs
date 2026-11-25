@@ -594,16 +594,19 @@ pub(super) struct SettingOpParams {
     /// Number of prongs (prong head; default from the stone).
     #[serde(default)]
     prongs: Option<u32>,
-    /// Prong diameter (mm; default 13 % of the stone width, 0.6 to 1.3 mm).
+    /// Prong diameter (mm; default 13 % of the stone width, from 0.5 mm — 0.45 mm for a
+    /// stone under 2 mm — to 1.3 mm).
     #[serde(default)]
     prong_diameter: Option<serde_json::Value>,
     /// Wall thickness of a bezel, rails, plate or jaws (mm).
     #[serde(default)]
     wall: Option<serde_json::Value>,
-    /// Height of a bezel above the girdle, overlap of channel rails (mm).
+    /// Height of a bezel above the girdle, overlap of channel rails, thickness of an
+    /// illusion plate or halo frame (mm; illusion: default 0.8).
     #[serde(default)]
     lip: Option<serde_json::Value>,
-    /// Clearance between stone and metal (mm, default 0.05).
+    /// Clearance between stone and metal (mm; default 0.05 in the set state, 0 in the
+    /// open state).
     #[serde(default)]
     clearance: Option<serde_json::Value>,
     /// Light hole under the culet, % of the stone width.
@@ -640,7 +643,8 @@ pub(super) struct SettingOpParams {
     #[serde(default, deserialize_with = "de_num")]
     #[schemars(with = "Option<serde_json::Value>")]
     seat_pct: Option<f64>,
-    /// Bead diameter of a bead setting (mm, default 12 % of the stone, 0.4 to 0.5 mm).
+    /// Bead diameter of a bead setting (mm, default 0.5; bead settings use 0.4 to 0.5 mm
+    /// beads).
     #[serde(default)]
     bead_diameter: Option<serde_json::Value>,
     /// Channel: how far the rails go past the ends of the stone (mm, default the wall).
@@ -670,6 +674,10 @@ struct SettingCreated {
     /// computed at once (doc 23, E-05): a casting export no longer fails at the last
     /// moment.
     other_state: OtherState,
+    /// Alerts of the setting as built (doc 24, F-15): thin prongs or walls, stone
+    /// standing out of or sunk in the metal, floating or missing beads, no room for a
+    /// second gallery…
+    alerts: Vec<super::setting::Alert>,
 }
 
 /// Outcome of the other state of a setting.
@@ -744,6 +752,31 @@ pub fn with_setting_state(
         });
     }
     copy
+}
+
+/// Takes `by` mm off the clean-up allowance of every open setting of `doc` (doc 24,
+/// F-11): a finishing allowance added to the whole casting file already covers it.
+pub fn reduce_open_allowance(doc: &mut gustave_document::Document, by: f64) {
+    let list: Vec<(gustave_document::ObjectId, f64)> = doc
+        .objects()
+        .filter(|o| o.kind == SETTING_KIND)
+        .map(|o| {
+            let x = match o.props.get("allowance") {
+                Some(Value::Real(x)) => *x,
+                Some(Value::Int(i)) => *i as f64,
+                _ => super::setting::OPEN_ALLOWANCE,
+            };
+            (o.id, (x - by).max(0.0))
+        })
+        .collect();
+    if !list.is_empty() {
+        let _ = doc.transact("Export allowance".to_string(), "export".to_string(), |t| {
+            for (id, x) in &list {
+                t.set(*id, "allowance", Some(Value::Real(*x)))?;
+            }
+            Ok::<(), gustave_document::DocError>(())
+        });
+    }
 }
 
 fn parse_state(text: &str) -> Result<State, OpError> {
@@ -932,8 +965,19 @@ pub(crate) fn register(r: &mut Registry) {
         ],
         |s, p: SettingOpParams| {
             let created = create_setting(s, p)?;
+            crate::ops::recompute(s);
+            let alerts = s
+                .doc
+                .by_name(&created.name)
+                .and_then(|o| s.doc.outputs(o.id))
+                .and_then(|out| match out.get("alerts") {
+                    Some(Value::Json(j)) => serde_json::from_value(j.clone()).ok(),
+                    _ => None,
+                })
+                .unwrap_or_default();
             Ok(SettingCreated {
                 other_state: other_state_check(s, &created.name),
+                alerts,
                 created,
             })
         },
@@ -1186,6 +1230,11 @@ pub(super) fn create_setting(
     s: &mut gustave_api::Session,
     p: SettingOpParams,
 ) -> Result<crate::ops::FeatureCreated, OpError> {
+    // `""` : aucun corps à fusionner, choisi dans le dialogue (doc 24, F-02).
+    let mut p = p;
+    if p.target.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        p.target = None;
+    }
     let gem = s.doc.resolve(&p.gem)?;
     if gem.kind != GEM_KIND {
         return Err(fail(format!(

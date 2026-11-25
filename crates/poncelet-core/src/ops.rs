@@ -542,22 +542,28 @@ struct ExportParams {
     /// Jewellery: leave the stones (design.gem bodies) out, to export the metal alone.
     #[serde(default)]
     exclude_stones: bool,
-    /// Jewellery (doc 23, A-01, A-06): export for a caster. Settings open and stones
-    /// left out unless said otherwise, and the file is refused when a body is not a
-    /// closed solid or has a separate shell (a floating bead…), unless `force`.
+    /// Jewellery (doc 23, A-01, A-06; doc 24, F-07): export for a caster. Settings open
+    /// and stones left out, and the file is refused when design.casting.check finds an
+    /// error (open or split body, separate metal bodies, thin metal, stone not held…),
+    /// unless `force`.
     #[serde(default)]
     for_casting: bool,
-    /// Jewellery: casting shrinkage to compensate (%, 0 to 5; default 0: most casting
-    /// houses compensate it themselves — ask yours). The model is enlarged by
+    /// Jewellery: casting shrinkage to compensate (%, 0 to 5; default 0; ask your casting
+    /// house whether it compensates it itself). The model is enlarged by
     /// 1 / (1 − shrinkage).
     #[serde(default)]
     shrink_pct: Option<f64>,
-    /// Jewellery: finishing allowance added on every surface (mm, 0 to 0.3; default 0;
-    /// 0.1 to 0.2 mm is removed by clean-up and polishing).
+    /// Jewellery: finishing allowance added on the outer surfaces (mm, 0 to 0.3; default
+    /// 0; 0.1 to 0.2 mm is removed by clean-up and polishing). The inside of a ring (its
+    /// size) and the seats of the stones are left as they are, and the clean-up allowance
+    /// of the open settings is reduced by as much.
     #[serde(default)]
     finish_allowance: Option<f64>,
-    /// Write the casting file even when the check finds a floating shell or an open
-    /// surface.
+    /// Jewellery: preset of the casting check run before a casting export (`standard`
+    /// default, `fine`, `robust`; see design.casting.check).
+    #[serde(default)]
+    casting_preset: Option<String>,
+    /// Write the casting file even when the casting check finds an error.
     #[serde(default)]
     force: bool,
 }
@@ -583,9 +589,14 @@ struct ExportResult {
     /// Jewellery: scale applied to compensate the casting shrinkage.
     #[serde(skip_serializing_if = "Option::is_none")]
     shrink_scale: Option<f64>,
-    /// Jewellery: finishing allowance added (mm).
+    /// Jewellery: finishing allowance added (mm), outside the finger side of the rings
+    /// and the seats of the stones.
     #[serde(skip_serializing_if = "Option::is_none")]
     finish_allowance: Option<f64>,
+    /// Jewellery, casting export: volume of the metal written (mm³), allowance and
+    /// shrinkage included (doc 24, F-11).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume_mm3: Option<f64>,
     /// STEP only: B-rep faces written (coplanar triangles of a face are merged).
     #[serde(skip_serializing_if = "Option::is_none")]
     brep_faces: Option<usize>,
@@ -1821,18 +1832,40 @@ pub fn register_design_ops(r: &mut Registry) {
             }
             let shrink = p.shrink_pct.unwrap_or(0.0);
             let allowance = p.finish_allowance.unwrap_or(0.0);
+            // Doc 24, F-17 : un code et la plage, rédigés par l'interface.
+            let range = |key: &str, max: f64, message: &str| {
+                OpError::Failed(
+                    Fault::new(crate::codes::JEWEL_INVALID, message)
+                        .with("key", key)
+                        .with("min", 0.0)
+                        .with("max", max),
+                )
+            };
             if !(shrink.is_finite() && (0.0..=5.0).contains(&shrink)) {
-                return Err(fail("the casting shrinkage is between 0 and 5 %"));
+                return Err(range(
+                    "shrink_pct",
+                    5.0,
+                    "the casting shrinkage is between 0 and 5 %",
+                ));
             }
             if !(allowance.is_finite() && (0.0..=0.3).contains(&allowance)) {
-                return Err(fail("the finishing allowance is between 0 and 0.3 mm"));
+                return Err(range(
+                    "finish_allowance",
+                    0.3,
+                    "the finishing allowance is between 0 and 0.3 mm",
+                ));
             }
             let mut stones_left_out = Vec::new();
             if p.body.is_some() || !bodies(&s.doc).is_empty() || occs.is_empty() {
                 // État imposé aux sertis : le document est copié, ses sertis basculés,
                 // la copie recalculée ; la pièce elle-même ne change pas.
                 let original = state.map(|st| {
-                    let copy = crate::jewelry::with_setting_state(&s.doc, st);
+                    let mut copy = crate::jewelry::with_setting_state(&s.doc, st);
+                    // La surépaisseur de finition couvre déjà la reprise des griffes et
+                    // des parois ouvertes : elles ne la cumulent pas (doc 24, F-11).
+                    if p.for_casting && allowance > 0.0 {
+                        crate::jewelry::reduce_open_allowance(&mut copy, allowance);
+                    }
                     std::mem::replace(&mut s.doc, copy)
                 });
                 let picked = selected_bodies(s, p.body.as_deref(), false);
@@ -1869,8 +1902,43 @@ pub fn register_design_ops(r: &mut Registry) {
                     }
                 }
             }
-            // Contrôle de la fonte : un corps ouvert ou en plusieurs morceaux est refusé
-            // par le fondeur (doc 23, A-01).
+            // Contrôle de la fonte (doc 24, F-07) : l'export suit `design.casting.check`,
+            // sur les mêmes corps et dans le même état des sertis.
+            if p.for_casting && !p.force {
+                let preset = p.casting_preset.as_deref().unwrap_or("standard");
+                let t = crate::jewelry::casting::preset(preset)
+                    .ok_or_else(|| fail(format!("unknown casting preset `{preset}`")))?;
+                let c = crate::jewelry::casting::casting_check(s, p.body.as_deref(), state, t);
+                if let Some(first) = c.issues.iter().find(|i| i.severity == "error") {
+                    let mut f = Fault::new(
+                        crate::codes::CASTING_BLOCKED,
+                        format!(
+                            "{} error(s) before casting, first: {}; run design.casting.check                              (or `force`)",
+                            c.errors, first.message
+                        ),
+                    )
+                    .with("errors", c.errors as i64)
+                    .with("kind", first.kind.as_str());
+                    if let Some(b) = &first.body {
+                        f = f.with("body", b.as_str());
+                    }
+                    if let Some(d) = &first.detail {
+                        f = f.with("detail", d.as_str());
+                    }
+                    if let Some(x) = &first.feature {
+                        f = f.with("feature", x.as_str());
+                    }
+                    if let Some(x) = &first.other {
+                        f = f.with("other", x.as_str());
+                    }
+                    for (k, v) in &first.values {
+                        f = f.with(k, *v);
+                    }
+                    return Err(OpError::Failed(f));
+                }
+            }
+            // Un corps ouvert ou en plusieurs morceaux est refusé par le fondeur (doc 23,
+            // A-01) ; vaut aussi pour les occurrences d'un assemblage.
             if p.for_casting && !p.force {
                 for (b, m) in &items {
                     let closed = m.edge_stats().is_closed_manifold();
@@ -1911,8 +1979,11 @@ pub fn register_design_ops(r: &mut Registry) {
                     0.5 * (bb.min.y + bb.max.y),
                     0.5 * (bb.min.z + bb.max.z),
                 );
+                // L'intérieur de l'anneau (sa taille) et les sièges des pierres ne
+                // bougent pas (doc 24, F-11).
+                let keep = crate::jewelry::casting::allowance_keep(s);
                 for (_, m) in &mut items {
-                    let grown = crate::jewelry::casting::grow(m, allowance);
+                    let grown = crate::jewelry::casting::grow_except(m, allowance, &keep);
                     *m = crate::jewelry::casting::scale_about(&grown, c, k);
                 }
             }
@@ -1977,6 +2048,7 @@ pub fn register_design_ops(r: &mut Registry) {
                 stones_left_out,
                 shrink_scale: (shrink > 0.0).then_some(k),
                 finish_allowance: (allowance > 0.0).then_some(allowance),
+                volume_mm3: p.for_casting.then(|| mesh.volume().abs()),
                 brep_faces: brep_faces.map(|s| s.faces),
                 cylindrical_faces: brep_faces.map(|s| s.cylindrical_faces),
                 conical_faces: brep_faces.map(|s| s.conical_faces),

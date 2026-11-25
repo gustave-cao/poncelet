@@ -414,13 +414,27 @@ pub struct ThinSpot {
     pub thickness_mm: f64,
     /// Surface of the zone (mm²).
     pub area_mm2: f64,
+    /// Thickest measure in the zone (mm).
+    #[serde(default)]
+    pub max_mm: f64,
+    /// Share of the zone (by area, 0 to 1) whose thickness grows quickly a little way
+    /// along the surface: a tapered edge (the rim of a seat, a cut prong tip) rather
+    /// than a thin wall or wire, which keep their thickness (doc 24, F-03).
+    #[serde(default)]
+    pub tapered: f64,
 }
+
+/// Distance along the surface at which the taper of a thin place is probed (mm).
+pub const TAPER_PROBE: f64 = 0.3;
+/// Growth of the thickness over [`TAPER_PROBE`] above which a thin place is a tapered
+/// edge (mm; a wedge of about 20°).
+pub const TAPER_GROWTH: f64 = 0.1;
 
 /// Zones of `mesh` thinner than `min` (mm): rays cast inwards from the triangle
 /// centres; nearby thin triangles are grouped (zones under `min_area` mm² are
 /// ignored: knife edges of a few triangles).
 pub fn thin_spots(mesh: &Mesh, bvh: &Bvh, min: f64, min_area: f64) -> Vec<ThinSpot> {
-    let mut thin: Vec<(Point3, f64, f64)> = Vec::new();
+    let mut thin: Vec<(Point3, f64, f64, bool)> = Vec::new();
     for ti in 0..mesh.triangle_count() {
         let [a, b, c] = mesh.triangle(ti);
         let nrm = (b - a).cross(c - a);
@@ -438,17 +452,29 @@ pub fn thin_spots(mesh: &Mesh, bvh: &Bvh, min: f64, min_area: f64) -> Vec<ThinSp
         // 30 µm de tolérance (sous l'épaisseur d'une couche d'impression de cire) : un fil
         // ou un grain à facettes mesure un peu moins que son diamètre depuis le centre
         // d'une facette.
-        // 30 µm de tolérance (sous l'épaisseur d'une couche d'impression de cire) : un fil
-        // ou un grain à facettes mesure un peu moins que son diamètre depuis le centre
-        // d'une facette.
         if let Some(t) = bvh.first_hit(o, n * -1.0, min - THIN_TOLERANCE) {
-            thin.push((g, t, l / 2.0));
+            // Arête effilée : un peu plus loin sur la surface, l'épaisseur croît vite.
+            let e1 = (b - a).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+            let e2 = n.cross(e1);
+            let grows = (0..6).any(|k| {
+                let (sa, ca) = (std::f64::consts::TAU * k as f64 / 6.0).sin_cos();
+                let q = o + (e1 * ca + e2 * sa) * TAPER_PROBE;
+                bvh.first_hit(q, n * -1.0, 3.0)
+                    .is_some_and(|tq| tq - t > TAPER_GROWTH)
+            });
+            thin.push((g, t, l / 2.0, grows));
         }
     }
-    // Regroupement : deux triangles minces à moins de 0,5 mm sont dans la même zone.
+    group_thin(&thin, 0.5, min_area)
+}
+
+/// Groups thin triangles `(centre, thickness, area, tapered)`: two triangles closer than
+/// `radius` to the first one of a zone are in that zone; zones under `min_area` mm² are
+/// dropped.
+fn group_thin(thin: &[(Point3, f64, f64, bool)], radius: f64, min_area: f64) -> Vec<ThinSpot> {
     let mut zones: Vec<(Vec<usize>, Point3)> = Vec::new();
-    for (i, (p, _, _)) in thin.iter().enumerate() {
-        match zones.iter_mut().find(|(_, c)| (*c - *p).length() < 0.5) {
+    for (i, (p, _, _, _)) in thin.iter().enumerate() {
+        match zones.iter_mut().find(|(_, c)| (*c - *p).length() < radius) {
             Some(z) => z.0.push(i),
             None => zones.push((vec![i], *p)),
         }
@@ -460,23 +486,78 @@ pub fn thin_spots(mesh: &Mesh, bvh: &Bvh, min: f64, min_area: f64) -> Vec<ThinSp
             if area < min_area {
                 return None;
             }
-            let (mut x, mut y, mut z, mut tmin) = (0.0, 0.0, 0.0, f64::INFINITY);
+            let (mut x, mut y, mut z, mut tmin, mut tmax, mut taper) =
+                (0.0, 0.0, 0.0, f64::INFINITY, 0.0_f64, 0.0);
             for &i in &ids {
-                let (p, t, w) = thin[i];
+                let (p, t, w, grows) = thin[i];
                 x += p.x * w;
                 y += p.y * w;
                 z += p.z * w;
                 tmin = tmin.min(t);
+                tmax = tmax.max(t);
+                if grows {
+                    taper += w;
+                }
             }
             Some(ThinSpot {
                 at: [x / area, y / area, z / area],
                 thickness_mm: tmin,
                 area_mm2: area,
+                max_mm: tmax,
+                tapered: taper / area,
             })
         })
         .collect();
     out.sort_by(|a, b| a.thickness_mm.total_cmp(&b.thickness_mm));
     out
+}
+
+/// Zones of `mesh` that are **sheets** thinner than `min` (mm): thin across, and wide
+/// in every direction along the surface (a plate, a flat shank; not a wire, a prong or
+/// the rim of a seat). `skip` leaves out the triangles around the stones (setting
+/// metal, checked against the detail minimum). Doc 24, F-06: the structural wall
+/// minimum is measured on the mesh, not only on the typed thickness of a ring.
+pub fn thin_sheets(
+    mesh: &Mesh,
+    bvh: &Bvh,
+    min: f64,
+    skip: &dyn Fn([f64; 3]) -> bool,
+) -> Vec<ThinSpot> {
+    let wide = (3.0 * min).max(2.0);
+    let mut thin: Vec<(Point3, f64, f64, bool)> = Vec::new();
+    for ti in 0..mesh.triangle_count() {
+        let [a, b, c] = mesh.triangle(ti);
+        let nrm = (b - a).cross(c - a);
+        let l = nrm.length();
+        if l < 1e-12 {
+            continue;
+        }
+        let n = nrm * (1.0 / l);
+        let g = Point3::new(
+            (a.x + b.x + c.x) / 3.0,
+            (a.y + b.y + c.y) / 3.0,
+            (a.z + b.z + c.z) / 3.0,
+        );
+        if skip([g.x, g.y, g.z]) {
+            continue;
+        }
+        let Some(t) = bvh.first_hit(g - n * 1e-6, n * -1.0, min - THIN_TOLERANCE) else {
+            continue;
+        };
+        // Au milieu de l'épaisseur, la matière doit s'étendre loin dans les deux
+        // directions de la surface.
+        let mid = g - n * (0.5 * t);
+        let e1 = (b - a).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+        let e2 = n.cross(e1);
+        let chord = |d: Vec3| {
+            bvh.first_hit(mid, d, wide).unwrap_or(wide)
+                + bvh.first_hit(mid, d * -1.0, wide).unwrap_or(wide)
+        };
+        if chord(e1) >= wide && chord(e2) >= wide {
+            thin.push((g, t, l / 2.0, false));
+        }
+    }
+    group_thin(&thin, 2.0, 0.5)
 }
 
 /// Smallest distance from the vertices of `a` to the surface of `b`, approximated
