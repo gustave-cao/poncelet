@@ -535,3 +535,25 @@ fn bj_p3_a_sprue_from_the_dialog() {
         Some(&gustave_document::Value::Text("sprue".into()))
     );
 }
+
+#[test]
+fn bj_p3_the_stone_sparkles_in_the_dialog() {
+    // Doc 23, A-18 : aperçu calculé dans le dialogue, mesures en clair.
+    let mut app = App::new(empty_part());
+    app.shell.request(ShellRequest::Execute {
+        op: "design.gem".into(),
+        params: json!({"cut": "round", "diameter": 5.0}),
+    });
+    settle(&mut app);
+    open(&mut app, "design.gem.render");
+    let texts = shown_texts(&mut app);
+    let head: String = Msg::RenderMeasures
+        .text()
+        .split("{0}")
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(12)
+        .collect();
+    assert!(texts.iter().any(|t| t.starts_with(&head)), "{head} {texts:?}");
+}

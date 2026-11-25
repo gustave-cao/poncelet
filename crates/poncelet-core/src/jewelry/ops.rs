@@ -786,6 +786,8 @@ fn op_label(e: &Estimate) -> String {
 mod finding_op;
 #[path = "ops_photo.rs"]
 mod photo_op;
+#[path = "ops_render.rs"]
+mod render_op;
 #[path = "ops_resize.rs"]
 mod resize_op;
 /// Registers the jewellery operations.
@@ -798,6 +800,7 @@ pub(crate) fn register(r: &mut Registry) {
     photo_op::register(r);
     finding_op::register(r);
     resize_op::register(r);
+    render_op::register(r);
     super::ops_casting::register(r);
     super::ops_print::register(r);
     r.register(TypedOp::new(

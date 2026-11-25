@@ -513,6 +513,14 @@ fn config(renderer: String) -> ShellConfig {
                 "design.gem.target",
                 None,
             ),
+            // Doc 23, A-18 : la pierre vue de dessus, la lumière suivie dans ses facettes.
+            action(
+                Icon::Gem,
+                Msg::ToolGemRender,
+                Msg::TipGemRender,
+                "design.gem.render",
+                None,
+            ),
             section(Msg::GroupSettings, PART),
             action(
                 Icon::GemSetting,

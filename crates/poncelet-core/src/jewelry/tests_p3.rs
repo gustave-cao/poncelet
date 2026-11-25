@@ -277,3 +277,26 @@ fn a19_a_sprue_on_the_thickest_part_casts_in_one_piece() {
     );
     check_both_states(&mut s, "Plate", &[]);
 }
+
+#[test]
+fn a18_a_stone_is_traced_and_its_picture_written() {
+    let mut s = session();
+    run(&mut s, "design.gem", json!({"cut": "round", "diameter": 6.5}));
+    let dir = std::env::temp_dir().join(format!("pc-render-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("gem.png");
+    let r = run(
+        &mut s,
+        "design.gem.render",
+        json!({"size": 96, "path": path.to_string_lossy()}),
+    );
+    assert!(r["light_return"].as_f64() > Some(0.5), "{r}");
+    assert_eq!(r["dispersion"], json!(0.044));
+    let img = image::open(&path).expect("png").to_rgb8();
+    assert_eq!(img.width(), r["size"][0].as_u64().expect("w") as u32);
+    let _ = std::fs::remove_dir_all(&dir);
+    // Une matière sans dispersion connue : une seule longueur d'onde.
+    run(&mut s, "core.property.set", json!({"object": "Gem1", "key": "material", "value": "opal"}));
+    let r = run(&mut s, "design.gem.render", json!({"size": 64}));
+    assert!(r["dispersion"].is_null(), "{r}");
+}

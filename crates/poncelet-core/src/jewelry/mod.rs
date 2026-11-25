@@ -22,6 +22,7 @@ pub mod hull;
 pub mod inspect;
 pub mod legal;
 pub mod print;
+pub mod render;
 pub mod mesh;
 pub(crate) mod ops;
 pub(crate) mod ops_casting;
