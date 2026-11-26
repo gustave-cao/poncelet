@@ -58,7 +58,10 @@ fn every_tool_is_placed_by_the_layout_and_has_one_palette_entry() {
     }
     for t in &layout.tabs {
         assert!(
-            matches!(t.id.as_str(), TAB_SKETCH | TAB_MODEL | TAB_INSPECT | TAB_TOOLS),
+            matches!(
+                t.id.as_str(),
+                TAB_SKETCH | TAB_MODEL | TAB_INSPECT | TAB_TOOLS
+            ),
             "{}",
             t.id
         );
@@ -95,10 +98,25 @@ fn split_buttons_show_their_main_tool_and_keep_the_others_shortcuts() {
     let texts = painted(&mut app);
     // Créer › Extrusion ▾ (Enlèvement), Révolution ▾ (Balayage, Lissage), Perçage ▾
     // (Filetage) ; Modifier › Congé ▾ (Chanfrein) ; Construire › Plan ▾ (Axe, Point 3D).
-    for t in ["Extrusion", "Révolution", "Perçage", "Congé", "Répétition", "Plan"] {
+    for t in [
+        "Extrusion",
+        "Révolution",
+        "Perçage",
+        "Congé",
+        "Répétition",
+        "Plan",
+    ] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }
-    for t in ["Enlèvement", "Balayage", "Lissage", "Filetage", "Chanfrein", "Symétrie", "Axe"] {
+    for t in [
+        "Enlèvement",
+        "Balayage",
+        "Lissage",
+        "Filetage",
+        "Chanfrein",
+        "Symétrie",
+        "Axe",
+    ] {
         assert!(!texts.iter().any(|s| s == t), "{t} is in a menu: {texts:?}");
     }
     assert_unfolded(&texts);

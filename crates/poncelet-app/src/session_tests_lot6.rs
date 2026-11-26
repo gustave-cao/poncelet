@@ -6,9 +6,7 @@ use crate::workbench::{NEW_ASSEMBLY, NEW_PART, PonceletWorkbench};
 use egui::{RawInput, Rect, pos2, vec2};
 use gustave_api::ExecOptions;
 use gustave_document::Document;
-use gustave_shell::{
-    DocumentHost, GuardedAction, Shell, ShellOptions, UnsavedChoice, Workbench,
-};
+use gustave_shell::{DocumentHost, GuardedAction, Shell, ShellOptions, UnsavedChoice, Workbench};
 use gustave_widgets::toast::ToastKind;
 use serde_json::json;
 
