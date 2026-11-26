@@ -140,8 +140,12 @@ fn the_part_shows_solid_inspect_and_tools_tabs() {
         [TAB_MODEL, TAB_JEWELRY, TAB_INSPECT, TAB_TOOLS]
     );
     assert_eq!(app.shell.ribbon_tab().as_deref(), Some(TAB_MODEL));
-    // La Bijouterie a des pages : le second bandeau est réservé dans toute la pièce.
+    // « Solide » n'a pas de sous-onglets : pas de second bandeau (ADR-0042) ; la
+    // Bijouterie, elle, en a.
+    assert!(!app.shell.ribbon_pages_row());
+    assert!(app.shell.set_ribbon_tab(TAB_JEWELRY));
     assert!(app.shell.ribbon_pages_row());
+    assert!(app.shell.set_ribbon_tab(TAB_MODEL));
     for t in [
         "Solide",
         "Inspecter",
