@@ -1782,6 +1782,7 @@ version = "0.1.0"
 dependencies = [
  "gustave-api",
  "gustave-document",
+ "serde",
  "serde_json",
  "tiny_http",
 ]
@@ -1808,6 +1809,7 @@ dependencies = [
  "gustave-document",
  "gustave-features",
  "gustave-math",
+ "gustave-mcp",
  "gustave-sketch",
  "gustave-storage",
  "gustave-units",

@@ -7,6 +7,30 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Ajouté
+- **Piloter Poncelet avec une IA (MCP, ADR-0043)** : `claude mcp add poncelet --
+  poncelet-cli mcp connect` suffit. Poncelet ouvert héberge le serveur MCP (socket local
+  à jeton, réservé à l'utilisateur) : l'agent travaille sur les documents ouverts, chaque
+  opération est un pas d'annulation marqué « IA · », la vue se rafraîchit aussitôt ;
+  indicateur « IA connectée » et journal des opérations de l'IA. Poncelet fermé, le même
+  pont sert les fichiers sans interface (`--profile`, `--root`, `--no-autosave`).
+- Plusieurs documents par session MCP : `documents_list`, `documents_active`,
+  `documents_open`, `documents_create`, `documents_save`, `documents_close`, paramètre
+  `document` sur chaque opération, une ressource par document ouvert ; chemins confinés
+  aux dossiers de travail (`..`, liens qui sortent, `.git` refusés).
+- **Autorisations de l'IA** (Ctrl+K, menu ☰) : lecture, écriture, destructions, réseau,
+  processus externes, listes d'opérations toujours autorisées ou interdites, dossiers de
+  travail ; ce qui dépasse demande une confirmation (une fois, toujours pour cette
+  session, refuser). Enregistrées dans les préférences ; le modèle peut les lire
+  (`permissions_get`), jamais les changer.
+- Un fichier ouvert modifié hors de Poncelet est rechargé s'il n'a pas de changements non
+  enregistrés ; sinon « Recharger / Garder ma version ».
+
+### Modifié
+- `poncelet-cli mcp serve` : `--doc` facultatif, plusieurs documents, `--root` ; les outils
+  `core_history_*` ne sont plus proposés aux modèles (l'historique reste un geste de
+  l'utilisateur, ADR-0014).
+
 ## [0.1.0-alpha.1] — 2026-11-19
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version

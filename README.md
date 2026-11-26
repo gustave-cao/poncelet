@@ -431,6 +431,59 @@ L'analyse rejoue l'instantané (historique, deux reconstructions, empreinte de l
 solides, esquisses, erreurs, opération échouée) ; code de sortie 0 sans anomalie, 1 avec,
 2 si le fichier est illisible.
 
+## Piloter Poncelet avec une IA (MCP)
+
+Poncelet se pilote depuis un agent qui parle le Model Context Protocol (Claude Code…) :
+l'agent voit les outils générés depuis le registre d'opérations (ADR-0009), plus les
+outils de session `documents_list`, `documents_active`, `documents_open`,
+`documents_create`, `documents_save`, `documents_close` et `permissions_get`. Chaque
+outil d'opération accepte un paramètre `document` (identifiant, nom de fichier ou chemin ;
+par défaut le document actif) et `dry_run` (ADR-0043).
+
+**Une seule configuration :**
+
+```sh
+claude mcp add poncelet -- poncelet-cli mcp connect
+# options utiles du mode sans interface (sans Poncelet ouvert) :
+claude mcp add poncelet -- poncelet-cli mcp connect --root ~/Pièces --profile write
+```
+
+- **Poncelet ouvert** : `mcp connect` se connecte à la fenêtre (socket local, jeton dans
+  `$XDG_RUNTIME_DIR/gustave/mcp/`, lisible par vous seul). L'agent travaille sur les
+  documents ouverts, en mémoire : chaque opération est un pas d'annulation marqué
+  « IA · » dans l'historique, la vue se rafraîchit aussitôt, un document ouvert ou créé
+  par l'agent arrive dans un onglet. L'indicateur **« IA connectée »** de la barre de
+  titre ouvre le journal des opérations de l'IA. Les autorisations sont celles réglées
+  dans Poncelet ; `--profile` est ignoré.
+- **Poncelet fermé** : `mcp connect` sert les fichiers sans interface, plusieurs à la
+  fois, chaque écriture enregistrée aussitôt (`--no-autosave` pour attendre
+  `documents_save`). `--profile read-only|write|trusted` fixe les autorisations (ce qui
+  dépasse est refusé : personne ne peut confirmer), `--root DIR` (répétable) les dossiers
+  de travail (par défaut le dossier courant), `--doc` un document à ouvrir au départ.
+  `--no-fallback` échoue plutôt. `poncelet-cli mcp serve` est le même mode sans
+  interface, sans chercher de fenêtre (`--http 127.0.0.1:7420` pour le transport HTTP).
+- Un fichier ouvert dans Poncelet et modifié ailleurs (mode sans interface, ligne de
+  commande, `git pull`) est **rechargé** s'il n'a pas de changements non enregistrés ;
+  sinon Poncelet demande « Recharger (perdre mes changements) / Garder ma version ».
+
+**Autorisations** : Ctrl+K « Autorisations de l'IA… » (ou menu ☰ › Autorisations de
+l'IA…). Lecture (toujours permise), écriture, destructions, réseau, processus externes ;
+profils Lecture seule, Interactif (défaut : écritures permises, le reste demandé), Tout
+permis ; listes d'opérations toujours autorisées et interdites (`design.*` accepté,
+l'interdiction l'emporte) ; dossiers de travail (plus, par défaut, les dossiers des
+documents ouverts) ; accords « pour cette session », retirables. Ce qui dépasse la
+politique ouvre une confirmation : **Autoriser une fois**, **Toujours pour cette
+session** ou **Refuser** (Échap refuse). Réglages enregistrés dans les préférences
+(`[ai]` de `~/.config/gustave/preferences.toml`). **Le modèle ne peut jamais changer ses
+autorisations** : aucun outil ne le permet (il les lit avec `permissions_get`), le dossier
+des préférences est hors de sa portée, et seuls l'identifiant de l'opération et son
+risque déclaré entrent dans la décision. Les chemins de documents restent dans les
+dossiers de travail (`..`, liens qui en sortent, `.git` refusés).
+
+![Indicateur « IA connectée »](docs/captures/poncelet-ia-indicateur.png)
+![Autorisations de l'IA](docs/captures/poncelet-ia-autorisations.png)
+![Confirmation d'une suppression demandée par l'IA](docs/captures/poncelet-ia-confirmation.png)
+
 ## Installer / construire
 
 **Binaires** (version alpha, non signés) : page
@@ -858,6 +911,7 @@ les images affichées dans ce README sont copiées dans [`docs/captures/`](docs/
 `poncelet-esquisse-cotee.png` (sans `--demo` : `--show '3d:exec=core.parameter.set{"name":"entraxe","value":"50 mm"};exec=sketch.create{"name":"Plaque"};exec=sketch.draw{"sketch":"Plaque","shape":{"rectangle":{"corner":[0,0],"opposite":[80,50]}},"dimensions":[{"kind":"width","value":"80"},{"kind":"height","value":"50"}]};exec=sketch.constrain{"sketch":"Plaque","kind":"fix","entities":[0]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[15,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[65,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"horizontal","value":"15","at":[7,12]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"vertical","value":"25","at":[8,8]};exec=sketch.dimension{"sketch":"Plaque","entities":[12,14],"kind":"horizontal","value":"entraxe","at":[40,40]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,14],"kind":"vertical","value":"25","at":[58,10]};exec=sketch.dimension{"sketch":"Plaque","entities":[14,5],"driven":true,"at":[73,12]};edit=Plaque'`),
 `poncelet-barre-3d.png` (`--show '3d:view=iso'`),
 `poncelet-ruban-menu.png` (`--script` : clic sur « Choisir l'outil : Congé, Chanfrein »),
+`poncelet-ia-indicateur.png` (`--show ai:indicator`), `poncelet-ia-journal.png` (`--show ai:journal`), `poncelet-ia-autorisations.png` (`--show ai`), `poncelet-ia-confirmation.png` (`--show ai:confirm`),
 `poncelet-dialogue-structure.png` (`--show '3d:pick=Plaque/end & Plaque/side[9:9];pick=Plaque/end & Plaque/side[9:12];op=design.chamfer{"distance": "3 mm"}'`),
 `poncelet-table-parametres.png` (`--show '3d:table'`),
 `poncelet-support-esquisse.png` (`--show '3d:support'`),

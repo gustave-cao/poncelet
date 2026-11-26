@@ -22,7 +22,8 @@ Options:
   --lang <LANG>          fr | en
   --size <WxH>           window size in logical pixels (default 1280x800)
   --renderer <NAME>      wgpu | glow (default: wgpu when an adapter is found, else glow)
-  --show <STATE>         open palette | palette:<query> | preferences | <operation id>
+  --show <STATE>         open palette | palette:<query> | preferences | ai | ai:journal |
+                         ai:confirm | ai:indicator | <operation id>
                          [<operation id>{json params}][!preview] | draw:<tool>:x,y;x,y;…
                          (documentation captures; draw: clicks every position in mm but
                          the last one, where the cursor rests: point|line|rectangle|circle|arc)

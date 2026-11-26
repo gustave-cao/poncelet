@@ -658,6 +658,14 @@ fn main() -> ExitCode {
             if let Some(name) = select {
                 shell.select_by_name(name);
             }
+            // IA connectée par MCP (ADR-0043) : serveur local pour `poncelet-cli mcp
+            // connect` et surveillance des fichiers ouverts, hors captures et scénarios.
+            if interactive {
+                if let Err(e) = shell.start_ai_server() {
+                    eprintln!("poncelet: MCP server not started: {e}");
+                }
+                shell.watch_files(&cc.egui_ctx);
+            }
             // Onglet du ruban imposé (captures de documentation), non enregistré.
             if let Some(tab) = &ribbon
                 && !shell.show_ribbon_tab(tab)
