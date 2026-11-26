@@ -13,8 +13,13 @@
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Pierre"
+comment = "Bijouterie › Pierres › Pierre"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Pierres » (ADR-0042)"
+click_label = "Pierres"
 role = "Tab"
 
 [[step]]
@@ -177,8 +182,13 @@ wait_idle = true
 capture = "ux-out/pierre-7-face.png"
 
 [[step]]
-comment = "Bijouterie › Comparer 1:1, aperçu de la feuille"
+comment = "Bijouterie › Pierres › Comparer 1:1, aperçu de la feuille"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Pierres » (ADR-0042)"
+click_label = "Pierres"
 role = "Tab"
 
 [[step]]
@@ -206,8 +216,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Doc 23, A-18 — Bijouterie › Voir la pierre briller : la pierre ajustée, tracée dans ses facettes"
+comment = "Doc 23, A-18 — Bijouterie › Pierres › Voir la pierre briller : la pierre ajustée, tracée dans ses facettes"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Pierres » (ADR-0042)"
+click_label = "Pierres"
 role = "Tab"
 
 [[step]]

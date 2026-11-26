@@ -7,19 +7,28 @@
 # modifiée, se pose sur la bague → conversion d'une taille de bague → export pour la
 # fonte (dialogue seulement, état ouvert proposé) → chaton serti en gros plan → tous les
 # sertis passés à l'état ouvert (avant sertissage). Fenêtre 1280x800 : les outils sont dans
-# l'onglet « Bijouterie » du ruban (ADR-0041), chacun avec son libellé. Aucune coordonnée
-# absolue : chaque clic désigne un libellé. Le test `script_mode_builds_a_jewel` (tests/screenshot.rs) rejoue ce fichier,
-# ses captures vont dans `ux-out/`. Doc 23, phase 3 : changer la taille, voir la pierre
-# briller, conseils d'impression, tige de coulée, titre et poinçons (captures 16 à 20) ;
-# l'export, le contrôle, le récapitulatif, la tige et l'impression sont dans l'onglet
-# « Fabrication ».
+# l'onglet « Bijouterie » du ruban (ADR-0041), en quatre pages sur le second bandeau
+# (ADR-0042) : Pierres, Sertis, Bagues et apprêts, Fabrication ; chaque clic d'outil est
+# précédé de l'onglet et de la page. Un outil rangé dans un bouton à menu (Rang de
+# pierres, sous Serti) s'atteint par la flèche « Choisir l'outil : … » puis la ligne du
+# menu (`role = "MenuItem"`), quel que soit l'outil principal retenu. Aucune coordonnée
+# absolue : chaque clic désigne un libellé. Le test `script_mode_builds_a_jewel`
+# (tests/screenshot.rs) rejoue ce fichier, ses captures vont dans `ux-out/`. Doc 23,
+# phase 3 : changer la taille, voir la pierre briller, conseils d'impression, tige de
+# coulée, titre et poinçons (captures 16 à 20) ; l'export, le contrôle, le récapitulatif,
+# la tige et l'impression sont dans la page « Fabrication ».
 
 [[step]]
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Pierre"
+comment = "Bijouterie › Pierres › Pierre"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Pierres » (ADR-0042)"
+click_label = "Pierres"
 role = "Tab"
 
 [[step]]
@@ -51,8 +60,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Serti : la pierre de la pièce est proposée"
+comment = "Bijouterie › Sertis › Serti : la pierre de la pièce est proposée"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
 role = "Tab"
 
 [[step]]
@@ -73,8 +87,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Bague : taille 54 proposée, poids du métal en direct"
+comment = "Bijouterie › Bagues et apprêts › Bague : taille 54 proposée, poids du métal en direct"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
 role = "Tab"
 
 [[step]]
@@ -127,8 +146,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Tailles de bague : une taille française convertie partout"
+comment = "Bijouterie › Bagues et apprêts › Tailles de bague : une taille française convertie partout"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
 role = "Tab"
 
 [[step]]
@@ -190,8 +214,13 @@ wait_idle = true
 capture = "ux-out/bijou-7-serti.png"
 
 [[step]]
-comment = "Bijouterie › Ouvrir / sertir : tous les sertis à l'état ouvert (avant sertissage)"
+comment = "Bijouterie › Sertis › Ouvrir / sertir : tous les sertis à l'état ouvert (avant sertissage)"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
 role = "Tab"
 
 [[step]]
@@ -215,7 +244,12 @@ wait_idle = true
 capture = "ux-out/bijou-9-ouvert.png"
 
 [[step]]
-comment = "Fabrication › Vérifier avant la fonte (doc 23, A-01) : contrôle et endroits marqués"
+comment = "Bijouterie › Fabrication › Vérifier avant la fonte (doc 23, A-01) : contrôle et endroits marqués"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
 click_label = "Fabrication"
 role = "Tab"
 
@@ -243,7 +277,12 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
-comment = "Fabrication › Récapitulatif (doc 23, A-05) : poids à couler et fini, cire, pierres"
+comment = "Bijouterie › Fabrication › Récapitulatif (doc 23, A-05) : poids à couler et fini, cire, pierres"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
 click_label = "Fabrication"
 role = "Tab"
 
@@ -271,8 +310,13 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Poser dans le métal (doc 23, A-03) : le dialogue"
+comment = "Bijouterie › Sertis › Poser dans le métal (doc 23, A-03) : le dialogue"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
 role = "Tab"
 
 [[step]]
@@ -292,13 +336,23 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
-comment = "Doc 23, phase 2 — Bijouterie › Rang de pierres : alliance autour de Ring1, nombre de pierres en direct"
+comment = "Doc 23, phase 2 — Bijouterie › Sertis › Rang de pierres : alliance autour de Ring1, nombre de pierres en direct"
 click_label = "Bijouterie"
 role = "Tab"
 
 [[step]]
-click_label = "Rang de pierres"
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
+role = "Tab"
+
+[[step]]
+comment = "Bouton à menu : la flèche, puis l'outil"
+click_label = "Choisir l'outil : Serti, Rang de pierres"
 role = "Button"
+
+[[step]]
+click_label = "Rang de pierres"
+role = "MenuItem"
 
 [[step]]
 wait_idle = true
@@ -325,8 +379,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Apprêts › Bélière ou tige : le dialogue de la bélière"
+comment = "Bijouterie › Bagues et apprêts › Apprêts › Bélière ou tige : le dialogue de la bélière"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
 role = "Tab"
 
 [[step]]
@@ -347,8 +406,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Bague : le groupe « Épaulements et tête » ouvert"
+comment = "Bijouterie › Bagues et apprêts › Bague : le groupe « Épaulements et tête » ouvert"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
 role = "Tab"
 
 [[step]]
@@ -387,8 +451,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Doc 23, phase 3 — Bijouterie › Changer la taille (A-24) : la bague passe en 57, la pierre suit"
+comment = "Doc 23, phase 3 — Bijouterie › Bagues et apprêts › Changer la taille (A-24) : la bague passe en 57, la pierre suit"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
 role = "Tab"
 
 [[step]]
@@ -424,8 +493,13 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Bijouterie › Voir la pierre briller (A-18) : aperçu tracé dans le dialogue"
+comment = "Bijouterie › Pierres › Voir la pierre briller (A-18) : aperçu tracé dans le dialogue"
 click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Pierres » (ADR-0042)"
+click_label = "Pierres"
 role = "Tab"
 
 [[step]]
@@ -447,7 +521,12 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Fabrication › Conseils d'impression (A-20) : orientation, îles marquées dans la vue"
+comment = "Bijouterie › Fabrication › Conseils d'impression (A-20) : orientation, îles marquées dans la vue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
 click_label = "Fabrication"
 role = "Tab"
 
@@ -475,7 +554,12 @@ key = "Escape"
 wait_idle = true
 
 [[step]]
-comment = "Fabrication › Tige de coulée (A-19) : le dialogue"
+comment = "Bijouterie › Fabrication › Tige de coulée (A-19) : le dialogue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
 click_label = "Fabrication"
 role = "Tab"
 
@@ -497,7 +581,12 @@ role = "Button"
 wait_idle = true
 
 [[step]]
-comment = "Fabrication › Récapitulatif (A-23) : titre légal et poinçons"
+comment = "Bijouterie › Fabrication › Récapitulatif (A-23) : titre légal et poinçons"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
 click_label = "Fabrication"
 role = "Tab"
 
