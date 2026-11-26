@@ -325,23 +325,50 @@ fn painted_at(app: &mut App, width: f32) -> Vec<String> {
     texts
 }
 
-/// R-1143 : le ruban ne coupe jamais un libellé ; à 1600 px tout tient avec les
-/// libellés, à 1280 px les dernières sections se replient en boutons à menu titrés.
+/// R-1143 : le ruban ne coupe jamais un libellé. Ruban à onglets (ADR-0041) et boutons à
+/// menu (ADR-0042) : à 1280 px, l'onglet Solide montre tous ses boutons avec leurs
+/// libellés, rien n'est replié ; dans une fenêtre plus étroite, ses derniers groupes se
+/// replient en boutons à menu titrés, les premiers gardent leurs libellés.
 #[test]
 fn the_ribbon_never_cuts_a_label() {
     let mut app = App::new(crate::demo::demo_host());
-    let wide = painted_at(&mut app, 1600.0);
-    for t in ["Extrusion", "Enlèvement", "Filetage", "Paramètres", "Exporter"] {
+    let wide = painted_at(&mut app, 1280.0);
+    for t in [
+        "Nouvelle esquisse",
+        "Extrusion",
+        "Révolution",
+        "Perçage",
+        "Élément",
+        "Congé",
+        "Coque",
+        "Supprimer",
+        "Répétition",
+        "Plan",
+    ] {
         assert!(wide.iter().any(|s| s == t), "{t} in {wide:?}");
     }
-    let narrow = painted_at(&mut app, 1280.0);
-    for t in ["Extrusion", "Enlèvement", "Filetage", "Perçage"] {
-        assert!(narrow.iter().any(|s| s == t), "{t} in {narrow:?}");
-    }
+    assert!(!wide.iter().any(|s| s.ends_with('▾')), "{wide:?}");
+    let mut width = 1000.0;
+    let narrow = loop {
+        let texts = painted_at(&mut app, width);
+        if texts
+            .iter()
+            .any(|s| s.starts_with("Construire") && s.ends_with('▾'))
+            || width < 400.0
+        {
+            break texts;
+        }
+        width -= 50.0;
+    };
     assert!(
-        narrow.iter().any(|s| s.starts_with("Fichier") && s.ends_with('▾')),
+        narrow
+            .iter()
+            .any(|s| s.starts_with("Construire") && s.ends_with('▾')),
         "{narrow:?}"
     );
+    for t in ["Extrusion", "Perçage"] {
+        assert!(narrow.iter().any(|s| s == t), "{t} in {narrow:?}");
+    }
     for texts in [&wide, &narrow] {
         let cut: Vec<&String> = texts
             .iter()
@@ -394,8 +421,15 @@ fn icon_only_ribbon_buttons_keep_their_accessible_names() {
     }
     // Icônes seules : le libellé n'est pas peint, mais il est le nom du bouton.
     assert!(!painted.iter().any(|s| s == "Extrusion"), "{painted:?}");
-    for t in ["Extrusion", "Enlèvement", "Filetage"] {
-        assert!(names.iter().any(|n| n == t), "{t} in {names:?}");
+    assert!(names.iter().any(|n| n == "Extrusion"), "{names:?}");
+    // Les outils d'un menu (ADR-0042) sont nommés par la flèche de leur bouton.
+    for t in ["Enlèvement", "Filetage"] {
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with("Choisir l'outil : ") && n.contains(t)),
+            "{t} in {names:?}"
+        );
     }
 }
 

@@ -7,6 +7,28 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Ruban à onglets (ADR-0041, ADR-0042)
+
+- Le ruban n'est plus une seule rangée de sections : une rangée d'onglets, puis les
+  groupes de l'onglet actif. Pièce : **Solide** (Créer, Modifier, Répétitions,
+  Construire), **Inspecter** (Mesurer, Contrôler), **Outils** (Paramètres, Fichier,
+  Plugins). Assemblage : **Assemblage** (Composants, Liaisons, Modifier), **Inspecter**
+  (Mesurer, Contrôler, Rapports), **Outils**. Esquisse : onglet contextuel **Esquisse**
+  (Créer, Modifier, Contraindre, Terminer).
+- Boutons à menu : un bouton porte l'outil principal, sa flèche ouvre les variantes du même
+  geste (Extrusion ▾ Enlèvement, Révolution ▾ Balayage, Lissage, Perçage ▾ Filetage,
+  Congé ▾ Chanfrein, Répétition ▾ Symétrie, Plan ▾ Axe, Point 3D ; en esquisse Rectangle ▾
+  Polygone, Rainure, Cercle ▾ Arc, Ajuster ▾ Prolonger). Le bouton retient le dernier outil
+  choisi ; les raccourcis marchent pour tous les outils, rangés ou non.
+- Second bandeau de sous-onglets, montré seulement quand l'onglet actif en a plusieurs.
+- La disposition du ruban est une donnée (`ribbon.toml`, outils désignés par leur
+  identifiant), première étape vers des bandeaux personnalisables.
+- L'onglet et la page choisis sont gardés dans les préférences ; terminer l'esquisse ramène
+  à l'onglet qu'on avait. Raccourcis et palette (Ctrl+K) trouvent tout, quel que soit
+  l'onglet ; la palette propose aussi les onglets et les pages.
+- `--ribbon <onglet>[/<page>]` : onglet montré au démarrage, non enregistré (captures de
+  documentation).
+
 ### Tables normalisées : relecture humaine du 2026-11-26
 
 Le mainteneur a validé les résultats de la vérification du 2026-11-18. Aucune valeur ne

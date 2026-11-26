@@ -53,7 +53,7 @@ Une pièce vit dans un document Gustave ordinaire, à côté de ses paramètres
 | communes | `plane` (`XY` par défaut, `XZ`, `YZ`, ou référence à un plan de construction), `face` + `support` (esquisse posée sur une face plane : sélection persistante + version du corps qui la porte), `plane_offset`, `operation` (`new`, `join`, `cut`, `intersect`), `target` (référence au corps visé), `material` ou `density`, `contours` (`closed` : garder les contours fermés du profil et ignorer ses courbes ouvertes, posé par `design.remove`) ; sans placement propre, une fonction prend celui de son esquisse |
 | `sketch.sketch` (support) | Une esquisse peut porter son propre support : `plane` (+ `plane_offset`) ou `face` + `support` (face plane d'un corps, sélection persistante : l'esquisse suit la face ; face perdue → « à réparer » avec candidats). Sortie `frame` (repère canonique déterministe). Points de l'esquisse nommés `<esquisse>/P<id>` |
 | toutes (désactivée) | `disabled_reason` : pourquoi `design.remove` a désactivé la fonction (lu tant qu'elle est supprimée). Une fonction désactivée est **transparente** dans la chaîne de son corps : la suivante s'appuie sur la version précédente |
-| `design.fillet` | `target` (référence à la version précédente du corps), `edges` (sélections persistantes, JSON : `{"select": "edge", "id": "Extrude1/end & Extrude1/side[2:5]", "at", "dir", "size"}` ou `{"select": "face", "id": "Extrude1/end", …}` = toutes les arêtes de la face), `radius` (expression de longueur), `tolerance` (écart cordal, 0,01 mm par défaut) |
+| `design.fillet` | `target` (référence à la version précédente du corps), `edges` (sélections persistantes, JSON : `{"select": "edge", "id": "Extrude1/end & Extrude1/side[9:12]", "at", "dir", "size"}` ou `{"select": "face", "id": "Extrude1/end", …}` = toutes les arêtes de la face), `radius` (expression de longueur), `tolerance` (écart cordal, 0,01 mm par défaut) |
 | `design.chamfer` | `target`, `edges` (comme ci-dessus), `distance` (expression de longueur), `angle` (expression d'angle, facultatif : distance sur `reference_face` + angle depuis cette face), `reference_face` (nom de face) |
 | `design.plane` | Plan de construction : `method` = `offset` (`base` `XY`/`XZ`/`YZ` ou `face` + `support`, `distance`, `flip`), `three_points` (`points`), `angle` (`base`, `axis` = arête/axe du plan de base, `angle`). Sorties `frame`, `origin`, `normal` |
 | `design.axis` | Axe de construction : `method` = `two_points` (`points`), `edge` (arête rectiligne + `support`), `planes` (intersection de deux plans), `cylinder` (axe d'une face cylindrique facettée). Sorties `origin`, `direction` |
@@ -212,9 +212,9 @@ des occurrences et des liaisons, éventuellement à côté de corps propres.
 Les courbes non « construction » de l'esquisse résolue deviennent des profils dont les
 étiquettes de segment sont les **identifiants d'entités de l'esquisse** (et celle d'une
 boucle, le plus petit identifiant de ses segments). Les faces s'appellent donc
-`Extrude1/side[2:5]` (face latérale balayée par la ligne E5 de la boucle E2),
+`Extrude1/side[9:12]` (face latérale balayée par la ligne E5 de la boucle E2),
 `Extrude1/start`, `Extrude1/end`, `Revolve1/rev[…]`, et après un booléen
-`Cut1/in0(Extrude1/side[2:5])`. Les nouvelles fonctions défont leurs propres
+`Cut1/in0(Extrude1/side[9:12])`. Les nouvelles fonctions défont leurs propres
 enveloppes de booléen pour que les faces existantes gardent leur nom : une répétition
 nomme ses copies `Pattern1/i<k>(<face d'origine>)` (`k` = 1… ligne par ligne, l'instance
 0 étant l'original), un miroir `Mirror1/i1(…)`, une coque ses parois intérieures
@@ -228,7 +228,7 @@ change, et se retrouve par descendance après un enlèvement de matière).
 correspondance géométrique → échec explicite.
 
 Les **arêtes** sont nommées par leurs deux faces (`design.edge.list`) :
-`Extrude1/end & Extrude1/side[2:5]`, avec `#k` quand les deux faces se touchent en
+`Extrude1/end & Extrude1/side[9:12]`, avec `#k` quand les deux faces se touchent en
 plusieurs morceaux ; après un congé, les nouvelles faces s'appellent
 `Fillet1/fillet[<arête>]` (`Fillet1/corner[<sommet>]` pour un coin sphérique) et les faces
 existantes gardent leur nom. Un congé ou un chanfrein mémorise ses arêtes avec leur
@@ -394,7 +394,7 @@ poncelet-cli run design.edge.list -d plaque.gustaveproj -p '{"face": "Plate/end"
 poncelet-cli run design.fillet -d plaque.gustaveproj -p '{"faces": ["Plate/end"], "radius": "1.5 mm"}' --dry-run
 poncelet-cli run design.fillet -d plaque.gustaveproj -p '{"faces": ["Plate/end"], "radius": "1.5 mm"}'
 poncelet-cli run design.chamfer -d plaque.gustaveproj \
-  -p '{"edges": ["Plate/start & Plate/side[2:2]"], "distance": 2, "angle": 30, "reference_face": "Plate/start"}'
+  -p '{"edges": ["Plate/start & Plate/side[9:9]"], "distance": 2, "angle": 30, "reference_face": "Plate/start"}'
 poncelet-cli run design.repair.list -d plaque.gustaveproj
 poncelet-cli run design.repair -d plaque.gustaveproj -p '{"feature": "Fillet1", "reference": 0, "face": "Plate/end"}'
 
@@ -488,7 +488,9 @@ fichiers `.gustave`.
 
 ![Matériau et propriétés physiques du corps de la fonction sélectionnée](docs/captures/poncelet-masse.png)
 
-![Barre d'outils contextuelle de la pièce 3D : sections nommées, libellés sous les icônes](docs/captures/poncelet-barre-3d.png)
+![Ruban à onglets de la pièce 3D : onglet Solide, groupes Créer, Modifier, Répétitions, Construire, boutons à menu ▾](docs/captures/poncelet-barre-3d.png)
+
+![Bouton à menu du ruban : Congé ▾ ouvre Congé (principal, ✓) et Chanfrein, chacun avec son raccourci (ADR-0042)](docs/captures/poncelet-ruban-menu.png)
 
 ![Dialogue structuré : sélections en tête (boîte active surlignée), paramètres, sections repliables, Annuler / Valider](docs/captures/poncelet-dialogue-structure.png)
 
@@ -576,18 +578,34 @@ impact — `hide` exécute `design.visibility.set`, donc modifie le document).
   géométrie de construction se masquent par l'œil, le menu contextuel ou la case
   « Masqué » du panneau de propriétés : `design.visibility.set`, enregistré dans le
   document, une étape d'annulation.
-- **Barre d'outils contextuelle** (E-01 / E-02) : elle change avec le contexte, en
-  sections nommées, chaque outil avec son libellé sous l'icône et une infobulle qui
-  donne son rôle et son raccourci (icônes seules si la fenêtre est trop étroite).
-  *Pièce* : Esquisse (`S`) | Extrusion (`E`), Enlèvement, Révolution, Perçage (`H`),
-  Filetage | Congé (`Maj+F`), Chanfrein, Coque | Répétition, Miroir | Plan, Axe, Point 3D |
-  Insérer | Paramètres, Vérifier, Supprimer (`Suppr`). *Esquisse* : Sélection (`S`),
-  Point, Ligne, Rectangle, Cercle, Arc | Contrainte | **Terminer l'esquisse**
-  (`Ctrl+Entrée`, bouton mis en avant, retour à la pièce). *Assemblage* : Insérer |
-  Liaison, Interférences | Paramètres, Vérifier, Supprimer | Importer, Exporter. Le mode
+- **Ruban à onglets** (E-01 / E-02, ADR-0041, ADR-0042) : une rangée d'onglets, puis les
+  groupes nommés de l'onglet actif, chaque outil avec son libellé sous l'icône et une
+  infobulle qui donne son rôle et son raccourci. Les variantes d'un même geste partagent
+  un **bouton à menu** — notation `[A ▾ B]` : A est l'outil principal, la petite flèche
+  ouvre le menu de tous (avec leurs raccourcis) et l'outil choisi devient le principal,
+  mémorisé dans les préférences. La disposition est décrite par des données
+  (`crates/poncelet-app/src/ribbon.toml`). *Pièce* — **Solide** : Créer › Nouvelle
+  esquisse (`S`), [Extrusion (`E`) ▾ Enlèvement], [Révolution ▾ Balayage, Lissage],
+  [Perçage (`H`) ▾ Filetage], Élément | Modifier › [Congé (`Maj+F`) ▾ Chanfrein], Coque,
+  Supprimer (`Suppr`) | Répétitions › [Répétition ▾ Symétrie] | Construire › [Plan ▾ Axe,
+  Point 3D]. *Assemblage* — **Assemblage** : Composants › Insérer | Liaisons › [Liaison ▾
+  Visser] | Modifier › Supprimer. *Pièce et assemblage* — **Inspecter** : Mesurer (`M`) |
+  Contrôler › Vérifier (assemblage : [Vérifier ▾ Interférences]) | Rapports ›
+  Nomenclature ; **Outils** : Paramètres | Fichier › Importer, Exporter ; les boutons des
+  plugins vont dans la page **Plugins** de l'onglet Outils (second bandeau). *Esquisse* —
+  onglet contextuel **Esquisse** : Créer › Ligne (`L`), [Rectangle (`R`) ▾ Polygone,
+  Rainure], [Cercle (`C`) ▾ Arc (`A`)], Point (`P`) | Modifier › Sélection (`S`),
+  [Ajuster (`T`) ▾ Prolonger], Construction (`X`), Accrocher à la grille | Contraindre ›
+  Cote (`D`), Contrainte | **Terminer l'esquisse** (`Ctrl+Entrée`, bouton mis en avant,
+  retour à la pièce et à l'onglet qu'on avait). Un onglet riche peut se diviser en pages
+  sur un second bandeau (`--ribbon onglet/page`). L'onglet, la page et le principal de
+  chaque menu sont gardés dans les préférences ; ← et → passent d'un onglet à l'autre
+  quand l'un d'eux a le focus, Tab atteint la flèche d'un menu et Entrée l'ouvre. Le mode
   courant est affiché dans la barre de titre ; les raccourcis à une touche ne valent que
-  dans leur contexte et jamais pendant une saisie ; tout reste dans la palette
-  (`Ctrl+K`).
+  dans leur contexte (quel que soit l'onglet affiché, même pour un outil rangé dans un
+  menu) et jamais pendant une saisie ; tout reste dans la palette (`Ctrl+K`), onglets
+  compris. Dans une fenêtre plus étroite que 1280 px, les derniers groupes se replient
+  en boutons à menu titrés.
 - **Dialogues de fonction** (E-41 / E-42) : une seule disposition pour toutes les
   fonctions — titre métier, **sélections** en tête (boîtes remplies par les clics dans
   la vue ; la boîte active est surlignée, un clic sur une autre boîte l'active), puis les
@@ -824,12 +842,12 @@ les images affichées dans ce README sont copiées dans [`docs/captures/`](docs/
 `poncelet-trace-fantome.png` (`--show 'draw:line:80,40;80.3,62;55,62.2'`),
 `poncelet-trace-fantome-dark.png` (`--show 'draw:rectangle:-30,50;-5.2,64.6'`),
 `poncelet-3d-light.png` / `poncelet-3d-dark.png` (`--demo --size 1280x800`),
-`poncelet-3d-selection.png` (`--show '3d:pick=Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5]'`),
-`poncelet-3d-fantome.png` (`--theme dark --show '3d:pick=Plaque/end & Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5];op=design.chamfer{"distance": "3 mm"}'`),
+`poncelet-3d-selection.png` (`--show '3d:pick=Plaque/side[9:9];pick=Plaque/end & Plaque/side[9:12]'`),
+`poncelet-3d-fantome.png` (`--theme dark --show '3d:pick=Plaque/end & Plaque/side[9:9];pick=Plaque/end & Plaque/side[9:12];op=design.chamfer{"distance": "3 mm"}'`),
 `poncelet-3d-reprise.png` (`--show '3d:rollback=Plaque'`),
 `poncelet-3d-insertion.png` (`--show '3d:rollback=Plaque;op=design.chamfer{"faces": ["Plaque/end"], "distance": "2 mm"}'`),
 `poncelet-3d-plans.png` (`--show '3d:exec=design.plane{"name":"Plan1","base":"XY","distance":"25 mm"};exec=design.plane{"name":"Plan2","method":"angle","base":"YZ","axis":"Z","angle":"30 deg"};exec=design.axis{"name":"Axe1","method":"two_points","points":[[40,20,0],[40,20,10]]};exec=design.point{"name":"Point1","x":80,"y":40,"z":10};sketch=Plan1'`),
-`poncelet-filetage.png` (`--show '3d:pick=Plaque/side[13:13];op=design.thread{"face":"Plaque/side[13:13]","target":"Conge1","designation":"M14x2","representation":"modeled"}'`),
+`poncelet-filetage.png` (`--show '3d:pick=Plaque/side[20:20];op=design.thread{"face":"Plaque/side[20:20]","target":"Conge1","designation":"M14x2","representation":"modeled"}'`),
 `poncelet-percage.png` (`--show '3d:op=design.hole{"face":"Plaque/end","target":"Conge1","hole_type":"counterbore","size":"M6","positions":[[12,8],[68,8],[12,32],[68,32]],"extent":"through_all"}'`),
 `poncelet-parametres.png` (`--show '3d:params;sketch=hauteur'`),
 `poncelet-assemblage.png` (`--demo-assembly --show '3d:sketch=Axe1'`),
@@ -838,7 +856,8 @@ les images affichées dans ce README sont copiées dans [`docs/captures/`](docs/
 `poncelet-saisie-dynamique.png` (`--show 'draw:rectangle:-34,-12;-8,-26:28|14'`),
 `poncelet-esquisse-cotee.png` (sans `--demo` : `--show '3d:exec=core.parameter.set{"name":"entraxe","value":"50 mm"};exec=sketch.create{"name":"Plaque"};exec=sketch.draw{"sketch":"Plaque","shape":{"rectangle":{"corner":[0,0],"opposite":[80,50]}},"dimensions":[{"kind":"width","value":"80"},{"kind":"height","value":"50"}]};exec=sketch.constrain{"sketch":"Plaque","kind":"fix","entities":[0]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[15,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[65,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"horizontal","value":"15","at":[7,12]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"vertical","value":"25","at":[8,8]};exec=sketch.dimension{"sketch":"Plaque","entities":[12,14],"kind":"horizontal","value":"entraxe","at":[40,40]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,14],"kind":"vertical","value":"25","at":[58,10]};exec=sketch.dimension{"sketch":"Plaque","entities":[14,5],"driven":true,"at":[73,12]};edit=Plaque'`),
 `poncelet-barre-3d.png` (`--show '3d:view=iso'`),
-`poncelet-dialogue-structure.png` (`--show '3d:pick=Plaque/end & Plaque/side[2:2];pick=Plaque/end & Plaque/side[2:5];op=design.chamfer{"distance": "3 mm"}'`),
+`poncelet-ruban-menu.png` (`--script` : clic sur « Choisir l'outil : Congé, Chanfrein »),
+`poncelet-dialogue-structure.png` (`--show '3d:pick=Plaque/end & Plaque/side[9:9];pick=Plaque/end & Plaque/side[9:12];op=design.chamfer{"distance": "3 mm"}'`),
 `poncelet-table-parametres.png` (`--show '3d:table'`),
 `poncelet-support-esquisse.png` (`--show '3d:support'`),
 `poncelet-suppression-impact.png` (`--show '3d:remove=Plaque'`),

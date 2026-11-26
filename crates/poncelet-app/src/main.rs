@@ -52,8 +52,8 @@ mod workbench;
 use args::Args;
 use egui::{Key, KeyboardShortcut, Modifiers};
 use gustave_shell::{
-    ActionItem, ActionTarget, ModeItem, Preferences, ScreenshotPlan, Shell, ShellConfig,
-    ShellOptions, ToolEntry, ToolSection,
+    ActionItem, ActionTarget, ModeItem, Preferences, RibbonLayout, ScreenshotPlan, Shell,
+    ShellConfig, ShellOptions, ToolEntry,
 };
 use gustave_widgets::{Icon, Msg};
 use serde_json::json;
@@ -98,14 +98,22 @@ fn mode_nokey(
 /// Id of the « Cut » action (`design.extrude` pre-filled with `operation = cut`).
 pub const CUT_ACTION: &str = "design.extrude.cut";
 
-/// Contexts of the tool bar (doc 17 E-01): 2D sketch, 3D part, assembly.
-const SKETCH: &[&str] = &["sketch"];
-const PART: &[&str] = &["part"];
-const ASSEMBLY: &[&str] = &["assembly"];
-const MODEL: &[&str] = &["part", "assembly"];
+/// Ribbon tabs (ADR-0041, ADR-0042): the main tab is « Solide » in a part and
+/// « Assemblage » in an assembly (same id).
+pub const TAB_SKETCH: &str = "sketch";
+/// Main tab of the part and of the assembly.
+pub const TAB_MODEL: &str = "model";
+/// Measures and checks.
+pub const TAB_INSPECT: &str = "inspect";
+/// Parameters, files and the buttons of plugins ([`gustave_shell::PLUGIN_TAB`]).
+pub const TAB_TOOLS: &str = gustave_shell::PLUGIN_TAB;
 
-fn section(title: Msg, contexts: &'static [&'static str]) -> ToolEntry {
-    ToolEntry::Section(ToolSection { title, contexts })
+/// Layout of the ribbon (ADR-0042): data placing the tools of [`config`] by id.
+pub const RIBBON_TOML: &str = include_str!("ribbon.toml");
+
+/// The default layout of the ribbon ([`RIBBON_TOML`]).
+pub fn ribbon_layout() -> RibbonLayout {
+    RibbonLayout::from_toml(RIBBON_TOML).expect("ribbon.toml is a valid ribbon layout")
 }
 
 /// Tool-bar action opening an operation dialog.
@@ -184,16 +192,11 @@ fn config(renderer: String) -> ShellConfig {
             (Msg::ModeAssembly, true),
             (Msg::ModeDrawing, false),
         ],
+        // Ruban à onglets (ADR-0041) : un onglet par domaine, des groupes par intention.
+        // Les raccourcis et la palette ne dépendent que du contexte : un outil d'un onglet
+        // caché garde son raccourci.
         toolbar: vec![
-            // --- Esquisse 2D : outils de tracé, contraintes, « Terminer l'esquisse ».
-            section(Msg::SectionSketchDraw, SKETCH),
-            mode(
-                Icon::Pointer,
-                Msg::ToolSelect,
-                None,
-                "ui.tool.select",
-                Key::S,
-            ),
+            // --- Esquisse 2D : onglet contextuel, seul onglet du contexte « sketch ».
             mode(
                 Icon::Point,
                 Msg::ToolPoint,
@@ -236,6 +239,13 @@ fn config(renderer: String) -> ShellConfig {
             ),
             mode_nokey(Icon::Slot, Msg::ToolSlot, Some("slot"), "ui.tool.slot"),
             mode(
+                Icon::Pointer,
+                Msg::ToolSelect,
+                None,
+                "ui.tool.select",
+                Key::S,
+            ),
+            mode(
                 Icon::Trim,
                 Msg::ToolTrim,
                 Some(sketch2d::TRIM_TOOL),
@@ -264,7 +274,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
                 false,
             ),
-            section(Msg::SectionSketchConstrain, SKETCH),
             // Cotation intelligente (doc 17, E-12) : géré par l'éditeur d'esquisse.
             mode(
                 Icon::Dimension,
@@ -283,7 +292,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
                 false,
             ),
-            section(Msg::SectionSketch, SKETCH),
             command(
                 Icon::Check,
                 Msg::FinishSketch,
@@ -292,8 +300,7 @@ fn config(renderer: String) -> ShellConfig {
                 Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter)),
                 true,
             ),
-            // --- Pièce 3D.
-            section(Msg::SectionSketch, PART),
+            // --- Onglet principal : « Solide » (pièce) ou « Assemblage ».
             // Nouvelle esquisse (doc 17 E-10) : sur la face plane ou le plan sélectionné,
             // sinon choix du support dans la vue 3D.
             command(
@@ -304,7 +311,6 @@ fn config(renderer: String) -> ShellConfig {
                 Some(KeyboardShortcut::new(Modifiers::NONE, Key::S)),
                 false,
             ),
-            section(Msg::SectionFeatures, PART),
             action(
                 Icon::Extrude,
                 Msg::ToolExtrude,
@@ -329,6 +335,15 @@ fn config(renderer: String) -> ShellConfig {
                 "design.revolve",
                 None,
             ),
+            // Balayage et lissage (revue doc 19, R-903).
+            action(
+                Icon::Sweep,
+                Msg::ToolSweep,
+                Msg::TipSweep,
+                "design.sweep",
+                None,
+            ),
+            action(Icon::Loft, Msg::ToolLoft, Msg::TipLoft, "design.loft", None),
             action(
                 Icon::Hole,
                 Msg::ToolHole,
@@ -343,15 +358,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.thread",
                 None,
             ),
-            // Balayage et lissage (revue doc 19, R-903).
-            action(
-                Icon::Sweep,
-                Msg::ToolSweep,
-                Msg::TipSweep,
-                "design.sweep",
-                None,
-            ),
-            action(Icon::Loft, Msg::ToolLoft, Msg::TipLoft, "design.loft", None),
             // Lot L1 du doc 19 : insérer un élément enregistré.
             action(
                 Icon::ElementInsert,
@@ -360,7 +366,24 @@ fn config(renderer: String) -> ShellConfig {
                 "design.element",
                 None,
             ),
-            section(Msg::SectionDressUp, PART),
+            // Assemblage : un assemblage se crée par Nouveau › Assemblage (R-601) ;
+            // l'insertion n'est pas proposée dans une pièce.
+            action(
+                Icon::Component,
+                Msg::ToolInsertShort,
+                Msg::TipInsert,
+                "design.occurrence.insert",
+                None,
+            ),
+            action(Icon::Mate, Msg::ToolMate, Msg::TipMate, "design.mate", None),
+            // Lot L2 du doc 19 : vissage (ADR-0033).
+            action(
+                Icon::Thread,
+                Msg::ToolFasten,
+                Msg::TipFasten,
+                "design.fasten",
+                None,
+            ),
             // Maj+F (revue doc 19, R-1401) : F seul est « Tout voir » partout (R-503) ; la
             // lettre reste celle du congé (« fillet »), Maj la distingue sans conflit.
             action_keys(
@@ -384,7 +407,16 @@ fn config(renderer: String) -> ShellConfig {
                 "design.shell",
                 None,
             ),
-            section(Msg::SectionPatterns, PART),
+            // Pièce et assemblage : même groupe « Modifier » (fusionné avec le précédent).
+            // Suppression avec reconstruction (doc 17 E-50) : boîte d'impact du workbench.
+            command(
+                Icon::Erase,
+                Msg::ToolDelete,
+                Msg::TipDelete,
+                workbench::DELETE,
+                Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
+                false,
+            ),
             action(
                 Icon::Pattern,
                 Msg::ToolPattern,
@@ -399,7 +431,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.mirror",
                 None,
             ),
-            section(Msg::SectionReference, PART),
             action(
                 Icon::Plane,
                 Msg::ToolPlane,
@@ -415,56 +446,7 @@ fn config(renderer: String) -> ShellConfig {
                 "design.point",
                 None,
             ),
-            // --- Assemblage : un assemblage se crée par Nouveau › Assemblage (R-601) ;
-            // l'insertion n'est plus proposée dans une pièce.
-            section(Msg::SectionAssembly, ASSEMBLY),
-            action(
-                Icon::Component,
-                Msg::ToolInsertShort,
-                Msg::TipInsert,
-                "design.occurrence.insert",
-                None,
-            ),
-            action(Icon::Mate, Msg::ToolMate, Msg::TipMate, "design.mate", None),
-            // Lot L2 du doc 19 : vissage et nomenclature (ADR-0033).
-            action(
-                Icon::Thread,
-                Msg::ToolFasten,
-                Msg::TipFasten,
-                "design.fasten",
-                None,
-            ),
-            action(
-                Icon::Report,
-                Msg::ToolBom,
-                Msg::TipBom,
-                "design.assembly.bom",
-                None,
-            ),
-            action(
-                Icon::Interference,
-                Msg::ToolInterference,
-                Msg::TipInterference,
-                "design.interference",
-                None,
-            ),
-            // --- Commun à la pièce et à l'assemblage.
-            section(Msg::SectionInspect, MODEL),
-            command(
-                Icon::Parameter,
-                Msg::TabParameters,
-                Msg::TipParams,
-                workbench::SHOW_PARAMETERS,
-                None,
-                false,
-            ),
-            action(
-                Icon::Verify,
-                Msg::ToolCheck,
-                Msg::TipCheck,
-                "design.check",
-                None,
-            ),
+            // --- Inspecter : pièce et assemblage.
             // Mesure (revue doc 19, R-901) : outil non modal de la vue 3D.
             command(
                 Icon::Measure,
@@ -474,17 +456,39 @@ fn config(renderer: String) -> ShellConfig {
                 Some(KeyboardShortcut::new(Modifiers::NONE, Key::M)),
                 false,
             ),
-            // Suppression avec reconstruction (doc 17 E-50) : boîte d'impact du workbench.
+            action(
+                Icon::Verify,
+                Msg::ToolCheck,
+                Msg::TipCheck,
+                "design.check",
+                None,
+            ),
+            action(
+                Icon::Interference,
+                Msg::ToolInterference,
+                Msg::TipInterference,
+                "design.interference",
+                None,
+            ),
+            // Lot L2 du doc 19 : nomenclature de l'assemblage (ADR-0033).
+            action(
+                Icon::Report,
+                Msg::ToolBom,
+                Msg::TipBom,
+                "design.assembly.bom",
+                None,
+            ),
+            // --- Outils : paramètres et fichiers ; les boutons des plugins y vont par
+            // défaut (groupe « Plugins », ADR-0041).
             command(
-                Icon::Erase,
-                Msg::ToolDelete,
-                Msg::TipDelete,
-                workbench::DELETE,
-                Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
+                Icon::Parameter,
+                Msg::TabParameters,
+                Msg::TipParams,
+                workbench::SHOW_PARAMETERS,
+                None,
                 false,
             ),
             // Fichier : pièce et assemblage (R-601) ; aussi dans le menu ☰.
-            section(Msg::SectionFile, MODEL),
             action(
                 Icon::Import,
                 Msg::ToolImportShort,
@@ -500,6 +504,7 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
         ],
+        ribbon: Some(ribbon_layout()),
         renderer,
     }
 }
@@ -556,6 +561,7 @@ fn main() -> ExitCode {
     // sessions de test gardent les noms du cœur, sauf celles du lot C.
     let host = host.with_default_names(default_names::default_name_prefix);
     let select = args.demo.then_some(demo::SELECTED);
+    let ribbon = args.ribbon.clone();
 
     let (renderer, renderer_name) = renderer::choose(args.renderer.as_deref());
     let interactive = args.script.is_none() && args.screenshot.is_none();
@@ -651,6 +657,14 @@ fn main() -> ExitCode {
             );
             if let Some(name) = select {
                 shell.select_by_name(name);
+            }
+            // Onglet du ruban imposé (captures de documentation), non enregistré.
+            if let Some(tab) = &ribbon
+                && !shell.show_ribbon_tab(tab)
+            {
+                eprintln!(
+                    "poncelet: unknown ribbon tab `{tab}` (tab or tab/page: model | inspect | tools)"
+                );
             }
             match script {
                 Some((steps, outcome)) => Ok(Box::new(script::ScriptedApp::new(

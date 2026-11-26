@@ -6,9 +6,7 @@ use crate::workbench::{NEW_ASSEMBLY, NEW_PART, PonceletWorkbench};
 use egui::{RawInput, Rect, pos2, vec2};
 use gustave_api::ExecOptions;
 use gustave_document::Document;
-use gustave_shell::{
-    DocumentHost, GuardedAction, Shell, ShellOptions, ToolEntry, UnsavedChoice, Workbench,
-};
+use gustave_shell::{DocumentHost, GuardedAction, Shell, ShellOptions, UnsavedChoice, Workbench};
 use gustave_widgets::toast::ToastKind;
 use serde_json::json;
 
@@ -74,9 +72,13 @@ fn new_assembly_and_new_part_replace_the_document_in_their_context() {
 #[test]
 fn the_file_section_and_the_assembly_mode_are_offered_on_a_part() {
     let config = crate::config("test".into());
-    let file_in_part = config.toolbar.iter().any(|e| {
-        matches!(e, ToolEntry::Section(s)
-            if s.title == gustave_widgets::Msg::SectionFile && s.contexts.contains(&"part"))
+    // Groupe « Fichier » de la disposition du ruban (ADR-0042), dans un onglet de la pièce.
+    let layout = config.ribbon.clone().expect("layout");
+    let file_in_part = layout.tabs.iter().any(|t| {
+        t.shown_in(Some("part"))
+            && t.groups.iter().any(|g| {
+                g.title == gustave_widgets::Msg::SectionFile.into() && g.shown_in(Some("part"))
+            })
     });
     assert!(file_in_part);
     assert!(

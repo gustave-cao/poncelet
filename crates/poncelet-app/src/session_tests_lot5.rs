@@ -301,8 +301,8 @@ fn hole_dialog_puts_the_position_then_the_entry() {
     assert!(pos("ENTRÉE DU TROU") < pos("Lamage"));
 }
 
-// R-507 : à 1280 px, le ruban compact garde ses titres de sections et des libellés
-// (tronqués) ; en esquisse aussi, sans changer de langue.
+// R-507 : à 1280 px, le ruban garde ses titres de groupes et ses libellés ; en esquisse
+// aussi, sans changer de langue. Ruban à onglets (ADR-0041) : onglet « Solide ».
 #[test]
 fn compact_ribbon_keeps_titles_and_labels() {
     let mut app = App::new(plate_host());
@@ -310,7 +310,7 @@ fn compact_ribbon_keeps_titles_and_labels() {
         app.frame(Vec::new());
     }
     let texts = painted_texts(&mut app);
-    for t in ["Fonctions", "Finitions", "Perçage"] {
+    for t in ["Solide", "Créer", "Modifier", "Perçage"] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }
     enter_sketch(&mut app);
@@ -319,6 +319,7 @@ fn compact_ribbon_keeps_titles_and_labels() {
     }
     let texts = painted_texts(&mut app);
     assert!(texts.iter().any(|s| s == "Ligne"), "{texts:?}");
+    assert!(texts.iter().any(|s| s == "Terminer l'esquisse"), "{texts:?}");
 }
 
 // R-512 : un objet sélectionné : un seul titre « Propriétés », actions sous le nom.

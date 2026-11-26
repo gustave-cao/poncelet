@@ -1,0 +1,146 @@
+# Disposition du ruban de Poncelet (ADR-0042) : onglets › pages › groupes › boutons.
+#
+# Chaque bouton désigne un outil du catalogue (`config` dans main.rs) par son identifiant ;
+# une liste `["a", "b"]` est un bouton à menu : `a` est l'outil principal par défaut, la
+# flèche ▾ ouvre le menu de toute la liste et le dernier outil choisi devient le
+# principal. Un menu réunit des variantes d'un même geste (créer un volume par profil,
+# arrondir une arête, répéter, construire une référence), jamais des gestes différents
+# (importer et exporter restent deux boutons). Les titres sont des clés de messages
+# (gustave-widgets, i18n.rs) ; les contextes sont ceux de `toolbar_context`.
+# Plus tard, une disposition personnalisée aura la même forme.
+
+# --- Esquisse 2D : onglet contextuel, seul onglet du contexte « sketch ».
+[[tab]]
+id = "sketch"
+title = "RibbonSketch"
+contexts = ["sketch"]
+contextual = true
+
+[[tab.group]]
+id = "create"
+title = "GroupCreate"
+items = [
+    "ui.tool.line",
+    ["ui.tool.rectangle", "ui.tool.polygon", "ui.tool.slot"],
+    ["ui.tool.circle", "ui.tool.arc"],
+    "ui.tool.point",
+]
+
+[[tab.group]]
+id = "modify"
+title = "GroupModify"
+items = [
+    "ui.tool.select",
+    ["ui.tool.trim", "ui.tool.extend"],
+    "ui.sketch.construction",
+    "ui.sketch.grid_snap",
+]
+
+[[tab.group]]
+id = "constrain"
+title = "GroupConstrain"
+items = ["ui.tool.dimension", "ui.sketch.constrain"]
+
+[[tab.group]]
+id = "finish"
+title = "GroupFinish"
+items = ["ui.sketch.finish"]
+
+# --- Onglet principal de la pièce : « Solide ».
+[[tab]]
+id = "model"
+title = "RibbonSolid"
+contexts = ["part"]
+
+[[tab.group]]
+id = "create"
+title = "GroupCreate"
+items = [
+    "ui.sketch.new",
+    ["design.extrude", "design.extrude.cut"],
+    ["design.revolve", "design.sweep", "design.loft"],
+    ["design.hole", "design.thread"],
+    "design.element",
+]
+
+[[tab.group]]
+id = "modify"
+title = "GroupModify"
+items = [["design.fillet", "design.chamfer"], "design.shell", "ui.delete"]
+
+[[tab.group]]
+id = "patterns"
+title = "SectionPatterns"
+items = [["design.pattern", "design.mirror"]]
+
+[[tab.group]]
+id = "construct"
+title = "GroupConstruct"
+items = [["design.plane", "design.axis", "design.point"]]
+
+# --- Même onglet dans un assemblage : « Assemblage ».
+[[tab]]
+id = "model"
+title = "RibbonAssembly"
+contexts = ["assembly"]
+
+[[tab.group]]
+id = "components"
+title = "GroupComponents"
+items = ["design.occurrence.insert"]
+
+[[tab.group]]
+id = "mates"
+title = "GroupMates"
+items = [["design.mate", "design.fasten"]]
+
+[[tab.group]]
+id = "modify"
+title = "GroupModify"
+items = ["ui.delete"]
+
+# --- Inspecter : pièce et assemblage.
+[[tab]]
+id = "inspect"
+title = "RibbonInspect"
+contexts = ["part", "assembly"]
+
+[[tab.group]]
+id = "measure"
+title = "GroupMeasure"
+items = ["ui.measure"]
+
+[[tab.group]]
+id = "check"
+title = "GroupCheck"
+contexts = ["part"]
+items = ["design.check"]
+
+[[tab.group]]
+id = "check-assembly"
+title = "GroupCheck"
+contexts = ["assembly"]
+items = [["design.check", "design.interference"]]
+
+[[tab.group]]
+id = "reports"
+title = "GroupReports"
+contexts = ["assembly"]
+items = ["design.assembly.bom"]
+
+# --- Outils : paramètres et fichiers ; les boutons des plugins vont dans la page
+# « Plugins » de cet onglet (créée au premier bouton, ADR-0042).
+[[tab]]
+id = "tools"
+title = "RibbonTools"
+contexts = ["part", "assembly"]
+
+[[tab.group]]
+id = "parameters"
+title = "GroupParameters"
+items = ["ui.parameters.show"]
+
+[[tab.group]]
+id = "file"
+title = "SectionFile"
+items = ["design.import", "design.export"]

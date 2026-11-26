@@ -3,8 +3,13 @@
 wait_idle = true
 
 [[step]]
-click_label = "Filetage"
+comment = "Solide › Créer › Perçage ▾ › Filetage (bouton à menu, ADR-0042)"
+click_label = "Choisir l'outil : Perçage, Filetage"
 role = "Button"
+
+[[step]]
+click_label = "Filetage"
+role = "MenuItem"
 
 [[step]]
 wait_idle = true
@@ -61,8 +66,13 @@ click_label = "Valider"
 wait_idle = true
 
 [[step]]
-click_label = "Filetage"
+comment = "Solide › Créer › Perçage ▾ › Filetage (bouton à menu, ADR-0042)"
+click_label = "Choisir l'outil : Perçage, Filetage"
 role = "Button"
+
+[[step]]
+click_label = "Filetage"
+role = "MenuItem"
 
 [[step]]
 wait_idle = true
@@ -149,6 +159,11 @@ click_label = "Valider"
 
 [[step]]
 wait_idle = true
+
+[[step]]
+comment = "Vérifier est dans l'onglet Inspecter du ruban (ADR-0041)"
+click_label = "Inspecter"
+role = "Tab"
 
 [[step]]
 click_label = "Vérifier"

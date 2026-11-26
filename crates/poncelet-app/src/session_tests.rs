@@ -2394,3 +2394,6 @@ mod lot_m2;
 // propre au lot).
 #[path = "session_tests_lotL3.rs"]
 mod lot_l3;
+// Ruban à onglets (ADR-0041 ; fichier propre au lot).
+#[path = "session_tests_ruban.rs"]
+mod ruban;

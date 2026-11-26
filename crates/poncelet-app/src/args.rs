@@ -26,6 +26,9 @@ Options:
                          [<operation id>{json params}][!preview] | draw:<tool>:x,y;x,y;…
                          (documentation captures; draw: clicks every position in mm but
                          the last one, where the cursor rests: point|line|rectangle|circle|arc)
+  --ribbon <TAB[/PAGE]>  ribbon tab (and page of its second row) shown at start-up, not
+                         saved: model | inspect | tools | tools/plugins…
+                         (documentation captures; the sketch shows its own tab)
   -h, --help             print this help";
 
 /// Parsed arguments.
@@ -51,6 +54,9 @@ pub struct Args {
     pub renderer: Option<String>,
     /// Interface state to open (`palette`, `palette:<query>`, `preferences`, operation id).
     pub show: Option<String>,
+    /// Ribbon tab or `tab/page` shown at start-up (`--ribbon`, ADR-0041, ADR-0042), not
+    /// saved.
+    pub ribbon: Option<String>,
     /// `--help`.
     pub help: bool,
 }
@@ -88,6 +94,7 @@ impl Args {
                         Some(parse_size(&v).ok_or(format!("invalid size `{v}` (e.g. 1280x800)"))?);
                 }
                 "--show" => a.show = Some(value("--show")?),
+                "--ribbon" => a.ribbon = Some(value("--ribbon")?),
                 "--renderer" => {
                     let v = value("--renderer")?.to_ascii_lowercase();
                     if v != "wgpu" && v != "glow" {
@@ -140,6 +147,10 @@ mod tests {
         assert_eq!(a.screenshot, Some(PathBuf::from("out.png")));
         assert_eq!(a.theme, Some(ThemeKind::Dark));
         assert_eq!(a.size, Some((1024.0, 700.0)));
+        assert_eq!(
+            p(&["--ribbon", "inspect"]).expect("ok").ribbon.as_deref(),
+            Some("inspect")
+        );
     }
 
     #[test]
