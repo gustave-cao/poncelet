@@ -25,8 +25,15 @@ fn table_metadata_is_complete() {
             assert!(source(id).is_some(), "{f}: {id}");
         }
         assert!(specs(*f).count() > 0, "{f}");
-        // Statut de la table = le plus faible de ses lignes.
-        let lowest = specs(*f).map(|s| s.status).min().expect("rows");
+        // Statut de la table = le plus faible de ses lignes (une table peut servir
+        // plusieurs familles : R / Rc / Rp, UNC / UNF, métrique gros et fin).
+        let lowest = FAMILIES
+            .iter()
+            .filter(|g| g.table() == t)
+            .flat_map(|g| specs(*g))
+            .map(|s| s.status)
+            .min()
+            .expect("rows");
         assert_eq!(t.status, lowest, "{f}");
         assert_eq!(Family::parse(f.id()), Some(*f));
     }
@@ -200,7 +207,7 @@ fn unef_limits_use_nine_pitches_of_engagement() {
     // Le diamètre intérieur ne dépend pas de LE.
     assert_eq!(r("7/16", 28.0, "2B", "D1min"), 0.399);
     assert_eq!(r("7/16", 28.0, "2B", "D1max"), 0.407);
-    assert_eq!(Family::Unef.table().revision, 2);
+    assert_eq!(Family::Unef.table().revision, 3);
 }
 
 /// ISO 7-1 (vérification IA sourcée du 2026-11-18, extrait public de la norme) : plan de
@@ -210,7 +217,7 @@ fn unef_limits_use_nine_pitches_of_engagement() {
 fn iso7_female_gauge_plane_tolerance_and_male_without_drill() {
     let female = |size: &str| {
         let s = parse_designation(&format!("Rc {size}")).expect("Rc").spec;
-        Thread::from_spec(&s, ThreadKind::Internal, "", Hand::Right, 1)
+        Thread::from_spec(s, ThreadKind::Internal, "", Hand::Right, 1)
             .expect("thread")
             .taper
             .expect("taper")
@@ -233,7 +240,7 @@ fn iso7_female_gauge_plane_tolerance_and_male_without_drill() {
     // Le contrôle de face d'un taraudage Rc prend la tolérance du plan de jauge femelle.
     let rc = parse_designation("Rc 1/2").expect("Rc").spec;
     let t = rc.taper.expect("taper");
-    let (lo, hi) = super::check::accepted_diameters(&rc, true, "")[0];
+    let (lo, hi) = super::check::accepted_diameters(rc, true, "")[0];
     assert!(close(
         hi - t.gauge_major_mm,
         (t.gauge_length_mm + 2.3) * t.ratio,
@@ -246,10 +253,10 @@ fn iso7_female_gauge_plane_tolerance_and_male_without_drill() {
     assert!(fam("r").rows.iter().all(|r| r.tap_drill_mm.is_none()));
     assert!(fam("rc").rows.iter().all(|r| r.tap_drill_mm.is_some()));
     assert!(fam("rp").rows.iter().all(|r| r.tap_drill_mm.is_some()));
-    // 1/16 et Rp : recoupés avec l'extrait d'ISO 7-1.
+    // 1/16 et Rp : recoupés avec l'extrait d'ISO 7-1 (puis relus, 2026-11-26).
     for f in [Family::R, Family::Rc, Family::Rp] {
         for s in specs(f) {
-            assert_eq!(s.status, Status::CrossChecked, "{f} {}", s.size);
+            assert!(s.status >= Status::CrossChecked, "{f} {}", s.size);
         }
     }
     assert!(
@@ -259,7 +266,49 @@ fn iso7_female_gauge_plane_tolerance_and_male_without_drill() {
             .sources
             .contains(&"iso7-1")
     );
-    assert_eq!(Family::R.table().revision, 2);
+    assert_eq!(Family::R.table().revision, 3);
+}
+
+/// Relecture humaine du 2026-11-26 : exactement les lignes de la fiche de vérification
+/// passent au statut `revu`, les autres gardent le leur.
+#[test]
+fn reviewed_rows_are_those_of_the_verification_sheet() {
+    let names: Vec<String> = all_specs().iter().map(|s| s.row_name()).collect();
+    for r in REVIEWED_ROWS {
+        assert!(names.iter().any(|n| n == r), "unknown reviewed row {r}");
+    }
+    let mut unique = REVIEWED_ROWS.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), REVIEWED_ROWS.len());
+    for s in all_specs() {
+        assert_eq!(
+            s.status == Status::Reviewed,
+            reviewed(&s.row_name()),
+            "{}",
+            s.row_name()
+        );
+    }
+    // UNEF entièrement relue ; il ne reste aucun brouillon parmi les filetages normalisés.
+    assert_eq!(Family::Unef.table().status, Status::Reviewed);
+    assert!(specs(Family::Unef).all(|s| s.status == Status::Reviewed));
+    assert_eq!(Family::Unc.table().status, Status::CrossChecked);
+    let status = |d: &str| parse_designation(d).expect(d).spec.status;
+    for d in [
+        "M10",
+        "#12-24 UNC",
+        "Rp 1 1/4",
+        "1/2-14 NPT",
+        "Rc 1/2",
+        "G 1/2 A",
+    ] {
+        assert_eq!(status(d), Status::Reviewed, "{d}");
+    }
+    // Hors de la fiche : statut inchangé.
+    for d in ["M5", "Rc 1", "G 3/4", "3/4-14 NPT", "5/16-18 UNC"] {
+        assert_eq!(status(d), Status::CrossChecked, "{d}");
+    }
+    assert_eq!(REVIEWED_ON, "2026-11-26");
 }
 
 #[test]

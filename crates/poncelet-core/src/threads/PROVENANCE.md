@@ -1,14 +1,16 @@
 # Provenance des tables de filetages de `poncelet-core`
 
-> Licence de ce document : CC-BY-4.0. Statut : **tables compilées avec l'aide d'un agent IA,
-> revue humaine à faire** (`ai_assisted = true` sur chaque table, révision 1 ou 2).
+> Licence de ce document : CC-BY-4.0. Statut : **tables compilées avec l'aide d'un agent IA**
+> (`ai_assisted = true` sur chaque table), **relues en partie par un humain** le
+> 2026-11-26 : 74 lignes sur 251 au statut `revu`, les 177 autres restent `recoupé`
+> (section « Relecture humaine du 2026-11-26 » en fin de document).
 >
 > **Vérification du 2026-11-18** : une vérification ligne à ligne a été **pré-remplie par
-> une IA** (Claude), à partir de sources web et d'un recalcul des formules des normes. Ce
-> n'est **pas** la relecture humaine contre la norme : aucune ligne n'est passée au statut
-> `revu`, `ai_assisted` reste `true`. Ses corrections sourcées sont reportées ci-dessous
-> (section « Vérification IA sourcée du 2026-11-18 ») ; la fiche de vérification
-> (`resultats-verification-2026-11-18`) reste hors dépôt.
+> une IA** (Claude), à partir de sources web et d'un recalcul des formules des normes. Ses
+> corrections sourcées sont reportées ci-dessous (section « Vérification IA sourcée du
+> 2026-11-18 ») ; la fiche de vérification (`resultats-verification-2026-11-18`) reste
+> hors dépôt. Le 2026-11-26, le mainteneur en a validé les résultats : les lignes de la
+> fiche sont passées au statut `revu`.
 
 ## Règles suivies (doc 05 §3, doc 16 §6)
 
@@ -31,9 +33,10 @@
   - les forets usuels.
 - Chaque valeur saisie est **recoupée entre au moins deux sources publiques**. Une ligne qui
   n'a qu'une source a le statut **brouillon** et le dit dans son champ `note`.
-- Les statuts sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Aucune ligne
-  n'est encore `revu` : la relecture humaine contre la norme reste à faire. Le statut d'une
-  table est le plus faible de ses lignes (vérifié par les tests).
+- Les statuts sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Sont `revu`
+  les lignes de la fiche validée le 2026-11-26 (`REVIEWED_ROWS` dans `family.rs`) ; les
+  autres attendent leur relecture. Le statut d'une table est le plus faible de ses lignes
+  (vérifié par les tests).
 - Toute modification d'une valeur incrémente la `revision` de la table.
 - Les avant-trous sont une **pratique d'atelier**, pas une valeur normalisée. Chaque ligne
   dit d'où vient son foret (`tap_drill_practice`).
@@ -346,3 +349,36 @@ bonne valeur pour la géométrie et les contrôles (`TaperSpec::gauge_major_mm`)
 colonne venait de `major_mm`, documenté à tort comme « au plan de jauge ». Corrigé : la
 documentation de `major_mm` dit « Ø extérieur du tube » pour NPT et `design.thread.sizes`
 donne en plus `gauge_major_mm`. Aucune valeur de table ne change (révision NPT inchangée).
+
+## Relecture humaine du 2026-11-26
+
+Le mainteneur a validé les résultats de la fiche de vérification du 2026-11-18 (y compris
+les écarts déjà reportés ci-dessus). Ce registre tient lieu du `REVIEW.md` prévu par le
+doc 16 §6.4. Base de la relecture : les sources citées par la fiche (extraits publics
+d'ISO 7-1:1994, ISO 4762, Machinery's Handbook, American Fastener, AMES…) et le recalcul
+des formules ; ASME B1.1, ISO 965-2 et ISO 228-1 n'ont pas été consultés dans leur
+édition intégrale.
+
+Les lignes de la fiche passent au statut `revu` (`REVIEWED_ROWS` dans `family.rs`, test
+`reviewed_rows_are_those_of_the_verification_sheet`). `ai_assisted` reste `true` : il dit
+comment les tables ont été constituées. Aucune valeur ne change ; la révision des tables
+touchées est incrémentée.
+
+| Table | Révision | Lignes `revu` | Statut de la table |
+|---|---|---|---|
+| ISO métrique (gros et fin) | 2 | M3, M6, M8, M10, M12, M20 ; M10×1,25, M12×1,5, M20×1,5 | recoupé |
+| UNC / UNF | 2 | #12-24, 2 à 4 UNC (9 lignes), 1/4-20, 1/2-13 ; #12-28, 1/4-28, 3/8-24 UNF | recoupé (plus aucun brouillon) |
+| UNEF | 3 | les 25 lignes | **revu** |
+| G | 2 | 1/4, 1/2, 1 | recoupé |
+| ISO 7 (R / Rc / Rp) | 3 | R 1/16, 1/2, 1 ; Rc 1/16, 1/2 ; les 15 Rp | recoupé |
+| NPT | 2 | 1/2-14, 1-11,5 | recoupé |
+
+**Restent en attente** (statut `recoupé`, aucune ligne en brouillon) : les 177 lignes
+recoupées que la fiche n'échantillonnait pas — métrique gros (28) et fin (39), UNC (21),
+UNF (21), G (21), R (12), Rc (13), NPT (22). La fiche validait la méthode (cellules
+saisies + calcul) sur un échantillon par famille ; elle ne relisait pas ces lignes.
+
+Points tranchés par la validation : `LE = min(D ; 9P)` en UNEF (9/16-24 compris, qui ne
+s'appuie plus sur Engineers Edge) ; #12 et UNC de 2 à 4", une seule table publiée mais
+conformes au recalcul. Toujours à confirmer sur ASME B1.1 intégrale : `LE = D` en UNC /
+UNF.

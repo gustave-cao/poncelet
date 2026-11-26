@@ -29,10 +29,14 @@
 use super::family::{Family, Status, TableInfo, round_to};
 use super::{Limits, Range, ThreadSpec};
 
-/// Metadata of the UNC and UNF tables (#12 and 2 to 4 inch: one publisher only).
+/// Metadata of the UNC and UNF tables.
+///
+/// Revision 2 (2026-11-26): the draft rows (#12, and UNC 2 to 4 inch, one publisher only)
+/// and a sample of cross-checked rows reviewed by a human (`family::REVIEWED_ROWS`): the
+/// lowest status is now `recoupé`.
 pub const TABLE: TableInfo = TableInfo {
-    revision: 1,
-    status: Status::Draft,
+    revision: 2,
+    status: Status::CrossChecked,
     ai_assisted: true,
     sources: &["wiki-uts", "af-2a", "af-2b", "ee-un", "md-un", "gn"],
 };
@@ -40,9 +44,10 @@ pub const TABLE: TableInfo = TableInfo {
 /// Metadata of the UNEF table (limits computed, not cross-checked with two tables).
 ///
 /// Revision 2 (2026-11-18): length of engagement `LE = min(D, 9P)` instead of `D`.
+/// Revision 3 (2026-11-26): every row reviewed by a human (`family::REVIEWED_ROWS`).
 pub const UNEF_TABLE: TableInfo = TableInfo {
-    revision: 2,
-    status: Status::Draft,
+    revision: 3,
+    status: Status::Reviewed,
     ai_assisted: true,
     sources: &["wiki-uts", "gn", "ames-un", "mh-un"],
 };

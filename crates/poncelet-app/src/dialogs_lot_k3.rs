@@ -10,7 +10,7 @@
 //!
 //! Un seul champ par grandeur : les valeurs normalisées proposées d'après la taille de vis
 //! (lamage ISO 4762, fraisure d'après la famille de tête choisie — ISO 10642 par défaut,
-//! ou ISO 7721 —, passage ISO 273 — tables non relues contre la norme) s'affichent
+//! ou ISO 7721 —, passage ISO 273 — tables relues le 2026-11-26) s'affichent
 //! **dans** le champ vide (texte d'attente) ; le cœur les prend tant que le champ reste
 //! vide, une valeur saisie les remplace.
 //!

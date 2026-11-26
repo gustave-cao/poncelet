@@ -1,7 +1,7 @@
 # Provenance des tables de perçage de `poncelet-core` (`hole_std.rs`)
 
-> Licence de ce document : CC-BY-4.0. Statut : **tables non relues contre la norme par un
-> humain** (`TABLES_REVIEWED = false`), révision 2 (`TABLES_REVISION`).
+> Licence de ce document : CC-BY-4.0. Statut : **tables relues par un humain le
+> 2026-11-26** (`TABLES_REVIEWED = true`), révision 3 (`TABLES_REVISION`).
 
 ## Historique
 
@@ -9,7 +9,11 @@
   aucune source. Le code le disait (`TABLES_REVIEWED = false`).
 - **Révision 2** (2026-11-18) : corrections d'après une vérification ligne à ligne
   **pré-remplie par une IA** (Claude) à partir de sources web citées ci-dessous. Ce n'est
-  **pas** la relecture humaine contre la norme : `TABLES_REVIEWED` reste `false`.
+  **pas** la relecture humaine contre la norme : `TABLES_REVIEWED` restait `false`.
+- **Révision 3** (2026-11-26) : **relecture humaine**. Le mainteneur a validé les résultats
+  de la fiche de vérification (`resultats-verification-2026-11-18`, hors dépôt) pour toutes
+  les tailles de M2 à M24 et les quatre colonnes : `TABLES_REVIEWED = true`. Aucune valeur
+  ne change.
 
 ## Règles suivies (doc 05 §3)
 
@@ -93,7 +97,8 @@ sans `csink_head` suit désormais DIN 74 F). Les valeurs saisies ne changent pas
 
 ## À faire valider par un humain
 
-- [ ] Relecture des quatre colonnes contre ISO 273, DIN 974-1, ISO 15065 et DIN 74 sur
-      la norme elle-même (puis `TABLES_REVIEWED = true`).
-- [ ] `k` de M18 et M22 (DIN 912).
-- [ ] Règle de profondeur `k` + 0,5 mm.
+- [x] Relecture des quatre colonnes contre ISO 273, DIN 974-1, ISO 15065 et DIN 74 :
+      résultats de la fiche validés le 2026-11-26 (`TABLES_REVIEWED = true`).
+- [ ] `k` de M18 et M22 (DIN 912) : tailles absentes d'ISO 4762, `k = d` toujours sans
+      source primaire.
+- [x] Règle de profondeur `k` + 0,5 mm : validée avec la fiche le 2026-11-26.

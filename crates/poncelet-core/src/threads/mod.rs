@@ -13,7 +13,8 @@
 //! (ASME B1.1, 2A/2B et 3A/3B), G (ISO 228-1, classes A/B), R/Rc/Rp (ISO 7-1, plan de
 //! jauge, longueurs utiles), NPT (ASME B1.20.1, `E0`, `E1`, `L1`, `L2`, `L3`) ; noms
 //! JIS / GB en alias. Tout ce qui découle du profil de base est **calculé**, jamais
-//! saisi ; chaque table porte révision, statut et sources, et `ai_assisted = true`.
+//! saisi ; chaque table porte révision, statut et sources, et `ai_assisted = true` ; les
+//! lignes relues par un humain ont le statut `revu` ([`REVIEWED_ROWS`]).
 //! Les désignations suivent l'usage des normes : `M10x1.25-6g`, `1/4-20 UNC-2A`,
 //! `G 1/2 A`, `Rc 1/2`, `1/2-14 NPT`.
 
@@ -35,7 +36,10 @@ pub(crate) mod unified;
 
 pub use check::{Pairing, PairingVerdict, ThreadIssue, check_thread, pairing};
 pub use custom::{CustomInput, CustomLimits, CustomProfile, custom_spec};
-pub use family::{FAMILIES, Family, Form, SOURCES, Source, Status, TableInfo, source};
+pub use family::{
+    FAMILIES, Family, Form, REVIEWED_ON, REVIEWED_ROWS, SOURCES, Source, Status, TableInfo,
+    reviewed, source,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -436,6 +440,12 @@ pub fn all_specs() -> &'static [ThreadSpec] {
         v.extend(pipe::g_specs());
         v.extend(pipe::iso7_specs());
         v.extend(npt::specs());
+        // Relecture humaine (family::REVIEWED_ROWS) : statut `revu`.
+        for s in &mut v {
+            if family::reviewed(&s.row_name()) {
+                s.status = Status::Reviewed;
+            }
+        }
         v
     })
 }

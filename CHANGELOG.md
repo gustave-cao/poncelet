@@ -7,6 +7,20 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+### Tables normalisées : relecture humaine du 2026-11-26
+
+Le mainteneur a validé les résultats de la vérification du 2026-11-18. Aucune valeur ne
+change.
+
+- Filetages : les 74 lignes de la fiche passent au statut `revu` (`REVIEWED_ROWS`) : toute
+  la table UNEF (statut de table `revu`), les 15 Rp, R 1/16, 1/2 et 1, Rc 1/16 et 1/2,
+  #12-24 UNC, #12-28 UNF, UNC de 2 à 4", et un échantillon recoupé (métrique, UNC, UNF, G,
+  NPT). Les 177 autres lignes restent `recoupé` ; il ne reste aucun brouillon. Révisions :
+  métrique 2, UNC / UNF 2 (table `recoupé`), UNEF 3, G 2, ISO 7 3, NPT 2. `ai_assisted`
+  reste vrai (mode de constitution des tables).
+- Perçage : `TABLES_REVIEWED = true`, révision 3 ; la note du dialogue de perçage ne dit
+  plus « tables non relues ».
+
 ### Tables normalisées : report de la vérification IA sourcée du 2026-11-18
 
 Vérification pré-remplie par une IA à partir de sources web citées, **pas une relecture

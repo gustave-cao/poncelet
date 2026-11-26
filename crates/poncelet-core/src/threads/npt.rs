@@ -17,8 +17,10 @@ use super::family::{Family, Status, TableInfo, round_to};
 use super::{TaperSpec, ThreadSpec};
 
 /// Metadata of the NPT table.
+///
+/// Revision 2 (2026-11-26): 1/2-14 and 1-11.5 reviewed by a human (`family::REVIEWED_ROWS`).
 pub const TABLE: TableInfo = TableInfo {
-    revision: 1,
+    revision: 2,
     status: Status::CrossChecked,
     ai_assisted: true,
     sources: &["wiki-npt", "ames-npt", "etb-npt", "md-npt", "ee-npt"],

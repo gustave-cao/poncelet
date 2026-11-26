@@ -6,7 +6,8 @@
 //! de base est **calculé** ([`Form`]). Chaque table porte une révision, un statut
 //! (`brouillon`, `recoupé`, `revu`, `validé physiquement`), `ai_assisted = true` et ses
 //! sources publiques avec date de consultation ; chaque ligne cite les sources qui la
-//! confirment. Voir `PROVENANCE.md` à côté de ce fichier.
+//! confirment. Les lignes relues par un humain ([`REVIEWED_ROWS`], relecture du
+//! 2026-11-26) passent au statut `revu`. Voir `PROVENANCE.md` à côté de ce fichier.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,104 @@ pub(crate) const CONSULTED: &str = "2026-10-22";
 /// Consultation date of the sources added by the AI-assisted, sourced verification of
 /// 2026-11-18 (not a human review: see `PROVENANCE.md`).
 pub(crate) const CONSULTED_VERIFICATION: &str = "2026-11-18";
+
+/// Date of the human review: the user validated the results of the verification sheet of
+/// 2026-11-18 (`resultats-verification-2026-11-18`, outside the repository).
+pub const REVIEWED_ON: &str = "2026-11-26";
+
+/// Rows reviewed by a human (status [`Status::Reviewed`]), by
+/// [`crate::threads::ThreadSpec::row_name`]: exactly the rows of the verification sheet
+/// validated on [`REVIEWED_ON`]. Every other row keeps its status (`recoupé` or
+/// `brouillon`): the sheet only sampled the cross-checked rows.
+///
+/// Conception (français) : la fiche couvrait les lignes en brouillon (UN, ISO 7), un
+/// échantillon des lignes recoupées par famille et quelques coniques ; une ligne absente
+/// de la fiche n'est pas `revu`, même si sa famille a été échantillonnée.
+pub const REVIEWED_ROWS: &[&str] = &[
+    // 2.1 — UNC / UNF / UNEF en brouillon.
+    "#12-24 UNC",
+    "2-4.5 UNC",
+    "2-1/4-4.5 UNC",
+    "2-1/2-4 UNC",
+    "2-3/4-4 UNC",
+    "3-4 UNC",
+    "3-1/4-4 UNC",
+    "3-1/2-4 UNC",
+    "3-3/4-4 UNC",
+    "4-4 UNC",
+    "#12-28 UNF",
+    "#12-32 UNEF",
+    "1/4-32 UNEF",
+    "5/16-32 UNEF",
+    "3/8-32 UNEF",
+    "7/16-28 UNEF",
+    "1/2-28 UNEF",
+    "9/16-24 UNEF",
+    "5/8-24 UNEF",
+    "11/16-24 UNEF",
+    "3/4-20 UNEF",
+    "13/16-20 UNEF",
+    "7/8-20 UNEF",
+    "15/16-20 UNEF",
+    "1-20 UNEF",
+    "1-1/16-18 UNEF",
+    "1-1/8-18 UNEF",
+    "1-3/16-18 UNEF",
+    "1-1/4-18 UNEF",
+    "1-5/16-18 UNEF",
+    "1-3/8-18 UNEF",
+    "1-7/16-18 UNEF",
+    "1-1/2-18 UNEF",
+    "1-9/16-18 UNEF",
+    "1-5/8-18 UNEF",
+    "1-11/16-18 UNEF",
+    // 2.2 — R / Rc / Rp en brouillon.
+    "R 1/16",
+    "Rc 1/16",
+    "Rp 1/16",
+    "Rp 1/8",
+    "Rp 1/4",
+    "Rp 3/8",
+    "Rp 1/2",
+    "Rp 3/4",
+    "Rp 1",
+    "Rp 1 1/4",
+    "Rp 1 1/2",
+    "Rp 2",
+    "Rp 2 1/2",
+    "Rp 3",
+    "Rp 4",
+    "Rp 5",
+    "Rp 6",
+    // 2.3 — échantillon des lignes recoupées.
+    "M3x0.5",
+    "M6x1",
+    "M8x1.25",
+    "M10x1.5",
+    "M12x1.75",
+    "M20x2.5",
+    "M10x1.25",
+    "M12x1.5",
+    "M20x1.5",
+    "1/4-20 UNC",
+    "1/2-13 UNC",
+    "1/4-28 UNF",
+    "3/8-24 UNF",
+    "G 1/4",
+    "G 1/2",
+    "G 1",
+    // 2.3 — filetages coniques.
+    "R 1/2",
+    "R 1",
+    "Rc 1/2",
+    "1/2-14 NPT",
+    "1-11.5 NPT",
+];
+
+/// Whether a row (by name) was reviewed by a human ([`REVIEWED_ROWS`]).
+pub fn reviewed(row_name: &str) -> bool {
+    REVIEWED_ROWS.contains(&row_name)
+}
 
 macro_rules! source {
     ($id:literal, $title:literal, $url:literal) => {
@@ -342,7 +441,8 @@ pub struct TableInfo {
     pub revision: u32,
     /// Lowest status of the table (rows may be better or flagged individually).
     pub status: Status,
-    /// Compiled with the help of an AI agent (always true for revision 1).
+    /// Compiled with the help of an AI agent (stays true after a human review: it records
+    /// how the table was made, the review shows in [`TableInfo::status`] and the rows).
     pub ai_assisted: bool,
     /// Sources cited by the rows.
     pub sources: &'static [&'static str],

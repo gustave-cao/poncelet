@@ -18,8 +18,10 @@ use super::family::{Family, Form, Status, TableInfo, round_to};
 use super::{Limits, Range, ThreadSpec};
 
 /// Metadata of the ISO metric tables.
+///
+/// Revision 2 (2026-11-26): sample rows reviewed by a human (`family::REVIEWED_ROWS`).
 pub const TABLE: TableInfo = TableInfo {
-    revision: 1,
+    revision: 2,
     status: Status::CrossChecked,
     ai_assisted: true,
     sources: &[

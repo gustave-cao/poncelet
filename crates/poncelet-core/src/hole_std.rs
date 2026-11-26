@@ -20,24 +20,25 @@
 //!   lamage pour vis CHC et avec le choix des versions précédentes (« fraisure, tête
 //!   fraisée ISO 10642 ») ; le perçage la change par `csink_head`.
 //!
-//! **Tables non relues contre la norme** par un humain (décision en attente, comme les
-//! autres tables de pièces normalisées). Écrites de mémoire à l'origine, elles ont été
-//! corrigées le 2026-11-18 d'après une vérification **pré-remplie par une IA** à partir de
-//! sources web citées : ce n'est pas une relecture humaine, d'où
-//! [`TABLES_REVIEWED`] = `false`. Chaque valeur est seulement une proposition : le perçage
+//! **Tables relues par un humain** le 2026-11-26 ([`TABLES_REVIEWED`] = `true`, révision
+//! 3). Écrites de mémoire à l'origine, elles ont été corrigées le 2026-11-18 d'après une
+//! vérification pré-remplie par une IA à partir de sources web citées, dont l'utilisateur a
+//! ensuite validé les résultats pour toutes les tailles (M2 à M24). Restent sans source
+//! primaire : `k` de M18 et M22 (absentes d'ISO 4762). Chaque valeur est seulement une
+//! proposition : le perçage
 //! la prend quand le champ est vide, et l'utilisateur peut la remplacer (`cbore_diameter`,
 //! `cbore_depth`, `csink_diameter`, `csink_angle`). Depuis le lot K3 (ADR-0028), ces
 //! propositions servent quelle que soit la nature du trou (passage de vis, taraudé, simple
 //! avec une taille) : la taille de vis donne le lamage (tête cylindrique ISO 4762) et la
 //! fraisure (famille de tête fraisée choisie).
 
-/// `false` until a human has checked [`SCREW_HOLES`] against the standards; shown by the
-/// hole dialog next to the proposed values. The AI-assisted, sourced verification of
-/// 2026-11-18 does not count as such a review.
-pub const TABLES_REVIEWED: bool = false;
+/// `true` once a human has checked [`SCREW_HOLES`] against the standards: the user
+/// validated the results of the sourced verification of 2026-11-18 on 2026-11-26.
+pub const TABLES_REVIEWED: bool = true;
 
-/// Revision of [`SCREW_HOLES`]: 2 since the sourced corrections of 2026-11-18.
-pub const TABLES_REVISION: u32 = 2;
+/// Revision of [`SCREW_HOLES`]: 2 since the sourced corrections of 2026-11-18, 3 since the
+/// human review of 2026-11-26 (no value changed).
+pub const TABLES_REVISION: u32 = 3;
 
 /// Counterbore depth added to the head height `k` (mm): DIN 974-1 sets no depth, the
 /// workshop practice is `k` + 0.4 to 0.6 mm.
@@ -365,7 +366,8 @@ mod tests {
         for x in [CsinkHead::Iso10642, CsinkHead::Iso7721] {
             assert_eq!(x.as_str().parse::<CsinkHead>(), Ok(x));
         }
-        assert!(!TABLES_REVIEWED);
-        assert_eq!(TABLES_REVISION, 2);
+        // Relecture humaine du 2026-11-26 (valeurs inchangées).
+        const { assert!(TABLES_REVIEWED) };
+        assert_eq!(TABLES_REVISION, 3);
     }
 }
