@@ -929,6 +929,7 @@ dependencies = [
 [[package]]
 name = "cuvier-gen"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/cuvier?tag=v0.1.0-alpha.1#d66d893b8e012dbe6b61fecced19c181a66cbee8"
 dependencies = [
  "kernel-api",
  "kernel-mesh",
@@ -940,6 +941,7 @@ dependencies = [
 [[package]]
 name = "cuvpkg"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/cuvier?tag=v0.1.0-alpha.1#d66d893b8e012dbe6b61fecced19c181a66cbee8"
 dependencies = [
  "base64",
  "blake3",
@@ -1673,6 +1675,7 @@ dependencies = [
 [[package]]
 name = "gustave-api"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-document",
  "gustave-expr",
@@ -1687,6 +1690,7 @@ dependencies = [
 [[package]]
 name = "gustave-canvas2d"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-ui?tag=v0.1.0-alpha.1#28dcd86bd78bd459a81efbd060fc446b7f12cab4"
 dependencies = [
  "egui",
  "gustave-design-tokens",
@@ -1701,6 +1705,7 @@ dependencies = [
 [[package]]
 name = "gustave-cli"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "anyhow",
  "clap",
@@ -1718,6 +1723,7 @@ dependencies = [
 [[package]]
 name = "gustave-design-tokens"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-ui?tag=v0.1.0-alpha.1#28dcd86bd78bd459a81efbd060fc446b7f12cab4"
 dependencies = [
  "egui",
 ]
@@ -1725,6 +1731,7 @@ dependencies = [
 [[package]]
 name = "gustave-document"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-expr",
  "gustave-units",
@@ -1740,6 +1747,7 @@ dependencies = [
 [[package]]
 name = "gustave-expr"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-units",
  "thiserror 2.0.21",
@@ -1748,6 +1756,7 @@ dependencies = [
 [[package]]
 name = "gustave-features"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1763,6 +1772,7 @@ dependencies = [
 [[package]]
 name = "gustave-geom"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-math",
  "serde",
@@ -1772,6 +1782,7 @@ dependencies = [
 [[package]]
 name = "gustave-math"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "serde",
 ]
@@ -1779,6 +1790,7 @@ dependencies = [
 [[package]]
 name = "gustave-mcp"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1789,6 +1801,7 @@ dependencies = [
 [[package]]
 name = "gustave-plugin"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1800,6 +1813,7 @@ dependencies = [
 [[package]]
 name = "gustave-shell"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-ui?tag=v0.1.0-alpha.1#28dcd86bd78bd459a81efbd060fc446b7f12cab4"
 dependencies = [
  "eframe",
  "egui",
@@ -1823,6 +1837,7 @@ dependencies = [
 [[package]]
 name = "gustave-sketch"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-math",
  "serde",
@@ -1832,6 +1847,7 @@ dependencies = [
 [[package]]
 name = "gustave-sketch-tools"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-ui?tag=v0.1.0-alpha.1#28dcd86bd78bd459a81efbd060fc446b7f12cab4"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1846,6 +1862,7 @@ dependencies = [
 [[package]]
 name = "gustave-storage"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "blake3",
  "gustave-document",
@@ -1859,6 +1876,7 @@ dependencies = [
 [[package]]
 name = "gustave-topo-naming"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-kernel?tag=v0.1.0-alpha.1#fba2b4d701efd520ebbaaeee131423167321f1ae"
 dependencies = [
  "gustave-math",
  "serde",
@@ -1868,6 +1886,7 @@ dependencies = [
 [[package]]
 name = "gustave-units"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1876,6 +1895,7 @@ dependencies = [
 [[package]]
 name = "gustave-vcs"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-core?tag=v0.1.0-alpha.1#f9732e884f198da37b93f12254511d7d65b94561"
 dependencies = [
  "gustave-document",
  "indexmap 2.14.2",
@@ -1889,6 +1909,7 @@ dependencies = [
 [[package]]
 name = "gustave-viewport"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-ui?tag=v0.1.0-alpha.1#28dcd86bd78bd459a81efbd060fc446b7f12cab4"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -1899,6 +1920,7 @@ dependencies = [
 [[package]]
 name = "gustave-widgets"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-ui?tag=v0.1.0-alpha.1#28dcd86bd78bd459a81efbd060fc446b7f12cab4"
 dependencies = [
  "egui",
  "gustave-design-tokens",
@@ -2139,6 +2161,7 @@ dependencies = [
 [[package]]
 name = "kernel-api"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-kernel?tag=v0.1.0-alpha.1#fba2b4d701efd520ebbaaeee131423167321f1ae"
 dependencies = [
  "gustave-geom",
  "gustave-math",
@@ -2152,6 +2175,7 @@ dependencies = [
 [[package]]
 name = "kernel-mesh"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-kernel?tag=v0.1.0-alpha.1#fba2b4d701efd520ebbaaeee131423167321f1ae"
 dependencies = [
  "gustave-geom",
  "gustave-math",
@@ -2161,6 +2185,7 @@ dependencies = [
 [[package]]
 name = "kernel-step"
 version = "0.1.0"
+source = "git+https://github.com/gustave-cao/gustave-kernel?tag=v0.1.0-alpha.1#fba2b4d701efd520ebbaaeee131423167321f1ae"
 dependencies = [
  "gustave-math",
  "kernel-api",
