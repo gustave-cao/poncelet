@@ -7,6 +7,84 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
+## [0.1.0-alpha.1] — 2026-11-19
+
+Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
+candidate interne 1.0.0-rc.1 (jamais publiée), toutes les corrections de la revue
+d'ergonomie qui l'a suivie (lots 1a à K, vague 2 close) et les nouveautés des lots L
+(vissage en assemblage, éléments enregistrés), M (constructeur de plans, documents en
+onglets) et PL0 (plugins) : le détail est dans le journal, sous cette section et sous celle
+de la 1.0.0-rc.1.
+
+> **Avertissement — version alpha.** Poncelet est utilisable pour essayer et faire des
+> retours, pas pour un travail de production. Le format des fichiers `.gustave` peut encore
+> changer (les migrations sont prévues mais non garanties entre deux alphas), les tables de
+> filetage, de perçage et de visserie ont été relues par le mainteneur mais pas validées
+> physiquement (calibres, pièces), les
+> plugins sont une première version (protocole v0 ; un plugin est un processus qui a les
+> droits de l'utilisateur : n'installer que des plugins de confiance), et le noyau
+> géométrique est polyédrique (surfaces courbes facettées). Gardez une copie de vos
+> fichiers.
+
+### Notes de version
+
+- **Numérotation.** La version candidate 1.0.0-rc.1 n'a jamais quitté le dépôt de
+  développement. La première publication repart de **0.1.0-alpha.1** : la V1 annoncée par
+  la feuille de route n'est pas encore atteinte. Les crates partagées dont Poncelet dépend
+  (`gustave-core`, `gustave-kernel`, `cuvier`, `gustave-ui`) sont en version 0.1.0 et
+  sont prises par dépendances Git, à l'étiquette `v0.1.0-alpha.1` de leurs dépôts.
+- **Plateformes.** Binaires pour Linux x86_64 (archive `.tar.gz` avec le script
+  d'installation utilisateur, et AppImage), Windows x86_64 (archive `.zip`) et macOS
+  (Apple Silicon et Intel, application `.app` dans une archive `.zip`). Sommes SHA-256 dans
+  `SHA256SUMS.txt`.
+- **Binaires non signés.** Ni l'exécutable Windows ni l'application macOS ne sont signés :
+  Windows SmartScreen affiche un avertissement (« Informations complémentaires », puis
+  « Exécuter quand même ») ; sous macOS, ouvrir l'application par clic droit, « Ouvrir »,
+  ou retirer l'attribut de quarantaine (`xattr -dr com.apple.quarantine Poncelet.app`).
+- **Construire depuis les sources** : Rust ≥ 1.95, `cargo build --release -p
+  poncelet-app` (voir « Installer / construire » dans le `README.md`).
+- **Nouveautés de dernière minute** (lots I et J) : plusieurs façons de tracer chaque forme
+  d'esquisse (barre « Tracer par », touche M), cotes nommées qu'une autre cote reprend d'un
+  clic (`d1 / 2`), valeur tapée au clavier sans cliquer de champ pendant qu'on sélectionne,
+  région d'une esquisse posée sur une face choisie avant la face et surfaces modifiées
+  rayées, lissage sans stries, outil Filetage mâle ou femelle modélisé par défaut (depuis
+  des points ou des faces cylindriques et coniques) et pièce d'étalonnage du jeu
+  d'impression 3D.
+- **Et aussi** (lot K) :
+  - une fonction qui ajoute de la matière (extrusion…) et touche un corps existant fusionne
+    avec lui (« Fusion automatique », opération par défaut) ;
+  - filetages : vraies gorges de dégagement (DIN 76), longueurs justes, chanfreins fiables, y
+    compris sur les filetages normalisés, et jeu d'impression borné ;
+  - perçages : lamage ou fraisure combinables avec un taraudage ;
+  - choix par pictogrammes dans les dialogues et passe d'ergonomie ;
+  - bloc-notes rapide (F9, export en `.txt`) et capture de l'état pour analyser un défaut
+    (Maj+F9, `poncelet-cli analyse`).
+- **Ruban à onglets** : outils rangés en onglets (Solide, Inspecter, Outils ; Esquisse et
+  Assemblage selon le contexte), boutons à menu pour les variantes d'un même geste, qui
+  retiennent le dernier choix ; disposition décrite dans un fichier, première étape vers
+  des bandeaux personnalisables.
+- **Tables relues** : toutes les tables de filetage, de perçage et de visserie ont été
+  relues par le mainteneur (statut `revu`).
+- **Nouveautés des lots L, M et PL0** :
+  - **Visser** en assemblage : vis normalisée (ISO 4762, ISO 4017) proposée d'après le
+    perçage, rondelle et écrou en option, liaison hélicoïdale, nomenclature ; visserie
+    générée depuis les tables de Cuvier ;
+  - **éléments enregistrés** : enregistrer un corps (ou un gabarit paramétrique) dans une
+    bibliothèque, l'insérer sur une face, une arête ou un sommet, le partager en archive
+    `.cuvpkg` licenciée et signée ;
+  - **constructeur de plans** complet (tangent, arête et point, médian, normal à une
+    courbe ; plans qui suivent leurs références) et **documents en onglets** dans une
+    seule fenêtre ;
+  - **plugins** en processus externe : commandes ajoutées à la palette et à
+    `poncelet-cli` (SDK Python dans le dépôt `gustave-plugin-sdk`, pas encore public).
+- **Limites connues** : celles de la 1.0.0-rc.1 (journal) restent valables, sauf les
+  paquets : l'AppImage, l'archive Windows et l'application macOS sont désormais fournies.
+  Pas encore de Flatpak, d'installateur Windows ni d'association des fichiers `.gustave`.
+  Windows et macOS ne sont vérifiés que par la compilation en intégration continue ; les
+  tests d'interface tournent sous Linux.
+
+<!-- fin des notes de version -->
+
 ### Ruban à onglets (ADR-0041, ADR-0042)
 
 - Le ruban n'est plus une seule rangée de sections : une rangée d'onglets, puis les
@@ -43,7 +121,7 @@ change.
 ### Tables normalisées : report de la vérification IA sourcée du 2026-11-18
 
 Vérification pré-remplie par une IA à partir de sources web citées, **pas une relecture
-humaine** : aucune ligne n'est passée au statut `revu`, `ai_assisted` reste vrai. Sources et
+humaine** (la relecture humaine a suivi, section précédente) ; `ai_assisted` reste vrai. Sources et
 détail : `poncelet-core/src/threads/PROVENANCE.md` et `poncelet-core/src/HOLE-PROVENANCE.md`.
 
 - UNEF : la tolérance sur flancs prend la longueur d'engagement `LE = min(D ; 9P)` au lieu
@@ -67,33 +145,7 @@ détail : `poncelet-core/src/threads/PROVENANCE.md` et `poncelet-core/src/HOLE-P
   choix « Tête de vis fraisée » dans le dialogue de perçage. Un perçage existant aux champs
   vides prend les nouvelles valeurs à la reconstruction.
 
-### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
-
-- `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,
-  fenêtres surgissantes, menus) ; les correspondances partielles ignorent les widgets sans
-  rôle (`Unknown`) ; option `exact = true` (P-11).
-- Une étape vide (`[[step]]` seul, ou avec un `comment` seul) est ignorée au lieu de faire
-  échouer le scénario (P-14).
-- Les libellés de la colonne de gauche de Propriétés sont exposés à l'accessibilité, à
-  leur texte entier (P-15).
-- Le vidage donne les éléments surlignés de la vue 3D (`viewport.highlighted`) et
-  l'élément survolé avec son point (`viewport.hover_point`) (P-16), et compte à part les
-  symboles de contrainte sélectionnés en esquisse (`… dimensions, K constraints`, P-20).
-- Un bouton du ruban replié en icône garde son libellé entier comme nom accessible
-  (lecteurs d'écran et pilote, P-18).
-- Étape `follow_parts = true` : « Ouvrir la pièce » ouvre la pièce dans la même fenêtre,
-  pilotable, au lieu d'un nouveau processus (P-19).
-
-### Plugins (jalon PL0, ADR-0031)
-
-- **Modules complémentaires en processus externe.** Les plugins installés (dossier de
-  l'utilisateur ou `GUSTAVE_PLUGIN_PATH`) ajoutent leurs commandes à la palette (dialogue
-  généré depuis leur schéma) et à `poncelet-cli` (`ops list`, `run`, `mcp serve`,
-  `plugin list|install|remove|dirs`). Une commande de plugin est une seule étape
-  d'annulation, prévisualisable ; un plugin en panne est signalé et n'arrête jamais
-  Poncelet. SDK Python, gabarit et exemples : dépôt `gustave-plugin-sdk`.
-
-### Ajouté
+### Lot M (constructeur de plans et documents en onglets, R-2351 à R-2364, ADR-0034, ADR-0035)
 
 - **Constructeur de plans complet** (lot M1 du doc 19, ADR-0034) : le plan de
   construction gagne quatre méthodes — **tangent** à une face cylindrique ou conique, ou à
@@ -113,60 +165,31 @@ détail : `poncelet-core/src/threads/PROVENANCE.md` et `poncelet-core/src/HOLE-P
   (question « Enregistrer ? » pour cet onglet seul) ; quitter pose la question pour
   chaque document modifié.
 
-## [0.1.0-alpha.1] — 2026-10-27
+### Plugins (jalon PL0, ADR-0031)
 
-Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
-candidate interne 1.0.0-rc.1 (jamais publiée) et toutes les corrections de la revue
-d'ergonomie qui l'a suivie (lots 1a à J) : le détail est dans le journal, sous cette
-section et sous celle de la 1.0.0-rc.1.
+- **Modules complémentaires en processus externe.** Les plugins installés (dossier de
+  l'utilisateur ou `GUSTAVE_PLUGIN_PATH`) ajoutent leurs commandes à la palette (dialogue
+  généré depuis leur schéma) et à `poncelet-cli` (`ops list`, `run`, `mcp serve`,
+  `plugin list|install|remove|dirs`). Une commande de plugin est une seule étape
+  d'annulation, prévisualisable ; un plugin en panne est signalé et n'arrête jamais
+  Poncelet. SDK Python, gabarit et exemples : dépôt `gustave-plugin-sdk`.
 
-> **Avertissement — version alpha.** Poncelet est utilisable pour essayer et faire des
-> retours, pas pour un travail de production. Le format des fichiers `.gustave` peut encore
-> changer (les migrations sont prévues mais non garanties entre deux alphas), les tables de
-> filetage et de perçage attendent une relecture humaine contre les normes, et le noyau
-> géométrique est polyédrique (surfaces courbes facettées). Gardez une copie de vos
-> fichiers.
+### Revue doc 19, vague 2 close : pilote de scénarios (`--script`, P-11 à P-20)
 
-### Notes de version
-
-- **Numérotation.** La version candidate 1.0.0-rc.1 n'a jamais quitté le dépôt de
-  développement. La première publication repart de **0.1.0-alpha.1** : la V1 annoncée par
-  la feuille de route n'est pas encore atteinte. Les crates partagées dont Poncelet dépend
-  (`gustave-core`, `gustave-kernel`, `gustave-ui`) sont en version 0.1.0 et sont prises
-  par dépendances Git, à l'étiquette `v0.1.0-alpha.1` de leurs dépôts.
-- **Plateformes.** Binaires pour Linux x86_64 (archive `.tar.gz` avec le script
-  d'installation utilisateur, et AppImage), Windows x86_64 (archive `.zip`) et macOS
-  (Apple Silicon et Intel, application `.app` dans une archive `.zip`). Sommes SHA-256 dans
-  `SHA256SUMS.txt`.
-- **Binaires non signés.** Ni l'exécutable Windows ni l'application macOS ne sont signés :
-  Windows SmartScreen affiche un avertissement (« Informations complémentaires », puis
-  « Exécuter quand même ») ; sous macOS, ouvrir l'application par clic droit, « Ouvrir »,
-  ou retirer l'attribut de quarantaine (`xattr -dr com.apple.quarantine Poncelet.app`).
-- **Construire depuis les sources** : Rust ≥ 1.95, `cargo build --release -p
-  poncelet-app` (voir « Installer / construire » dans le `README.md`).
-- **Nouveautés de dernière minute** (lots I et J) : plusieurs façons de tracer chaque forme
-  d'esquisse (barre « Tracer par », touche M), cotes nommées qu'une autre cote reprend d'un
-  clic (`d1 / 2`), valeur tapée au clavier sans cliquer de champ pendant qu'on sélectionne,
-  région d'une esquisse posée sur une face choisie avant la face et surfaces modifiées
-  rayées, lissage sans stries, outil Filetage mâle ou femelle modélisé par défaut (depuis
-  des points ou des faces cylindriques et coniques) et pièce d'étalonnage du jeu
-  d'impression 3D.
-- **Et aussi** (lot K) :
-  - une fonction qui ajoute de la matière (extrusion…) et touche un corps existant fusionne
-    avec lui (« Fusion automatique », opération par défaut) ;
-  - filetages : vraies gorges de dégagement (DIN 76), longueurs justes, chanfreins fiables, y
-    compris sur les filetages normalisés, et jeu d'impression borné ;
-  - perçages : lamage ou fraisure combinables avec un taraudage ;
-  - choix par pictogrammes dans les dialogues et passe d'ergonomie ;
-  - bloc-notes rapide (F9, export en `.txt`) et capture de l'état pour analyser un défaut
-    (Maj+F9, `poncelet-cli analyse`).
-- **Limites connues** : celles de la 1.0.0-rc.1 (journal) restent valables, sauf les
-  paquets : l'AppImage, l'archive Windows et l'application macOS sont désormais fournies.
-  Pas encore de Flatpak, d'installateur Windows ni d'association des fichiers `.gustave`.
-  Windows et macOS ne sont vérifiés que par la compilation en intégration continue ; les
-  tests d'interface tournent sous Linux.
-
-<!-- fin des notes de version -->
+- `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,
+  fenêtres surgissantes, menus) ; les correspondances partielles ignorent les widgets sans
+  rôle (`Unknown`) ; option `exact = true` (P-11).
+- Une étape vide (`[[step]]` seul, ou avec un `comment` seul) est ignorée au lieu de faire
+  échouer le scénario (P-14).
+- Les libellés de la colonne de gauche de Propriétés sont exposés à l'accessibilité, à
+  leur texte entier (P-15).
+- Le vidage donne les éléments surlignés de la vue 3D (`viewport.highlighted`) et
+  l'élément survolé avec son point (`viewport.hover_point`) (P-16), et compte à part les
+  symboles de contrainte sélectionnés en esquisse (`… dimensions, K constraints`, P-20).
+- Un bouton du ruban replié en icône garde son libellé entier comme nom accessible
+  (lecteurs d'écran et pilote, P-18).
+- Étape `follow_parts = true` : « Ouvrir la pièce » ouvre la pièce dans la même fenêtre,
+  pilotable, au lieu d'un nouveau processus (P-19).
 
 ### Lot L, L3 (éléments enregistrés, suite : gabarits, repères, gestion, partage, R-2401 à R-2410, ADR-0032)
 
@@ -238,6 +261,7 @@ section et sous celle de la 1.0.0-rc.1.
   être rechargée (« Recharger les pièces ») pour qu'on puisse visser dans ses trous.
 - Limites (R-2310) : les trous d'une répétition ne sont pas encore suivis ; pas de vis à
   tête fraisée.
+
 ### Lot L, L1 (éléments enregistrés : une bibliothèque de corps réutilisables, R-2251 à R-2258, ADR-0032)
 
 - **Enregistrer un corps comme élément** (R-2251, R-2252) : clic droit sur un corps, dans
