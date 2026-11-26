@@ -91,7 +91,14 @@ pub fn accepted_diameters(spec: &ThreadSpec, internal: bool, class: &str) -> Vec
     let mut out = Vec::new();
     if let Some(t) = spec.taper {
         // Petit bout du mâle : jauge − L1/16 ; entrée du taraudage : diamètre de jauge.
-        let span = (t.gauge_length_mm + t.gauge_tolerance_mm) * t.ratio;
+        // Tolérance du taraudage : position du plan de jauge (ISO 7-1 : ±1¼ ou ±1½ tour),
+        // pas celle de la longueur de jauge du mâle.
+        let tol = if internal {
+            t.internal_gauge_tolerance_mm
+        } else {
+            t.gauge_tolerance_mm
+        };
+        let span = (t.gauge_length_mm + tol) * t.ratio;
         if internal {
             let minor = t.gauge_major_mm - spec.major_to_minor();
             out.push((minor - span, t.gauge_major_mm + span));

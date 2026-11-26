@@ -786,7 +786,8 @@ fn modelled_threads_over_every_family() {
         for k in [0, n / 3, 2 * n / 3, n.saturating_sub(1)] {
             let Some(row) = picks.get(k) else { continue };
             let major = row["major_mm"].as_f64().expect("major");
-            let drill = row["tap_drill_mm"].as_f64().expect("drill");
+            // Pas de foret pour un filetage mâle seul (R) : `tap_drill_mm` absent.
+            let drill = row["tap_drill_mm"].as_f64().unwrap_or_default();
             let size = row["size"].as_str().expect("size");
             let family = fam["family"].as_str().expect("family");
             let tapered = matches!(family, "r" | "rc" | "rp" | "npt");

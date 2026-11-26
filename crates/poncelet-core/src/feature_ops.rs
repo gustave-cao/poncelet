@@ -694,10 +694,15 @@ struct HoleParams {
     /// Counterbore diameter (default: DIN 974-1 for ISO 4762).
     #[serde(default)]
     cbore_diameter: Option<serde_json::Value>,
-    /// Counterbore depth (default: ISO 4762 head height).
+    /// Counterbore depth (default: ISO 4762 head height + 0.5 mm).
     #[serde(default)]
     cbore_depth: Option<serde_json::Value>,
-    /// Countersink diameter (default: ISO 15065).
+    /// Countersunk head family of an `entry` `countersink`, which gives the default
+    /// countersink: `iso10642` (default, hexagon socket countersunk screws, DIN 74
+    /// form F, M3–M20) or `iso7721` (ISO 2009 / ISO 7046 heads, ISO 15065, M2–M10).
+    #[serde(default)]
+    csink_head: Option<String>,
+    /// Countersink diameter (default: from `csink_head` and `size`).
     #[serde(default)]
     csink_diameter: Option<serde_json::Value>,
     /// Countersink angle (default 90 deg).
@@ -1208,7 +1213,7 @@ pub(crate) fn register(r: &mut Registry) {
                     ));
                 }
             }
-            for (k, v) in [("hole_type", &p.hole_type), ("entry", &p.entry), ("bottom", &p.bottom), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice), ("standard", &p.standard), ("base", &p.base), ("custom_name", &p.custom_name), ("representation", &p.representation), ("profile", &p.profile)] {
+            for (k, v) in [("hole_type", &p.hole_type), ("entry", &p.entry), ("bottom", &p.bottom), ("size", &p.size), ("fit", &p.fit), ("extent", &p.extent), ("tolerance_class", &p.tolerance_class), ("hand", &p.hand), ("drill_practice", &p.drill_practice), ("csink_head", &p.csink_head), ("standard", &p.standard), ("base", &p.base), ("custom_name", &p.custom_name), ("representation", &p.representation), ("profile", &p.profile)] {
                 if let Some(v) = v.as_ref().filter(|v| !v.trim().is_empty()) {
                     o = o.with(k, Value::Text(v.trim().to_string()));
                 }

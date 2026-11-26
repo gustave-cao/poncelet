@@ -44,7 +44,7 @@ use crate::feature::{
     target_input, text_prop,
 };
 use crate::hole_model::{Entry, Extent, HoleModel, Nature, Tip};
-use crate::hole_std::{Fit, screw_holes, size_names};
+use crate::hole_std::{CsinkHead, Fit, screw_holes, size_names};
 use crate::placement::{Frame, axis_value, face_frame, plane_value, resolve_faces, selections_at};
 use crate::threads::{Hand, Thread, ThreadKind};
 use gustave_document::Fault;
@@ -701,7 +701,7 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, reach: Reach) -> Result<HoleSpec
                     missing("cbore_diameter", "give `cbore_diameter` (no standard size)")
                 })?;
             let ch = len_prop(ctx, o, "cbore_depth", "6 mm")?
-                .or(screw.map(|t| t.cbore_depth))
+                .or(screw.map(|t| t.cbore_depth()))
                 .ok_or_else(|| missing("cbore_depth", "give `cbore_depth` (no standard size)"))?;
             if cd <= diameter {
                 return Err(recess_too_small("counterbore", cd, diameter));
@@ -736,14 +736,20 @@ fn hole_spec(ctx: &EvalContext<'_>, o: &Object, reach: Reach) -> Result<HoleSpec
             entry_depth = ch;
         }
         Entry::Countersink => {
+            // Famille de tête fraisée (vérification du 2026-11-18) : ISO 10642 (DIN 74 F,
+            // défaut) ou ISO 7721 (ISO 15065).
+            let head = text_prop(o, "csink_head")?
+                .map_or(Ok(CsinkHead::DEFAULT), |h| h.parse::<CsinkHead>())?;
             let cd = len_prop(ctx, o, "csink_diameter", "12.4 mm")?
-                .or(screw.and_then(|t| t.csink_diameter))
+                .or(screw.and_then(|t| t.csink_diameter(head)))
                 .ok_or_else(|| {
                     missing(
                         "csink_diameter",
                         format!(
-                            "no standard countersink for `{}`: give `csink_diameter`",
-                            size.clone().unwrap_or_default()
+                            "no standard countersink for `{}` with `{}` heads: give \
+                             `csink_diameter` or another `csink_head`",
+                            size.clone().unwrap_or_default(),
+                            head.as_str()
                         ),
                     )
                 })?;

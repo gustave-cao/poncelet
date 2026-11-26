@@ -142,22 +142,6 @@ une version mineure peut rompre la compatibilité.
   **Vérifier avant la fonte**, **Récapitulatif** ; le dialogue d'export pour la fonte
   propose le retrait et la surépaisseur.
 
-### Ruban à onglets (ADR-0041)
-
-- Le ruban n'est plus une seule rangée de sections : une rangée d'onglets, puis les
-  groupes de l'onglet actif. Pièce : **Solide** (Créer, Modifier, Répétitions,
-  Construire), **Inspecter** (Mesurer, Contrôler), **Outils** (Paramètres, Fichier,
-  Plugins). Assemblage : **Assemblage** (Composants, Liaisons, Modifier), **Inspecter**
-  (Mesurer, Contrôler, Rapports), **Outils**. Esquisse : onglet contextuel **Esquisse**
-  (Créer, Modifier, Contraindre, Terminer).
-- À 1280 px, l'onglet Solide montre tous ses outils avec leur libellé : Congé et
-  Chanfrein ne sont plus repliés dans un menu.
-- L'onglet choisi est gardé dans les préférences ; terminer l'esquisse ramène à l'onglet
-  qu'on avait. Raccourcis et palette (Ctrl+K) trouvent tout, quel que soit l'onglet ; la
-  palette propose aussi les onglets.
-- `--ribbon <onglet>` (`model`, `inspect`, `tools`) : onglet montré au démarrage, non
-  enregistré (captures de documentation).
-
 ### Bijouterie : formes réelles, faire correspondre et comparer sa pierre (doc 22 §3.4–3.8, ADR-0040 §9)
 
 - **Formes réelles.**
@@ -252,63 +236,22 @@ une version mineure peut rompre la compatibilité.
 - Scénario `tools/scenarios/bijouterie.toml` (pierre → serti → bague → pose → tailles →
   export → sertis ouverts), rejoué par le test `script_mode_builds_a_jewel`.
 
-### Pilote de scénarios (`--script`) : fin de la vague de contrôle (doc 19, P-11 à P-20)
-
-- `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,
-  fenêtres surgissantes, menus) ; les correspondances partielles ignorent les widgets sans
-  rôle (`Unknown`) ; option `exact = true` (P-11).
-- Une étape vide (`[[step]]` seul, ou avec un `comment` seul) est ignorée au lieu de faire
-  échouer le scénario (P-14).
-- Les libellés de la colonne de gauche de Propriétés sont exposés à l'accessibilité, à
-  leur texte entier (P-15).
-- Le vidage donne les éléments surlignés de la vue 3D (`viewport.highlighted`) et
-  l'élément survolé avec son point (`viewport.hover_point`) (P-16), et compte à part les
-  symboles de contrainte sélectionnés en esquisse (`… dimensions, K constraints`, P-20).
-- Un bouton du ruban replié en icône garde son libellé entier comme nom accessible
-  (lecteurs d'écran et pilote, P-18).
-- Étape `follow_parts = true` : « Ouvrir la pièce » ouvre la pièce dans la même fenêtre,
-  pilotable, au lieu d'un nouveau processus (P-19).
-
-### Plugins (jalon PL0, ADR-0031)
-
-- **Modules complémentaires en processus externe.** Les plugins installés (dossier de
-  l'utilisateur ou `GUSTAVE_PLUGIN_PATH`) ajoutent leurs commandes à la palette (dialogue
-  généré depuis leur schéma) et à `poncelet-cli` (`ops list`, `run`, `mcp serve`,
-  `plugin list|install|remove|dirs`). Une commande de plugin est une seule étape
-  d'annulation, prévisualisable ; un plugin en panne est signalé et n'arrête jamais
-  Poncelet. SDK Python, gabarit et exemples : dépôt `gustave-plugin-sdk`.
-
-### Ajouté
-
-- **Constructeur de plans complet** (lot M1 du doc 19, ADR-0034) : le plan de
-  construction gagne quatre méthodes — **tangent** à une face cylindrique ou conique, ou à
-  un arc ou un cercle d'esquisse (repéré par un point ou un angle), **arête et point**,
-  **médian** entre deux faces ou plans (bissecteur s'ils se coupent), **normal à une
-  courbe** (arête ou courbe d'esquisse) en un point ou à une position le long d'elle ; la
-  méthode « Incliné » tourne aussi une face autour d'une de ses arêtes. Les plans suivent
-  leurs références et passent « à réparer » quand elles disparaissent.
-- Plan par trois points : un point d'esquisse ou un sommet cliqué reste une **référence**
-  (le plan suit l'esquisse ou la pièce) au lieu de coordonnées figées.
-- **Modifier un plan** le redéfinit en place, méthode comprise, en une étape
-  d'annulation : ce qui est posé dessus suit (`design.plane` avec `replace`).
-- **Plusieurs documents en onglets** (lot M2, ADR-0035) : « Ouvrir », les fichiers
-  récents et « Ouvrir la pièce » d'un assemblage ouvrent un onglet dans la même fenêtre
-  (avant : un second Poncelet) ; chaque onglet garde son historique, sa sélection et sa
-  vue ; Ctrl+Tab / Ctrl+Maj+Tab pour passer de l'un à l'autre, Ctrl+W ou × pour fermer
-  (question « Enregistrer ? » pour cet onglet seul) ; quitter pose la question pour
-  chaque document modifié.
-
-## [0.1.0-alpha.1] — 2026-10-27
+## [0.1.0-alpha.1] — 2026-11-19
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
-candidate interne 1.0.0-rc.1 (jamais publiée) et toutes les corrections de la revue
-d'ergonomie qui l'a suivie (lots 1a à J) : le détail est dans le journal, sous cette
-section et sous celle de la 1.0.0-rc.1.
+candidate interne 1.0.0-rc.1 (jamais publiée), toutes les corrections de la revue
+d'ergonomie qui l'a suivie (lots 1a à K, vague 2 close) et les nouveautés des lots L
+(vissage en assemblage, éléments enregistrés), M (constructeur de plans, documents en
+onglets) et PL0 (plugins) : le détail est dans le journal, sous cette section et sous celle
+de la 1.0.0-rc.1.
 
 > **Avertissement — version alpha.** Poncelet est utilisable pour essayer et faire des
 > retours, pas pour un travail de production. Le format des fichiers `.gustave` peut encore
 > changer (les migrations sont prévues mais non garanties entre deux alphas), les tables de
-> filetage et de perçage attendent une relecture humaine contre les normes, et le noyau
+> filetage, de perçage et de visserie ont été relues par le mainteneur mais pas validées
+> physiquement (calibres, pièces), les
+> plugins sont une première version (protocole v0 ; un plugin est un processus qui a les
+> droits de l'utilisateur : n'installer que des plugins de confiance), et le noyau
 > géométrique est polyédrique (surfaces courbes facettées). Gardez une copie de vos
 > fichiers.
 
@@ -317,8 +260,8 @@ section et sous celle de la 1.0.0-rc.1.
 - **Numérotation.** La version candidate 1.0.0-rc.1 n'a jamais quitté le dépôt de
   développement. La première publication repart de **0.1.0-alpha.1** : la V1 annoncée par
   la feuille de route n'est pas encore atteinte. Les crates partagées dont Poncelet dépend
-  (`gustave-core`, `gustave-kernel`, `gustave-ui`) sont en version 0.1.0 et sont prises
-  par dépendances Git, à l'étiquette `v0.1.0-alpha.1` de leurs dépôts.
+  (`gustave-core`, `gustave-kernel`, `cuvier`, `gustave-ui`) sont en version 0.1.0 et
+  sont prises par dépendances Git, à l'étiquette `v0.1.0-alpha.1` de leurs dépôts.
 - **Plateformes.** Binaires pour Linux x86_64 (archive `.tar.gz` avec le script
   d'installation utilisateur, et AppImage), Windows x86_64 (archive `.zip`) et macOS
   (Apple Silicon et Intel, application `.app` dans une archive `.zip`). Sommes SHA-256 dans
@@ -345,6 +288,24 @@ section et sous celle de la 1.0.0-rc.1.
   - choix par pictogrammes dans les dialogues et passe d'ergonomie ;
   - bloc-notes rapide (F9, export en `.txt`) et capture de l'état pour analyser un défaut
     (Maj+F9, `poncelet-cli analyse`).
+- **Ruban à onglets** : outils rangés en onglets (Solide, Inspecter, Outils ; Esquisse et
+  Assemblage selon le contexte), boutons à menu pour les variantes d'un même geste, qui
+  retiennent le dernier choix ; disposition décrite dans un fichier, première étape vers
+  des bandeaux personnalisables.
+- **Tables relues** : toutes les tables de filetage, de perçage et de visserie ont été
+  relues par le mainteneur (statut `revu`).
+- **Nouveautés des lots L, M et PL0** :
+  - **Visser** en assemblage : vis normalisée (ISO 4762, ISO 4017) proposée d'après le
+    perçage, rondelle et écrou en option, liaison hélicoïdale, nomenclature ; visserie
+    générée depuis les tables de Cuvier ;
+  - **éléments enregistrés** : enregistrer un corps (ou un gabarit paramétrique) dans une
+    bibliothèque, l'insérer sur une face, une arête ou un sommet, le partager en archive
+    `.cuvpkg` licenciée et signée ;
+  - **constructeur de plans** complet (tangent, arête et point, médian, normal à une
+    courbe ; plans qui suivent leurs références) et **documents en onglets** dans une
+    seule fenêtre ;
+  - **plugins** en processus externe : commandes ajoutées à la palette et à
+    `poncelet-cli` (SDK Python dans le dépôt `gustave-plugin-sdk`, pas encore public).
 - **Limites connues** : celles de la 1.0.0-rc.1 (journal) restent valables, sauf les
   paquets : l'AppImage, l'archive Windows et l'application macOS sont désormais fournies.
   Pas encore de Flatpak, d'installateur Windows ni d'association des fichiers `.gustave`.
@@ -352,6 +313,112 @@ section et sous celle de la 1.0.0-rc.1.
   tests d'interface tournent sous Linux.
 
 <!-- fin des notes de version -->
+
+### Ruban à onglets (ADR-0041, ADR-0042)
+
+- Le ruban n'est plus une seule rangée de sections : une rangée d'onglets, puis les
+  groupes de l'onglet actif. Pièce : **Solide** (Créer, Modifier, Répétitions,
+  Construire), **Inspecter** (Mesurer, Contrôler), **Outils** (Paramètres, Fichier,
+  Plugins). Assemblage : **Assemblage** (Composants, Liaisons, Modifier), **Inspecter**
+  (Mesurer, Contrôler, Rapports), **Outils**. Esquisse : onglet contextuel **Esquisse**
+  (Créer, Modifier, Contraindre, Terminer).
+- Boutons à menu : un bouton porte l'outil principal, sa flèche ouvre les variantes du même
+  geste (Extrusion ▾ Enlèvement, Révolution ▾ Balayage, Lissage, Perçage ▾ Filetage,
+  Congé ▾ Chanfrein, Répétition ▾ Symétrie, Plan ▾ Axe, Point 3D ; en esquisse Rectangle ▾
+  Polygone, Rainure, Cercle ▾ Arc, Ajuster ▾ Prolonger). Le bouton retient le dernier outil
+  choisi ; les raccourcis marchent pour tous les outils, rangés ou non.
+- Second bandeau de sous-onglets, montré seulement quand l'onglet actif en a plusieurs.
+- La disposition du ruban est une donnée (`ribbon.toml`, outils désignés par leur
+  identifiant), première étape vers des bandeaux personnalisables.
+- L'onglet et la page choisis sont gardés dans les préférences ; terminer l'esquisse ramène
+  à l'onglet qu'on avait. Raccourcis et palette (Ctrl+K) trouvent tout, quel que soit
+  l'onglet ; la palette propose aussi les onglets et les pages.
+- `--ribbon <onglet>[/<page>]` : onglet montré au démarrage, non enregistré (captures de
+  documentation).
+
+### Tables normalisées : relecture humaine du 2026-11-26
+
+Le mainteneur a validé les résultats de la vérification du 2026-11-18. Aucune valeur ne
+change.
+
+- Filetages : le mainteneur a validé toutes les tables ; les 251 lignes et toutes les
+  tables normalisées passent au statut `revu`. Révisions : métrique 3, UNC / UNF 3, UNEF 3,
+  G 3, ISO 7 4, NPT 3. `ai_assisted` reste vrai (mode de constitution des tables).
+- Perçage : `TABLES_REVIEWED = true`, révision 3 ; la note du dialogue de perçage ne dit
+  plus « tables non relues ».
+
+### Tables normalisées : report de la vérification IA sourcée du 2026-11-18
+
+Vérification pré-remplie par une IA à partir de sources web citées, **pas une relecture
+humaine** (la relecture humaine a suivi, section précédente) ; `ai_assisted` reste vrai. Sources et
+détail : `poncelet-core/src/threads/PROVENANCE.md` et `poncelet-core/src/HOLE-PROVENANCE.md`.
+
+- UNEF : la tolérance sur flancs prend la longueur d'engagement `LE = min(D ; 9P)` au lieu
+  de `D` (Machinery's Handbook) ; limites corrigées de 7/16-28 à 1-11/16-18, table UNEF en
+  révision 2 ; 9/16-24 ne cite plus Engineers Edge, qui suit l'ancienne règle.
+- ISO 7 : R 1/16 et les Rp sont recoupés avec l'extrait public d'ISO 7-1 (table en
+  révision 2, statut recoupé) ; `design.thread.sizes` ne propose plus de foret pour un R
+  mâle.
+- Rc : le contrôle de la face d'un taraudage conique prend la tolérance du plan de jauge
+  femelle (±1¼ tour, ±2,3 mm pour Rc 1/2) au lieu de celle du mâle.
+- NPT : `major_mm` est documenté comme le Ø extérieur du tube ; `design.thread.sizes`
+  donne en plus le Ø majeur au plan de jauge (`gauge_major_mm`, `E1 + 0,8P`).
+- Perçage, lamages DIN 974-1 (série 1) : M2 Ø 4,4, M2,5 Ø 5,5, M3 Ø 6,5 (au lieu de 4,3,
+  5,0, 6,0).
+- Perçage, profondeur de lamage proposée : `k` + 0,5 mm (DIN 974-1 n'en fixe pas ; avant :
+  `k`, tête affleurante).
+- Perçage, fraisures : une colonne par famille de tête, ISO 15065 pour les têtes ISO 7721
+  (ISO 2009, ISO 7046, M2 à M10 ; M2 4,4, M4 9,4, M6 12,6, M8 17,3, M10 20,0…) et DIN 74
+  forme F pour les vis CHC fraisées ISO 10642 (M3 à M20 ; M8 18,25, M12 27,21, M16 33,99,
+  M20 40,71…) ; nouvelle propriété `csink_head` (`iso10642` par défaut, ou `iso7721`) et
+  choix « Tête de vis fraisée » dans le dialogue de perçage. Un perçage existant aux champs
+  vides prend les nouvelles valeurs à la reconstruction.
+
+### Lot M (constructeur de plans et documents en onglets, R-2351 à R-2364, ADR-0034, ADR-0035)
+
+- **Constructeur de plans complet** (lot M1 du doc 19, ADR-0034) : le plan de
+  construction gagne quatre méthodes — **tangent** à une face cylindrique ou conique, ou à
+  un arc ou un cercle d'esquisse (repéré par un point ou un angle), **arête et point**,
+  **médian** entre deux faces ou plans (bissecteur s'ils se coupent), **normal à une
+  courbe** (arête ou courbe d'esquisse) en un point ou à une position le long d'elle ; la
+  méthode « Incliné » tourne aussi une face autour d'une de ses arêtes. Les plans suivent
+  leurs références et passent « à réparer » quand elles disparaissent.
+- Plan par trois points : un point d'esquisse ou un sommet cliqué reste une **référence**
+  (le plan suit l'esquisse ou la pièce) au lieu de coordonnées figées.
+- **Modifier un plan** le redéfinit en place, méthode comprise, en une étape
+  d'annulation : ce qui est posé dessus suit (`design.plane` avec `replace`).
+- **Plusieurs documents en onglets** (lot M2, ADR-0035) : « Ouvrir », les fichiers
+  récents et « Ouvrir la pièce » d'un assemblage ouvrent un onglet dans la même fenêtre
+  (avant : un second Poncelet) ; chaque onglet garde son historique, sa sélection et sa
+  vue ; Ctrl+Tab / Ctrl+Maj+Tab pour passer de l'un à l'autre, Ctrl+W ou × pour fermer
+  (question « Enregistrer ? » pour cet onglet seul) ; quitter pose la question pour
+  chaque document modifié.
+
+### Plugins (jalon PL0, ADR-0031)
+
+- **Modules complémentaires en processus externe.** Les plugins installés (dossier de
+  l'utilisateur ou `GUSTAVE_PLUGIN_PATH`) ajoutent leurs commandes à la palette (dialogue
+  généré depuis leur schéma) et à `poncelet-cli` (`ops list`, `run`, `mcp serve`,
+  `plugin list|install|remove|dirs`). Une commande de plugin est une seule étape
+  d'annulation, prévisualisable ; un plugin en panne est signalé et n'arrête jamais
+  Poncelet. SDK Python, gabarit et exemples : dépôt `gustave-plugin-sdk`.
+
+### Revue doc 19, vague 2 close : pilote de scénarios (`--script`, P-11 à P-20)
+
+- `click_label` et apparentés cherchent d'abord dans les fenêtres flottantes (dialogues,
+  fenêtres surgissantes, menus) ; les correspondances partielles ignorent les widgets sans
+  rôle (`Unknown`) ; option `exact = true` (P-11).
+- Une étape vide (`[[step]]` seul, ou avec un `comment` seul) est ignorée au lieu de faire
+  échouer le scénario (P-14).
+- Les libellés de la colonne de gauche de Propriétés sont exposés à l'accessibilité, à
+  leur texte entier (P-15).
+- Le vidage donne les éléments surlignés de la vue 3D (`viewport.highlighted`) et
+  l'élément survolé avec son point (`viewport.hover_point`) (P-16), et compte à part les
+  symboles de contrainte sélectionnés en esquisse (`… dimensions, K constraints`, P-20).
+- Un bouton du ruban replié en icône garde son libellé entier comme nom accessible
+  (lecteurs d'écran et pilote, P-18).
+- Étape `follow_parts = true` : « Ouvrir la pièce » ouvre la pièce dans la même fenêtre,
+  pilotable, au lieu d'un nouveau processus (P-19).
 
 ### Lot L, L3 (éléments enregistrés, suite : gabarits, repères, gestion, partage, R-2401 à R-2410, ADR-0032)
 
@@ -423,6 +490,7 @@ section et sous celle de la 1.0.0-rc.1.
   être rechargée (« Recharger les pièces ») pour qu'on puisse visser dans ses trous.
 - Limites (R-2310) : les trous d'une répétition ne sont pas encore suivis ; pas de vis à
   tête fraisée.
+
 ### Lot L, L1 (éléments enregistrés : une bibliothèque de corps réutilisables, R-2251 à R-2258, ADR-0032)
 
 - **Enregistrer un corps comme élément** (R-2251, R-2252) : clic droit sur un corps, dans

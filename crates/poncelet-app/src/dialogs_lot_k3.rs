@@ -9,9 +9,10 @@
 //! icônes ; la passe d'intégration remplacera cette seule fonction.
 //!
 //! Un seul champ par grandeur : les valeurs normalisées proposées d'après la taille de vis
-//! (lamage ISO 4762, fraisure ISO 10642, passage ISO 273 — tables non relues contre la
-//! norme) s'affichent **dans** le champ vide (texte d'attente) ; le cœur les prend tant que
-//! le champ reste vide, une valeur saisie les remplace.
+//! (lamage ISO 4762, fraisure d'après la famille de tête choisie — ISO 10642 par défaut,
+//! ou ISO 7721 —, passage ISO 273 — tables relues le 2026-11-26) s'affichent
+//! **dans** le champ vide (texte d'attente) ; le cœur les prend tant que le champ reste
+//! vide, une valeur saisie les remplace.
 //!
 //! Lecture des anciens perçages (même règle que le cœur) : `hole_type = counterbore` se
 //! montre « Lamage » + « Passage de vis » (ou « Simple » sans taille de vis) ; un trou
@@ -23,7 +24,7 @@ use super::*;
 use gustave_widgets::Icon;
 use gustave_widgets::icon_choice::{IconOption, icon_choice};
 use poncelet_core::hole_model::{Entry, Extent, HoleModel, Nature, Tip};
-use poncelet_core::hole_std::{Fit, ScrewHoles, screw_holes};
+use poncelet_core::hole_std::{CsinkHead, Fit, ScrewHoles, screw_holes};
 
 const OP: &str = "design.hole";
 
@@ -33,6 +34,7 @@ const ENTRY_KEYS: &[&str] = &[
     "cbore_depth",
     "csink_diameter",
     "csink_angle",
+    "csink_head",
     "chamfer",
 ];
 
@@ -41,7 +43,7 @@ fn entry_keys(e: Entry) -> &'static [&'static str] {
     match e {
         Entry::Simple => &[],
         Entry::Counterbore => &["cbore_diameter", "cbore_depth"],
-        Entry::Countersink => &["csink_diameter", "csink_angle"],
+        Entry::Countersink => &["csink_diameter", "csink_angle", "csink_head"],
         Entry::CounterboreCountersink => &[
             "cbore_diameter",
             "cbore_depth",
@@ -138,16 +140,23 @@ fn cbore_of(doc: &Document, params: &Json) -> (Option<f64>, Option<f64>) {
     let t = screw(params);
     (
         len_of(doc, params, "cbore_diameter").or(t.map(|t| t.cbore_diameter)),
-        len_of(doc, params, "cbore_depth").or(t.map(|t| t.cbore_depth)),
+        len_of(doc, params, "cbore_depth").or(t.map(|t| t.cbore_depth())),
     )
 }
 
 /// Countersink diameter (typed, else proposed for a countersink entry).
 fn csink_of(doc: &Document, params: &Json, m: HoleModel) -> Option<f64> {
     len_of(doc, params, "csink_diameter").or(match m.entry {
-        Entry::Countersink => screw(params).and_then(|t| t.csink_diameter),
+        Entry::Countersink => screw(params).and_then(|t| t.csink_diameter(head_of(params))),
         _ => None,
     })
+}
+
+/// Countersunk head family (`csink_head`; absent: [`CsinkHead::DEFAULT`], ISO 10642).
+fn head_of(params: &Json) -> CsinkHead {
+    text_of(params, "csink_head")
+        .parse()
+        .unwrap_or(CsinkHead::DEFAULT)
 }
 
 fn csink_angle_of(doc: &Document, params: &Json) -> f64 {
@@ -340,7 +349,7 @@ fn entry_fields(ui: &mut Ui, doc: &Document, params: &mut Json, m: HoleModel) ->
     let mut c = false;
     if m.entry.has_counterbore() {
         let hd = t.map(|t| proposed(t.cbore_diameter, params));
-        let hh = t.map(|t| proposed(t.cbore_depth, params));
+        let hh = t.map(|t| proposed(t.cbore_depth(), params));
         c |= expr_hinted(
             ui,
             doc,
@@ -361,11 +370,30 @@ fn entry_fields(ui: &mut Ui, doc: &Document, params: &mut Json, m: HoleModel) ->
         );
     }
     if m.entry.has_countersink() {
-        // Fraisure seule : proposée d'après la tête fraisée ; fraisure de l'arête d'un
-        // lamage : pas de valeur normalisée.
+        // Fraisure seule : proposée d'après la famille de tête fraisée (ISO 10642 par
+        // défaut, ou ISO 7721) ; fraisure de l'arête d'un lamage : pas de valeur
+        // normalisée, donc pas de choix de tête.
+        if m.entry == Entry::Countersink {
+            let heads = [
+                (
+                    CsinkHead::Iso10642,
+                    Msg::CsinkHeadIso10642,
+                    Msg::TipCsinkHeadIso10642,
+                ),
+                (
+                    CsinkHead::Iso7721,
+                    Msg::CsinkHeadIso7721,
+                    Msg::TipCsinkHeadIso7721,
+                ),
+            ];
+            if let Some(h) = choice_row(ui, Some(Msg::FieldCsinkHead), &heads, head_of(params)) {
+                set(params, "csink_head", json!(h.as_str()));
+                c = true;
+            }
+        }
         let hd = match m.entry {
             Entry::Countersink => t
-                .and_then(|t| t.csink_diameter)
+                .and_then(|t| t.csink_diameter(head_of(params)))
                 .map(|v| proposed(v, params)),
             _ => None,
         };

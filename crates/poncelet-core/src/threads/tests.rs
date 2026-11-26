@@ -25,14 +25,26 @@ fn table_metadata_is_complete() {
             assert!(source(id).is_some(), "{f}: {id}");
         }
         assert!(specs(*f).count() > 0, "{f}");
-        // Statut de la table = le plus faible de ses lignes.
-        let lowest = specs(*f).map(|s| s.status).min().expect("rows");
+        // Statut de la table = le plus faible de ses lignes (une table peut servir
+        // plusieurs familles : R / Rc / Rp, UNC / UNF, métrique gros et fin).
+        let lowest = FAMILIES
+            .iter()
+            .filter(|g| g.table() == t)
+            .flat_map(|g| specs(*g))
+            .map(|s| s.status)
+            .min()
+            .expect("rows");
         assert_eq!(t.status, lowest, "{f}");
         assert_eq!(Family::parse(f.id()), Some(*f));
     }
     for s in SOURCES {
         assert!(s.url.starts_with("https://"), "{}", s.id);
-        assert_eq!(s.consulted, "2026-10-22");
+        // Révision 1 des tables, puis vérification IA sourcée du 2026-11-18.
+        assert!(
+            ["2026-10-22", "2026-11-18"].contains(&s.consulted),
+            "{}",
+            s.id
+        );
     }
 }
 
@@ -89,7 +101,8 @@ fn iso_metric_limits_match_published_values() {
 #[test]
 fn unified_limits_match_published_values() {
     let get = |size: &str, tpi: f64, class: &str, k: &str| {
-        unified::limits_inch(size, tpi, class)
+        // Toutes les lignes ci-dessous sont UNC.
+        unified::limits_inch(Family::Unc, size, tpi, class)
             .expect("row")
             .into_iter()
             .find(|x| x.0 == k)
@@ -113,6 +126,172 @@ fn unified_limits_match_published_values() {
     // Formule seule : à 0,0001 près des tables (1/2-13 2A, AF + EE).
     assert_eq!(get("1/2", 13.0, "2A", "dmax"), 0.4985);
     assert_eq!(get("1/2", 13.0, "2A", "d2min"), 0.4435);
+}
+
+/// UNEF : longueur d'engagement `LE = min(D ; 9P)` (vérification IA sourcée du
+/// 2026-11-18, valeurs de Machinery's Handbook, pages 546 et 557).
+#[test]
+fn unef_limits_use_nine_pitches_of_engagement() {
+    // (taille, filets au pouce, d min, d max, d2 min, d2 max, D2 min, D2 max) en pouce.
+    let published: &[(&str, f64, [f64; 6])] = &[
+        (
+            "7/16",
+            28.0,
+            [0.4299, 0.4364, 0.4096, 0.4132, 0.4143, 0.4190],
+        ),
+        (
+            "1/2",
+            28.0,
+            [0.4924, 0.4989, 0.4720, 0.4757, 0.4768, 0.4816],
+        ),
+        ("1", 20.0, [0.9905, 0.9986, 0.9616, 0.9661, 0.9675, 0.9734]),
+        (
+            "1-1/16",
+            18.0,
+            [1.0524, 1.0611, 1.0202, 1.0250, 1.0264, 1.0326],
+        ),
+        (
+            "1-11/16",
+            18.0,
+            [1.6773, 1.6860, 1.6449, 1.6499, 1.6514, 1.6579],
+        ),
+    ];
+    for (size, tpi, v) in published {
+        let get = |class: &str, k: &str| {
+            unified::limits_inch(Family::Unef, size, *tpi, class)
+                .expect("row")
+                .into_iter()
+                .find(|x| x.0 == k)
+                .expect(k)
+                .1
+        };
+        let got = [
+            get("2A", "dmin"),
+            get("2A", "dmax"),
+            get("2A", "d2min"),
+            get("2A", "d2max"),
+            get("2B", "D2min"),
+            get("2B", "D2max"),
+        ];
+        for (g, e) in got.iter().zip(v) {
+            assert!(close(*g, *e, 1e-4 + 1e-9), "{size}-{tpi}: {got:?} vs {v:?}");
+        }
+    }
+    // Valeurs exactes des deux bouts de la série corrigée.
+    let r = |size: &str, tpi: f64, class: &str, k: &str| {
+        unified::limits_inch(Family::Unef, size, tpi, class)
+            .expect("row")
+            .into_iter()
+            .find(|x| x.0 == k)
+            .expect(k)
+            .1
+    };
+    assert_eq!(r("7/16", 28.0, "2A", "d2min"), 0.4096);
+    assert_eq!(r("7/16", 28.0, "2B", "D2max"), 0.419);
+    assert_eq!(r("1-11/16", 18.0, "2A", "d2min"), 1.6449);
+    assert_eq!(r("1-11/16", 18.0, "2B", "D2max"), 1.6579);
+    // Petites tailles : 9P > D, les deux règles se confondent (#12-32, 1/4-32).
+    assert_eq!(r("1/4", 32.0, "2B", "D2max"), 0.2338);
+    assert_eq!(r("#12", 32.0, "2A", "d2min"), 0.1917);
+    // UNC / UNF gardent LE = D (tables recoupées AF + EE) : 1-12 UNF, où 9P < D.
+    let unf = |class: &str, k: &str| {
+        unified::limits_inch(Family::Unf, "1", 12.0, class)
+            .expect("row")
+            .into_iter()
+            .find(|x| x.0 == k)
+            .expect(k)
+            .1
+    };
+    let le_d = unified::formula_limits(1.0, 12.0, 1.0, "2A").expect("2A");
+    assert_eq!(unf("2A", "d2min"), le_d[4].1);
+    // Le diamètre intérieur ne dépend pas de LE.
+    assert_eq!(r("7/16", 28.0, "2B", "D1min"), 0.399);
+    assert_eq!(r("7/16", 28.0, "2B", "D1max"), 0.407);
+    assert_eq!(Family::Unef.table().revision, 3);
+}
+
+/// ISO 7-1 (vérification IA sourcée du 2026-11-18, extrait public de la norme) : plan de
+/// jauge du taraudage Rc à ±1¼ tour (±1½ de 2½ à 6), pas la tolérance du mâle ; aucun
+/// foret proposé pour un R mâle ; 1/16 et Rp recoupés.
+#[test]
+fn iso7_female_gauge_plane_tolerance_and_male_without_drill() {
+    let female = |size: &str| {
+        let s = parse_designation(&format!("Rc {size}")).expect("Rc").spec;
+        Thread::from_spec(s, ThreadKind::Internal, "", Hand::Right, 1)
+            .expect("thread")
+            .taper
+            .expect("taper")
+            .gauge_tolerance_mm
+            .expect("tolerance")
+    };
+    assert_eq!(female("1/2"), 2.3);
+    assert_eq!(female("1"), 2.9);
+    assert_eq!(female("1/16"), 1.1);
+    for s in specs(Family::Rc) {
+        let t = s.taper.expect("taper");
+        let turns = if s.major_mm > 60.0 { 1.5 } else { 1.25 };
+        assert_eq!(
+            t.internal_gauge_tolerance_mm,
+            family::round_to(turns * s.pitch_mm, 1),
+            "Rc {}",
+            s.size
+        );
+    }
+    // Le contrôle de face d'un taraudage Rc prend la tolérance du plan de jauge femelle.
+    let rc = parse_designation("Rc 1/2").expect("Rc").spec;
+    let t = rc.taper.expect("taper");
+    let (lo, hi) = super::check::accepted_diameters(rc, true, "")[0];
+    assert!(close(
+        hi - t.gauge_major_mm,
+        (t.gauge_length_mm + 2.3) * t.ratio,
+        1e-9
+    ));
+    assert!(lo < t.gauge_major_mm);
+    // R mâle : pas de foret dans design.thread.sizes ; Rc et Rp en gardent un.
+    let sizes = crate::thread_ops::thread_sizes(None).expect("sizes");
+    let fam = |id: &str| sizes.iter().find(|f| f.family == id).expect(id);
+    assert!(fam("r").rows.iter().all(|r| r.tap_drill_mm.is_none()));
+    assert!(fam("rc").rows.iter().all(|r| r.tap_drill_mm.is_some()));
+    assert!(fam("rp").rows.iter().all(|r| r.tap_drill_mm.is_some()));
+    // 1/16 et Rp : recoupés avec l'extrait d'ISO 7-1 (puis relus, 2026-11-26).
+    for f in [Family::R, Family::Rc, Family::Rp] {
+        for s in specs(f) {
+            assert!(s.status >= Status::CrossChecked, "{f} {}", s.size);
+        }
+    }
+    assert!(
+        parse_designation("Rp 1/16")
+            .expect("Rp")
+            .spec
+            .sources
+            .contains(&"iso7-1")
+    );
+    assert_eq!(Family::R.table().revision, 4);
+}
+
+/// Relecture humaine du 2026-11-26 : toutes les lignes et toutes les tables normalisées
+/// sont `revu`.
+#[test]
+fn every_standard_row_is_reviewed() {
+    for s in all_specs() {
+        assert_eq!(s.status, Status::Reviewed, "{}", s.row_name());
+    }
+    for f in FAMILIES.iter().copied().filter(|f| *f != Family::Custom) {
+        assert_eq!(f.table().status, Status::Reviewed, "{f}");
+    }
+    let status = |d: &str| parse_designation(d).expect(d).spec.status;
+    for d in [
+        "M5",
+        "M10",
+        "Rc 1",
+        "G 3/4",
+        "3/4-14 NPT",
+        "5/16-18 UNC",
+        "#12-24 UNC",
+    ] {
+        assert_eq!(status(d), Status::Reviewed, "{d}");
+    }
+    assert_eq!(REVIEWED_ON, "2026-11-26");
 }
 
 #[test]
@@ -205,6 +384,16 @@ fn npt_matches_published_values() {
     assert!(close(inch(s.gauge_pitch_mm), 23.86094, 6e-6));
     assert!(close(inch(s.useful_length_mm), 3.25, 6e-5));
     assert!(close(inch(s.wrench_mm), 0.25, 1e-9));
+    // Vérification du 2026-11-18 : `major_mm` est le Ø extérieur du tube (21,336 pour
+    // 1/2), le Ø majeur au plan de jauge vaut E1 + 0,8 P (≈ 21,22), exposé à part.
+    let half = parse_designation("1/2-14 NPT").expect("NPT").spec;
+    assert!(close(half.major_mm, 21.336, 1e-9));
+    let g = half.taper.expect("taper").gauge_major_mm;
+    assert!(close(g, 21.22, 0.005), "{g}");
+    let sizes = crate::thread_ops::thread_sizes(Some("npt")).expect("sizes");
+    let row = sizes[0].rows.iter().find(|r| r.size == "1/2").expect("1/2");
+    assert_eq!(row.gauge_major_mm, Some(g));
+    assert!(close(row.major_mm, 21.336, 1e-9));
 }
 
 #[test]

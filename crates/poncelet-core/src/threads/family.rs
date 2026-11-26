@@ -6,7 +6,8 @@
 //! de base est **calculé** ([`Form`]). Chaque table porte une révision, un statut
 //! (`brouillon`, `recoupé`, `revu`, `validé physiquement`), `ai_assisted = true` et ses
 //! sources publiques avec date de consultation ; chaque ligne cite les sources qui la
-//! confirment. Voir `PROVENANCE.md` à côté de ce fichier.
+//! confirment. Toutes les lignes des tables normalisées ont été relues par un
+//! humain le 2026-11-26 ([`REVIEWED_ON`]) : statut `revu`. Voir `PROVENANCE.md` à côté de ce fichier.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -64,13 +65,25 @@ pub struct Source {
 /// Consultation date of every source of revision 1 of the tables.
 pub(crate) const CONSULTED: &str = "2026-10-22";
 
+/// Consultation date of the sources added by the AI-assisted, sourced verification of
+/// 2026-11-18 (not a human review: see `PROVENANCE.md`).
+pub(crate) const CONSULTED_VERIFICATION: &str = "2026-11-18";
+
+/// Date of the human review: the user validated every row of the standard tables, after
+/// the verification sheet of 2026-11-18 (`resultats-verification-2026-11-18`, outside the
+/// repository).
+pub const REVIEWED_ON: &str = "2026-11-26";
+
 macro_rules! source {
     ($id:literal, $title:literal, $url:literal) => {
+        source!($id, $title, $url, CONSULTED)
+    };
+    ($id:literal, $title:literal, $url:literal, $date:expr) => {
         Source {
             id: $id,
             title: $title,
             url: $url,
-            consulted: CONSULTED,
+            consulted: $date,
         }
     };
 }
@@ -133,6 +146,18 @@ pub const SOURCES: &[Source] = &[
         "https://www.machiningdoctor.com/charts/unified-inch-threads-charts/"
     ),
     source!(
+        "ames-un",
+        "AMES, thread pitch chart UNC / UNF / UNEF / UN (sizes of the UNEF series)",
+        "https://amesweb.info/Screws/Tables/Thread-Pitch-Chart-UNC-UNF-UNEF-UN.aspx",
+        CONSULTED_VERIFICATION
+    ),
+    source!(
+        "mh-un",
+        "Machinery's Handbook (online viewer), Unified thread limits, pages 541, 546 and 557",
+        "https://online.flippingbook.com/view/954046886/546",
+        CONSULTED_VERIFICATION
+    ),
+    source!(
         "ames-g",
         "AMES, BSPP (ISO 228-1) thread chart and calculator",
         "https://amesweb.info/Screws/bspp-thread-chart-calculator.aspx"
@@ -163,6 +188,12 @@ pub const SOURCES: &[Source] = &[
         "https://www.machiningdoctor.com/threadinfo-bspt?tid=4504"
     ),
     source!(
+        "iso7-1",
+        "ISO 7-1:1994, public sample of the standard (gauge lengths and tolerances)",
+        "https://cdn.standards.iteh.ai/samples/20819/7860e4c71b9647f68baf76cd62d6e320/ISO-7-1-1994.pdf",
+        CONSULTED_VERIFICATION
+    ),
+    source!(
         "wiki-npt",
         "Wikipedia (en), National pipe thread",
         "https://en.wikipedia.org/wiki/National_pipe_thread"
@@ -181,6 +212,12 @@ pub const SOURCES: &[Source] = &[
         "md-npt",
         "Machining Doctor, NPT thread data",
         "https://www.machiningdoctor.com/threadinfo-npt?tid=4004"
+    ),
+    source!(
+        "ee-npt",
+        "Engineers Edge, taper pipe threads (NPT, ASME B1.20.1)",
+        "https://engineersedge.com/hardware/taper-pipe-threads.htm",
+        CONSULTED_VERIFICATION
     ),
 ];
 
@@ -311,7 +348,8 @@ pub struct TableInfo {
     pub revision: u32,
     /// Lowest status of the table (rows may be better or flagged individually).
     pub status: Status,
-    /// Compiled with the help of an AI agent (always true for revision 1).
+    /// Compiled with the help of an AI agent (stays true after a human review: it records
+    /// how the table was made, the review shows in [`TableInfo::status`] and the rows).
     pub ai_assisted: bool,
     /// Sources cited by the rows.
     pub sources: &'static [&'static str],

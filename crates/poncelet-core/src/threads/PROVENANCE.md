@@ -1,7 +1,16 @@
 # Provenance des tables de filetages de `poncelet-core`
 
-> Licence de ce document : CC-BY-4.0. Statut : **tables compilées avec l'aide d'un agent IA,
-> revue humaine à faire** (`ai_assisted = true` sur chaque table, révision 1).
+> Licence de ce document : CC-BY-4.0. Statut : **tables compilées avec l'aide d'un agent IA**
+> (`ai_assisted = true` sur chaque table), **relues par un humain** le
+> 2026-11-26 : les 251 lignes et toutes les tables sont au statut `revu`
+> (section « Relecture humaine du 2026-11-26 » en fin de document).
+>
+> **Vérification du 2026-11-18** : une vérification ligne à ligne a été **pré-remplie par
+> une IA** (Claude), à partir de sources web et d'un recalcul des formules des normes. Ses
+> corrections sourcées sont reportées ci-dessous (section « Vérification IA sourcée du
+> 2026-11-18 ») ; la fiche de vérification (`resultats-verification-2026-11-18`) reste
+> hors dépôt. Le 2026-11-26, le mainteneur en a validé les résultats : les lignes de la
+> fiche sont passées au statut `revu`.
 
 ## Règles suivies (doc 05 §3, doc 16 §6)
 
@@ -24,14 +33,16 @@
   - les forets usuels.
 - Chaque valeur saisie est **recoupée entre au moins deux sources publiques**. Une ligne qui
   n'a qu'une source a le statut **brouillon** et le dit dans son champ `note`.
-- Les statuts sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Aucune ligne
-  n'est encore `revu` : la relecture humaine contre la norme reste à faire. Le statut d'une
-  table est le plus faible de ses lignes (vérifié par les tests).
+- Les statuts sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Depuis la
+  relecture humaine du 2026-11-26 (`REVIEWED_ON` dans `family.rs`), toutes les lignes des
+  tables normalisées sont `revu`. Le statut d'une table est le plus faible de ses lignes
+  (vérifié par les tests).
 - Toute modification d'une valeur incrémente la `revision` de la table.
 - Les avant-trous sont une **pratique d'atelier**, pas une valeur normalisée. Chaque ligne
   dit d'où vient son foret (`tap_drill_practice`).
 
-Date de consultation de toutes les sources : **2026-10-22**.
+Date de consultation des sources de la révision 1 : **2026-10-22**. Sources ajoutées par la
+vérification IA sourcée : **2026-11-18** (`CONSULTED_VERIFICATION` dans `family.rs`).
 
 ## Sources
 
@@ -58,6 +69,10 @@ Date de consultation de toutes les sources : **2026-10-22**.
 | `ames-npt` | AMES, NPT | <https://amesweb.info/Screws/NPT-Thread-Chart.aspx> |
 | `etb-npt` | Engineering ToolBox, NPT | <https://www.engineeringtoolbox.com/npt-national-pipe-taper-threads-d_750.html> |
 | `md-npt` | Machining Doctor, NPT | <https://www.machiningdoctor.com/threadinfo-npt?tid=4004> |
+| `ames-un` (2026-11-18) | AMES, tailles UNC / UNF / UNEF / UN | <https://amesweb.info/Screws/Tables/Thread-Pitch-Chart-UNC-UNF-UNEF-UN.aspx> |
+| `mh-un` (2026-11-18) | Machinery's Handbook (visionneuse en ligne), limites Unified, p. 541, 546, 557 | <https://online.flippingbook.com/view/954046886/546> |
+| `iso7-1` (2026-11-18) | ISO 7-1:1994, extrait public de la norme | <https://cdn.standards.iteh.ai/samples/20819/7860e4c71b9647f68baf76cd62d6e320/ISO-7-1-1994.pdf> |
+| `ee-npt` (2026-11-18) | Engineers Edge, taper pipe threads (NPT) | <https://engineersedge.com/hardware/taper-pipe-threads.htm> |
 
 La liste qui fait foi, avec les URL complètes, est `SOURCES` dans `family.rs`. Les tests
 vérifient que chaque source citée par une ligne y figure.
@@ -106,8 +121,10 @@ UNC / UNF sont recoupées.
 Ce qui est saisi : taille et nombre de filets au pouce (`wiki-uts`, `gn`).
 
 Les limites sont **calculées** par les formules publiques d'ASME B1.1, avec une longueur
-d'engagement `LE = D`. Le détail est en tête de `unified.rs`. Elles reproduisent au
-0,0001 pouce près les tables publiées par American Fastener (2A, 2B) et Engineers Edge.
+d'engagement `LE = D` en UNC / UNF et `LE = min(D ; 9P)` en UNEF (révision 2 de la table
+UNEF, 2026-11-18). Le détail est en tête de `unified.rs`. Elles reproduisent au
+0,0001 pouce près les tables publiées par American Fastener (2A, 2B) et Engineers Edge
+(UNC / UNF), et Machinery's Handbook (UNEF).
 
 Douze cellules (`OVERRIDES`) suivent les tables publiées contre la formule, parce que deux
 sources concordent (arrondis historiques) :
@@ -128,9 +145,11 @@ Lignes UNC / UNF :
 - les classes 3A / 3B suivent les mêmes formules (facteurs 0,75 et 0,975). Elles ne sont
   vérifiées contre une valeur publiée que pour 1/4-20.
 
-Lignes UNEF : aucune table publique accessible ne donnait les limites de la série
-complète. Elles sont donc calculées mais **non recoupées** (statut brouillon, note sur
-chaque ligne).
+Lignes UNEF : aucune table publique accessible ne donnait, en révision 1, les limites de
+la série complète. Elles sont calculées mais **non recoupées** (statut brouillon, note sur
+chaque ligne). La vérification du 2026-11-18 a corrigé la règle de longueur d'engagement
+(voir plus bas) ; les limites de 1/4-32, 1/2-28 et 1-20 sont identiques à Machinery's
+Handbook (`mh-un`), un seul éditeur : elles restent en brouillon.
 
 Machining Doctor (`threadinfo?tid=…`, 82 pages) a été consulté comme troisième source. Il
 n'a **pas** été retenu comme confirmation :
@@ -170,7 +189,9 @@ Avant-trous : `D − 0,8 × 2h`, arrondi à 0,1 mm (règle de Wikipedia, recalcu
 
 ### `pipe.rs` — R / Rc / Rp (ISO 7-1)
 
-**Statut : brouillon** (1/16 et Rp) ; les autres lignes R / Rc sont recoupées.
+**Statut : recoupé** (révision 2, 2026-11-18). En révision 1, 1/16 et les Rp étaient en
+brouillon ; ils sont recoupés avec l'extrait public d'ISO 7-1 (`iso7-1`), voir la section
+« Vérification IA sourcée du 2026-11-18 ».
 
 Ce qui est saisi :
 
@@ -193,6 +214,8 @@ Valeurs non recoupées :
 
 Avant-trous :
 
+- R (mâle seul) : **aucun foret proposé** depuis la révision 2 ; `design.thread.sizes`
+  omet `tap_drill_mm` pour cette famille (la valeur interne ne sert qu'aux contrôles) ;
 - Rp : `D − 0,8 × 2h` ;
 - Rc : `D − 0,95 × 2h`, foret droit, le taraud conique fait le reste. Machining Doctor
   propose des forets plus petits (6,4 pour 1/16, 8,4 pour 1/8, contre 6,6 et 8,6 ici) :
@@ -210,6 +233,10 @@ Ce qui est saisi : diamètre extérieur du tube, filets au pouce et `L1`. Source
 
 Ce qui est calculé : `E0`, `E1`, `L2`, `L3` (formules de B1.20.1). Ils sont vérifiés
 contre les valeurs publiées pour 1/2, 1 et 24.
+
+Diamètres : `major_mm` d'une ligne NPT est le **diamètre extérieur du tube** ; le diamètre
+majeur au plan de jauge (`E1 + 0,8 p`) est `TaperSpec::gauge_major_mm`, exposé par
+`design.thread.sizes` dans `gauge_major_mm`.
 
 Avant-trous : forets de Wikipedia et d'Engineering ToolBox. Pour 1/16 et au-delà de 6,
 qui n'ont pas de foret recoupé : diamètre intérieur au plan de jauge, arrondi par défaut
@@ -261,3 +288,92 @@ contrôle de pièce le rappelle (code `custom`).
   - écart au plan de jauge en tours.
 
   Un balayage modélise aussi quatre tailles par famille, en mâle et en femelle.
+
+## Vérification IA sourcée du 2026-11-18
+
+Pré-remplie par une IA (Claude) à partir de sources web et d'un recalcul des formules ;
+**pas une relecture humaine**. Rien n'est passé au statut `revu`. Ce qui a été reporté :
+
+### UNEF : longueur d'engagement `LE = 9P` (table UNEF, révision 2)
+
+- **Écart** : en UNEF, la tolérance sur flancs se calcule avec `LE = 9P`, pas `LE = D`
+  (constaté dans Machinery's Handbook, `mh-un`, pages 546 et 557). La règle codée est
+  `LE = min(D ; 9P)` : elle reproduit toutes les lignes de la fiche, y compris les petites
+  tailles (#12-32 à 3/8-32) déjà jugées conformes, où `9P` ≥ `D` (3/8-32 : écart
+  ≤ 0,0001" sur `d2 min` et `D2 max`, admis comme arrondi par la fiche).
+- La formule a été corrigée, pas les valeurs : de 7/16-28 à 1-11/16-18, les limites
+  recalculées retrouvent les valeurs « Corriger » de la fiche à 0,0001" près (exactement
+  pour 7/16-28, 1/2-28, 1-20, 1-1/16-18 et 1-11/16-18 ; test
+  `unef_limits_use_nine_pitches_of_engagement`). `D1` ne dépend pas de `LE` : inchangé.
+- **UNC / UNF** gardent `LE = D`. ASME B1.1 lui-même n'a pas pu être consulté (norme
+  payante) ; ce choix repose sur les tables UNC / UNF d'American Fastener et d'Engineers
+  Edge, reproduites avec `LE = D` (lignes recoupées, jugées conformes par la fiche, y
+  compris 1-12 UNF où `9P < D`). À confirmer sur la norme lors de la relecture humaine.
+- Taille et pas des lignes UNEF : confirmés par AMES (`ames-un`).
+- **9/16-24 UNEF** : la fiche relève que le statut « recoupé » côté limites (ligne
+  confirmée par Engineers Edge, `ee-un`, en révision 1) contredit Machinery's Handbook.
+  La source qui l'avait confirmée est Engineers Edge, dont les valeurs suivaient `LE = D`
+  (`D2 max` 0,5408, `d2 min` 0,5300). Avec `LE = 9P`, nos limites (`D2 max` 0,5405,
+  `d2 min` 0,5302) ne concordent plus avec Engineers Edge : `ee-un` est retiré des sources
+  de la ligne, qui reste en brouillon. À trancher sur ASME B1.1.
+- #12-24 UNC, #12-28 UNF et UNC de 2 à 4" : conformes au recalcul et à American
+  Fastener ; toujours une seule table publiée, la fiche ne cite pas de seconde source de
+  limites : **restent en brouillon**.
+
+### ISO 7-1 : R / Rc / Rp (table ISO 7, révision 2)
+
+Source : extrait public d'ISO 7-1:1994 (`iso7-1`).
+
+- **R 1/16** : longueur de jauge 4,0 et ±0,9 (1 tour) confirmés ; **Rc 1/16** : plan de
+  jauge femelle ±1,1 (1¼ tour) confirmé. Avec AMES, deux sources : **recoupé**.
+- **Rp**, toutes les tailles de 1/16 à 6 : `d`, `D2` de base et tolérance ± sur flancs
+  (0,071 ; 0,104 ; 0,142 ; 0,180 ; 0,216) confirmés. Avec AMES : **recoupé**.
+- **R 1/2, R 1** : 8,2 ±1,8 et 10,4 ±2,3, filet utile 13,2 et 16,8 confirmés.
+- **Foret sur un R** : sans objet sur un filetage mâle. Retiré de ce que l'on propose
+  (`design.thread.sizes`) ; le modèle garde un champ interne pour ses contrôles.
+- **Rc, plan de jauge ±1¼ tour** : la fiche signalait « Rc 1/2 : ±1,8 au lieu de ±2,3 ».
+  La table avait déjà la bonne valeur (`internal_gauge_tolerance_mm` : 2,3 pour Rc 1/2,
+  2,9 pour Rc 1 ; ±1¼ tour jusqu'à 2, ±1½ de 2½ à 6, vérifié pour toutes les tailles par
+  `iso7_female_gauge_plane_tolerance_and_male_without_drill`) ; l'export qui a servi à la
+  fiche montrait la colonne du mâle. En revanche, le contrôle de face d'un taraudage
+  conique (`check::accepted_diameters`) prenait la tolérance du mâle : corrigé, il prend
+  celle du plan de jauge femelle.
+
+### NPT : libellé du diamètre au plan de jauge
+
+Source : Engineers Edge, taper pipe threads (`ee-npt`). `E1`, `L1`, `L2` et la tolérance
+±1 tour de 1/2 et 1 sont confirmés. **Écart de libellé** : la colonne « d au plan de
+jauge » de la fiche portait 21,336 (1/2) et 33,401 (1), le Ø extérieur du tube, alors que
+le Ø majeur au plan de jauge vaut `E1 + 0,8P` ≈ 21,22 et 33,23. Le code utilisait déjà la
+bonne valeur pour la géométrie et les contrôles (`TaperSpec::gauge_major_mm`) ; la
+colonne venait de `major_mm`, documenté à tort comme « au plan de jauge ». Corrigé : la
+documentation de `major_mm` dit « Ø extérieur du tube » pour NPT et `design.thread.sizes`
+donne en plus `gauge_major_mm`. Aucune valeur de table ne change (révision NPT inchangée).
+
+## Relecture humaine du 2026-11-26
+
+Le mainteneur a validé les résultats de la fiche de vérification du 2026-11-18 (y compris
+les écarts déjà reportés ci-dessus). Ce registre tient lieu du `REVIEW.md` prévu par le
+doc 16 §6.4. Base de la relecture : les sources citées par la fiche (extraits publics
+d'ISO 7-1:1994, ISO 4762, Machinery's Handbook, American Fastener, AMES…) et le recalcul
+des formules ; ASME B1.1, ISO 965-2 et ISO 228-1 n'ont pas été consultés dans leur
+édition intégrale.
+
+Le mainteneur a validé la fiche, puis **toutes les tables** : les 251 lignes passent au
+statut `revu`, et toutes les tables normalisées aussi (test `every_standard_row_is_reviewed`).
+`ai_assisted` reste `true` : il dit comment les tables ont été constituées. Aucune valeur ne
+change ; la révision de chaque table est incrémentée.
+
+| Table | Révision | Statut de la table |
+|---|---|---|
+| ISO métrique (gros et fin) | 3 | **revu** |
+| UNC / UNF | 3 | **revu** |
+| UNEF | 3 | **revu** |
+| G | 3 | **revu** |
+| ISO 7 (R / Rc / Rp) | 4 | **revu** |
+| NPT | 3 | **revu** |
+
+Points tranchés par la validation : `LE = min(D ; 9P)` en UNEF (9/16-24 compris, qui ne
+s'appuie plus sur Engineers Edge) ; #12 et UNC de 2 à 4", une seule table publiée mais
+conformes au recalcul. Toujours à confirmer sur ASME B1.1 intégrale : `LE = D` en UNC /
+UNF.

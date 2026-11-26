@@ -33,8 +33,9 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
 | `poncelet-cli` | Binaire `poncelet-cli` : la CLI Gustave (`gustave_cli::main_with`, nom affiché `poncelet`) avec les opérations `design.*`. |
 | `poncelet-app` | Binaire `poncelet` : application de bureau — vue 3D des corps et des occurrences, arbre de construction avec barre de reprise, fonctions `design.*`, liaisons et glisser d'assemblage, éditeur d'esquisses 2D. |
 
-Dépendances : `gustave-core` (document, API, esquisses, CLI) et `gustave-kernel`
-(`kernel-api`, `kernel-mesh`, `kernel-step`) par chemin + version ; `serde`, `serde_json`, `schemars` —
+Dépendances : `gustave-core` (document, API, esquisses, CLI, plugins), `gustave-kernel`
+(`kernel-api`, `kernel-mesh`, `kernel-step`) et `cuvier` (`cuvier-gen` sans paquets pour la
+visserie, `cuvpkg` pour le partage d'éléments) par chemin + version ; `serde`, `serde_json`, `schemars` —
 licences MIT/Apache-2.0, voir `deny.toml`. L'application dépend en plus des crates
 d'interface de `gustave-ui` (`gustave-shell`, `gustave-widgets`, `gustave-canvas2d`,
 `gustave-sketch-tools`, `gustave-viewport`, `gustave-design-tokens`) dans le sens autorisé
@@ -441,10 +442,10 @@ n'étant pas signée). Vérifier les fichiers avec `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt --ignore-missing`).
 
 **Depuis les sources**, avec Rust ≥ 1.95 (`rust-toolchain.toml`). Dans le dépôt publié,
-les crates partagées `gustave-*` sont des dépendances Git étiquetées vers les dépôts
-`gustave-cao/gustave-core`, `gustave-kernel` et `gustave-ui`, que Cargo récupère seul. Dans
-l'incubateur (dépôt méta), ce sont des chemins vers les dossiers voisins
-(`../gustave-core`, `../gustave-kernel`, `../gustave-ui`).
+les crates partagées sont des dépendances Git étiquetées vers les dépôts
+`gustave-cao/gustave-core`, `gustave-kernel`, `cuvier` et `gustave-ui`, que Cargo récupère
+seul. Dans l'incubateur (dépôt méta), ce sont des chemins vers les dossiers voisins
+(`../gustave-core`, `../gustave-kernel`, `../cuvier`, `../gustave-ui`).
 
 **Linux** — dépendances système : `libxkbcommon-x11-0`, `libxcb-xkb1`, `libGL` et, pour le
 rendu wgpu, `libegl1` / Vulkan ou Mesa.
