@@ -3,8 +3,13 @@
 wait_idle = true
 
 [[step]]
-click_label = "Filetage"
+comment = "Solide › Créer › Perçage ▾ › Filetage (bouton à menu, ADR-0042)"
+click_label = "Choisir l'outil : Perçage, Filetage"
 role = "Button"
+
+[[step]]
+click_label = "Filetage"
+role = "MenuItem"
 
 [[step]]
 wait_idle = true

@@ -1,11 +1,12 @@
-//! Ruban à onglets (ADR-0041) : onglets de la pièce, de l'assemblage et de l'esquisse,
-//! chaque outil dans un seul onglet, raccourcis et palette indépendants de l'onglet.
+//! Ruban à onglets (ADR-0041, ADR-0042) : onglets de la pièce, de l'assemblage et de
+//! l'esquisse, boutons à menu, chaque outil placé par la disposition `ribbon.toml`,
+//! raccourcis et palette indépendants de l'onglet et des menus, rien de replié à 1280 px.
 //! Fichier propre au lot (inclus depuis session_tests.rs).
 
 use super::App;
-use crate::{TAB_FABRICATION, TAB_INSPECT, TAB_JEWELRY, TAB_MODEL, TAB_SKETCH, TAB_TOOLS};
+use crate::{TAB_INSPECT, TAB_JEWELRY, TAB_MODEL, TAB_SKETCH, TAB_TOOLS};
 use egui::{Event, Key, Modifiers};
-use gustave_shell::ToolEntry;
+use gustave_shell::tool_entry_id;
 
 fn painted(app: &mut App) -> Vec<String> {
     fn walk(shape: &egui::Shape, texts: &mut Vec<String>) {
@@ -38,34 +39,34 @@ fn painted(app: &mut App) -> Vec<String> {
 }
 
 #[test]
-fn every_tool_of_the_ribbon_has_one_tab_and_one_palette_entry() {
+fn every_tool_is_placed_by_the_layout_and_has_one_palette_entry() {
     let config = crate::config("test".into());
-    let tabs = config.entry_tabs();
-    let mut ids = Vec::new();
-    for (e, t) in config.toolbar.iter().zip(&tabs) {
-        let id = match e {
-            ToolEntry::Action(a) => a.id().to_string(),
-            ToolEntry::Mode(m) => m.command.to_string(),
-            _ => continue,
-        };
+    let layout = config.ribbon.clone().expect("layout");
+    let mut ids: Vec<String> = Vec::new();
+    for e in &config.toolbar {
+        let Some(id) = tool_entry_id(e) else { continue };
+        assert!(!ids.iter().any(|i| i == id), "{id} twice in the catalogue");
+        ids.push(id.to_string());
+    }
+    // La disposition ne nomme que des outils du catalogue, avec des titres traduits, et
+    // place chaque outil du catalogue.
+    let problems = layout.problems(|t| ids.iter().any(|i| i == t), false);
+    assert!(problems.is_empty(), "{problems:?}");
+    let placed = layout.tool_ids();
+    for id in &ids {
+        assert!(placed.contains(&id.as_str()), "{id} is not in ribbon.toml");
+    }
+    for t in &layout.tabs {
         assert!(
             matches!(
-                *t,
-                Some(
-                    TAB_SKETCH
-                        | TAB_MODEL
-                        | TAB_JEWELRY
-                        | TAB_FABRICATION
-                        | TAB_INSPECT
-                        | TAB_TOOLS
-                )
+                t.id.as_str(),
+                TAB_SKETCH | TAB_MODEL | TAB_JEWELRY | TAB_INSPECT | TAB_TOOLS
             ),
-            "{id}: {t:?}"
+            "{}",
+            t.id
         );
-        assert!(!ids.contains(&id), "{id} twice");
-        ids.push(id);
     }
-    // La palette propose chaque outil, quel que soit l'onglet affiché.
+    // La palette propose chaque outil, quel que soit l'onglet affiché ou le menu.
     let app = App::new(crate::demo::demo_host());
     let palette: Vec<String> = app
         .shell
@@ -83,21 +84,64 @@ fn every_tool_of_the_ribbon_has_one_tab_and_one_palette_entry() {
     }
 }
 
+/// No group folded into « Title ▾ » and no label cut (R-1143, ADR-0041).
+fn assert_unfolded(texts: &[String]) {
+    assert!(
+        !texts.iter().any(|t| t.ends_with(" ▾")),
+        "a group is folded at 1280 px: {texts:?}"
+    );
+}
+
+#[test]
+fn split_buttons_show_their_main_tool_and_keep_the_others_shortcuts() {
+    let mut app = App::new(crate::demo::demo_host());
+    let texts = painted(&mut app);
+    // Créer › Extrusion ▾ (Enlèvement), Révolution ▾ (Balayage, Lissage), Perçage ▾
+    // (Filetage) ; Modifier › Congé ▾ (Chanfrein) ; Construire › Plan ▾ (Axe, Point 3D).
+    for t in [
+        "Extrusion",
+        "Révolution",
+        "Perçage",
+        "Congé",
+        "Répétition",
+        "Plan",
+    ] {
+        assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
+    }
+    for t in [
+        "Enlèvement",
+        "Balayage",
+        "Lissage",
+        "Filetage",
+        "Chanfrein",
+        "Symétrie",
+        "Axe",
+    ] {
+        assert!(!texts.iter().any(|s| s == t), "{t} is in a menu: {texts:?}");
+    }
+    assert_unfolded(&texts);
+    // Maj+F (Congé) et le menu : le choix d'un outil du menu le rend principal.
+    app.shell
+        .choose_ribbon_menu_tool("design.fillet", "design.chamfer");
+    let texts = painted(&mut app);
+    assert!(texts.iter().any(|s| s == "Chanfrein"), "{texts:?}");
+    assert_eq!(
+        app.shell.ribbon_menu_tool("design.fillet").as_deref(),
+        Some("design.chamfer")
+    );
+}
+
 #[test]
 fn the_part_shows_solid_inspect_and_tools_tabs() {
     let mut app = App::new(crate::demo::demo_host());
     let texts = painted(&mut app);
     assert_eq!(
         app.shell.ribbon_tabs(),
-        [
-            TAB_MODEL,
-            TAB_JEWELRY,
-            TAB_FABRICATION,
-            TAB_INSPECT,
-            TAB_TOOLS
-        ]
+        [TAB_MODEL, TAB_JEWELRY, TAB_INSPECT, TAB_TOOLS]
     );
-    assert_eq!(app.shell.ribbon_tab(), Some(TAB_MODEL));
+    assert_eq!(app.shell.ribbon_tab().as_deref(), Some(TAB_MODEL));
+    // La Bijouterie a des pages : le second bandeau est réservé dans toute la pièce.
+    assert!(app.shell.ribbon_pages_row());
     for t in [
         "Solide",
         "Inspecter",
@@ -125,6 +169,7 @@ fn the_part_shows_solid_inspect_and_tools_tabs() {
     for t in ["Mesurer", "Vérifier", "Contrôler"] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }
+    assert_unfolded(&texts);
     assert!(!texts.iter().any(|s| s == "Extrusion"), "{texts:?}");
     assert!(app.shell.set_ribbon_tab(TAB_TOOLS));
     let texts = painted(&mut app);
@@ -133,46 +178,80 @@ fn the_part_shows_solid_inspect_and_tools_tabs() {
     }
 }
 
-/// Lot BJ : l'onglet Bijouterie de la pièce et l'onglet Fabrication (doc 23, phase 3),
-/// sans repli à 1280 px ; absents de l'assemblage.
+/// Lot BJ (ADR-0042) : l'onglet Bijouterie de la pièce a quatre pages sur le second
+/// bandeau — Pierres, Sertis, Bagues et apprêts, Fabrication —, chacune sans repli à
+/// 1280 px ; absent de l'assemblage.
 #[test]
-fn the_jewelry_tab_groups_stones_settings_rings_and_casting() {
+fn the_jewelry_tab_has_pages_for_stones_settings_rings_and_fabrication() {
     let mut app = App::new(crate::demo::demo_host());
     assert!(app.shell.set_ribbon_tab(TAB_JEWELRY));
     let texts = painted(&mut app);
+    assert_eq!(
+        app.shell.ribbon_pages(),
+        ["stones", "settings", "rings", "fabrication"]
+    );
+    assert_eq!(app.shell.ribbon_path().as_deref(), Some("jewelry/stones"));
     for t in [
         "Bijouterie",
         "Pierres",
+        "Sertis",
+        "Bagues et apprêts",
+        "Fabrication",
         "Pierre",
         "Estimer une pierre",
-        "Sertis",
-        "Serti",
-        "Ouvrir / sertir",
-        "Bagues",
-        "Bague",
-        "Tailles de bague",
-        "Changer la taille",
+        "Comparer 1:1",
         "Voir la pierre briller",
     ] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }
-    assert!(!texts.iter().any(|s| s.ends_with('▾')), "{texts:?}");
-    // Doc 23, phase 3 : la fabrication a son onglet, lui aussi sans repli à 1280 px.
-    assert!(app.shell.set_ribbon_tab(TAB_FABRICATION));
-    let texts = painted(&mut app);
-    for t in [
-        "Fabrication",
-        "Fonte",
-        "Exporter pour la fonte",
-        "Vérifier avant la fonte",
-        "Récapitulatif",
-        "Tige de coulée",
-        "Impression 3D",
-        "Conseils d'impression",
-    ] {
-        assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
+    // Gabarits 3D et Mire photo : dans le menu de « Comparer 1:1 ».
+    for t in ["Gabarits 3D", "Mire photo"] {
+        assert!(!texts.iter().any(|s| s == t), "{t} is in a menu: {texts:?}");
     }
-    assert!(!texts.iter().any(|s| s.ends_with('▾')), "{texts:?}");
+    assert_unfolded(&texts);
+    let pages: [(&str, &[&str]); 3] = [
+        (
+            "jewelry/settings",
+            &["Serti", "Poser dans le métal", "Ouvrir / sertir"],
+        ),
+        (
+            "jewelry/rings",
+            &[
+                "Bague",
+                "Changer la taille",
+                "Tailles de bague",
+                "Apprêts",
+                "Bélière ou tige",
+            ],
+        ),
+        (
+            "jewelry/fabrication",
+            &[
+                "Fonte",
+                "Vérifier avant la fonte",
+                "Exporter pour la fonte",
+                "Tige de coulée",
+                "Récapitulatif",
+                "Impression 3D",
+                "Conseils d'impression",
+            ],
+        ),
+    ];
+    for (path, shown) in pages {
+        assert!(app.shell.set_ribbon_tab(path), "{path}");
+        let texts = painted(&mut app);
+        for t in shown {
+            assert!(texts.iter().any(|s| s == t), "{path}: {t} in {texts:?}");
+        }
+        assert_unfolded(&texts);
+    }
+    // La page choisie revient avec l'onglet.
+    assert!(app.shell.set_ribbon_tab(TAB_MODEL));
+    assert!(app.shell.set_ribbon_tab(TAB_JEWELRY));
+    assert_eq!(
+        app.shell.ribbon_path().as_deref(),
+        Some("jewelry/fabrication")
+    );
     app.shell
         .trigger_action(&app.ctx.clone(), crate::CASTING_EXPORT_ACTION);
     app.frame(Vec::new());
@@ -210,15 +289,22 @@ fn the_sketch_shows_its_own_tab_and_gives_the_previous_one_back() {
         "Ajuster",
         "Contraindre",
         "Terminer l'esquisse",
+        "Rectangle",
+        "Cercle",
     ] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }
+    // Polygone, Rainure, Arc, Prolonger : dans les menus, leur raccourci reste.
+    for t in ["Polygone", "Rainure", "Arc", "Prolonger"] {
+        assert!(!texts.iter().any(|s| s == t), "{t} is in a menu: {texts:?}");
+    }
+    assert_unfolded(&texts);
     app.shell.request(gustave_shell::ShellRequest::Command(
         crate::workbench::FINISH_SKETCH,
     ));
     app.frame(Vec::new());
     app.frame(Vec::new());
-    assert_eq!(app.shell.ribbon_tab(), Some(TAB_TOOLS));
+    assert_eq!(app.shell.ribbon_tab().as_deref(), Some(TAB_TOOLS));
 }
 
 #[test]
@@ -233,7 +319,7 @@ fn the_assembly_names_its_main_tab_assembly() {
         "Composants",
         "Liaisons",
         "Insérer",
-        "Visser",
+        "Liaison",
         "Supprimer",
     ] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
@@ -241,8 +327,10 @@ fn the_assembly_names_its_main_tab_assembly() {
     assert!(!texts.iter().any(|s| s == "Solide"), "{texts:?}");
     assert!(app.shell.set_ribbon_tab(TAB_INSPECT));
     let texts = painted(&mut app);
-    for t in ["Interférences", "Nomenclature", "Rapports"] {
+    // Interférences : dans le menu de « Vérifier ».
+    for t in ["Vérifier", "Nomenclature", "Rapports"] {
         assert!(texts.iter().any(|s| s == t), "{t} in {texts:?}");
     }
+    assert!(!texts.iter().any(|s| s == "Interférences"), "{texts:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

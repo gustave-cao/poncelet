@@ -26,8 +26,10 @@ Options:
                          [<operation id>{json params}][!preview] | draw:<tool>:x,y;x,y;…
                          (documentation captures; draw: clicks every position in mm but
                          the last one, where the cursor rests: point|line|rectangle|circle|arc)
-  --ribbon <TAB>         ribbon tab shown at start-up, not saved: model | jewelry |
-                         inspect | tools (documentation captures; the sketch shows its own tab)
+  --ribbon <TAB[/PAGE]>  ribbon tab (and page of its second row) shown at start-up, not
+                         saved: model | jewelry | jewelry/stones | jewelry/settings |
+                         jewelry/rings | jewelry/fabrication | inspect | tools…
+                         (documentation captures; the sketch shows its own tab)
   -h, --help             print this help";
 
 /// Parsed arguments.
@@ -53,7 +55,8 @@ pub struct Args {
     pub renderer: Option<String>,
     /// Interface state to open (`palette`, `palette:<query>`, `preferences`, operation id).
     pub show: Option<String>,
-    /// Ribbon tab shown at start-up (`--ribbon`, ADR-0041), not saved.
+    /// Ribbon tab or `tab/page` shown at start-up (`--ribbon`, ADR-0041, ADR-0042), not
+    /// saved.
     pub ribbon: Option<String>,
     /// `--help`.
     pub help: bool,

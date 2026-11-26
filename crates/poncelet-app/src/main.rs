@@ -52,8 +52,8 @@ mod workbench;
 use args::Args;
 use egui::{Key, KeyboardShortcut, Modifiers};
 use gustave_shell::{
-    ActionItem, ActionTarget, ModeItem, Preferences, RibbonTab, ScreenshotPlan, Shell, ShellConfig,
-    ShellOptions, ToolEntry, ToolSection,
+    ActionItem, ActionTarget, ModeItem, Preferences, RibbonLayout, ScreenshotPlan, Shell,
+    ShellConfig, ShellOptions, ToolEntry,
 };
 use gustave_widgets::{Icon, Msg};
 use serde_json::json;
@@ -102,37 +102,25 @@ pub const CUT_ACTION: &str = "design.extrude.cut";
 /// without the stones; lot BJ).
 pub const CASTING_EXPORT_ACTION: &str = "design.export.casting";
 
-/// Contexts of the tool bar (doc 17 E-01): 2D sketch, 3D part, assembly.
-const SKETCH: &[&str] = &["sketch"];
-const PART: &[&str] = &["part"];
-const ASSEMBLY: &[&str] = &["assembly"];
-const MODEL: &[&str] = &["part", "assembly"];
-
-fn section(title: Msg, contexts: &'static [&'static str]) -> ToolEntry {
-    ToolEntry::Section(ToolSection { title, contexts })
-}
-
-/// Ribbon tabs (ADR-0041): the main tab is « Solide » in a part and « Assemblage » in an
-/// assembly (same id, so that its common groups are declared once).
+/// Ribbon tabs (ADR-0041, ADR-0042): the main tab is « Solide » in a part and
+/// « Assemblage » in an assembly (same id).
 pub const TAB_SKETCH: &str = "sketch";
 /// Main tab of the part and of the assembly.
 pub const TAB_MODEL: &str = "model";
-/// Jewellery tools of the part (lot BJ, doc 22).
+/// Jewellery tools of the part (lot BJ, doc 22), in pages: stones, settings, rings and
+/// findings, fabrication (ADR-0042).
 pub const TAB_JEWELRY: &str = "jewelry";
-/// Ribbon tab « Fabrication » of a part (casting and printing; doc 23, phase 3).
-pub const TAB_FABRICATION: &str = "fabrication";
 /// Measures and checks.
 pub const TAB_INSPECT: &str = "inspect";
 /// Parameters, files and the buttons of plugins ([`gustave_shell::PLUGIN_TAB`]).
 pub const TAB_TOOLS: &str = gustave_shell::PLUGIN_TAB;
 
-fn tab(id: &'static str, title: Msg, contexts: &'static [&'static str]) -> ToolEntry {
-    ToolEntry::Tab(RibbonTab {
-        id,
-        title,
-        contexts,
-        contextual: id == TAB_SKETCH,
-    })
+/// Layout of the ribbon (ADR-0042): data placing the tools of [`config`] by id.
+pub const RIBBON_TOML: &str = include_str!("ribbon.toml");
+
+/// The default layout of the ribbon ([`RIBBON_TOML`]).
+pub fn ribbon_layout() -> RibbonLayout {
+    RibbonLayout::from_toml(RIBBON_TOML).expect("ribbon.toml is a valid ribbon layout")
 }
 
 /// Tool-bar action opening an operation dialog.
@@ -216,8 +204,6 @@ fn config(renderer: String) -> ShellConfig {
         // caché garde son raccourci.
         toolbar: vec![
             // --- Esquisse 2D : onglet contextuel, seul onglet du contexte « sketch ».
-            tab(TAB_SKETCH, Msg::RibbonSketch, SKETCH),
-            section(Msg::GroupCreate, SKETCH),
             mode(
                 Icon::Point,
                 Msg::ToolPoint,
@@ -259,7 +245,6 @@ fn config(renderer: String) -> ShellConfig {
                 "ui.tool.polygon",
             ),
             mode_nokey(Icon::Slot, Msg::ToolSlot, Some("slot"), "ui.tool.slot"),
-            section(Msg::GroupModify, SKETCH),
             mode(
                 Icon::Pointer,
                 Msg::ToolSelect,
@@ -296,7 +281,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
                 false,
             ),
-            section(Msg::GroupConstrain, SKETCH),
             // Cotation intelligente (doc 17, E-12) : géré par l'éditeur d'esquisse.
             mode(
                 Icon::Dimension,
@@ -315,7 +299,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
                 false,
             ),
-            section(Msg::GroupFinish, SKETCH),
             command(
                 Icon::Check,
                 Msg::FinishSketch,
@@ -325,8 +308,6 @@ fn config(renderer: String) -> ShellConfig {
                 true,
             ),
             // --- Onglet principal : « Solide » (pièce) ou « Assemblage ».
-            tab(TAB_MODEL, Msg::RibbonSolid, PART),
-            section(Msg::GroupCreate, PART),
             // Nouvelle esquisse (doc 17 E-10) : sur la face plane ou le plan sélectionné,
             // sinon choix du support dans la vue 3D.
             command(
@@ -394,8 +375,6 @@ fn config(renderer: String) -> ShellConfig {
             ),
             // Assemblage : un assemblage se crée par Nouveau › Assemblage (R-601) ;
             // l'insertion n'est pas proposée dans une pièce.
-            tab(TAB_MODEL, Msg::RibbonAssembly, ASSEMBLY),
-            section(Msg::GroupComponents, ASSEMBLY),
             action(
                 Icon::Component,
                 Msg::ToolInsertShort,
@@ -403,7 +382,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.occurrence.insert",
                 None,
             ),
-            section(Msg::GroupMates, ASSEMBLY),
             action(Icon::Mate, Msg::ToolMate, Msg::TipMate, "design.mate", None),
             // Lot L2 du doc 19 : vissage (ADR-0033).
             action(
@@ -413,7 +391,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.fasten",
                 None,
             ),
-            section(Msg::GroupModify, PART),
             // Maj+F (revue doc 19, R-1401) : F seul est « Tout voir » partout (R-503) ; la
             // lettre reste celle du congé (« fillet »), Maj la distingue sans conflit.
             action_keys(
@@ -438,7 +415,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             // Pièce et assemblage : même groupe « Modifier » (fusionné avec le précédent).
-            section(Msg::GroupModify, MODEL),
             // Suppression avec reconstruction (doc 17 E-50) : boîte d'impact du workbench.
             command(
                 Icon::Erase,
@@ -448,7 +424,6 @@ fn config(renderer: String) -> ShellConfig {
                 Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
                 false,
             ),
-            section(Msg::SectionPatterns, PART),
             action(
                 Icon::Pattern,
                 Msg::ToolPattern,
@@ -463,7 +438,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.mirror",
                 None,
             ),
-            section(Msg::GroupConstruct, PART),
             action(
                 Icon::Plane,
                 Msg::ToolPlane,
@@ -483,8 +457,6 @@ fn config(renderer: String) -> ShellConfig {
             // taillée, un serti autour, un corps de bague ; l'estimation d'achat et la
             // conversion des tailles ne créent rien ; l'export pour la fonte sort le métal
             // seul, sertis ouverts. Chaque commande reste dans la palette (Ctrl+K).
-            tab(TAB_JEWELRY, Msg::SectionJewelry, PART),
-            section(Msg::GroupStones, PART),
             action(Icon::Gem, Msg::ToolGem, Msg::TipGem, "design.gem", None),
             action(
                 Icon::GemEstimate,
@@ -523,7 +495,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.gem.render",
                 None,
             ),
-            section(Msg::GroupSettings, PART),
             action(
                 Icon::GemSetting,
                 Msg::ToolGemSetting,
@@ -554,7 +525,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.gem.row",
                 None,
             ),
-            section(Msg::GroupRing, PART),
             action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
             action(
                 Icon::RingSize,
@@ -572,7 +542,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             // Doc 23, A-15 : bélière, plot de tige.
-            section(Msg::GroupFindings, PART),
             action(
                 Icon::Ring,
                 Msg::ToolFinding,
@@ -582,8 +551,6 @@ fn config(renderer: String) -> ShellConfig {
             ),
             // Doc 23, phase 3 : l'onglet Bijouterie est plein à 1280 px (ADR-0041 : aucun
             // groupe replié) ; la fabrication (fonte, impression) a son onglet, à côté.
-            tab(TAB_FABRICATION, Msg::GroupFabrication, PART),
-            section(Msg::GroupCasting, PART),
             // Même opération que « Exporter », préremplie pour la fonte : STL, sertis à
             // l'état ouvert, sans les pierres (le corps est celui de la sélection).
             action_with(
@@ -620,7 +587,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             // Doc 23, A-20 : imprimer soi-même le modèle.
-            section(Msg::GroupPrinting, PART),
             action(
                 Icon::ThreadPrint3d,
                 Msg::ToolPrintAdvice,
@@ -629,8 +595,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             // --- Inspecter : pièce et assemblage.
-            tab(TAB_INSPECT, Msg::RibbonInspect, MODEL),
-            section(Msg::GroupMeasure, MODEL),
             // Mesure (revue doc 19, R-901) : outil non modal de la vue 3D.
             command(
                 Icon::Measure,
@@ -640,7 +604,6 @@ fn config(renderer: String) -> ShellConfig {
                 Some(KeyboardShortcut::new(Modifiers::NONE, Key::M)),
                 false,
             ),
-            section(Msg::GroupCheck, MODEL),
             action(
                 Icon::Verify,
                 Msg::ToolCheck,
@@ -648,7 +611,6 @@ fn config(renderer: String) -> ShellConfig {
                 "design.check",
                 None,
             ),
-            section(Msg::GroupCheck, ASSEMBLY),
             action(
                 Icon::Interference,
                 Msg::ToolInterference,
@@ -657,7 +619,6 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
             // Lot L2 du doc 19 : nomenclature de l'assemblage (ADR-0033).
-            section(Msg::GroupReports, ASSEMBLY),
             action(
                 Icon::Report,
                 Msg::ToolBom,
@@ -667,8 +628,6 @@ fn config(renderer: String) -> ShellConfig {
             ),
             // --- Outils : paramètres et fichiers ; les boutons des plugins y vont par
             // défaut (groupe « Plugins », ADR-0041).
-            tab(TAB_TOOLS, Msg::RibbonTools, MODEL),
-            section(Msg::GroupParameters, MODEL),
             command(
                 Icon::Parameter,
                 Msg::TabParameters,
@@ -678,7 +637,6 @@ fn config(renderer: String) -> ShellConfig {
                 false,
             ),
             // Fichier : pièce et assemblage (R-601) ; aussi dans le menu ☰.
-            section(Msg::SectionFile, MODEL),
             action(
                 Icon::Import,
                 Msg::ToolImportShort,
@@ -694,6 +652,7 @@ fn config(renderer: String) -> ShellConfig {
                 None,
             ),
         ],
+        ribbon: Some(ribbon_layout()),
         renderer,
     }
 }
@@ -852,7 +811,9 @@ fn main() -> ExitCode {
                 && !shell.show_ribbon_tab(tab)
             {
                 eprintln!(
-                    "poncelet: unknown ribbon tab `{tab}` (model | jewelry | inspect | tools)"
+                    "poncelet: unknown ribbon tab `{tab}` (tab or tab/page: model | jewelry | \
+                     jewelry/stones | jewelry/settings | jewelry/rings | jewelry/fabrication | \
+                     inspect | tools)"
                 );
             }
             match script {

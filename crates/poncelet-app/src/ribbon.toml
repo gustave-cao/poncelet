@@ -1,0 +1,242 @@
+# Disposition du ruban de Poncelet (ADR-0042) : onglets › pages › groupes › boutons.
+#
+# Chaque bouton désigne un outil du catalogue (`config` dans main.rs) par son identifiant ;
+# une liste `["a", "b"]` est un bouton à menu : `a` est l'outil principal par défaut, la
+# flèche ▾ ouvre le menu de toute la liste et le dernier outil choisi devient le
+# principal. Un menu réunit des variantes d'un même geste (créer un volume par profil,
+# arrondir une arête, répéter, construire une référence), jamais des gestes différents
+# (importer et exporter restent deux boutons). Les titres sont des clés de messages
+# (gustave-widgets, i18n.rs) ; les contextes sont ceux de `toolbar_context`.
+# Plus tard, une disposition personnalisée aura la même forme.
+
+# --- Esquisse 2D : onglet contextuel, seul onglet du contexte « sketch ».
+[[tab]]
+id = "sketch"
+title = "RibbonSketch"
+contexts = ["sketch"]
+contextual = true
+
+[[tab.group]]
+id = "create"
+title = "GroupCreate"
+items = [
+    "ui.tool.line",
+    ["ui.tool.rectangle", "ui.tool.polygon", "ui.tool.slot"],
+    ["ui.tool.circle", "ui.tool.arc"],
+    "ui.tool.point",
+]
+
+[[tab.group]]
+id = "modify"
+title = "GroupModify"
+items = [
+    "ui.tool.select",
+    ["ui.tool.trim", "ui.tool.extend"],
+    "ui.sketch.construction",
+    "ui.sketch.grid_snap",
+]
+
+[[tab.group]]
+id = "constrain"
+title = "GroupConstrain"
+items = ["ui.tool.dimension", "ui.sketch.constrain"]
+
+[[tab.group]]
+id = "finish"
+title = "GroupFinish"
+items = ["ui.sketch.finish"]
+
+# --- Onglet principal de la pièce : « Solide ».
+[[tab]]
+id = "model"
+title = "RibbonSolid"
+contexts = ["part"]
+
+[[tab.group]]
+id = "create"
+title = "GroupCreate"
+items = [
+    "ui.sketch.new",
+    ["design.extrude", "design.extrude.cut"],
+    ["design.revolve", "design.sweep", "design.loft"],
+    ["design.hole", "design.thread"],
+    "design.element",
+]
+
+[[tab.group]]
+id = "modify"
+title = "GroupModify"
+items = [["design.fillet", "design.chamfer"], "design.shell", "ui.delete"]
+
+[[tab.group]]
+id = "patterns"
+title = "SectionPatterns"
+items = [["design.pattern", "design.mirror"]]
+
+[[tab.group]]
+id = "construct"
+title = "GroupConstruct"
+items = [["design.plane", "design.axis", "design.point"]]
+
+# --- Bijouterie (lot BJ, doc 22, ADR-0040) : onglet de la pièce, en quatre pages sur le
+# second bandeau (ADR-0042). Une pierre taillée, un serti autour, un corps de bague ;
+# l'estimation d'achat et la conversion des tailles ne créent rien ; la fabrication
+# (fonte, impression) sort le métal seul, sertis ouverts.
+[[tab]]
+id = "jewelry"
+title = "SectionJewelry"
+contexts = ["part"]
+
+[[tab.page]]
+id = "stones"
+title = "GroupStones"
+
+[[tab.page.group]]
+id = "create"
+title = "GroupCreate"
+items = ["design.gem"]
+
+[[tab.page.group]]
+id = "estimate"
+title = "GroupEstimate"
+items = ["design.gem.estimate"]
+
+# Doc 22 §3.8 : comparer la vraie pierre au modèle — trois façons du même geste.
+[[tab.page.group]]
+id = "compare"
+title = "GroupCompare"
+items = [["design.gem.print", "design.gem.print3d", "design.gem.target"]]
+
+# Doc 23, A-18 : la pierre vue de dessus, la lumière suivie dans ses facettes.
+[[tab.page.group]]
+id = "view"
+title = "SectionView"
+items = ["design.gem.render"]
+
+[[tab.page]]
+id = "settings"
+title = "GroupSettings"
+
+# Un serti autour d'une pierre, ou un rang de pierres serties (alliance, rail, pavé,
+# halo ; doc 23, A-08 et A-16).
+[[tab.page.group]]
+id = "create"
+title = "GroupCreate"
+items = [["design.setting", "design.gem.row"]]
+
+# Doc 23, A-03 : la pierre à la bonne hauteur, sans calcul.
+[[tab.page.group]]
+id = "place"
+title = "GroupPlace"
+items = ["design.gem.place"]
+
+[[tab.page.group]]
+id = "state"
+title = "GroupSettingState"
+items = ["design.setting.state"]
+
+[[tab.page]]
+id = "rings"
+title = "PageRingsFindings"
+
+# Doc 23, A-24 : la même bague à une autre taille ; la table des tailles ne crée rien.
+[[tab.page.group]]
+id = "ring"
+title = "GroupRing"
+items = ["design.ring", "design.ring.resize", "design.ring.size"]
+
+# Doc 23, A-15 : bélière, plot de tige.
+[[tab.page.group]]
+id = "findings"
+title = "GroupFindings"
+items = ["design.finding"]
+
+[[tab.page]]
+id = "fabrication"
+title = "GroupFabrication"
+
+# Doc 23, A-01, A-19 : contrôler, exporter (STL, sertis ouverts, sans les pierres),
+# couler soi-même.
+[[tab.page.group]]
+id = "casting"
+title = "GroupCasting"
+items = ["design.casting.check", "design.export.casting", "design.casting.sprue"]
+
+# Doc 23, A-05 : récapitulatif du bijou.
+[[tab.page.group]]
+id = "reports"
+title = "GroupReports"
+items = ["design.jewel.summary"]
+
+# Doc 23, A-20 : imprimer soi-même le modèle.
+[[tab.page.group]]
+id = "printing"
+title = "GroupPrinting"
+items = ["design.print.advice"]
+
+# --- Même onglet dans un assemblage : « Assemblage ».
+[[tab]]
+id = "model"
+title = "RibbonAssembly"
+contexts = ["assembly"]
+
+[[tab.group]]
+id = "components"
+title = "GroupComponents"
+items = ["design.occurrence.insert"]
+
+[[tab.group]]
+id = "mates"
+title = "GroupMates"
+items = [["design.mate", "design.fasten"]]
+
+[[tab.group]]
+id = "modify"
+title = "GroupModify"
+items = ["ui.delete"]
+
+# --- Inspecter : pièce et assemblage.
+[[tab]]
+id = "inspect"
+title = "RibbonInspect"
+contexts = ["part", "assembly"]
+
+[[tab.group]]
+id = "measure"
+title = "GroupMeasure"
+items = ["ui.measure"]
+
+[[tab.group]]
+id = "check"
+title = "GroupCheck"
+contexts = ["part"]
+items = ["design.check"]
+
+[[tab.group]]
+id = "check-assembly"
+title = "GroupCheck"
+contexts = ["assembly"]
+items = [["design.check", "design.interference"]]
+
+[[tab.group]]
+id = "reports"
+title = "GroupReports"
+contexts = ["assembly"]
+items = ["design.assembly.bom"]
+
+# --- Outils : paramètres et fichiers ; les boutons des plugins vont dans la page
+# « Plugins » de cet onglet (créée au premier bouton, ADR-0042).
+[[tab]]
+id = "tools"
+title = "RibbonTools"
+contexts = ["part", "assembly"]
+
+[[tab.group]]
+id = "parameters"
+title = "GroupParameters"
+items = ["ui.parameters.show"]
+
+[[tab.group]]
+id = "file"
+title = "SectionFile"
+items = ["design.import", "design.export"]
