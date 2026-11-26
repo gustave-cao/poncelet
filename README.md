@@ -488,7 +488,9 @@ fichiers `.gustave`.
 
 ![Matériau et propriétés physiques du corps de la fonction sélectionnée](docs/captures/poncelet-masse.png)
 
-![Ruban à onglets de la pièce 3D : onglet Solide, groupes Créer, Modifier, Répétitions, Construire](docs/captures/poncelet-barre-3d.png)
+![Ruban à onglets de la pièce 3D : onglet Solide, groupes Créer, Modifier, Répétitions, Construire, boutons à menu ▾](docs/captures/poncelet-barre-3d.png)
+
+![Bouton à menu du ruban : Congé ▾ ouvre Congé (principal, ✓) et Chanfrein, chacun avec son raccourci (ADR-0042)](docs/captures/poncelet-ruban-menu.png)
 
 ![Dialogue structuré : sélections en tête (boîte active surlignée), paramètres, sections repliables, Annuler / Valider](docs/captures/poncelet-dialogue-structure.png)
 
@@ -576,25 +578,34 @@ impact — `hide` exécute `design.visibility.set`, donc modifie le document).
   géométrie de construction se masquent par l'œil, le menu contextuel ou la case
   « Masqué » du panneau de propriétés : `design.visibility.set`, enregistré dans le
   document, une étape d'annulation.
-- **Ruban à onglets** (E-01 / E-02, ADR-0041) : une rangée d'onglets, puis les groupes
-  nommés de l'onglet actif, chaque outil avec son libellé sous l'icône et une infobulle
-  qui donne son rôle et son raccourci (groupes repliés en boutons à menu si la fenêtre
-  est plus étroite que 1280 px). *Pièce* — **Solide** : Créer › Nouvelle esquisse (`S`),
-  Extrusion (`E`), Enlèvement, Révolution, Balayage, Lissage, Perçage (`H`), Filetage,
-  Élément | Modifier › Congé (`Maj+F`), Chanfrein, Coque, Supprimer (`Suppr`) |
-  Répétitions › Répétition, Symétrie | Construire › Plan, Axe, Point 3D.
-  *Assemblage* — **Assemblage** : Composants › Insérer | Liaisons › Liaison, Visser |
-  Modifier › Supprimer. *Pièce et assemblage* — **Inspecter** : Mesurer (`M`) |
-  Contrôler › Vérifier, Interférences | Rapports › Nomenclature ; **Outils** :
-  Paramètres | Fichier › Importer, Exporter | Plugins. *Esquisse* — onglet contextuel
-  **Esquisse** : Créer › Point, Ligne, Rectangle, Cercle, Arc, Polygone, Rainure |
-  Modifier › Sélection (`S`), Ajuster, Prolonger, Construction (`X`), Accrocher à la
-  grille | Contraindre › Cote (`D`), Contrainte | **Terminer l'esquisse** (`Ctrl+Entrée`,
-  bouton mis en avant, retour à la pièce et à l'onglet qu'on avait). L'onglet choisi est
-  gardé dans les préférences ; ← et → passent d'un onglet à l'autre quand l'un d'eux a
-  le focus. Le mode courant est affiché dans la barre de titre ; les raccourcis à une
-  touche ne valent que dans leur contexte (quel que soit l'onglet affiché) et jamais
-  pendant une saisie ; tout reste dans la palette (`Ctrl+K`), onglets compris.
+- **Ruban à onglets** (E-01 / E-02, ADR-0041, ADR-0042) : une rangée d'onglets, puis les
+  groupes nommés de l'onglet actif, chaque outil avec son libellé sous l'icône et une
+  infobulle qui donne son rôle et son raccourci. Les variantes d'un même geste partagent
+  un **bouton à menu** — notation `[A ▾ B]` : A est l'outil principal, la petite flèche
+  ouvre le menu de tous (avec leurs raccourcis) et l'outil choisi devient le principal,
+  mémorisé dans les préférences. La disposition est décrite par des données
+  (`crates/poncelet-app/src/ribbon.toml`). *Pièce* — **Solide** : Créer › Nouvelle
+  esquisse (`S`), [Extrusion (`E`) ▾ Enlèvement], [Révolution ▾ Balayage, Lissage],
+  [Perçage (`H`) ▾ Filetage], Élément | Modifier › [Congé (`Maj+F`) ▾ Chanfrein], Coque,
+  Supprimer (`Suppr`) | Répétitions › [Répétition ▾ Symétrie] | Construire › [Plan ▾ Axe,
+  Point 3D]. *Assemblage* — **Assemblage** : Composants › Insérer | Liaisons › [Liaison ▾
+  Visser] | Modifier › Supprimer. *Pièce et assemblage* — **Inspecter** : Mesurer (`M`) |
+  Contrôler › Vérifier (assemblage : [Vérifier ▾ Interférences]) | Rapports ›
+  Nomenclature ; **Outils** : Paramètres | Fichier › Importer, Exporter ; les boutons des
+  plugins vont dans la page **Plugins** de l'onglet Outils (second bandeau). *Esquisse* —
+  onglet contextuel **Esquisse** : Créer › Ligne (`L`), [Rectangle (`R`) ▾ Polygone,
+  Rainure], [Cercle (`C`) ▾ Arc (`A`)], Point (`P`) | Modifier › Sélection (`S`),
+  [Ajuster (`T`) ▾ Prolonger], Construction (`X`), Accrocher à la grille | Contraindre ›
+  Cote (`D`), Contrainte | **Terminer l'esquisse** (`Ctrl+Entrée`, bouton mis en avant,
+  retour à la pièce et à l'onglet qu'on avait). Un onglet riche peut se diviser en pages
+  sur un second bandeau (`--ribbon onglet/page`). L'onglet, la page et le principal de
+  chaque menu sont gardés dans les préférences ; ← et → passent d'un onglet à l'autre
+  quand l'un d'eux a le focus, Tab atteint la flèche d'un menu et Entrée l'ouvre. Le mode
+  courant est affiché dans la barre de titre ; les raccourcis à une touche ne valent que
+  dans leur contexte (quel que soit l'onglet affiché, même pour un outil rangé dans un
+  menu) et jamais pendant une saisie ; tout reste dans la palette (`Ctrl+K`), onglets
+  compris. Dans une fenêtre plus étroite que 1280 px, les derniers groupes se replient
+  en boutons à menu titrés.
 - **Dialogues de fonction** (E-41 / E-42) : une seule disposition pour toutes les
   fonctions — titre métier, **sélections** en tête (boîtes remplies par les clics dans
   la vue ; la boîte active est surlignée, un clic sur une autre boîte l'active), puis les
@@ -845,6 +856,7 @@ les images affichées dans ce README sont copiées dans [`docs/captures/`](docs/
 `poncelet-saisie-dynamique.png` (`--show 'draw:rectangle:-34,-12;-8,-26:28|14'`),
 `poncelet-esquisse-cotee.png` (sans `--demo` : `--show '3d:exec=core.parameter.set{"name":"entraxe","value":"50 mm"};exec=sketch.create{"name":"Plaque"};exec=sketch.draw{"sketch":"Plaque","shape":{"rectangle":{"corner":[0,0],"opposite":[80,50]}},"dimensions":[{"kind":"width","value":"80"},{"kind":"height","value":"50"}]};exec=sketch.constrain{"sketch":"Plaque","kind":"fix","entities":[0]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[15,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[65,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"horizontal","value":"15","at":[7,12]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"vertical","value":"25","at":[8,8]};exec=sketch.dimension{"sketch":"Plaque","entities":[12,14],"kind":"horizontal","value":"entraxe","at":[40,40]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,14],"kind":"vertical","value":"25","at":[58,10]};exec=sketch.dimension{"sketch":"Plaque","entities":[14,5],"driven":true,"at":[73,12]};edit=Plaque'`),
 `poncelet-barre-3d.png` (`--show '3d:view=iso'`),
+`poncelet-ruban-menu.png` (`--script` : clic sur « Choisir l'outil : Congé, Chanfrein »),
 `poncelet-dialogue-structure.png` (`--show '3d:pick=Plaque/end & Plaque/side[9:9];pick=Plaque/end & Plaque/side[9:12];op=design.chamfer{"distance": "3 mm"}'`),
 `poncelet-table-parametres.png` (`--show '3d:table'`),
 `poncelet-support-esquisse.png` (`--show '3d:support'`),
