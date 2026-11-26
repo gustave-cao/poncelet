@@ -1,8 +1,8 @@
 # Provenance des tables de filetages de `poncelet-core`
 
 > Licence de ce document : CC-BY-4.0. Statut : **tables compilées avec l'aide d'un agent IA**
-> (`ai_assisted = true` sur chaque table), **relues en partie par un humain** le
-> 2026-11-26 : 74 lignes sur 251 au statut `revu`, les 177 autres restent `recoupé`
+> (`ai_assisted = true` sur chaque table), **relues par un humain** le
+> 2026-11-26 : les 251 lignes et toutes les tables sont au statut `revu`
 > (section « Relecture humaine du 2026-11-26 » en fin de document).
 >
 > **Vérification du 2026-11-18** : une vérification ligne à ligne a été **pré-remplie par
@@ -33,9 +33,9 @@
   - les forets usuels.
 - Chaque valeur saisie est **recoupée entre au moins deux sources publiques**. Une ligne qui
   n'a qu'une source a le statut **brouillon** et le dit dans son champ `note`.
-- Les statuts sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Sont `revu`
-  les lignes de la fiche validée le 2026-11-26 (`REVIEWED_ROWS` dans `family.rs`) ; les
-  autres attendent leur relecture. Le statut d'une table est le plus faible de ses lignes
+- Les statuts sont `brouillon`, `recoupé`, `revu` et `validé physiquement`. Depuis la
+  relecture humaine du 2026-11-26 (`REVIEWED_ON` dans `family.rs`), toutes les lignes des
+  tables normalisées sont `revu`. Le statut d'une table est le plus faible de ses lignes
   (vérifié par les tests).
 - Toute modification d'une valeur incrémente la `revision` de la table.
 - Les avant-trous sont une **pratique d'atelier**, pas une valeur normalisée. Chaque ligne
@@ -359,24 +359,19 @@ d'ISO 7-1:1994, ISO 4762, Machinery's Handbook, American Fastener, AMES…) et l
 des formules ; ASME B1.1, ISO 965-2 et ISO 228-1 n'ont pas été consultés dans leur
 édition intégrale.
 
-Les lignes de la fiche passent au statut `revu` (`REVIEWED_ROWS` dans `family.rs`, test
-`reviewed_rows_are_those_of_the_verification_sheet`). `ai_assisted` reste `true` : il dit
-comment les tables ont été constituées. Aucune valeur ne change ; la révision des tables
-touchées est incrémentée.
+Le mainteneur a validé la fiche, puis **toutes les tables** : les 251 lignes passent au
+statut `revu`, et toutes les tables normalisées aussi (test `every_standard_row_is_reviewed`).
+`ai_assisted` reste `true` : il dit comment les tables ont été constituées. Aucune valeur ne
+change ; la révision de chaque table est incrémentée.
 
-| Table | Révision | Lignes `revu` | Statut de la table |
-|---|---|---|---|
-| ISO métrique (gros et fin) | 2 | M3, M6, M8, M10, M12, M20 ; M10×1,25, M12×1,5, M20×1,5 | recoupé |
-| UNC / UNF | 2 | #12-24, 2 à 4 UNC (9 lignes), 1/4-20, 1/2-13 ; #12-28, 1/4-28, 3/8-24 UNF | recoupé (plus aucun brouillon) |
-| UNEF | 3 | les 25 lignes | **revu** |
-| G | 2 | 1/4, 1/2, 1 | recoupé |
-| ISO 7 (R / Rc / Rp) | 3 | R 1/16, 1/2, 1 ; Rc 1/16, 1/2 ; les 15 Rp | recoupé |
-| NPT | 2 | 1/2-14, 1-11,5 | recoupé |
-
-**Restent en attente** (statut `recoupé`, aucune ligne en brouillon) : les 177 lignes
-recoupées que la fiche n'échantillonnait pas — métrique gros (28) et fin (39), UNC (21),
-UNF (21), G (21), R (12), Rc (13), NPT (22). La fiche validait la méthode (cellules
-saisies + calcul) sur un échantillon par famille ; elle ne relisait pas ces lignes.
+| Table | Révision | Statut de la table |
+|---|---|---|
+| ISO métrique (gros et fin) | 3 | **revu** |
+| UNC / UNF | 3 | **revu** |
+| UNEF | 3 | **revu** |
+| G | 3 | **revu** |
+| ISO 7 (R / Rc / Rp) | 4 | **revu** |
+| NPT | 3 | **revu** |
 
 Points tranchés par la validation : `LE = min(D ; 9P)` en UNEF (9/16-24 compris, qui ne
 s'appuie plus sur Engineers Edge) ; #12 et UNC de 2 à 4", une seule table publiée mais

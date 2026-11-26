@@ -266,47 +266,30 @@ fn iso7_female_gauge_plane_tolerance_and_male_without_drill() {
             .sources
             .contains(&"iso7-1")
     );
-    assert_eq!(Family::R.table().revision, 3);
+    assert_eq!(Family::R.table().revision, 4);
 }
 
-/// Relecture humaine du 2026-11-26 : exactement les lignes de la fiche de vérification
-/// passent au statut `revu`, les autres gardent le leur.
+/// Relecture humaine du 2026-11-26 : toutes les lignes et toutes les tables normalisées
+/// sont `revu`.
 #[test]
-fn reviewed_rows_are_those_of_the_verification_sheet() {
-    let names: Vec<String> = all_specs().iter().map(|s| s.row_name()).collect();
-    for r in REVIEWED_ROWS {
-        assert!(names.iter().any(|n| n == r), "unknown reviewed row {r}");
-    }
-    let mut unique = REVIEWED_ROWS.to_vec();
-    unique.sort_unstable();
-    unique.dedup();
-    assert_eq!(unique.len(), REVIEWED_ROWS.len());
+fn every_standard_row_is_reviewed() {
     for s in all_specs() {
-        assert_eq!(
-            s.status == Status::Reviewed,
-            reviewed(&s.row_name()),
-            "{}",
-            s.row_name()
-        );
+        assert_eq!(s.status, Status::Reviewed, "{}", s.row_name());
     }
-    // UNEF entièrement relue ; il ne reste aucun brouillon parmi les filetages normalisés.
-    assert_eq!(Family::Unef.table().status, Status::Reviewed);
-    assert!(specs(Family::Unef).all(|s| s.status == Status::Reviewed));
-    assert_eq!(Family::Unc.table().status, Status::CrossChecked);
+    for f in FAMILIES.iter().copied().filter(|f| *f != Family::Custom) {
+        assert_eq!(f.table().status, Status::Reviewed, "{f}");
+    }
     let status = |d: &str| parse_designation(d).expect(d).spec.status;
     for d in [
+        "M5",
         "M10",
+        "Rc 1",
+        "G 3/4",
+        "3/4-14 NPT",
+        "5/16-18 UNC",
         "#12-24 UNC",
-        "Rp 1 1/4",
-        "1/2-14 NPT",
-        "Rc 1/2",
-        "G 1/2 A",
     ] {
         assert_eq!(status(d), Status::Reviewed, "{d}");
-    }
-    // Hors de la fiche : statut inchangé.
-    for d in ["M5", "Rc 1", "G 3/4", "3/4-14 NPT", "5/16-18 UNC"] {
-        assert_eq!(status(d), Status::CrossChecked, "{d}");
     }
     assert_eq!(REVIEWED_ON, "2026-11-26");
 }

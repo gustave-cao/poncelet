@@ -32,11 +32,12 @@ use super::{Limits, Range, ThreadSpec};
 /// Metadata of the UNC and UNF tables.
 ///
 /// Revision 2 (2026-11-26): the draft rows (#12, and UNC 2 to 4 inch, one publisher only)
-/// and a sample of cross-checked rows reviewed by a human (`family::REVIEWED_ROWS`): the
+/// and a sample of cross-checked rows reviewed by a human: the
 /// lowest status is now `recoupé`.
+/// Revision 3 (2026-11-26): every row reviewed by a human.
 pub const TABLE: TableInfo = TableInfo {
-    revision: 2,
-    status: Status::CrossChecked,
+    revision: 3,
+    status: Status::Reviewed,
     ai_assisted: true,
     sources: &["wiki-uts", "af-2a", "af-2b", "ee-un", "md-un", "gn"],
 };
@@ -44,7 +45,7 @@ pub const TABLE: TableInfo = TableInfo {
 /// Metadata of the UNEF table (limits computed, not cross-checked with two tables).
 ///
 /// Revision 2 (2026-11-18): length of engagement `LE = min(D, 9P)` instead of `D`.
-/// Revision 3 (2026-11-26): every row reviewed by a human (`family::REVIEWED_ROWS`).
+/// Revision 3 (2026-11-26): every row reviewed by a human.
 pub const UNEF_TABLE: TableInfo = TableInfo {
     revision: 3,
     status: Status::Reviewed,

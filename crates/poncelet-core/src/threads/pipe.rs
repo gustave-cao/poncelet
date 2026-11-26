@@ -20,10 +20,11 @@ use super::{Limits, Range, TaperSpec, ThreadSpec};
 
 /// Metadata of the G table.
 ///
-/// Revision 2 (2026-11-26): sample rows reviewed by a human (`family::REVIEWED_ROWS`).
+/// Revision 2 (2026-11-26): sample rows reviewed by a human.
+/// Revision 3 (2026-11-26): every row reviewed by a human.
 pub const G_TABLE: TableInfo = TableInfo {
-    revision: 2,
-    status: Status::CrossChecked,
+    revision: 3,
+    status: Status::Reviewed,
     ai_assisted: true,
     sources: &["ames-g", "md-g", "wiki-bsp", "etb-g"],
 };
@@ -33,10 +34,10 @@ pub const G_TABLE: TableInfo = TableInfo {
 /// Revision 2 (2026-11-18): 1/16 and Rp cross-checked with the public sample of
 /// ISO 7-1; no tap drill proposed for the male R.
 /// Revision 3 (2026-11-26): 1/16, every Rp and R / Rc 1/2 and R 1 reviewed by a human
-/// (`family::REVIEWED_ROWS`).
+/// Revision 4 (2026-11-26): every row reviewed by a human.
 pub const ISO7_TABLE: TableInfo = TableInfo {
-    revision: 3,
-    status: Status::CrossChecked,
+    revision: 4,
+    status: Status::Reviewed,
     ai_assisted: true,
     sources: &["ames-r", "md-r", "wiki-bsp", "iso7-1"],
 };
