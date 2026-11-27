@@ -31,6 +31,235 @@ une version mineure peut rompre la compatibilité.
   `core_history_*` ne sont plus proposés aux modèles (l'historique reste un geste de
   l'utilisateur, ADR-0014).
 
+### Bijouterie : corrections de la seconde revue (doc 24)
+
+- **Vérifier avant la fonte n'accepte plus un bijou impossible** (F-02 à F-07) : un
+  fichier à plusieurs corps de métal (tête à part, flottante ou posée sur l'anneau ;
+  cadre de halo), une paroi ou une griffe mince près d'une pierre, une plaque sous la
+  paroi minimale (mesurée loin des pierres), une pierre sans serti, dans le métal ou dont
+  la pointe sort au dos, un rondiste au-dessus du métal, une griffe ou une paroi sous le
+  minimum de fonte sont des **erreurs**. Restent des avertissements, regroupés par
+  pierre : les arêtes effilées au bord d'un siège et les cloisons entre pierres d'un rang
+  (0,15 mm entre rondistes, Stuller). L'ouverture minimale vaut pour les trous de
+  lumière. Une tige de coulée modélisée est signalée.
+- **L'export pour la fonte suit le contrôle** (F-07) : refusé dès la première erreur,
+  citée dans le message (`force` passe outre).
+- **Grains partagés des rangs** (F-01) : deux par intervalle, deux à chaque bout d'une
+  ligne, un au creux de trois pierres dans un pavé en quinconce ; un serti grain sans
+  grain est une erreur. Avant, une alliance sortait sans un seul grain.
+- **Halo** (F-05) : cadre de 0,8 mm au moins, assez épais pour les culasses, bord de
+  0,6 mm ; le dialogue et le résultat disent que le cadre est à relier à l'anneau.
+- **Serti** : le dialogue propose d'office l'anneau comme corps à fusionner (F-02) ; les
+  cotes de la fonte (siège, reprise, évasement) restent réglables à l'état serti (F-16) ;
+  les alertes de la construction s'affichent (F-15). Griffe de 0,5 mm au moins (0,45 mm
+  sous 2 mm : mêlée, Stuller) (F-19). Chaton à griffes d'un cabochon ou d'une rose en
+  une pièce (F-08). Demi-clos coupé d'équerre, plaque d'illusion de 0,8 mm, rebord de
+  0,6 mm sous un dos plat, trou de lumière qui traverse plutôt que de laisser une peau
+  mince (F-09). Rail ouvert coulé à 95 / 98 % du rondiste ; tension sans siège réduit
+  (F-10). Grains : alerte hors de 0,4 à 0,5 mm (F-24).
+- **Résultats affichés** après « Changer la taille », « Rang de pierres », « Poser dans
+  le métal », « Tige de coulée » (F-12). Une mise à taille qui ferait se chevaucher les
+  pierres d'un rang est refusée (F-14). Un rang trop profond ou trop large pour
+  l'anneau est signalé (F-18).
+- **Surépaisseur de finition** : ni l'intérieur de l'anneau ni les sièges ne bougent,
+  elle ne se cumule plus avec la reprise des sertis ouverts, le volume écrit est donné
+  (F-11).
+- **Tige de coulée** radiale au bas d'une bague, pas plus large que sa face d'attache,
+  hors des poids du récapitulatif (F-13).
+- Messages : un code par cas avec le champ et la plage (F-17) ; textes et unités revus
+  (F-22, F-23, F-25 à F-27) ; marqueurs effacés à la fermeture du dialogue, case « Sans
+  les pierres » grisée pour la fonte (F-29). PROVENANCE : attributions corrigées (F-19 à
+  F-21).
+
+### Bijouterie : ajouts « plus tard » de la revue critique (doc 23, phase 3)
+
+- **Changer la taille** d'une bague (A-24) : `design.ring.resize` ; les pierres posées
+  sur l'anneau suivent, la liste dit ce qui ne suit pas et ce que le contrôle avant la
+  fonte voit à la nouvelle taille. Bagues › Changer la taille.
+- **Titre et poinçons** (A-23) : le récapitulatif rappelle le titre légal en France,
+  le poinçon de garantie (dès 3 g d'or ou de platine, 30 g d'argent) et le poinçon du
+  fabricant (Code de commerce, depuis le 1er juillet 2025), aussi sur la fiche PDF.
+- **Conseils d'impression** (A-20) : `design.print.advice` ; meilleure orientation, îles
+  à soutenir marquées dans la vue, surplombs, griffes sans dépouille, STL tourné.
+  Fabrication › Impression 3D › Conseils d'impression.
+- **Cœur** (A-22) : clos, demi-clos et sièges suivent le creux de la pierre.
+- **Tige de coulée** (A-19) : `design.casting.sprue` pose une tige sur la partie la plus
+  épaisse, de section proportionnée ; apprêt `sprue` modifiable. Fabrication › Fonte › Tige
+  de coulée.
+- **Voir la pierre briller** (A-18) : `design.gem.render` ; la pierre vue de dessus,
+  tracée dans ses facettes avec sa dispersion, lumière rendue et fuite par le pavillon.
+  Pierres › Voir la pierre briller.
+- Le type d'un apprêt s'affiche en clair dans les propriétés.
+- **Onglet Fabrication** : l'onglet Bijouterie était plein à 1280 px ; la fonte
+  (export, contrôle, récapitulatif, tige) et l'impression ont leur onglet.
+- Non faits : princesse à chevrons, radiant et tailles anciennes (angles non publiés),
+  arbre de coulée, méplat de poinçon, rendu du métal.
+
+### Bijouterie : ajouts utiles de la revue critique (doc 23, phase 2)
+
+- **Rangs de pierres** (A-08, A-16) : `design.gem.row` pose une alliance (complète ou
+  demi), un rail, un pavé ou un halo, avec un serti par pierre, en une étape. Nombre de
+  pierres tiré du tour et de l'écart (0,15 mm au moins), grains partagés, trous de
+  lumière qui gardent leur cloison, notes (éternité non remettable à taille, anneau
+  bombé, serti à confier). Sertis › Rang de pierres.
+- **Bague** (A-09) : épaulements (largeur et épaisseur sous la tête), siège de la tête,
+  cathédrale ; chaton en panier à deux galeries.
+- **Quille** (A-10) des ovales, poires, navettes, coussins et radiants du commerce.
+- **Pierres de couleur** (A-11) : qualité « commerciale » d'office, poids selon la
+  profondeur (60 à 70 %).
+- **Photo** (A-12) : `design.gem.photo_edge`, bouton « Détecter le bord ».
+- **Ajours** (A-13) : contour, rond, carré ou conique ; trou mini de 0,5 mm.
+- **Apprêts** (A-15) : `design.finding`, bélière et plot de tige ; boucle d'oreille de
+  plus de 4 g signalée au récapitulatif.
+- Grains sertis au contact de la couronne, sans y entrer ; métal mince entre deux
+  pierres d'un rang en avertissement au contrôle avant la fonte.
+- Restes de la phase 1 : l'émeraude 27 × 20 sertie et la navette de 1,5 × 0,75 mm à
+  griffes se construisent.
+
+### Bijouterie : corrections de la revue critique et ajouts indispensables (doc 23, phase 1)
+
+- **Sièges justes** (E-01, E-02, E-06, E-13, E-22, A-02).
+  - Sous une pierre à dos plat (cabochon, rose), la fraise a une portée plate : elle ne
+    coupe plus la pierre.
+  - Le clos serti d'un cabochon passe au-dessus du bord de la pierre et la tient.
+  - La lèvre sertie d'un clos est couchée sur la couronne : environ 35 % de la couronne
+    d'un rond, au lieu de 62 %.
+  - À l'état ouvert, le siège est coulé à 98 % de la pierre (95 % pour le rail d'un
+    rond) : le sertisseur l'ouvre à la fraise (`seat_pct`). Serti : au contact.
+  - Les griffes ouvertes ne recouvrent plus la couronne ; le rail du triangle suit son
+    vrai contour.
+- **Grains posés sur le métal** (E-03) : leur hauteur suit la surface de la cible ; une
+  pierre qui dépasse ou trop enfoncée est signalée.
+- **Chaton fiable** (E-04, E-05, A-04) : fils de galerie aux coins arrondis, griffes
+  décalées des fils, autres découpages essayés si le noyau échoue. Le chaton se construit
+  sur toutes les tailles calibrées dans les deux états, sauf l'émeraude 27 × 20 sertie
+  (message clair). L'autre état est calculé dès la création (`other_state`).
+- **Alertes de sertis** (E-09 à E-11, E-17, E-18, A-07) : griffe trop grosse pour sa
+  pierre, griffe, fil, paroi ou trou de lumière sous le minimum de fonte, grains hors de
+  0,4–0,5 mm, pierre qui dépasse ou trop enfoncée. Griffe mini 0,45 mm, fil de galerie
+  d'au moins 0,6 mm, grain réglable (`bead_diameter`), encoche à 25 %, recouvrement du
+  rail à 2,5 %. Sortie `alerts`, affichées dans le dialogue avant la validation.
+- **Données** : or gris 18 ct au palladium (16,0 g/cm³) et au nickel (14,8 g/cm³)
+  (E-07) ; longueur et largeur échangées quand la largeur est le grand côté (E-08) ; un
+  rond n'accepte qu'un diamètre (E-24) ; la pierre a exactement la largeur demandée
+  (E-21) ; fourchette de poids, alerte quand modèle et formule divergent ou que le
+  rapport sort de l'usage, facteur couleur jamais sous celui du diamant (E-12, E-20) ;
+  cabochon selon la hauteur du dôme (E-35) ; mêlé au 0,1 mm, rond 7,5, ovales 4 × 3 et
+  5 × 4 (E-34).
+- **Textes** : feuille 1:1 en français sans identifiant anglais, pied de page traduit,
+  poids pesé et écart imprimés (E-25, E-26, E-28) ; « mm » en double retiré (E-27) ;
+  Propriétés d'une pierre, d'un serti, d'une bague en clair (E-29, E-30) ; erreurs dans
+  les mots de l'utilisateur (E-31) ; un dessin et une ligne d'usage par type de serti
+  (E-39) ; `poncelet-cli … | head` ne panique plus (E-38).
+- **Vérifier avant la fonte** (A-01, `design.casting.check`) : coques flottantes,
+  maillage ouvert, métal plus fin que le minimum de détail, pointe de pierre trop près du
+  doigt, pierres qui se touchent, anneau mince, alertes de sertis ; préréglages
+  `standard`, `fine`, `robust`. Les endroits fautifs sont marqués dans la vue.
+- **Poser dans le métal** (A-03, `design.gem.place`) : table au ras de la surface
+  (grain, massé, logement) ou pointe juste au-dessus de l'anneau (chaton).
+- **Récapitulatif du bijou** (A-05, `design.jewel.summary`) : poids à couler et fini par
+  alliage, cire, résine, prix au gramme, pierres groupées ; fiche PDF pour le sertisseur.
+- **Export pour la fonte** (A-06) : `for_casting` refuse un corps ouvert ou en
+  plusieurs morceaux ; retrait à compenser (`shrink_pct`) et surépaisseur de polissage
+  (`finish_allowance`).
+- Interface : onglet Bijouterie › Sertis › **Poser dans le métal** ; Fabrication ›
+  **Vérifier avant la fonte**, **Récapitulatif** ; le dialogue d'export pour la fonte
+  propose le retrait et la surépaisseur.
+
+### Bijouterie : formes réelles, faire correspondre et comparer sa pierre (doc 22 §3.4–3.8, ADR-0040 §9)
+
+- **Formes réelles.**
+  - Les brillants à contour convexe sont taillés comme sur une machine à facetter :
+    rond, ovale, poire, navette, coussin, radiant, triangle.
+  - Chaque facette est un plan posé sur le contour. Les facettes sont exactement planes,
+    le rondiste est festonné, et les angles varient le long du contour.
+  - L'**ovale** est une superellipse : un peu plus pleine aux épaules qu'une ellipse.
+  - La poire et la navette ont des épaules et une asymétrie réglables.
+  - Le pavillon peut avoir de 3 à 16 principales, être à gradins (taille mixte) et être
+    bombé.
+  - Le préréglage **Commerciale** décrit les pierres de couleur du commerce : plus
+    profondes, rondiste épais, pavillon bombé.
+  - Ovale 7 × 5 bien taillé :
+    - volume 38,2 mm³ au lieu de 36,5 (+4,7 %) ;
+    - 0,673 ct en diamant au lieu de 0,642 ;
+    - écart avec la formule du commerce de −0,6 % au lieu de −5,1 %.
+- **Poids au commerce des pierres de couleur.**
+  - Une pierre qui n'est pas un diamant prend les facteurs « couleur » des guides : un
+    saphir ovale 7 × 5 fait 0,87 ct au lieu de 0,77.
+  - Un poids **corrigé** s'y ajoute : rondiste épais, bombé, épaules.
+- **Mode avancé** : section « Avancé : ajuster à ma pierre » des dialogues Pierre et
+  Estimer, et de Modifier….
+  - Forme du contour et du pavillon.
+  - **Mesures au pied à coulisse** : profondeur, couronne, table. La forme s'y ajuste
+    exactement.
+  - **Poids pesé**, avec l'écart et la confiance.
+  - Chaque réglage a une infobulle avec un petit schéma.
+- **Ajuster sur une photo.**
+  - Photo PNG ou JPEG sur la **mire Gustave**. L'échelle vient du carré noir de 20 mm,
+    repéré automatiquement, ou de deux clics.
+  - On clique 6 à 12 points du bord. Gustave affiche le contour ajusté, l'écart de chaque
+    point en couleur, le maximum et la moyenne en mm.
+  - **Appliquer** reporte les cotes. La vue de profil ajuste couronne, pavillon et
+    rondiste.
+  - La photo de démonstration s'obtient en tapant « demo ».
+- **Comparer**, depuis Bijouterie › Pierres ou le menu de la pierre dans l'arbre :
+  - **Comparer 1:1** : une feuille A4 à taille réelle, en PDF ou SVG. Elle porte les
+    vues, les cotes, un carré de 10 mm et une règle, une vue agrandie et une carte de
+    calibres à découper. Un aperçu est proposé ;
+  - **Gabarits 3D** : des STL de la pierre agrandie, de plaques de calibres (−0,2 à
+    +0,2 mm) et d'une cale de profil ;
+  - **Mire photo**.
+- **Nouvelles opérations** :
+  - `design.gem.fit_outline`, `design.gem.fit_profile` ;
+  - `design.gem.print`, `design.gem.target`, `design.gem.print3d`.
+- **Nouvelles propriétés de `design.gem`** :
+  - forme : `quality`, `shoulders`, `ends`, `asymmetry`, `pavilion`, `pavilion_mains`,
+    `pavilion_rows`, `bulge` ;
+  - mesures : `depth`, `crown_height`, `table_width`, `carats_measured` ;
+  - nouvelles sorties : `spec` et `fit`.
+- **Changements d'API** :
+  - le paramètre `depth` de `design.gem.estimate` résout maintenant l'angle du pavillon,
+    au lieu d'étirer le modèle en hauteur ;
+  - `image` lit aussi le JPEG.
+
+### Bijouterie (lot BJ, doc 22, ADR-0040)
+
+- **Onglet « Bijouterie » du ruban** (ADR-0041, entre Solide et Inspecter, aussi dans la
+  palette Ctrl+K) : Pierres › Pierre, Estimer une pierre ; Sertis › Serti, Ouvrir /
+  sertir ; Bagues › **Bague**, **Tailles de bague** ; Fabrication › **Exporter pour la
+  fonte** (export STL prérempli : sertis ouverts, sans les pierres). Pierre et Serti
+  quittent l'onglet Solide ; à 1280 px, aucun groupe n'est replié.
+- **Dialogue « Bague »** (`design.ring`) : système de taille (France = tour de doigt,
+  États-Unis, Royaume-Uni, Suisse/Italie/Espagne, Allemagne = diamètre, Japon) et taille
+  (54 proposé), conversion de la taille au changement de système, équivalences et
+  diamètre intérieur en direct ; profil, largeur, épaisseur, métal ; **poids du métal**
+  et hauteur du dessus de l'anneau en direct.
+- **Dialogue « Tailles de bague »** (`design.ring.size`) : conversion entre tous les
+  systèmes, sans rien créer ; résultat rédigé (plus de JSON).
+- **Modifier… une bague** : la taille est montrée en tour de doigt et rendue en diamètre
+  intérieur à la validation (une étape d'annulation). La modification d'une pierre et
+  d'un serti est vérifiée par des tests : les cotes stockées (« 6.5 mm ») et les valeurs
+  avec unité (« 7 mm ») passent désormais dans les champs de la pierre, et l'opération
+  d'une fonction que le dialogue ne montre pas n'est plus « retirée ».
+- **« Poser sur la bague »** dans le dialogue « Pierre » : la pierre se place au centre,
+  au-dessus de l'anneau, assez bas pour qu'un chaton fusionné s'y ancre.
+- **Menu de l'arbre** : « Sertir cette pierre… » sur une pierre ; « Exporter pour la fonte
+  (STL)… » sur une bague ou un serti (dialogue d'export en STL sur ce corps). Le dialogue
+  d'export rappelle d'exporter le métal sans les pierres.
+- Le serti s'ouvre sur la pierre sélectionnée.
+- **Deux états du serti** : « Serti » (bijou fini) et « Ouvert » (avant sertissage, tel
+  qu'il sort de la fonte : griffes longues et évasées, clos droit qui dépasse, grains
+  levés, rail et tension écartés, surépaisseur de reprise). Propriété `state` de
+  `design.setting`, choix « État » du dialogue Serti (et de Modifier…), bascule de tous
+  les sertis par **Bijouterie › Sertis › Ouvrir / sertir** (`design.setting.state`).
+- **Export pour la fonte** : `design.export` accepte `setting_state` (exporte un état
+  sans modifier la pièce) et `exclude_stones` (métal seul) ; le dialogue d'export les
+  propose, « Exporter pour la fonte (STL)… » choisit l'état ouvert sans les pierres, et
+  un avertissement signale des sertis fermés envoyés à la fonte.
+- Le clos serti est désormais bruni sur la couronne (haut de la paroi rabattu).
+- Scénario `tools/scenarios/bijouterie.toml` (pierre → serti → bague → pose → tailles →
+  export → sertis ouverts), rejoué par le test `script_mode_builds_a_jewel`.
+
 ## [0.1.0-alpha.1] — 2026-11-19
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version

@@ -69,6 +69,24 @@ const EXPR_KEYS: &[(&str, &str)] = &[
     ("relief_width", "mm"),
     ("relief_diameter", "mm"),
     ("relief_radius", "mm"),
+    // Lot BJ : pierres et sertis.
+    ("width", "mm"),
+    ("width2", "mm"),
+    ("crown_angle", "deg"),
+    ("pavilion_angle", "deg"),
+    ("table_pct", ""),
+    ("girdle_pct", ""),
+    ("crown_height_pct", ""),
+    ("pavilion_depth_pct", ""),
+    ("corner_pct", ""),
+    ("prongs", ""),
+    ("prong_diameter", "mm"),
+    ("wall", "mm"),
+    ("lip", "mm"),
+    ("hole_pct", ""),
+    ("openings", ""),
+    ("allowance", "mm"),
+    ("splay", ""),
 ];
 
 /// Properties holding persistent selections, and the kind of their elements for
@@ -100,6 +118,11 @@ pub fn editable(kind: &str) -> bool {
             | "design.mate"
             // Lot L1 : élément inséré (position, rotation, opération).
             | "design.element"
+            // Lot BJ : pierre, serti et corps de bague.
+            | "design.gem"
+            | "design.setting"
+            | "design.ring"
+            | "design.finding"
     )
 }
 
@@ -229,6 +252,21 @@ pub fn edit_dialog(doc: &Document, object: &str) -> Option<EditDialog> {
             translate: Arc::new(move |params, _doc| Ok(plane_redefinition(&name, params))),
         });
     }
+    // Lot BJ : le corps de bague garde son diamètre intérieur ; le dialogue le montre en
+    // taille (tour de doigt, système France) et le rend en diamètre à la validation.
+    if o.kind == poncelet_core::jewelry::RING_KIND {
+        let original = prefill_of(doc, o);
+        let name = o.name.clone();
+        let base = original.clone();
+        return Some(EditDialog {
+            op: o.kind.clone(),
+            object: name.clone(),
+            params: ring_size_shown(original),
+            translate: Arc::new(move |params, doc| {
+                translate(doc, &name, &base, &ring_size_stored(&base, params)?)
+            }),
+        });
+    }
     let original = prefill_of(doc, o);
     let name = o.name.clone();
     let base = original.clone();
@@ -249,6 +287,70 @@ pub fn edit_dialog(doc: &Document, object: &str) -> Option<EditDialog> {
             }
         }),
     })
+}
+
+/// Ring stored by its inside diameter: the dialog shows it as a France size (the inside
+/// circumference in mm, `system = fr`), as its creation dialog writes it.
+fn ring_size_shown(mut params: Json) -> Json {
+    let Some(m) = params.as_object_mut() else {
+        return params;
+    };
+    if m.contains_key("size") {
+        return params;
+    }
+    let d = m.get("diameter").and_then(mm_of);
+    if let Some(d) = d {
+        let c = d * std::f64::consts::PI;
+        m.remove("diameter");
+        m.insert("system".into(), json!("fr"));
+        m.insert(
+            "size".into(),
+            json!(crate::dialogs::lot_bj::size_in(
+                poncelet_core::jewelry::ring::System::Fr,
+                c
+            )),
+        );
+    }
+    params
+}
+
+/// Millimetres of a stored length (`17.19`, `"17.19 mm"`); `None` for an expression.
+fn mm_of(v: &Json) -> Option<f64> {
+    match v {
+        Json::Number(n) => n.as_f64(),
+        Json::String(t) => poncelet_core::jewelry::parse_number(t),
+        _ => None,
+    }
+}
+
+/// Inverse of [`ring_size_shown`]: the size of the dialog becomes the stored diameter,
+/// unchanged when the size still gives it (0.01 mm).
+fn ring_size_stored(original: &Json, params: &Json) -> Result<Json, String> {
+    let mut out = params.clone();
+    let Some(before) = original.get("diameter").filter(|v| mm_of(v).is_some()) else {
+        return Ok(out);
+    };
+    let c = crate::dialogs::lot_bj::ring_circumference(params).map_err(|e| match e {
+        crate::dialogs::lot_bj::SizeIssue::Missing => {
+            gustave_widgets::Msg::RingSizeMissing.text().to_string()
+        }
+        crate::dialogs::lot_bj::SizeIssue::Unknown(t) => {
+            gustave_widgets::Msg::RingSizeUnknown.fmt(&[&t])
+        }
+    })?;
+    let d = c / std::f64::consts::PI;
+    let same = mm_of(before).is_some_and(|b| (b - d).abs() < 0.005);
+    if let Some(m) = out.as_object_mut() {
+        m.remove("system");
+        m.remove("size");
+        let value = if same {
+            before.clone()
+        } else {
+            json!(format!("{:.2} mm", d))
+        };
+        m.insert("diameter".into(), value);
+    }
+    Ok(out)
 }
 
 /// `design.plane` call redefining the plane `object` with the edited `params` (empty
@@ -392,6 +494,9 @@ pub fn translate(
                 }
                 continue;
             }
+            // Opération que le formulaire ne montre pas (pierre, corps de bague : lot BJ) :
+            // absente des paramètres, elle n'est pas « retirée », elle reste.
+            "operation" if new.is_null() => continue,
             "operation" | "target" if o.props.contains_key("operation") || additive(&o.kind) => {
                 let op = set_operation.get_or_insert_with(|| json!({"feature": object}));
                 op[key.as_str()] = new.clone();
@@ -473,6 +578,10 @@ fn implicit_default(kind: &str, key: &str) -> Option<&'static str> {
         // à l'édition n'est pas une modification.
         ("design.hole" | "design.thread", "representation") => "cosmetic",
         ("design.hole" | "design.thread", "profile") => "basic",
+        // Lot BJ : demi-jonc par défaut.
+        ("design.ring", "profile") => "half_round",
+        // Un serti sans état est serti (bijou fini).
+        ("design.setting", "state") => "set",
         _ => return None,
     })
 }

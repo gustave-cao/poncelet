@@ -2013,6 +2013,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3084,6 +3086,7 @@ dependencies = [
  "gustave-storage",
  "gustave-units",
  "gustave-vcs",
+ "image",
  "kernel-api",
  "kernel-mesh",
  "kernel-step",

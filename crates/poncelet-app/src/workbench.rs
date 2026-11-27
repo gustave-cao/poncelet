@@ -1846,7 +1846,11 @@ impl PonceletWorkbench {
             ..self.filter.pick_filter()
         };
         let found = pick_in_rect(scene, frame, b.rect, b.mode, filter);
-        let real = |key: &str| !key.starts_with("ghost:") && !key.starts_with("interference:");
+        let real = |key: &str| {
+            !key.starts_with("ghost:")
+                && !key.starts_with("interference:")
+                && !key.starts_with("casting:")
+        };
         let mut picked: Vec<Picked> = Vec::new();
         if self.filter == SelFilter::Bodies {
             for &i in &found.items {
@@ -2107,6 +2111,41 @@ impl PonceletWorkbench {
                 let mut it = SceneItem::solid(format!("interference:{i}"), m.clone());
                 it.pickable = false;
                 it.color = Some(rgba(cx.theme.palette.danger));
+                scene.items.push(it);
+            }
+        }
+        // Doc 23, A-01 : endroits fautifs du contrôle avant la fonte, tant que son
+        // dialogue est ouvert (boule rouge : erreur ; orange : à vérifier).
+        let marking = cx
+            .dialog
+            .is_some_and(|d| d.op == "design.casting.check" || d.op == "design.print.advice");
+        if !marking {
+            // Dialogue fermé : ses marqueurs ne reparaissent pas au suivant (doc 24, F-29).
+            crate::dialogs::lot_bj_cast::clear_markers();
+        }
+        if marking {
+            for (i, (at, error)) in crate::dialogs::lot_bj_cast::shown_markers()
+                .into_iter()
+                .enumerate()
+            {
+                let Ok(m) = poncelet_core::jewelry::mesh::sphere(
+                    poncelet_core::kernel_api::gustave_math::Point3::new(at[0], at[1], at[2]),
+                    0.3,
+                    12,
+                )
+                .mesh("casting", 0) else {
+                    continue;
+                };
+                let mut it = SceneItem::solid(
+                    format!("casting:{i}"),
+                    std::sync::Arc::new(crate::model::view_mesh_of(&m)),
+                );
+                it.pickable = false;
+                it.color = Some(rgba(if error {
+                    cx.theme.palette.danger
+                } else {
+                    cx.theme.palette.warning
+                }));
                 scene.items.push(it);
             }
         }
@@ -3908,7 +3947,10 @@ impl PonceletWorkbench {
     /// the face coordinates of the hit point.
     fn element_pick(&self, scene: &Scene, h: &PickHit) -> Option<(Picked, Option<[f64; 2]>)> {
         let it = scene.items.get(h.pick.item)?;
-        if it.key.starts_with("ghost:") || it.key.starts_with("interference:") {
+        if it.key.starts_with("ghost:")
+            || it.key.starts_with("interference:")
+            || it.key.starts_with("casting:")
+        {
             return None;
         }
         let (kind, name) = match h.pick.element {
@@ -4589,6 +4631,11 @@ impl Workbench for PonceletWorkbench {
         if result.op == "design.export" {
             return Some(crate::export_dialog::export_toasts(&result.result));
         }
+        // Doc 24, F-12 : le résultat rédigé des opérations de bijouterie qui modifient la
+        // pièce (ce qui ne suit pas une mise à taille, l'écart réel d'un rang…).
+        if let Some(t) = crate::result_text::write_toasts(&result.op, &result.result) {
+            return Some(t);
+        }
         // Lot L1 : élément enregistré (et où), mis à jour.
         let project = crate::dialogs::lot_l1::project_dir(self.doc_path.as_deref());
         if let Some(t) =
@@ -4789,6 +4836,51 @@ impl Workbench for PonceletWorkbench {
                     }
                 }
                 TreeAction::OpenPart => self.open_part(cx, id),
+                // Lot BJ : sertir la pierre ; exporter le métal du bijou pour la fonte.
+                TreeAction::SetGem => {
+                    select(cx, id);
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: "design.setting".into(),
+                        params: json!({"gem": name}),
+                        preview: true,
+                    });
+                }
+                TreeAction::CompareGem => {
+                    select(cx, id);
+                    crate::dialogs::lot_bj_match::OPEN_ADVANCED
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    cx.requests.push(ShellRequest::Edit(name));
+                }
+                TreeAction::PrintGem | TreeAction::Print3dGem => {
+                    select(cx, id);
+                    let (op, file) = if action == TreeAction::PrintGem {
+                        ("design.gem.print", format!("{name}-1-1.pdf"))
+                    } else {
+                        ("design.gem.print3d", format!("{name}-gauge.stl"))
+                    };
+                    let path = self.export_dir().join(file);
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: op.into(),
+                        params: json!({"gem": name, "path": path.display().to_string()}),
+                        preview: true,
+                    });
+                }
+                TreeAction::ExportCasting => {
+                    select(cx, id);
+                    let body = poncelet_core::find_body(cx.host.doc(), &name)
+                        .map(|b| b.name)
+                        .unwrap_or(name);
+                    let stem =
+                        crate::export_dialog::export_stem(cx.host.doc(), self.doc_path.as_deref());
+                    let path = self.export_dir().join(format!("{stem}-{body}.stl"));
+                    cx.requests.push(ShellRequest::Invoke {
+                        op: "design.export".into(),
+                        params: json!({"body": body, "format": "stl",
+                                       "path": path.display().to_string(),
+                                       "setting_state": "open", "exclude_stones": true, "for_casting": true}),
+                        preview: false,
+                    });
+                }
                 TreeAction::SaveElement => {
                     select(cx, id);
                     let body = poncelet_core::find_body(cx.host.doc(), &name)
@@ -5345,6 +5437,14 @@ impl Workbench for PonceletWorkbench {
                         })
                 {
                     params["body"] = json!(b.name);
+                }
+            }
+            // Lot BJ : le serti s'ouvre sur la pierre sélectionnée.
+            "design.setting" => {
+                if params.get("gem").is_none()
+                    && let Some(o) = selected.filter(|o| o.kind == poncelet_core::jewelry::GEM_KIND)
+                {
+                    params["gem"] = json!(o.name);
                 }
             }
             "design.export" => {
