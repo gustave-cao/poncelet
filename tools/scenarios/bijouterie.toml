@@ -1,0 +1,617 @@
+# Scénario de bout en bout de la bijouterie (doc 22) : tout à la souris et au clavier,
+# sur un document vide, sans ligne de commande.
+#
+#   tools/ux-run.sh tools/scenarios/bijouterie.toml --size 1280x800
+#
+# Pierre (rond brillant de 6,5 mm) → serti à griffes → bague taille 54 → la pierre,
+# modifiée, se pose sur la bague → conversion d'une taille de bague → export pour la
+# fonte (dialogue seulement, état ouvert proposé) → chaton serti en gros plan → tous les
+# sertis passés à l'état ouvert (avant sertissage). Fenêtre 1280x800 : les outils sont dans
+# l'onglet « Bijouterie » du ruban (ADR-0041), en quatre pages sur le second bandeau
+# (ADR-0042) : Pierres, Sertis, Bagues et apprêts, Fabrication ; chaque clic d'outil est
+# précédé de l'onglet et de la page. Un outil rangé dans un bouton à menu (Rang de
+# pierres, sous Serti) s'atteint par la flèche « Choisir l'outil : … » puis la ligne du
+# menu (`role = "MenuItem"`), quel que soit l'outil principal retenu. Aucune coordonnée
+# absolue : chaque clic désigne un libellé. Le test `script_mode_builds_a_jewel`
+# (tests/screenshot.rs) rejoue ce fichier, ses captures vont dans `ux-out/`. Doc 23,
+# phase 3 : changer la taille, voir la pierre briller, conseils d'impression, tige de
+# coulée, titre et poinçons (captures 16 à 20) ; l'export, le contrôle, le récapitulatif,
+# la tige et l'impression sont dans la page « Fabrication ».
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Pierres › Pierre"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Pierres » (ADR-0042)"
+click_label = "Pierres"
+role = "Tab"
+
+[[step]]
+click_label = "Pierre"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Longueur (diamètre d'un rond) : premier champ de valeur du dialogue"
+click_label = "valeur avec unité ou = expression"
+role = "TextInput"
+
+[[step]]
+text = "6,5"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-1-pierre.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Sertis › Serti : la pierre de la pièce est proposée"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
+role = "Tab"
+
+[[step]]
+click_label = "Serti"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-2-serti.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Bagues et apprêts › Bague : taille 54 proposée, poids du métal en direct"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
+role = "Tab"
+
+[[step]]
+click_label = "Bague"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-3-bague.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Modifier la pierre (clic droit dans l'arbre) et la poser sur la bague"
+click_label = "Gem1"
+role = "TreeItem"
+button = "right"
+
+[[step]]
+click_label = "Modifier…"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Faire défiler le dialogue jusqu'au groupe « Position » (x = 1130 : le panneau de droite à 1280 px)"
+scroll = { at = [1130, 500], delta = [0, -600] }
+
+[[step]]
+click_label = "Poser sur la bague Ring1"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-4-pierre-sur-bague.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Bagues et apprêts › Tailles de bague : une taille française convertie partout"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
+role = "Tab"
+
+[[step]]
+click_label = "Tailles de bague"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "ex. 54"
+role = "TextInput"
+
+[[step]]
+text = "57"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-5-tailles.png"
+
+[[step]]
+click_label = "Fermer"
+role = "Button"
+
+[[step]]
+comment = "Exporter le métal pour la fonte : clic droit sur la bague dans l'arbre"
+click_label = "Ring1"
+role = "TreeItem"
+button = "right"
+
+[[step]]
+click_label = "Exporter pour la fonte (STL)…"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-6-export-fonte.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Masquer la bague et tout voir : le chaton serti en gros plan"
+click_label = "Masquer Ring1"
+
+[[step]]
+key = "F"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-7-serti.png"
+
+[[step]]
+comment = "Bijouterie › Sertis › Ouvrir / sertir : tous les sertis à l'état ouvert (avant sertissage)"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
+role = "Tab"
+
+[[step]]
+click_label = "Ouvrir / sertir"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-8-dialogue-ouvrir.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-9-ouvert.png"
+
+[[step]]
+comment = "Bijouterie › Fabrication › Vérifier avant la fonte (doc 23, A-01) : contrôle et endroits marqués"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
+click_label = "Fabrication"
+role = "Tab"
+
+[[step]]
+click_label = "Vérifier avant la fonte"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-10-verifier-fonte.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Fabrication › Récapitulatif (doc 23, A-05) : poids à couler et fini, cire, pierres"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
+click_label = "Fabrication"
+role = "Tab"
+
+[[step]]
+click_label = "Récapitulatif"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-11-recapitulatif.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Sertis › Poser dans le métal (doc 23, A-03) : le dialogue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
+role = "Tab"
+
+[[step]]
+click_label = "Poser dans le métal"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-12-poser.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Doc 23, phase 2 — Bijouterie › Sertis › Rang de pierres : alliance autour de Ring1, nombre de pierres en direct"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Sertis » (ADR-0042)"
+click_label = "Sertis"
+role = "Tab"
+
+[[step]]
+comment = "Bouton à menu : la flèche, puis l'outil"
+click_label = "Choisir l'outil : Serti, Rang de pierres"
+role = "Button"
+
+[[step]]
+click_label = "Rang de pierres"
+role = "MenuItem"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Longueur (diamètre) des pierres du rang"
+click_label = "valeur avec unité ou = expression"
+role = "TextInput"
+
+[[step]]
+text = "1,8"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-13-rang.png"
+
+[[step]]
+click_label = "Annuler"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Bagues et apprêts › Apprêts › Bélière ou tige : le dialogue de la bélière"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
+role = "Tab"
+
+[[step]]
+click_label = "Bélière ou tige"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-14-beliere.png"
+
+[[step]]
+click_label = "Annuler"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Bagues et apprêts › Bague : le groupe « Épaulements et tête » ouvert"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
+role = "Tab"
+
+[[step]]
+click_label = "Bague"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1130, 500], delta = [0, -600] }
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Épaulements et tête"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+scroll = { at = [1130, 500], delta = [0, -600] }
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-15-epaulements.png"
+
+[[step]]
+click_label = "Annuler"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Doc 23, phase 3 — Bijouterie › Bagues et apprêts › Changer la taille (A-24) : la bague passe en 57, la pierre suit"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Bagues et apprêts » (ADR-0042)"
+click_label = "Bagues et apprêts"
+role = "Tab"
+
+[[step]]
+click_label = "Changer la taille"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "La taille actuelle (54) est proposée : tout sélectionner pour la remplacer"
+click_label = "54"
+role = "TextInput"
+
+[[step]]
+key = "A"
+mods = ["ctrl"]
+
+[[step]]
+text = "57"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-16-changer-taille.png"
+
+[[step]]
+click_label = "Valider"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Pierres › Voir la pierre briller (A-18) : aperçu tracé dans le dialogue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Pierres » (ADR-0042)"
+click_label = "Pierres"
+role = "Tab"
+
+[[step]]
+click_label = "Voir la pierre briller"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-17-pierre-brille.png"
+
+[[step]]
+comment = "Dialogue de lecture : « Fermer » (« Annuler » serait l'annulation de la barre)"
+click_label = "Fermer"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Fabrication › Conseils d'impression (A-20) : orientation, îles marquées dans la vue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
+click_label = "Fabrication"
+role = "Tab"
+
+[[step]]
+click_label = "Conseils d'impression"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-18-impression.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Fabrication › Tige de coulée (A-19) : le dialogue"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
+click_label = "Fabrication"
+role = "Tab"
+
+[[step]]
+click_label = "Tige de coulée"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-19-tige.png"
+
+[[step]]
+click_label = "Annuler"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+comment = "Bijouterie › Fabrication › Récapitulatif (A-23) : titre légal et poinçons"
+click_label = "Bijouterie"
+role = "Tab"
+
+[[step]]
+comment = "Second bandeau : page « Fabrication » (ADR-0042)"
+click_label = "Fabrication"
+role = "Tab"
+
+[[step]]
+click_label = "Récapitulatif"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+click_label = "Exécuter"
+role = "Button"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+capture = "ux-out/bijou-20-recap-poincons.png"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+wait_idle = true
+
+[[step]]
+dump = "ux-out/bijou-final.txt"

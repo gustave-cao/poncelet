@@ -19,8 +19,85 @@ pub fn result_text(op: &str, result: &Value) -> Option<String> {
         "design.interference" => Some(interference_text(result)),
         // Lot L2 du doc 19 : nomenclature de l'assemblage.
         "design.assembly.bom" => Some(crate::dialogs::lot_l2::bom_text(result)),
+        "design.gem.estimate" => crate::dialogs::lot_bj::estimate_text(result),
+        "design.ring.size" => crate::dialogs::lot_bj::ring_size_text(result),
+        "design.casting.check" => crate::dialogs::lot_bj_cast::casting_check_text(result),
+        "design.gem.place" => crate::dialogs::lot_bj_cast::place_text(result),
+        "design.jewel.summary" => crate::dialogs::lot_bj_cast::summary_text(result),
+        "design.gem.row" => crate::dialogs::lot_bj_p2::row_text(result),
+        "design.ring.resize" => crate::dialogs::lot_bj_p3::resize_text(result),
+        "design.print.advice" => crate::dialogs::lot_bj_p3::print_text(result),
+        "design.casting.sprue" => crate::dialogs::lot_bj_p3::sprue_text(result),
+        "design.gem.render" => crate::dialogs::lot_bj_p3::render_text(result),
         _ => None,
     }
+}
+
+/// Toasts of the jewellery operations that change the part (doc 24, F-12): the first
+/// line of their worded result, the whole text on hover; a warning when something does
+/// not follow or a problem is found.
+pub fn write_toasts(op: &str, result: &Value) -> Option<Vec<gustave_shell::ResultToast>> {
+    // Doc 24, F-15 : les alertes du serti construit (pierre trop haute, grain qui ne
+    // touche rien, seconde galerie impossible…), pas seulement celles des cotes.
+    if op == "design.setting" {
+        let alerts = list(result, "alerts");
+        if alerts.is_empty() {
+            return None;
+        }
+        let name = str_of(result, "name");
+        let mut out = vec![(
+            gustave_widgets::toast::ToastKind::Success,
+            Msg::Applied.fmt(&[&name]),
+            None,
+        )];
+        for a in alerts {
+            if let Ok(a) =
+                serde_json::from_value::<poncelet_core::jewelry::setting::Alert>(a.clone())
+            {
+                out.push((
+                    gustave_widgets::toast::ToastKind::Warning,
+                    crate::dialogs::lot_bj::alert_text(&a),
+                    None,
+                ));
+            }
+        }
+        return Some(out);
+    }
+    let text = match op {
+        "design.gem.place" | "design.gem.row" | "design.ring.resize" | "design.casting.sprue" => {
+            result_text(op, result)?
+        }
+        _ => return None,
+    };
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default().to_string();
+    let rest: Vec<&str> = lines.collect();
+    let warn = !list(result, "issues").is_empty()
+        || list(result, "notes").iter().any(|n| {
+            matches!(
+                n.get("kind").and_then(Value::as_str).or_else(|| n.as_str()),
+                Some(
+                    "not_resizable"
+                        | "fixed_position"
+                        | "expression_replaced"
+                        | "stone_too_deep"
+                        | "stone_too_wide"
+                        | "halo_unsupported"
+                        | "service_refuses"
+                )
+            )
+        });
+    let kind = if warn {
+        gustave_widgets::toast::ToastKind::Warning
+    } else {
+        gustave_widgets::toast::ToastKind::Success
+    };
+    let mut out = vec![(kind, first, (!rest.is_empty()).then(|| text.clone()))];
+    // Les lignes suivantes restent lisibles sans survol : un message par ligne.
+    for l in rest.into_iter().take(6) {
+        out.push((kind, l.to_string(), None));
+    }
+    Some(out)
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -186,6 +263,26 @@ fn interference_text(r: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn f12_write_results_of_the_jewellery_tools_are_shown() {
+        gustave_widgets::i18n::set_lang(gustave_widgets::i18n::Lang::Fr);
+        // Rang : l'écart réel et la note de l'alliance complète, en avertissement.
+        let row = json!({"layout": "ring", "count": 28, "carats_total": 0.9, "gap_mm": 0.24,
+            "notes": [{"kind": "not_resizable", "values": {}, "message": ""},
+                      {"kind": "stone_too_deep", "values": {"gap_mm": 0.2, "min_mm": 0.5},
+                       "message": ""}]});
+        let t = write_toasts("design.gem.row", &row).expect("toasts");
+        assert_eq!(t[0].0, gustave_widgets::toast::ToastKind::Warning);
+        assert!(t.len() >= 3, "{t:?}");
+        // Serti : les alertes de la construction.
+        let set = json!({"name": "Setting1", "alerts": [
+            {"kind": "stone_high", "values": {"mm": 0.6}, "message": "x"}]});
+        let t = write_toasts("design.setting", &set).expect("toasts");
+        assert!(t[1].1.contains("rondiste"), "{t:?}");
+        assert!(write_toasts("design.setting", &json!({"name": "S", "alerts": []})).is_none());
+        assert!(write_toasts("design.extrude", &json!({})).is_none());
+    }
 
     #[test]
     fn check_and_interference_results_read_in_french() {

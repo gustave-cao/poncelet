@@ -98,11 +98,18 @@ fn mode_nokey(
 /// Id of the « Cut » action (`design.extrude` pre-filled with `operation = cut`).
 pub const CUT_ACTION: &str = "design.extrude.cut";
 
+/// Id of the « Export for casting » action (`design.export` in STL, open settings,
+/// without the stones; lot BJ).
+pub const CASTING_EXPORT_ACTION: &str = "design.export.casting";
+
 /// Ribbon tabs (ADR-0041, ADR-0042): the main tab is « Solide » in a part and
 /// « Assemblage » in an assembly (same id).
 pub const TAB_SKETCH: &str = "sketch";
 /// Main tab of the part and of the assembly.
 pub const TAB_MODEL: &str = "model";
+/// Jewellery tools of the part (lot BJ, doc 22), in pages: stones, settings, rings and
+/// findings, fabrication (ADR-0042).
+pub const TAB_JEWELRY: &str = "jewelry";
 /// Measures and checks.
 pub const TAB_INSPECT: &str = "inspect";
 /// Parameters, files and the buttons of plugins ([`gustave_shell::PLUGIN_TAB`]).
@@ -446,6 +453,147 @@ fn config(renderer: String) -> ShellConfig {
                 "design.point",
                 None,
             ),
+            // --- Bijouterie (lot BJ, doc 22, ADR-0040) : onglet de la pièce — une pierre
+            // taillée, un serti autour, un corps de bague ; l'estimation d'achat et la
+            // conversion des tailles ne créent rien ; l'export pour la fonte sort le métal
+            // seul, sertis ouverts. Chaque commande reste dans la palette (Ctrl+K).
+            action(Icon::Gem, Msg::ToolGem, Msg::TipGem, "design.gem", None),
+            action(
+                Icon::GemEstimate,
+                Msg::ToolGemEstimate,
+                Msg::TipGemEstimate,
+                "design.gem.estimate",
+                None,
+            ),
+            // Comparer la vraie pierre au modèle (doc 22 §3.8).
+            action(
+                Icon::Measure,
+                Msg::ToolGemPrint,
+                Msg::TipGemPrint,
+                "design.gem.print",
+                None,
+            ),
+            action(
+                Icon::ThreadPrint3d,
+                Msg::ToolGemPrint3d,
+                Msg::TipGemPrint3d,
+                "design.gem.print3d",
+                None,
+            ),
+            action(
+                Icon::Export,
+                Msg::ToolGemTarget,
+                Msg::TipGemTarget,
+                "design.gem.target",
+                None,
+            ),
+            // Doc 23, A-18 : la pierre vue de dessus, la lumière suivie dans ses facettes.
+            action(
+                Icon::Gem,
+                Msg::ToolGemRender,
+                Msg::TipGemRender,
+                "design.gem.render",
+                None,
+            ),
+            action(
+                Icon::GemSetting,
+                Msg::ToolGemSetting,
+                Msg::TipGemSetting,
+                "design.setting",
+                None,
+            ),
+            action(
+                Icon::GemSetting,
+                Msg::ToolSettingState,
+                Msg::TipSettingState,
+                "design.setting.state",
+                None,
+            ),
+            // Doc 23, A-03 : la pierre à la bonne hauteur, sans calcul.
+            action(
+                Icon::Gem,
+                Msg::ToolGemPlace,
+                Msg::TipGemPlace,
+                "design.gem.place",
+                None,
+            ),
+            // Doc 23, A-08 et A-16 : alliance, rail, pavé, halo.
+            action(
+                Icon::Gem,
+                Msg::ToolGemRow,
+                Msg::TipGemRow,
+                "design.gem.row",
+                None,
+            ),
+            action(Icon::Ring, Msg::ToolRing, Msg::TipRing, "design.ring", None),
+            action(
+                Icon::RingSize,
+                Msg::ToolRingSize,
+                Msg::TipRingSize,
+                "design.ring.size",
+                None,
+            ),
+            // Doc 23, A-24 : la même bague à une autre taille.
+            action(
+                Icon::RingSize,
+                Msg::ToolRingResize,
+                Msg::TipRingResize,
+                "design.ring.resize",
+                None,
+            ),
+            // Doc 23, A-15 : bélière, plot de tige.
+            action(
+                Icon::Ring,
+                Msg::ToolFinding,
+                Msg::TipFinding,
+                "design.finding",
+                None,
+            ),
+            // Doc 23, phase 3 : l'onglet Bijouterie est plein à 1280 px (ADR-0041 : aucun
+            // groupe replié) ; la fabrication (fonte, impression) a son onglet, à côté.
+            // Même opération que « Exporter », préremplie pour la fonte : STL, sertis à
+            // l'état ouvert, sans les pierres (le corps est celui de la sélection).
+            action_with(
+                Some(CASTING_EXPORT_ACTION),
+                Icon::Export,
+                Msg::ToolExportCasting,
+                Msg::ExportCastingHint,
+                "design.export",
+                json!({"format": "stl", "setting_state": "open", "exclude_stones": true,
+                       "for_casting": true}),
+                None,
+            ),
+            // Doc 23, A-01 et A-05 : contrôle avant la fonte, récapitulatif du bijou.
+            action(
+                Icon::Verify,
+                Msg::ToolCastingCheck,
+                Msg::TipCastingCheck,
+                "design.casting.check",
+                None,
+            ),
+            action(
+                Icon::Report,
+                Msg::ToolJewelSummary,
+                Msg::TipJewelSummary,
+                "design.jewel.summary",
+                None,
+            ),
+            // Doc 23, A-19 : couler soi-même.
+            action(
+                Icon::Export,
+                Msg::ToolSprue,
+                Msg::TipSprue,
+                "design.casting.sprue",
+                None,
+            ),
+            // Doc 23, A-20 : imprimer soi-même le modèle.
+            action(
+                Icon::ThreadPrint3d,
+                Msg::ToolPrintAdvice,
+                Msg::TipPrintAdvice,
+                "design.print.advice",
+                None,
+            ),
             // --- Inspecter : pièce et assemblage.
             // Mesure (revue doc 19, R-901) : outil non modal de la vue 3D.
             command(
@@ -658,12 +806,22 @@ fn main() -> ExitCode {
             if let Some(name) = select {
                 shell.select_by_name(name);
             }
+            // IA connectée par MCP (ADR-0043) : serveur local pour `poncelet-cli mcp
+            // connect` et surveillance des fichiers ouverts, hors captures et scénarios.
+            if interactive {
+                if let Err(e) = shell.start_ai_server() {
+                    eprintln!("poncelet: MCP server not started: {e}");
+                }
+                shell.watch_files(&cc.egui_ctx);
+            }
             // Onglet du ruban imposé (captures de documentation), non enregistré.
             if let Some(tab) = &ribbon
                 && !shell.show_ribbon_tab(tab)
             {
                 eprintln!(
-                    "poncelet: unknown ribbon tab `{tab}` (tab or tab/page: model | inspect | tools)"
+                    "poncelet: unknown ribbon tab `{tab}` (tab or tab/page: model | jewelry | \
+                     jewelry/stones | jewelry/settings | jewelry/rings | jewelry/fabrication | \
+                     inspect | tools)"
                 );
             }
             match script {

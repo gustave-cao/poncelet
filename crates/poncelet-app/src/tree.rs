@@ -93,6 +93,16 @@ pub enum TreeAction {
     MoveOccurrence,
     /// Save the body of this feature as a reusable element (lot L1).
     SaveElement,
+    /// Open the setting dialog around this stone (lot BJ).
+    SetGem,
+    /// Lot BJ : faire correspondre la pierre à la vraie (dialogue, section Avancé).
+    CompareGem,
+    /// Lot BJ : feuille 1:1 de la pierre.
+    PrintGem,
+    /// Lot BJ : gabarits 3D de la pierre.
+    Print3dGem,
+    /// Open the export dialog on the body of this metal piece, in STL (lot BJ: casting).
+    ExportCasting,
 }
 
 /// A parameter line (name, value).
@@ -176,6 +186,9 @@ fn icon_of(kind: &str) -> Icon {
         "design.sweep" => Icon::Sweep,
         "design.loft" => Icon::Loft,
         "design.element" => Icon::ElementInsert,
+        "design.gem" => Icon::Gem,
+        "design.setting" => Icon::GemSetting,
+        "design.ring" => Icon::Ring,
         "design.check" => Icon::Verify,
         "design.interference" => Icon::Interference,
         "design.measure" => Icon::Measure,
@@ -207,6 +220,9 @@ pub fn kind_label(kind: &str) -> &'static str {
         "design.sweep" => Msg::ToolSweep,
         "design.loft" => Msg::ToolLoft,
         "design.element" => Msg::KindElement,
+        "design.gem" => Msg::KindGem,
+        "design.setting" => Msg::KindGemSetting,
+        "design.ring" => Msg::KindRing,
         "design.check" => Msg::ToolCheck,
         "design.interference" => Msg::ToolInterference,
         "design.measure" => Msg::ToolMeasure,
@@ -968,6 +984,52 @@ impl FeatureTree {
                 .clicked()
             {
                 ev.action = Some((row.id, TreeAction::SaveElement));
+            }
+            // Lot BJ : sertir une pierre, exporter le métal d'un bijou pour la fonte.
+            if row.kind == poncelet_core::jewelry::GEM_KIND
+                && controls::menu_item(
+                    ui,
+                    Some(Icon::GemSetting),
+                    Msg::MenuSetGem.text(),
+                    None,
+                    true,
+                )
+                .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::SetGem));
+            }
+            if row.kind == poncelet_core::jewelry::GEM_KIND {
+                for (icon, msg, act) in [
+                    (
+                        Icon::GemEstimate,
+                        Msg::MenuCompareGem,
+                        TreeAction::CompareGem,
+                    ),
+                    (Icon::Measure, Msg::MenuPrintGem, TreeAction::PrintGem),
+                    (
+                        Icon::ThreadPrint3d,
+                        Msg::MenuPrint3dGem,
+                        TreeAction::Print3dGem,
+                    ),
+                ] {
+                    if controls::menu_item(ui, Some(icon), msg.text(), None, true).clicked() {
+                        ev.action = Some((row.id, act));
+                    }
+                }
+            }
+            if matches!(
+                row.kind.as_str(),
+                poncelet_core::jewelry::RING_KIND | poncelet_core::jewelry::SETTING_KIND
+            ) && controls::menu_item(
+                ui,
+                Some(Icon::Export),
+                Msg::MenuExportCasting.text(),
+                None,
+                true,
+            )
+            .clicked()
+            {
+                ev.action = Some((row.id, TreeAction::ExportCasting));
             }
             // La barre de reprise ne concerne que les fonctions (R-1141).
             if offers_roll_here(&row.kind)

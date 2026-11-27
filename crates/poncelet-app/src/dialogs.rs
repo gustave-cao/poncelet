@@ -90,6 +90,17 @@ pub(crate) mod lot_m1;
 // Lot L3 du doc 19 : éléments enregistrés, suite (gabarits, gestion, partage).
 #[path = "dialogs_lot_l3.rs"]
 pub(crate) mod lot_l3;
+// Lot BJ (bijouterie, doc 22, ADR-0040) : pierre, estimation, serti.
+#[path = "dialogs_lot_bj.rs"]
+pub(crate) mod lot_bj;
+#[path = "dialogs_lot_bj_cast.rs"]
+pub(crate) mod lot_bj_cast;
+#[path = "dialogs_lot_bj_match.rs"]
+pub(crate) mod lot_bj_match;
+#[path = "dialogs_lot_bj_p2.rs"]
+pub(crate) mod lot_bj_p2;
+#[path = "dialogs_lot_bj_p3.rs"]
+pub(crate) mod lot_bj_p3;
 #[cfg(test)]
 pub(crate) use lot_e::{apply_mating as lot_e_apply_mating, saved_of as lot_e_saved_of};
 pub(crate) use lot_e::{thread_extra_faces, thread_point_of_pick};
@@ -133,6 +144,28 @@ pub const DEDICATED: &[&str] = &[
     "design.element.share",
     "design.element.install",
     "design.element.delete",
+    // Lot BJ : bijouterie.
+    "design.gem",
+    "design.gem.estimate",
+    "design.setting",
+    "design.ring",
+    "design.ring.size",
+    "design.setting.state",
+    "design.gem.print",
+    "design.gem.print3d",
+    "design.gem.target",
+    // Doc 23 : contrôle avant la fonte, pose dans le métal, récapitulatif.
+    "design.casting.check",
+    "design.gem.place",
+    "design.jewel.summary",
+    // Doc 23, phase 2 : rangs de pierres.
+    "design.gem.row",
+    "design.finding",
+    // Doc 23, phase 3.
+    "design.ring.resize",
+    "design.print.advice",
+    "design.casting.sprue",
+    "design.gem.render",
 ];
 
 /// Measured geometry of the face picked for a thread.
@@ -246,6 +279,8 @@ pub fn default_active(op: &str, params: &Json) -> Option<&'static str> {
         },
         // Lot L1 : l'élément se pose d'un clic sur une face.
         "design.element" => "face",
+        // Lot BJ : la pierre se pose d'un clic sur une face.
+        "design.gem" => "face",
         "design.element.save" if text_of(params, "anchor") == "face" => "anchor_face",
         "design.element.save" if text_of(params, "anchor") == "edge" => "anchor_edge",
         "design.element.save" if text_of(params, "anchor") == "point" => "anchor_point",
@@ -1134,6 +1169,24 @@ pub fn form(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -> Op
         "design.element.share" => changed |= lot_l3::share_form(ui, params),
         "design.element.install" => changed |= lot_l3::install_form(ui, params, cx),
         "design.element.delete" => changed |= lot_l3::delete_form(ui, params),
+        "design.gem" => changed |= lot_bj::gem_form(ui, params, cx),
+        "design.gem.estimate" => changed |= lot_bj::estimate_form(ui, params, cx),
+        "design.setting" => changed |= lot_bj::setting_form(ui, params, cx),
+        "design.ring" => changed |= lot_bj::ring_form(ui, params, cx),
+        "design.ring.size" => changed |= lot_bj::ring_size_form(ui, params, cx),
+        "design.setting.state" => changed |= lot_bj::setting_state_form(ui, params, cx),
+        "design.gem.print" => changed |= lot_bj_match::print_form(ui, params, cx),
+        "design.gem.print3d" => changed |= lot_bj_match::print3d_form(ui, params, cx),
+        "design.gem.target" => changed |= lot_bj_match::target_form(ui, params, cx),
+        "design.casting.check" => changed |= lot_bj_cast::casting_check_form(ui, params, cx),
+        "design.gem.place" => changed |= lot_bj_cast::place_form(ui, params, cx),
+        "design.jewel.summary" => changed |= lot_bj_cast::summary_form(ui, params, cx),
+        "design.gem.row" => changed |= lot_bj_p2::row_form(ui, params, cx),
+        "design.finding" => changed |= lot_bj_p2::finding_form(ui, params, cx),
+        "design.ring.resize" => changed |= lot_bj_p3::resize_form(ui, params, cx),
+        "design.print.advice" => changed |= lot_bj_p3::print_form(ui, params, cx),
+        "design.casting.sprue" => changed |= lot_bj_p3::sprue_form(ui, params, cx),
+        "design.gem.render" => changed |= lot_bj_p3::render_form(ui, params, cx),
         _ => {}
     }
     ui.add_space(4.0);
@@ -1169,6 +1222,22 @@ fn options_fold(ui: &mut Ui, op: &str, params: &mut Json, cx: &mut FormCx<'_>) -
             | "design.element.share"
             | "design.element.install"
             | "design.element.delete"
+            // Lot BJ : une estimation, une conversion de tailles ne créent rien.
+            | "design.gem.estimate"
+            | "design.ring.size"
+            // Doc 23 : contrôle, pose et récapitulatif ne créent pas de fonction.
+            | "design.casting.check"
+            | "design.gem.place"
+            | "design.jewel.summary"
+            | "design.gem.row"
+            | "design.setting.state"
+            | "design.gem.print"
+            | "design.gem.print3d"
+            | "design.gem.target"
+            | "design.ring.resize"
+            | "design.print.advice"
+            | "design.casting.sprue"
+            | "design.gem.render"
     ) {
         return false;
     }

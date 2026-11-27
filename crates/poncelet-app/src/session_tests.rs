@@ -2394,6 +2394,13 @@ mod lot_m2;
 // propre au lot).
 #[path = "session_tests_lotL3.rs"]
 mod lot_l3;
+// Lot BJ (bijouterie, doc 22 : pierre, estimation, serti ; fichier propre au lot).
+#[path = "session_tests_lotBJ.rs"]
+mod lot_bj;
 // Ruban à onglets (ADR-0041 ; fichier propre au lot).
 #[path = "session_tests_ruban.rs"]
 mod ruban;
+// Bijouterie par le MCP (ADR-0040, ADR-0043 : les outils de bijouterie sont des
+// opérations du registre, joignables par un modèle connecté ; fichier propre au lot).
+#[path = "session_tests_mcp_bj.rs"]
+mod mcp_bj;

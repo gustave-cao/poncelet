@@ -744,7 +744,13 @@ fn plate_operation_and_rebuild_profiler() {
     assert!(warm["features"].as_array().expect("f").is_empty());
 
     let mats = run(&mut s, "design.material.list", json!({}));
-    assert_eq!(mats.as_array().expect("materials").len(), 6);
+    // Six matières générales, plus les pierres et métaux de bijouterie (doc 22).
+    let mats = mats.as_array().expect("materials");
+    assert_eq!(
+        mats.iter().filter(|m| m["category"] == "general").count(),
+        6
+    );
+    assert!(mats.iter().any(|m| m["id"] == "diamond"));
 }
 
 #[test]

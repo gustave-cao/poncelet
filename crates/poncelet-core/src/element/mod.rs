@@ -280,7 +280,7 @@ fn renamed(mut mesh: Mesh, feature: &str, first: u32) -> Mesh {
 
 /// Where the anchor is posed: the plane or face frame (moved by `plane_offset`) and the
 /// default position in it (centre of a face, origin of a plane).
-fn placement_frame(
+pub(crate) fn placement_frame(
     engine: &Engine,
     ctx: &EvalContext<'_>,
     o: &Object,
@@ -312,7 +312,12 @@ fn placement_frame(
 
 /// Element → world transform of a feature: anchor-local, then rotated by `angle` about
 /// the normal and moved to `(x, y)` of the placement frame.
-fn placement_transform(frame: &Frame, at: [f64; 2], angle: f64, local: &Transform3) -> Transform3 {
+pub(crate) fn placement_transform(
+    frame: &Frame,
+    at: [f64; 2],
+    angle: f64,
+    local: &Transform3,
+) -> Transform3 {
     let (s, c) = angle.sin_cos();
     let x = frame.x * c + frame.y * s;
     let y = frame.normal.cross(x);
@@ -321,7 +326,7 @@ fn placement_transform(frame: &Frame, at: [f64; 2], angle: f64, local: &Transfor
     local.then(&place)
 }
 
-fn hash_transform(h: &mut StableHasher, t: &Transform3) {
+pub(crate) fn hash_transform(h: &mut StableHasher, t: &Transform3) {
     for row in &t.m {
         for v in row {
             h.f64(*v);

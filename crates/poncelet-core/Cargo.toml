@@ -31,6 +31,8 @@ toml = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
+# Photo d'une pierre : détection de son bord (doc 23, A-12), PNG et JPEG seulement.
+image = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

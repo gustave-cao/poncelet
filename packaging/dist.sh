@@ -16,7 +16,7 @@
 #                   $APPIMAGETOOL ou le PATH
 #
 # Paquets produits (V = version) :
-#   linux   poncelet-V-linux-ARCH.tar.gz (binaires, LICENSE, README, CHANGELOG et
+#   linux   poncelet-V-linux-ARCH.tar.gz (binaires, LICENSE, NOTICE, README, CHANGELOG et
 #           packaging/linux avec install.sh), Poncelet-V-ARCH.AppImage
 #   windows poncelet-V-windows-ARCH.zip (poncelet.exe, poncelet-cli.exe, documents)
 #   macos   poncelet-V-macos-ARCH.zip (Poncelet.app non signée, documents)
@@ -90,7 +90,7 @@ make_zip() {
 }
 
 copy_docs() {
-    cp "$ROOT/LICENSE" "$ROOT/README.md" "$ROOT/CHANGELOG.md" "$1/"
+    cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/README.md" "$ROOT/CHANGELOG.md" "$1/"
 }
 
 # Dossier de travail neuf pour un paquet.
@@ -117,6 +117,9 @@ build_appimage() {
     cp -R "$ROOT/packaging/linux/icons" "$appdir/usr/share/"
     cp "$ROOT/packaging/linux/icons/hicolor/256x256/apps/$id.png" "$appdir/$id.png"
     cp "$appdir/$id.png" "$appdir/.DirIcon"
+    # Licence et avis (Apache-2.0, section 4) dans l'image aussi.
+    mkdir -p "$appdir/usr/share/doc/poncelet"
+    cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$appdir/usr/share/doc/poncelet/"
     cat > "$appdir/AppRun" <<'APPRUN'
 #!/bin/sh
 # Point d'entrée de l'AppImage de Poncelet.

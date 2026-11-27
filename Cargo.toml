@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.95" # poncelet-app : egui/eframe 0.37 (via gustave-ui) ; zip 9 exigeait déjà 1.88
 license = "Apache-2.0"
@@ -11,41 +11,42 @@ repository = "https://github.com/gustave-cao/poncelet"
 authors = ["Gustave contributors"]
 
 [workspace.dependencies]
-gustave-math = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-units = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-geom = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-sketch = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-document = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-api = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-features = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-vcs = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-storage = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-cli = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-plugin = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.0-alpha.1", version = "0.1" }
-kernel-api = { git = "https://github.com/gustave-cao/gustave-kernel", tag = "v0.1.0-alpha.1", version = "0.1" }
-kernel-mesh = { git = "https://github.com/gustave-cao/gustave-kernel", tag = "v0.1.0-alpha.1", version = "0.1" }
-kernel-step = { git = "https://github.com/gustave-cao/gustave-kernel", tag = "v0.1.0-alpha.1", version = "0.1" }
+gustave-math = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-units = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-geom = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-sketch = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-document = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-api = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-features = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-vcs = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-storage = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-cli = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-plugin = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+gustave-mcp = { git = "https://github.com/gustave-cao/gustave-core", tag = "v0.1.1", version = "0.1" }
+kernel-api = { git = "https://github.com/gustave-cao/gustave-kernel", tag = "v0.1.1", version = "0.1" }
+kernel-mesh = { git = "https://github.com/gustave-cao/gustave-kernel", tag = "v0.1.1", version = "0.1" }
+kernel-step = { git = "https://github.com/gustave-cao/gustave-kernel", tag = "v0.1.1", version = "0.1" }
 poncelet-core = { path = "crates/poncelet-core", version = "0.1.0-alpha.1" }
 # Visserie normalisée générée depuis les tables de Cuvier (lot L2, ADR-0033 ; dépendance
 # partagée autorisée par le doc 09 §4, chemin + version). Sans la fonctionnalité `package` :
 # tables et géométrie seulement, ni format de paquet ni signature.
-cuvier-gen = { git = "https://github.com/gustave-cao/cuvier", tag = "v0.1.0-alpha.1", version = "0.1", default-features = false }
+cuvier-gen = { git = "https://github.com/gustave-cao/cuvier", tag = "v0.1.1", version = "0.1", default-features = false }
 # Partage des éléments enregistrés (lot L3, ADR-0032 §5 révisé) : archive `.cuvpkg`
 # déterministe, licence SPDX, signature ed25519 et vérification à l'installation.
-cuvpkg = { git = "https://github.com/gustave-cao/cuvier", tag = "v0.1.0-alpha.1", version = "0.1" }
+cuvpkg = { git = "https://github.com/gustave-cao/cuvier", tag = "v0.1.1", version = "0.1" }
 # Crates d'interface partagées de gustave-ui (sens autorisé application → gustave-ui,
 # doc 09 §4 ; chemin + version, deviennent des dépendances Git à la séparation, voir
 # scripts/split-repos.sh).
-gustave-design-tokens = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-widgets = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-canvas2d = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-shell = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-sketch-tools = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.0-alpha.1", version = "0.1" }
-gustave-viewport = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.0-alpha.1", version = "0.1" }
+gustave-design-tokens = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.1", version = "0.1" }
+gustave-widgets = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.1", version = "0.1" }
+gustave-canvas2d = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.1", version = "0.1" }
+gustave-shell = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.1", version = "0.1" }
+gustave-sketch-tools = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.1", version = "0.1" }
+gustave-viewport = { git = "https://github.com/gustave-cao/gustave-ui", tag = "v0.1.1", version = "0.1" }
 # Tierces de l'application de bureau (mêmes versions et fonctionnalités que gustave-ui).
 egui = { version = "0.37", default-features = false }
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "x11", "wayland", "glow", "wgpu"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 pollster = "1"
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: exact f64 parsing, so documents (sketch JSON) reload bit-identically.

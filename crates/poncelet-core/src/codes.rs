@@ -354,3 +354,47 @@ pub const ELEMENT_PACKAGE_REJECTED: &str = "element.package_rejected";
 /// forbids redistribution, `redistributable = false`; doc 05 §3, ADR-0021). Params:
 /// `license`, `packages` (ids).
 pub const LIBRARY_NOT_REDISTRIBUTABLE: &str = "library.not_redistributable";
+
+// Bijouterie (doc 22, ADR-0040).
+/// A stone definition is impossible (size, proportion out of range). Params: `key`.
+pub const GEM_INVALID: &str = "gem.invalid";
+/// Unknown cut name. Params: `cut`.
+pub const GEM_UNKNOWN_CUT: &str = "gem.unknown_cut";
+/// Unknown setting style. Params: `style`.
+pub const SETTING_UNKNOWN_STYLE: &str = "setting.unknown_style";
+/// A setting dimension is impossible. Params: `key`.
+pub const SETTING_INVALID: &str = "setting.invalid";
+/// A bead, flush or seat setting has no body to be cut into. Params: `style`.
+pub const SETTING_NEEDS_TARGET: &str = "setting.needs_target";
+/// A ring definition is impossible (unknown size, system or profile, width or
+/// thickness out of range). Params: `key`.
+pub const RING_INVALID: &str = "ring.invalid";
+/// An alert about a setting (doc 23, A-07), worded by the interface. Params: `kind`
+/// (`prong_thin`, `prong_large`, `wall_thin`, `wire_thin`, `bead_size`, `hole_small`,
+/// `stone_high`, `stone_deep`, `bead_floating`) and its values (`prong_mm`, `min_mm`…).
+pub const SETTING_ALERT: &str = "setting.alert";
+/// The kernel could not build the volumes of a setting (doc 23, E-31). Params:
+/// `style`, `state`, `detail` (the kernel message).
+pub const SETTING_BUILD_FAILED: &str = "setting.build_failed";
+/// A problem found by the casting check (doc 23, A-01). Params: `kind` and values.
+pub const CASTING_ISSUE: &str = "casting.issue";
+/// A casting export refused: the casting check found an error (params `errors`, `kind`
+/// and the issue's `body`, `feature`, `detail`, `other`, values), or a body of an
+/// assembly is not closed or has a separate shell (`body`, `shells`, `closed`).
+pub const CASTING_BLOCKED: &str = "casting.blocked";
+/// A row of stones cannot be laid out (doc 23, A-08). Params: `key`.
+pub const ROW_INVALID: &str = "row.invalid";
+/// A value of a jewellery tool is out of range (doc 24, F-17). Params: `key`, and
+/// `min`, `max` when the range is known.
+pub const JEWEL_INVALID: &str = "jewel.invalid";
+/// A jewellery tool needs one metal body and the part has none or several (doc 24,
+/// F-17). Params: `tool` (`print`, `sprue`), `count`.
+pub const JEWEL_BODY_NEEDED: &str = "jewel.body_needed";
+/// « Place in the metal » cannot place the stone (doc 24, F-17). Params: `reason`
+/// (`flipped`, `how`, `no_target`, `no_surface`), `target`.
+pub const PLACE_INVALID: &str = "place.invalid";
+/// A finding cannot be built (doc 24, F-17). Params: `key`.
+pub const FINDING_INVALID: &str = "finding.invalid";
+/// A resized ring would make the stones of its row overlap (doc 24, F-14). Params:
+/// `pairs`, `size`.
+pub const RESIZE_ROW_OVERLAP: &str = "ring.resize_overlap";
