@@ -361,6 +361,8 @@ poncelet-cli run design.gem.place -d bague.gustaveproj -p '{"gem": "Gem1", "how"
 poncelet-cli --json run design.casting.check -d bague.gustaveproj
 ```
 
+![Chaton à six griffes autour d'un rond brillant de 6,5 mm, construit à la souris par le scénario `bijouterie.toml` (bague masquée)](docs/captures/poncelet-bijouterie-serti.png)
+
 Tables (tailles, densités, indices, tours de doigt, titres légaux) : sources citées dans
 `crates/poncelet-core/src/jewelry/PROVENANCE.md`, compilées avec l'aide d'une IA, à
 vérifier avant un travail réel. Scénarios d'interface rejouables :
@@ -607,7 +609,7 @@ solides, esquisses, erreurs, opération échouée) ; code de sortie 0 sans anoma
 
 ![Matériau et propriétés physiques du corps de la fonction sélectionnée](docs/captures/poncelet-masse.png)
 
-![Ruban à onglets de la pièce 3D : onglet Solide, groupes Créer, Modifier, Répétitions, Construire, boutons à menu ▾](docs/captures/poncelet-barre-3d.png)
+![Ruban à onglets de la pièce 3D : onglets Solide, Bijouterie, Inspecter, Outils ; onglet Solide, groupes Créer, Modifier, Répétitions, Construire, boutons à menu ▾, sans second bandeau](docs/captures/poncelet-barre-3d.png)
 
 ![Bouton à menu du ruban : Congé ▾ ouvre Congé (principal, ✓) et Chanfrein, chacun avec son raccourci (ADR-0042)](docs/captures/poncelet-ruban-menu.png)
 
@@ -976,6 +978,7 @@ les images affichées dans ce README sont copiées dans [`docs/captures/`](docs/
 `poncelet-esquisse-cotee.png` (sans `--demo` : `--show '3d:exec=core.parameter.set{"name":"entraxe","value":"50 mm"};exec=sketch.create{"name":"Plaque"};exec=sketch.draw{"sketch":"Plaque","shape":{"rectangle":{"corner":[0,0],"opposite":[80,50]}},"dimensions":[{"kind":"width","value":"80"},{"kind":"height","value":"50"}]};exec=sketch.constrain{"sketch":"Plaque","kind":"fix","entities":[0]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[15,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.draw{"sketch":"Plaque","shape":{"circle":{"center":[65,25],"radius":4}},"dimensions":[{"kind":"diameter","value":"8"}]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"horizontal","value":"15","at":[7,12]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,12],"kind":"vertical","value":"25","at":[8,8]};exec=sketch.dimension{"sketch":"Plaque","entities":[12,14],"kind":"horizontal","value":"entraxe","at":[40,40]};exec=sketch.dimension{"sketch":"Plaque","entities":[0,14],"kind":"vertical","value":"25","at":[58,10]};exec=sketch.dimension{"sketch":"Plaque","entities":[14,5],"driven":true,"at":[73,12]};edit=Plaque'`),
 `poncelet-barre-3d.png` (`--show '3d:view=iso'`),
 `poncelet-ruban-menu.png` (`--script` : clic sur « Choisir l'outil : Congé, Chanfrein »),
+`poncelet-bijouterie-serti.png` (`tools/ux-run.sh tools/scenarios/bijouterie.toml --size 1280x800`, capture 7), `poncelet-ia-essai-reel.png` (essai réel avec un agent),
 `poncelet-ia-indicateur.png` (`--show ai:indicator`), `poncelet-ia-journal.png` (`--show ai:journal`), `poncelet-ia-autorisations.png` (`--show ai`), `poncelet-ia-confirmation.png` (`--show ai:confirm`),
 `poncelet-dialogue-structure.png` (`--show '3d:pick=Plaque/end & Plaque/side[9:9];pick=Plaque/end & Plaque/side[9:12];op=design.chamfer{"distance": "3 mm"}'`),
 `poncelet-table-parametres.png` (`--show '3d:table'`),
