@@ -9,13 +9,15 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
 « Lancer Poncelet »).
 
 - Licence : Apache-2.0
+- Copyright 2026 Gustave contributors — Apache-2.0 (`LICENSE`, `NOTICE`)
 - Spécification : `docs/04-APPLICATIONS.md` (Poncelet), `docs/01-ARCHITECTURE.md` §2–§4,
   `docs/12-IA.md`, `docs/13-FONCTIONNALITES-DIFFERENCIANTES.md` §1.2 du dépôt méta.
-- Version : **0.1.0-alpha.1**, première publication publique, en **alpha** : pour
+- Version : **0.1.1**, deuxième publication publique, toujours en **alpha** : pour
   essayer et faire des retours, pas pour la production (format de fichier encore
-  susceptible de changer, tables de filetage et de perçage à relire contre les normes).
-  Nouveautés et limites connues dans [`CHANGELOG.md`](CHANGELOG.md) ; binaires Linux,
-  Windows et macOS (non signés) dans les
+  susceptible de changer, tables relues par le mainteneur mais pas validées
+  physiquement). Nouveautés de la 0.1.1 : pilotage par une IA (MCP), bijouterie, ruban à
+  onglets. Détail et limites connues dans [`CHANGELOG.md`](CHANGELOG.md) ; binaires
+  Linux, Windows et macOS (non signés) dans les
   [versions publiées](https://github.com/gustave-cao/poncelet/releases).
 - Statut : pièces paramétriques (esquisses contraintes avec diagnostic des degrés de
   liberté et suggestions de contraintes, extrusion, révolution, booléens, congés et
@@ -24,6 +26,127 @@ interface**, la **ligne de commande** et l'**application de bureau** `poncelet` 
   masse, exports maillés et STEP, import STEP et maillages, profileur de reconstruction)
   et assemblages simples (occurrences de pièces `.gustave`, liaisons, degrés de liberté,
   interférences).
+
+## Installer / construire
+
+**Binaires** (version alpha, non signés) : page
+[Releases](https://github.com/gustave-cao/poncelet/releases) — archive Linux x86_64
+(`.tar.gz`, avec `packaging/linux/install.sh`) et AppImage, archive Windows x86_64
+(`.zip`, lancer `poncelet.exe`), application macOS Apple Silicon ou Intel (`.zip`
+contenant `Poncelet.app` ; premier lancement par clic droit, « Ouvrir », l'application
+n'étant pas signée). Vérifier les fichiers avec `SHA256SUMS.txt`
+(`sha256sum -c SHA256SUMS.txt --ignore-missing`).
+
+**Depuis les sources**, avec Rust ≥ 1.95 (`rust-toolchain.toml`). Dans le dépôt publié,
+les crates partagées sont des dépendances Git étiquetées vers les dépôts
+`gustave-cao/gustave-core`, `gustave-kernel`, `cuvier` et `gustave-ui`, que Cargo récupère
+seul. Dans l'incubateur (dépôt méta), ce sont des chemins vers les dossiers voisins
+(`../gustave-core`, `../gustave-kernel`, `../cuvier`, `../gustave-ui`).
+
+**Linux** — dépendances système : `libxkbcommon-x11-0`, `libxcb-xkb1`, `libGL` et, pour le
+rendu wgpu, `libegl1` / Vulkan ou Mesa.
+
+```sh
+cargo build --release -p poncelet-app -p poncelet-cli   # LTO complète : plusieurs minutes
+packaging/linux/install.sh                              # binaires, menu, icônes dans ~/.local
+poncelet                                                # ou depuis le menu des applications
+packaging/linux/install.sh --uninstall                  # désinstallation
+```
+
+`install.sh` n'a pas besoin de droits administrateur : il copie `poncelet` (et
+`poncelet-cli` s'il a été construit) dans `~/.local/bin`, l'entrée de menu
+`org.gustave.poncelet.desktop` dans `~/.local/share/applications` (chemin absolu du
+binaire), les icônes dans `~/.local/share/icons/hicolor` et les métadonnées AppStream
+dans `~/.local/share/metainfo`. Options : `--prefix DIR`, `--binary FICHIER` (défaut :
+`$CARGO_TARGET_DIR/release/poncelet`, sinon `target/release/poncelet`), `--dry-run`. Les
+fichiers installés sont dans [`packaging/linux/`](packaging/linux/).
+
+Windows et macOS : `cargo build --release -p poncelet-app` (binaire `poncelet.exe` ou
+`poncelet`) ; la CI les compile à chaque modification, les paquets sont produits par
+`.github/workflows/release.yml` (archive `.zip`, application `.app` construite à partir de
+[`packaging/macos/`](packaging/macos/)). Pas encore d'installateur ni d'association des
+fichiers `.gustave`.
+
+## Piloter Poncelet avec une IA (MCP)
+
+Poncelet se pilote depuis un agent qui parle le Model Context Protocol (Claude Code…) :
+l'agent voit les outils générés depuis le registre d'opérations (ADR-0009), plus les
+outils de session `documents_list`, `documents_active`, `documents_open`,
+`documents_create`, `documents_save`, `documents_close` et `permissions_get`. Chaque
+outil d'opération accepte un paramètre `document` (identifiant, nom de fichier ou chemin ;
+par défaut le document actif) et `dry_run` (ADR-0043).
+
+![Essai réel : un agent connecté à Poncelet ouvert demande une suppression ; Poncelet attend l'accord de l'utilisateur](docs/captures/poncelet-ia-essai-reel.png)
+
+**Une seule configuration :**
+
+```sh
+claude mcp add poncelet -- poncelet-cli mcp connect
+# options utiles du mode sans interface (sans Poncelet ouvert) :
+claude mcp add poncelet -- poncelet-cli mcp connect --root ~/Pièces --profile write
+```
+
+- **Poncelet ouvert** : `mcp connect` se connecte à la fenêtre (socket local, jeton dans
+  `$XDG_RUNTIME_DIR/gustave/mcp/`, lisible par vous seul). L'agent travaille sur les
+  documents ouverts, en mémoire : chaque opération est un pas d'annulation marqué
+  « IA · » dans l'historique, la vue se rafraîchit aussitôt, un document ouvert ou créé
+  par l'agent arrive dans un onglet. L'indicateur **« IA connectée »** de la barre de
+  titre ouvre le journal des opérations de l'IA. Les autorisations sont celles réglées
+  dans Poncelet ; `--profile` est ignoré.
+- **Poncelet fermé** : `mcp connect` sert les fichiers sans interface, plusieurs à la
+  fois, chaque écriture enregistrée aussitôt (`--no-autosave` pour attendre
+  `documents_save`). `--profile read-only|write|trusted` fixe les autorisations (ce qui
+  dépasse est refusé : personne ne peut confirmer), `--root DIR` (répétable) les dossiers
+  de travail (par défaut le dossier courant), `--doc` un document à ouvrir au départ.
+  `--no-fallback` échoue plutôt. `poncelet-cli mcp serve` est le même mode sans
+  interface, sans chercher de fenêtre (`--http 127.0.0.1:7420` pour le transport HTTP).
+- Un fichier ouvert dans Poncelet et modifié ailleurs (mode sans interface, ligne de
+  commande, `git pull`) est **rechargé** s'il n'a pas de changements non enregistrés ;
+  sinon Poncelet demande « Recharger (perdre mes changements) / Garder ma version ».
+
+**Autorisations** : Ctrl+K « Autorisations de l'IA… » (ou menu ☰ › Autorisations de
+l'IA…). Lecture (toujours permise), écriture, destructions, réseau, processus externes ;
+profils Lecture seule, Interactif (défaut : écritures permises, le reste demandé), Tout
+permis ; listes d'opérations toujours autorisées et interdites (`design.*` accepté,
+l'interdiction l'emporte) ; dossiers de travail (plus, par défaut, les dossiers des
+documents ouverts) ; accords « pour cette session », retirables. Ce qui dépasse la
+politique ouvre une confirmation : **Autoriser une fois**, **Toujours pour cette
+session** ou **Refuser** (Échap refuse). Réglages enregistrés dans les préférences
+(`[ai]` de `~/.config/gustave/preferences.toml`). **Le modèle ne peut jamais changer ses
+autorisations** : aucun outil ne le permet (il les lit avec `permissions_get`), le dossier
+des préférences est hors de sa portée, et seuls l'identifiant de l'opération et son
+risque déclaré entrent dans la décision. Les chemins de documents restent dans les
+dossiers de travail (`..`, liens qui en sortent, `.git` refusés).
+
+![Indicateur « IA connectée »](docs/captures/poncelet-ia-indicateur.png)
+![Autorisations de l'IA](docs/captures/poncelet-ia-autorisations.png)
+![Confirmation d'une suppression demandée par l'IA](docs/captures/poncelet-ia-confirmation.png)
+
+## Ce que fait Poncelet
+
+- **Pièces paramétriques** : esquisses contraintes, extrusion, révolution, balayage,
+  lissage, booléens, congés et chanfreins, coque, perçages et filetages normalisés,
+  répétitions, géométrie de construction, paramètres et expressions, matériaux et
+  propriétés de masse, état « à réparer » et reconnexion.
+- **Assemblages simples** : occurrences de pièces `.gustave`, liaisons, vissage,
+  degrés de liberté, interférences, nomenclature.
+- **Bijouterie** (nouveau en 0.1.1, voir « Bijouterie » plus bas) : pierres taillées
+  paramétriques (17 tailles), estimation avant achat (dimensions, carats, tailles
+  calibrées), ajustement à une vraie pierre (mesures, photo), sertis (griffes, clos,
+  demi-clos, rail, tension, grains, pavé et rangs), bagues (tour de doigt, épaulements,
+  cathédrale), changement de taille, contrôle avant la fonte, export STL pour la fonte,
+  récapitulatif (poids de métal, cire, résine).
+- **Ruban à onglets** : Solide, Bijouterie, Inspecter et Outils dans une pièce,
+  Assemblage dans un assemblage, Esquisse pendant une esquisse ; boutons à menu ▾ qui
+  regroupent les variantes d'un même geste (Congé ▾ Chanfrein, Extrusion ▾ Enlèvement…)
+  et retiennent le dernier choix ; second bandeau de pages sous la Bijouterie (Pierres,
+  Sertis, Bagues et apprêts, Fabrication). Raccourcis inchangés, palette Ctrl+K.
+- **Pilotage par une IA** (MCP, section ci-dessus) et **ligne de commande** :
+  `poncelet-cli` exécute toutes les opérations du registre, comme l'interface.
+- Imports et exports : STEP, STL, 3MF, OBJ ; éléments enregistrés réutilisables et
+  partageables ; plugins (protocole v0) ; documents en onglets.
+
+![Onglet Bijouterie du ruban : pages Pierres, Sertis, Bagues et apprêts, Fabrication ; bouton à menu « Comparer 1:1 ▾ » ouvert](docs/captures/poncelet-bijouterie-ruban.png)
 
 ## Crates
 
@@ -207,6 +330,41 @@ des occurrences et des liaisons, éventuellement à côté de corps propres.
   refusé…) ; un appariement refusé est un problème de l'assemblage.
 - **Export** : `design.export` écrit aussi les corps des occurrences visibles, placés et
   nommés `<occurrence>/<corps>` (STEP : solides sous un produit d'assemblage).
+
+## Bijouterie (doc 22, ADR-0040)
+
+Outils métier dans l'onglet **Bijouterie** du ruban (pages Pierres, Sertis, Bagues et
+apprêts, Fabrication), tous des opérations du registre : la ligne de commande et une IA
+connectée par MCP (`design_gem`, `design_setting`…) les utilisent comme l'interface.
+
+| Opération | Rôle |
+|---|---|
+| `design.gem` | Pierre taillée paramétrique (17 tailles : rond, ovale, poire, navette, cœur, coussin, émeraude, princesse, cabochon, rose…), proportions par défaut d'une source citée, mesures réelles et poids pesé |
+| `design.gem.estimate` | Avant l'achat : dimensions probables, carats (commerce et modèle), tailles calibrées, calcul inverse depuis les carats |
+| `design.gem.fit_outline`, `design.gem.fit_profile`, `design.gem.photo_edge` | Ajuster le modèle à sa pierre sur photo (dessus, profil) |
+| `design.gem.print`, `design.gem.print3d`, `design.gem.target` | Comparer la vraie pierre : feuille 1:1 (PDF, SVG), gabarits 3D en STL, mire photo |
+| `design.gem.render` | Voir la pierre briller (rendu et retour de lumière) |
+| `design.setting`, `design.setting.state` | Serti autour d'une pierre : griffes, clos, demi-clos, rail, tension, illusion, grain, affleurant, logement ; état « serti » ou « ouvert » (tel qu'il sort de la fonte) |
+| `design.gem.row`, `design.gem.place` | Rang et pavé de pierres (grains partagés) ; poser une pierre sur la bague ou dans le métal |
+| `design.ring`, `design.ring.size`, `design.ring.resize` | Corps de bague (tour de doigt FR, US, UK…, profil, épaulements, siège, cathédrale), conversions de tailles, changement de taille |
+| `design.finding` | Apprêts : bélière, tige |
+| `design.casting.check`, `design.casting.sprue`, `design.export` | Vérifier avant la fonte (épaisseurs, griffes, pierres sans serti… : erreurs et avertissements), tige de coulée, export STL du métal seul, état ouvert |
+| `design.jewel.summary`, `design.print.advice` | Récapitulatif (poids du métal, cire, résine, titre légal, fiche du sertisseur), conseils d'impression 3D |
+
+```sh
+poncelet-cli new bague.gustaveproj
+poncelet-cli run design.gem.estimate -d bague.gustaveproj -p '{"cut": "ovale", "length": 7, "width": 5, "material": "saphir"}'
+poncelet-cli run design.ring -d bague.gustaveproj -p '{"size": "54"}'
+poncelet-cli run design.gem -d bague.gustaveproj -p '{"cut": "round", "diameter": 5}'
+poncelet-cli run design.setting -d bague.gustaveproj -p '{"gem": "Gem1", "style": "prong", "target": "Ring1"}'
+poncelet-cli run design.gem.place -d bague.gustaveproj -p '{"gem": "Gem1", "how": "head"}'
+poncelet-cli --json run design.casting.check -d bague.gustaveproj
+```
+
+Tables (tailles, densités, indices, tours de doigt, titres légaux) : sources citées dans
+`crates/poncelet-core/src/jewelry/PROVENANCE.md`, compilées avec l'aide d'une IA, à
+vérifier avant un travail réel. Scénarios d'interface rejouables :
+`tools/scenarios/bijouterie.toml` et `tools/scenarios/pierre-reelle.toml`.
 
 ## Nommage topologique persistant
 
@@ -430,99 +588,6 @@ poncelet-cli analyse instantane.json --document rejeu.gustaveproj # document à 
 L'analyse rejoue l'instantané (historique, deux reconstructions, empreinte de la capture,
 solides, esquisses, erreurs, opération échouée) ; code de sortie 0 sans anomalie, 1 avec,
 2 si le fichier est illisible.
-
-## Piloter Poncelet avec une IA (MCP)
-
-Poncelet se pilote depuis un agent qui parle le Model Context Protocol (Claude Code…) :
-l'agent voit les outils générés depuis le registre d'opérations (ADR-0009), plus les
-outils de session `documents_list`, `documents_active`, `documents_open`,
-`documents_create`, `documents_save`, `documents_close` et `permissions_get`. Chaque
-outil d'opération accepte un paramètre `document` (identifiant, nom de fichier ou chemin ;
-par défaut le document actif) et `dry_run` (ADR-0043).
-
-**Une seule configuration :**
-
-```sh
-claude mcp add poncelet -- poncelet-cli mcp connect
-# options utiles du mode sans interface (sans Poncelet ouvert) :
-claude mcp add poncelet -- poncelet-cli mcp connect --root ~/Pièces --profile write
-```
-
-- **Poncelet ouvert** : `mcp connect` se connecte à la fenêtre (socket local, jeton dans
-  `$XDG_RUNTIME_DIR/gustave/mcp/`, lisible par vous seul). L'agent travaille sur les
-  documents ouverts, en mémoire : chaque opération est un pas d'annulation marqué
-  « IA · » dans l'historique, la vue se rafraîchit aussitôt, un document ouvert ou créé
-  par l'agent arrive dans un onglet. L'indicateur **« IA connectée »** de la barre de
-  titre ouvre le journal des opérations de l'IA. Les autorisations sont celles réglées
-  dans Poncelet ; `--profile` est ignoré.
-- **Poncelet fermé** : `mcp connect` sert les fichiers sans interface, plusieurs à la
-  fois, chaque écriture enregistrée aussitôt (`--no-autosave` pour attendre
-  `documents_save`). `--profile read-only|write|trusted` fixe les autorisations (ce qui
-  dépasse est refusé : personne ne peut confirmer), `--root DIR` (répétable) les dossiers
-  de travail (par défaut le dossier courant), `--doc` un document à ouvrir au départ.
-  `--no-fallback` échoue plutôt. `poncelet-cli mcp serve` est le même mode sans
-  interface, sans chercher de fenêtre (`--http 127.0.0.1:7420` pour le transport HTTP).
-- Un fichier ouvert dans Poncelet et modifié ailleurs (mode sans interface, ligne de
-  commande, `git pull`) est **rechargé** s'il n'a pas de changements non enregistrés ;
-  sinon Poncelet demande « Recharger (perdre mes changements) / Garder ma version ».
-
-**Autorisations** : Ctrl+K « Autorisations de l'IA… » (ou menu ☰ › Autorisations de
-l'IA…). Lecture (toujours permise), écriture, destructions, réseau, processus externes ;
-profils Lecture seule, Interactif (défaut : écritures permises, le reste demandé), Tout
-permis ; listes d'opérations toujours autorisées et interdites (`design.*` accepté,
-l'interdiction l'emporte) ; dossiers de travail (plus, par défaut, les dossiers des
-documents ouverts) ; accords « pour cette session », retirables. Ce qui dépasse la
-politique ouvre une confirmation : **Autoriser une fois**, **Toujours pour cette
-session** ou **Refuser** (Échap refuse). Réglages enregistrés dans les préférences
-(`[ai]` de `~/.config/gustave/preferences.toml`). **Le modèle ne peut jamais changer ses
-autorisations** : aucun outil ne le permet (il les lit avec `permissions_get`), le dossier
-des préférences est hors de sa portée, et seuls l'identifiant de l'opération et son
-risque déclaré entrent dans la décision. Les chemins de documents restent dans les
-dossiers de travail (`..`, liens qui en sortent, `.git` refusés).
-
-![Indicateur « IA connectée »](docs/captures/poncelet-ia-indicateur.png)
-![Autorisations de l'IA](docs/captures/poncelet-ia-autorisations.png)
-![Confirmation d'une suppression demandée par l'IA](docs/captures/poncelet-ia-confirmation.png)
-
-## Installer / construire
-
-**Binaires** (version alpha, non signés) : page
-[Releases](https://github.com/gustave-cao/poncelet/releases) — archive Linux x86_64
-(`.tar.gz`, avec `packaging/linux/install.sh`) et AppImage, archive Windows x86_64
-(`.zip`, lancer `poncelet.exe`), application macOS Apple Silicon ou Intel (`.zip`
-contenant `Poncelet.app` ; premier lancement par clic droit, « Ouvrir », l'application
-n'étant pas signée). Vérifier les fichiers avec `SHA256SUMS.txt`
-(`sha256sum -c SHA256SUMS.txt --ignore-missing`).
-
-**Depuis les sources**, avec Rust ≥ 1.95 (`rust-toolchain.toml`). Dans le dépôt publié,
-les crates partagées sont des dépendances Git étiquetées vers les dépôts
-`gustave-cao/gustave-core`, `gustave-kernel`, `cuvier` et `gustave-ui`, que Cargo récupère
-seul. Dans l'incubateur (dépôt méta), ce sont des chemins vers les dossiers voisins
-(`../gustave-core`, `../gustave-kernel`, `../cuvier`, `../gustave-ui`).
-
-**Linux** — dépendances système : `libxkbcommon-x11-0`, `libxcb-xkb1`, `libGL` et, pour le
-rendu wgpu, `libegl1` / Vulkan ou Mesa.
-
-```sh
-cargo build --release -p poncelet-app -p poncelet-cli   # LTO complète : plusieurs minutes
-packaging/linux/install.sh                              # binaires, menu, icônes dans ~/.local
-poncelet                                                # ou depuis le menu des applications
-packaging/linux/install.sh --uninstall                  # désinstallation
-```
-
-`install.sh` n'a pas besoin de droits administrateur : il copie `poncelet` (et
-`poncelet-cli` s'il a été construit) dans `~/.local/bin`, l'entrée de menu
-`org.gustave.poncelet.desktop` dans `~/.local/share/applications` (chemin absolu du
-binaire), les icônes dans `~/.local/share/icons/hicolor` et les métadonnées AppStream
-dans `~/.local/share/metainfo`. Options : `--prefix DIR`, `--binary FICHIER` (défaut :
-`$CARGO_TARGET_DIR/release/poncelet`, sinon `target/release/poncelet`), `--dry-run`. Les
-fichiers installés sont dans [`packaging/linux/`](packaging/linux/).
-
-Windows et macOS : `cargo build --release -p poncelet-app` (binaire `poncelet.exe` ou
-`poncelet`) ; la CI les compile à chaque modification, les paquets sont produits par
-`.github/workflows/release.yml` (archive `.zip`, application `.app` construite à partir de
-[`packaging/macos/`](packaging/macos/)). Pas encore d'installateur ni d'association des
-fichiers `.gustave`.
 
 ## Lancer Poncelet
 
