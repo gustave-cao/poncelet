@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-document",
  "gustave-expr",
@@ -1686,7 +1686,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-canvas2d"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "gustave-design-tokens",
@@ -1700,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1717,14 +1717,14 @@ dependencies = [
 
 [[package]]
 name = "gustave-design-tokens"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "gustave-document"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-expr",
  "gustave-units",
@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-expr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-units",
  "thiserror 2.0.21",
@@ -1747,7 +1747,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-features"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1762,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-geom"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-math",
  "serde",
@@ -1771,14 +1771,14 @@ dependencies = [
 
 [[package]]
 name = "gustave-math"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "gustave-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-shell"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "egui",
@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-sketch"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-math",
  "serde",
@@ -1833,7 +1833,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-sketch-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-api",
  "gustave-document",
@@ -1847,7 +1847,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "gustave-document",
@@ -1869,7 +1869,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-units"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1877,7 +1877,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-vcs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gustave-document",
  "indexmap 2.14.2",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-viewport"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -1900,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "gustave-widgets"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "gustave-design-tokens",
@@ -3033,7 +3033,7 @@ dependencies = [
 
 [[package]]
 name = "poncelet-app"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "egui",
@@ -3061,7 +3061,7 @@ dependencies = [
 
 [[package]]
 name = "poncelet-cli"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "divan",
  "gustave-api",
@@ -3074,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "poncelet-core"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "cuvier-gen",
  "cuvpkg",
