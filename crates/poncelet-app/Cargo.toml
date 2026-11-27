@@ -40,6 +40,8 @@ image = { workspace = true }
 eframe = { workspace = true, features = ["clipboard"] }
 
 [dev-dependencies]
+# Faux client MCP des tests de session (ADR-0043).
+gustave-mcp = { workspace = true }
 
 [lints]
 workspace = true

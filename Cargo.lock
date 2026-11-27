@@ -3043,6 +3043,7 @@ dependencies = [
  "gustave-document",
  "gustave-features",
  "gustave-math",
+ "gustave-mcp",
  "gustave-plugin",
  "gustave-shell",
  "gustave-sketch",
