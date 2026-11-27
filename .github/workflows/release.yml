@@ -3,7 +3,8 @@
 # Windows x86_64 and macOS (aarch64 and x86_64), packages them with packaging/dist.sh,
 # writes SHA256SUMS.txt and publishes a GitHub release with notes taken from
 # CHANGELOG.md (tools/release-notes.sh). Versions with a pre-release part (`-alpha.1`,
-# `-rc.1`…) are marked as pre-releases. Binaries are NOT signed (notes say so).
+# `-rc.1`…) and every 0.x version (0.1.1: alpha until 1.0) are marked as pre-releases.
+# Binaries are NOT signed (notes say so).
 #
 # `workflow_dispatch` builds and packages without publishing (dry run): the packages
 # are kept as workflow artifacts.
@@ -38,7 +39,9 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $v"
             exit 1
           fi
-          case "$v" in *-*) pre=true ;; *) pre=false ;; esac
+          # Pre-release: a pre-release part (0.2.0-rc.1) or a 0.x version (0.1.1): the
+          # project stays alpha until 1.0.
+          case "$v" in *-*|0.*) pre=true ;; *) pre=false ;; esac
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
       # Fail early, before the long builds, when the notes are missing.
@@ -143,6 +146,7 @@ jobs:
               *-alpha*) title="$title (alpha)" ;;
               *-beta*) title="$title (bêta)" ;;
               *-rc*) title="$title (version candidate)" ;;
+              0.*) title="$title (alpha)" ;;
             esac
           fi
           gh release create "$GITHUB_REF_NAME" $pre --verify-tag \

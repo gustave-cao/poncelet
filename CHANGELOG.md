@@ -7,7 +7,67 @@ une version mineure peut rompre la compatibilité.
 
 ## [Non publié]
 
-### Ajouté
+## [0.1.1] — 2026-11-27
+
+Deuxième publication publique de Poncelet, toujours en **version alpha**. Trois
+nouveautés : piloter Poncelet avec une IA (MCP), les outils de bijouterie et l'onglet
+Bijouterie du ruban, avec son second bandeau.
+
+> **Avertissement — version alpha.** Poncelet est utilisable pour essayer et faire des
+> retours, pas pour un travail de production. Le format des fichiers `.gustave` peut encore
+> changer, les tables de filetage, de perçage et de visserie ont été relues par le
+> mainteneur mais pas validées physiquement, celles de la bijouterie (tailles, densités,
+> tours de doigt, titres) sont compilées avec l'aide d'une IA à partir de sources citées
+> et restent à relire, les
+> plugins sont une première version (protocole v0 : n'installer que des plugins de
+> confiance), et le noyau géométrique est polyédrique (surfaces courbes facettées).
+> Gardez une copie de vos fichiers.
+
+### Notes de version
+
+- **Piloter Poncelet avec une IA (MCP).** Une seule commande :
+  `claude mcp add poncelet -- poncelet-cli mcp connect`. Si Poncelet est ouvert, l'agent
+  travaille en direct sur les documents de la fenêtre : chaque opération est un pas
+  d'annulation marqué « IA · », la vue se met à jour aussitôt, l'indicateur « IA
+  connectée » ouvre le journal. Poncelet fermé, le même pont sert les fichiers sans
+  interface (`--root`, `--profile`, `--no-autosave`). Plusieurs documents par session
+  (`documents_list`, `documents_open`, `documents_create`, `documents_save`…), chemins
+  confinés aux dossiers de travail. **Autorisations** réglées par vous seul (Ctrl+K
+  « Autorisations de l'IA… ») : lecture, écriture, destructions, réseau, processus
+  externes, listes d'opérations ; ce qui dépasse demande une confirmation (une fois,
+  pour la session, refuser). Le modèle peut lire ses droits, jamais les changer. Un
+  fichier modifié hors de Poncelet est rechargé, ou la question est posée s'il a des
+  changements non enregistrés.
+- **Bijouterie.** Pierres taillées paramétriques (17 tailles, proportions d'une source
+  citée), estimation avant l'achat (dimensions, carats, tailles calibrées), ajustement du
+  modèle à sa vraie pierre (mesures, poids pesé, photo) et comparaison (feuille 1:1,
+  gabarits 3D, mire photo) ; sertis (griffes, clos, demi-clos, rail, tension, illusion,
+  grain, affleurant, logement ; rangs et pavés à grains partagés ; états « serti » et
+  « ouvert ») ; bagues (tour de doigt, épaulements, siège, cathédrale), changement de
+  taille, apprêts ; **vérifier avant la fonte** (erreurs bloquantes, avertissements par
+  pierre), export STL du métal pour la fonte, tige de coulée, récapitulatif (poids du
+  métal, cire, résine, titre légal) et conseils d'impression 3D. Deux revues critiques
+  indépendantes ont été traitées avant la publication. Toutes ces fonctions sont des
+  opérations du registre : la ligne de commande et une IA connectée s'en servent comme
+  l'interface (`design_gem`, `design_setting`, `design_ring`…).
+- **Ruban à onglets.** Un onglet **Bijouterie** rejoint Solide, Inspecter et Outils dans
+  une pièce. C'est le seul onglet à sous-onglets : un second bandeau y montre ses pages
+  Pierres, Sertis, Bagues et apprêts, Fabrication, et disparaît sous les autres onglets.
+  La page choisie est mémorisée par onglet ; `--ribbon jewelry/settings` et la palette
+  (« Onglet du ruban : Bijouterie › Sertis ») y mènent directement.
+- **Numérotation.** Poncelet passe en 0.1.1. Les crates partagées modifiées passent en
+  0.1.1 (`gustave-core`, `gustave-ui`) ; `gustave-kernel` et `cuvier`, inchangés, restent
+  en 0.1.0. Les cinq dépôts portent l'étiquette `v0.1.1`, à laquelle Poncelet prend ses
+  dépendances Git.
+- **Plateformes et binaires non signés** : comme la 0.1.0-alpha.1 (Linux `.tar.gz` et
+  AppImage, Windows `.zip`, macOS `.app` Apple Silicon et Intel, `SHA256SUMS.txt` ; voir
+  ses notes pour le contournement de SmartScreen et de Gatekeeper). Les paquets
+  contiennent désormais le fichier `NOTICE` (Copyright 2026 Gustave contributors,
+  Apache-2.0) à côté de `LICENSE`.
+
+<!-- fin des notes de version -->
+
+### Piloter Poncelet avec une IA (MCP, ADR-0043) : ajouté
 - **Piloter Poncelet avec une IA (MCP, ADR-0043)** : `claude mcp add poncelet --
   poncelet-cli mcp connect` suffit. Poncelet ouvert héberge le serveur MCP (socket local
   à jeton, réservé à l'utilisateur) : l'agent travaille sur les documents ouverts, chaque
@@ -26,7 +86,7 @@ une version mineure peut rompre la compatibilité.
 - Un fichier ouvert modifié hors de Poncelet est rechargé s'il n'a pas de changements non
   enregistrés ; sinon « Recharger / Garder ma version ».
 
-### Modifié
+### Piloter Poncelet avec une IA (MCP, ADR-0043) : modifié
 - `poncelet-cli mcp serve` : `--doc` facultatif, plusieurs documents, `--root` ; les outils
   `core_history_*` ne sont plus proposés aux modèles (l'historique reste un geste de
   l'utilisateur, ADR-0014).
@@ -260,7 +320,7 @@ une version mineure peut rompre la compatibilité.
 - Scénario `tools/scenarios/bijouterie.toml` (pierre → serti → bague → pose → tailles →
   export → sertis ouverts), rejoué par le test `script_mode_builds_a_jewel`.
 
-## [0.1.0-alpha.1] — 2026-11-19
+## [0.1.0-alpha.1] — 2026-11-26
 
 Première publication publique de Poncelet, en **version alpha**. Elle reprend la version
 candidate interne 1.0.0-rc.1 (jamais publiée), toutes les corrections de la revue
